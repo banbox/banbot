@@ -262,14 +262,14 @@ func mustIndentJSON(t *testing.T, v any) []byte {
 // instead of looking like an empty factor.
 func TestFactorAnalysisReportsRunIssues(t *testing.T) {
 	events := `{"Kind":"run-completed","version":1,"status":"incomplete","result":{"Issues":[{"severity":"error","code":"factor_grid_misaligned","path":"run_timeframes","strategy_id":"s1","message":"grid ends at 07:00 but bars end at 16:00"}]}}` + "\n"
-	got, err := analyzeEvaluationEvents(strings.NewReader(events))
+	got, err := research.AnalyzeEvaluationEvents(strings.NewReader(events))
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(got.Strategies) != 0 || len(got.Issues) != 1 || got.Issues[0].Code != "factor_grid_misaligned" || got.Issues[0].Severity != "error" {
 		t.Fatalf("issues not reported: %+v", got)
 	}
-	clean, err := analyzeEvaluationEvents(strings.NewReader(""))
+	clean, err := research.AnalyzeEvaluationEvents(strings.NewReader(""))
 	if err != nil {
 		t.Fatal(err)
 	}

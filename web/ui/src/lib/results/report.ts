@@ -1,4 +1,4 @@
-import type { FactorNumeric, UnifiedBacktestReport } from '../dev/types';
+import type { FactorNumeric, FactorSeriesSummary, UnifiedBacktestReport } from '../dev/types';
 
 function object(value: unknown): value is Record<string, unknown> {
 	return value !== null && typeof value === 'object' && !Array.isArray(value);
@@ -101,7 +101,8 @@ export function readUnifiedReport(value: unknown): UnifiedBacktestReport | null 
 					!numeric(summary.ICIR) ||
 					!numeric(summary.RankICIR) ||
 					!Array.isArray(summary.QuintileMean) ||
-					summary.QuintileMean.length !== 5 ||
+					summary.QuintileMean.length < 2 ||
+					summary.QuintileMean.length > 50 ||
 					!summary.QuintileMean.every(numeric)
 				)
 					return null;
@@ -109,6 +110,17 @@ export function readUnifiedReport(value: unknown): UnifiedBacktestReport | null 
 		}
 	}
 	return value as unknown as UnifiedBacktestReport;
+}
+
+/** The quantile count of a factor result's summary: the longest QuintileMean (the name predates the configurable count). */
+export function quantileCount(result: {
+	Summary: Record<string, Record<string, FactorSeriesSummary>> | null;
+}): number {
+	let most = 0;
+	for (const labels of Object.values(result.Summary || {})) {
+		for (const summary of Object.values(labels)) most = Math.max(most, summary.QuintileMean.length);
+	}
+	return most;
 }
 
 export function taskReport(task: { info?: string; unified?: boolean; run?: unknown }): {

@@ -2,7 +2,13 @@
 	import { page } from '$app/state';
 	import * as m from '$lib/paraglide/messages.js';
 	import type { UnifiedBacktestReport } from '$lib/dev/types';
-	import { numericText, reportIdentity, reportStatus, reportBookAvailable } from './report';
+	import {
+		numericText,
+		quantileCount,
+		reportIdentity,
+		reportStatus,
+		reportBookAvailable
+	} from './report';
 	import FactorTimeline from './FactorTimeline.svelte';
 	import { StatusBadge, Disclosure } from '$lib/ui';
 	import { fmtNum } from '$lib/format';
@@ -129,7 +135,7 @@
 											>{m.result_sections()}</th
 										><th class="num">IC</th><th class="num">RankIC</th><th class="num">ICIR</th><th
 											class="num">RankICIR</th
-										><th class="num">Q1 – Q5</th></tr
+										><th class="num">Q1 – Q{quantileCount(result)}</th></tr
 									></thead
 								>
 								<tbody

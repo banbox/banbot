@@ -54,6 +54,7 @@ export interface FactorSeriesSummary {
 	MeanRankIC: number;
 	ICIR: FactorNumeric;
 	RankICIR: FactorNumeric;
+	/** Mean label return per factor-value quantile, lowest first; the length is the configured quantile count (default 5). */
 	QuintileMean: FactorNumeric[];
 }
 

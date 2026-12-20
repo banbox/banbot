@@ -14,6 +14,8 @@ export type Draft = { config?: string; policies: Policy[] };
 export type Run = { id: string; status: 'running' | 'done' | 'failed'; error?: string };
 export const artifactKinds = ['summary', 'evaluation', 'portfolio', 'panel'] as const;
 export type ArtifactKind = (typeof artifactKinds)[number];
+/** The analysis tab is built from the whole output, the others page through its rows. */
+export type ResultTab = 'analysis' | ArtifactKind;
 export type ArtifactPage = { rows: unknown[]; next?: number };
 
 export const sampleConfig = `wallet_amounts: {USD: 10000}

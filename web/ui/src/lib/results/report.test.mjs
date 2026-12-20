@@ -10,7 +10,8 @@ import {
 	reportBookAvailable,
 	factorTargets,
 	factorValue,
-	taskReport
+	taskReport,
+	quantileCount
 } from './report.ts';
 
 const result = {
@@ -176,4 +177,33 @@ test('factor snapshot values distinguish null and zero and support arbitrary fie
 	assert.equal(factorValue(0), '0');
 	assert.equal(factorValue(false), 'false');
 	assert.equal(factorValue({ custom: [1, null] }), '{"custom":[1,null]}');
+});
+
+test('accepts a configured quantile count and rejects an out-of-range one', () => {
+	const missing = { Value: null, Validity: 'missing' };
+	const withCount = (n) => ({
+		...report,
+		Results: [
+			{
+				...result,
+				Summary: {
+					score: {
+						next: {
+							Sections: 0,
+							MeanIC: 0,
+							MeanRankIC: 0,
+							ICIR: missing,
+							RankICIR: missing,
+							QuintileMean: Array(n).fill(missing)
+						}
+					}
+				}
+			}
+		]
+	});
+	const parsed = readUnifiedReport(withCount(10));
+	assert.ok(parsed);
+	assert.equal(quantileCount(parsed.Results[0]), 10);
+	assert.equal(readUnifiedReport(withCount(1)), null);
+	assert.equal(readUnifiedReport(withCount(51)), null);
 });

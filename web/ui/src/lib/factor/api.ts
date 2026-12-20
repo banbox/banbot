@@ -1,6 +1,7 @@
 import { getApi, postApi, type ApiResult } from '$lib/netio';
 import * as m from '$lib/paraglide/messages.js';
 import { cursorOffset, offsetCursor } from '$lib/cursor';
+import type { Analysis } from './analysis';
 import type { ArtifactKind, ArtifactPage, Draft, Run } from './workbench';
 
 export type Validation = Partial<
@@ -56,4 +57,8 @@ export async function researchArtifact(id: string, kind: ArtifactKind, offset: n
 		await getApi('/dev/factor_research/artifact', { id, kind, cursor: offsetCursor(offset) })
 	);
 	return { rows: page.items, next: cursorOffset(page.next_cursor) } as ArtifactPage;
+}
+
+export async function researchAnalysis(id: string) {
+	return data<Analysis>(await getApi('/dev/factor_research/analysis', { id }));
 }

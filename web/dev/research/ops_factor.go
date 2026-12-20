@@ -3,6 +3,8 @@ package research
 import (
 	"context"
 	"encoding/json"
+
+	fresearch "github.com/banbox/banbot/factor/research"
 	"github.com/banbox/banbot/web/workspace/devapi"
 
 	"github.com/banbox/banbot/web/mcp"
@@ -71,6 +73,16 @@ func fwb[T any](v T, err error) (T, error) {
 	return v, devapi.WorkspaceError(err)
 }
 
+// factorAnalysisOp serves the single-factor analysis of a finished job to the page; it is not an MCP tool, the
+// results stay in the browser.
+func (s *Handlers) factorAnalysisOp() op.Op {
+	return devapi.Bind(s, op.Meta{Name: "get_factor_research_analysis", Path: "/factor_research/analysis", Level: op.Read, Idempotent: true,
+		Summary: "Read the single-factor analysis (IC, layered backtest, decay, groups, redundancy, factor returns) of a finished factor research job"},
+		func(_ context.Context, in factorJobIn) (*fresearch.Analysis, error) {
+			return fwb(s.factorJobs().Analysis(in.ID))
+		})
+}
+
 // factorStateOp tells the page whether research may be submitted; it is not an MCP tool.
 func (s *Handlers) factorStateOp() op.Op {
 	return devapi.Bind(s, op.Meta{Name: "get_factor_research_state", Path: "/factor_research", Level: op.Read, Idempotent: true,
@@ -109,7 +121,7 @@ func (s *Handlers) factorParamsOp() op.Op {
 
 // FactorRESTOps lists the factor operations with a route, for the OpenAPI document and generated types.
 func (s *Handlers) FactorRESTOps() []op.Op {
-	return append(s.factorOps(), s.factorStateOp())
+	return append(s.factorOps(), s.factorStateOp(), s.factorAnalysisOp())
 }
 
 func (s *Handlers) factorOps() []op.Op {
@@ -119,7 +131,7 @@ func (s *Handlers) factorOps() []op.Op {
 // RegFactorResearchAPI mounts the factor workbench behind the developer session check; the research
 // submission also checks the request origin.
 func (s *Handlers) RegFactorResearchAPI(api fiber.Router) {
-	op.Fiber(api, op.FiberOptions{Principal: wresearch.WorkbenchCaller, Before: []fiber.Handler{wresearch.RequireWorkbenchAuth}}, append(s.factorAuthOps(), s.factorStateOp())...)
+	op.Fiber(api, op.FiberOptions{Principal: wresearch.WorkbenchCaller, Before: []fiber.Handler{wresearch.RequireWorkbenchAuth}}, append(s.factorAuthOps(), s.factorStateOp(), s.factorAnalysisOp())...)
 	op.Fiber(api, op.FiberOptions{Principal: wresearch.WorkbenchCaller, Before: []fiber.Handler{wresearch.RequireWorkbenchAuth, s.factorResearch.RequireEnabled, wresearch.RequireOrigin}}, s.factorSubmitOp())
 	op.Fiber(api, op.FiberOptions{Principal: wresearch.WorkbenchCaller}, s.factorParamsOp())
 }

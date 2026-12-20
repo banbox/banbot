@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/banbox/banbot/config"
+	"github.com/banbox/banbot/factor/research"
 	"github.com/banbox/banbot/internal/goroutine"
 	"github.com/banbox/banbot/web/workspace/fail"
 	"github.com/banbox/banbot/web/workspace/task/sched"
@@ -498,11 +499,32 @@ func (j *FactorJobs) Status(id string) (FactorStatus, error) {
 	return status, nil
 }
 
+// openOutput opens the output of a finished job.
+func (j *FactorJobs) openOutput(id string) (*os.File, error) {
+	if !j.Enabled {
+		return nil, fail.WithStatus(403, "developer factor research is disabled")
+	}
+	root, status, err := j.job(id)
+	if err != nil {
+		return nil, fail.WithStatus(404, "research job not found")
+	}
+	defer root.Close()
+	if status.Status != "done" {
+		return nil, fail.WithStatus(409, "research results are unavailable")
+	}
+	info, err := root.Lstat("output.jsonl")
+	if err != nil || !info.Mode().IsRegular() || info.Size() > factorOutputLimit {
+		return nil, fail.WithStatus(404, "research output is unavailable")
+	}
+	file, err := root.Open("output.jsonl")
+	if err != nil {
+		return nil, fail.WithStatus(404, "research output is unavailable")
+	}
+	return file, nil
+}
+
 // Artifact reads one page of a finished job's output; a negative offset is invalid.
 func (j *FactorJobs) Artifact(id, kind string, offset int) (ArtifactPage, error) {
-	if !j.Enabled {
-		return ArtifactPage{}, fail.WithStatus(403, "developer factor research is disabled")
-	}
 	switch kind {
 	case "summary", "evaluation", "portfolio", "panel":
 	default:
@@ -511,21 +533,9 @@ func (j *FactorJobs) Artifact(id, kind string, offset int) (ArtifactPage, error)
 	if offset < 0 || offset > factorOutputLimit {
 		return ArtifactPage{}, fail.WithStatus(400, "invalid artifact offset")
 	}
-	root, status, err := j.job(id)
+	file, err := j.openOutput(id)
 	if err != nil {
-		return ArtifactPage{}, fail.WithStatus(404, "research job not found")
-	}
-	defer root.Close()
-	if status.Status != "done" {
-		return ArtifactPage{}, fail.WithStatus(409, "research results are unavailable")
-	}
-	info, err := root.Lstat("output.jsonl")
-	if err != nil || !info.Mode().IsRegular() || info.Size() > factorOutputLimit {
-		return ArtifactPage{}, fail.WithStatus(404, "research output is unavailable")
-	}
-	file, err := root.Open("output.jsonl")
-	if err != nil {
-		return ArtifactPage{}, fail.WithStatus(404, "research output is unavailable")
+		return ArtifactPage{}, err
 	}
 	defer file.Close()
 	result, err := readFactorArtifact(file, kind, offset)
@@ -533,6 +543,21 @@ func (j *FactorJobs) Artifact(id, kind string, offset int) (ArtifactPage, error)
 		return ArtifactPage{}, fail.WithStatus(422, "research output contains an unreadable row")
 	}
 	return result, nil
+}
+
+// Analysis builds the single-factor analysis (the same research.Analysis `banbot tool factor-analysis` prints) from
+// the evaluation events of a finished job.
+func (j *FactorJobs) Analysis(id string) (*research.Analysis, error) {
+	file, err := j.openOutput(id)
+	if err != nil {
+		return nil, err
+	}
+	defer file.Close()
+	out, err := research.AnalyzeEvaluationEvents(io.LimitReader(file, factorOutputLimit))
+	if err != nil {
+		return nil, fail.WithStatus(422, "research output contains an unreadable row")
+	}
+	return out, nil
 }
 
 // ArtifactPage is one page of result rows; Next is the offset of the following page, zero at the end.

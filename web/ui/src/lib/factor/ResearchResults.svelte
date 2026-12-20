@@ -1,14 +1,16 @@
 <script lang="ts">
 	import * as m from '$lib/paraglide/messages.js';
 	import { CopyButton, EmptyState, Trunc } from '$lib/ui';
-	import { researchArtifact, researchStatus } from './api';
+	import { researchAnalysis, researchArtifact, researchStatus } from './api';
+	import type { Analysis } from './analysis';
+	import FactorAnalysis from './FactorAnalysis.svelte';
 	import {
 		artifactKinds,
 		artifactTitle,
 		evaluationMetrics,
 		nextOffset,
-		type ArtifactKind,
 		type ArtifactPage,
+		type ResultTab,
 		type Run
 	} from './workbench';
 
@@ -16,7 +18,10 @@
 	let run = $state<Run>();
 	let statusError = $state('');
 	let retry = $state(0);
-	let kind = $state<ArtifactKind>('summary');
+	let kind = $state<ResultTab>('analysis');
+	let analysis = $state<Analysis>();
+	let analysisError = $state('');
+	let analysisRetry = $state(0);
 	let offset = $state(0);
 	let pageNo = $state(1);
 	let artifact = $state<ArtifactPage>();
@@ -25,6 +30,7 @@
 	const subsequentOffset = $derived(artifact ? nextOffset(offset, artifact) : undefined);
 
 	const kindLabels = {
+		analysis: m.fa_tab_analysis,
 		summary: m.u5_factor_summary,
 		evaluation: m.u5_factor_evaluation,
 		portfolio: m.u5_factor_portfolio,
@@ -65,7 +71,7 @@
 		void artifactRetry;
 		artifact = undefined;
 		artifactError = '';
-		if (status !== 'done') return;
+		if (status !== 'done' || selectedKind === 'analysis') return;
 
 		let active = true;
 		researchArtifact(runId, selectedKind, pageOffset).then(
@@ -81,7 +87,28 @@
 		};
 	});
 
-	function selectKind(value: ArtifactKind) {
+	// The analysis is read once per run and kept while the user looks at other tabs.
+	$effect(() => {
+		const runId = id;
+		void analysisRetry;
+		analysis = undefined;
+		analysisError = '';
+		if (run?.status !== 'done') return;
+		let active = true;
+		researchAnalysis(runId).then(
+			(result) => {
+				if (active) analysis = result;
+			},
+			(error: Error) => {
+				if (active) analysisError = error.message;
+			}
+		);
+		return () => {
+			active = false;
+		};
+	});
+
+	function selectKind(value: ResultTab) {
 		kind = value;
 		offset = 0;
 		pageNo = 1;
@@ -151,7 +178,7 @@
 			aria-label={m.u5_factor_artifact()}
 			class="tabs tabs-border border-b border-base-300 px-2"
 		>
-			{#each artifactKinds as value (value)}
+			{#each ['analysis', ...artifactKinds] as const as value (value)}
 				<button
 					role="tab"
 					class="tab"
@@ -161,7 +188,20 @@
 				>
 			{/each}
 		</div>
-		{#if artifactError}
+		{#if kind === 'analysis'}
+			{#if analysisError}
+				<EmptyState tone="error" title={analysisError}>
+					<button class="btn btn-sm" onclick={() => analysisRetry++}>{m.u5_factor_retry()}</button>
+				</EmptyState>
+			{:else if !analysis}
+				<div class="space-y-3 p-4" role="status" aria-label={m.u5_factor_loading()}>
+					<div class="skeleton h-4 w-56"></div>
+					<div class="skeleton h-4 w-full max-w-lg"></div>
+				</div>
+			{:else}
+				<FactorAnalysis {analysis} />
+			{/if}
+		{:else if artifactError}
 			<EmptyState tone="error" title={artifactError}>
 				<button class="btn btn-sm" onclick={() => artifactRetry++}>{m.u5_factor_retry()}</button>
 			</EmptyState>
@@ -188,7 +228,7 @@
 											<th>{m.u5_factor_column()}</th><th>{m.u5_factor_label()}</th>
 											<th class="num">IC</th><th class="num">Rank IC</th>
 											{#each Array.from({ length: Math.max(...metrics.map((e) => e.quintiles.length), 0) }, (_, q) => q) as q (q)}
-												<th class="num" title={m.u5_factor_quintiles()}>Q{q + 1}</th>
+												<th class="num" title={m.u5_factor_quantiles()}>Q{q + 1}</th>
 											{/each}
 										</tr>
 									</thead>
@@ -227,7 +267,7 @@
 				{/each}
 			</div>
 		{/if}
-		{#if offset > 0 || subsequentOffset !== undefined}
+		{#if kind !== 'analysis' && (offset > 0 || subsequentOffset !== undefined)}
 			<div class="flex flex-wrap items-center justify-end gap-2 border-t border-base-300 px-3 py-2">
 				<span class="bb-subtle mr-auto text-xs num">{m.u5_factor_page_n({ n: pageNo })}</span>
 				{#if offset > 0}
