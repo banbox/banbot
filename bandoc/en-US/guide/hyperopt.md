@@ -34,7 +34,7 @@ Optimization does not bind `--timerange` / `--pairs`; set the training interval 
 
 ## Read and apply results
 
-Logs contain parameters, `loss`, order count, profit, drawdown, and other metrics. `loss = -score`: lower loss means higher score, and score is not profit percentage. Selected YAML policy fragments print to standard output. Review them, write the complete `run_policy` list to a separate overlay, and run `bot backtest` on data excluded from the search.
+Logs contain parameters, `loss`, order count, profit, drawdown, and other metrics. `loss = -score`: lower loss means higher score. The score is the Steady score of the trial (about 0 to 1 for a profitable run, the negative total log return for a losing one), not a profit percentage; it ignores the size of the return, so bound the position size in the search ranges. Selected YAML policy fragments print to standard output. Review them, write the complete `run_policy` list to a separate overlay, and run `bot backtest` on data excluded from the search.
 
 Sequential search writes the `--out` file. Multiple concurrent policy groups write `<out>.1`, `<out>.2`, etc. Trial details are JSON in the sibling `detail/` directory. A search log is not a complete ordinary backtest report.
 

@@ -262,9 +262,9 @@ func (r *BTResult) BriefLine() string {
 	if r == nil {
 		return ""
 	}
-	return fmt.Sprintf("odNum: %v, profit: %.1f%%, drawDown: %.1f%%, steady: %s, sharpe: %.2f, ulcerIndex: %s, upi: %s",
+	return fmt.Sprintf("odNum: %v, profit: %.1f%%, drawDown: %.1f%%, steady: %s, sharpe: %.2f, ulcerIndex: %s",
 		r.OrderNum, r.TotProfitPct, r.ShowDrawDownPct, report.FormatSteady(r.SteadyScore), r.SharpeRatio,
-		report.FormatUlcer(r.UlcerIndex, true), report.FormatUlcer(r.UlcerPerformanceIndex, false))
+		report.FormatUlcer(r.UlcerIndex, true))
 }
 
 func (o *OptInfo) ToLine() string {
@@ -280,7 +280,7 @@ func (o *OptInfo) ToLine() string {
 		text = textx.MapToStr(params, true, -1)
 		text += "\t"
 	}
-	return fmt.Sprintf("loss: %7.2f \t%s \t%s, id: %v", -o.Score, text, o.BriefLine(), o.ID)
+	return fmt.Sprintf("loss: %7.3f \t%s \t%s, id: %v", -o.Score, text, o.BriefLine(), o.ID)
 }
 
 /*

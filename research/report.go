@@ -13,15 +13,15 @@ func renderHoldoutEvidence(b *strings.Builder, result CheckResult, main TrialMet
 	fmt.Fprintf(b, "# 回测试验证据\n\n训练 UTC `[%s, %s)`，冻结训练组 `%s`，主矩阵 %d 次。见 [矩阵](matrix.json) 和 [逐试验审计](audit.json)。\n",
 		e.TrainStart, e.TrainEnd, e.FrozenTrial, len(m.Trials))
 	fmt.Fprintf(b, "主留出 UTC `[%s, %s)`。\n\n", reportDate(main.Start), reportDate(main.End))
-	b.WriteString("| 试验 | 滑点 bps | 日权益 UPI | 收益 | 最大回撤 | 交易数 | 压力订单路径 | 审计旗标 |\n")
-	b.WriteString("|---|---:|---:|---:|---:|---:|---|---|\n")
+	b.WriteString("| 试验 | 滑点 bps | Steady | 夏普 | 收益 | 最大回撤 | 交易数 | 压力订单路径 | 审计旗标 |\n")
+	b.WriteString("|---|---:|---:|---:|---:|---:|---:|---|---|\n")
 	printRow := func(t TrialMetrics, bps, path string) {
 		flags := make([]string, 0, len(a.Trials[t.ID].Flags))
 		for _, f := range a.Trials[t.ID].Flags {
 			flags = append(flags, "`"+f+"`")
 		}
-		fmt.Fprintf(b, "| `%s` | %s | %s | %.3f%% | %.3f%% | %d | %s | %s |\n",
-			t.ID, bps, printMetric(t.UPI), t.Return, t.Drawdown, t.Orders, path, reportList(flags))
+		fmt.Fprintf(b, "| `%s` | %s | %s | %s | %.3f%% | %.3f%% | %d | %s | %s |\n",
+			t.ID, bps, printMetric(t.Steady), printSharpe(t.Sharpe), t.Return, t.Drawdown, t.Orders, path, reportList(flags))
 	}
 	printRow(main, "—", "—")
 	for _, stress := range a.Slippage {
@@ -58,8 +58,8 @@ func renderHoldoutEvidence(b *strings.Builder, result CheckResult, main TrialMet
 	var values []float64
 	adequate := 0
 	for _, row := range m.Revalidation {
-		if row.UPI != nil {
-			values = append(values, *row.UPI)
+		if row.Steady != nil {
+			values = append(values, *row.Steady)
 			if row.Orders >= trades && hasMonths(row.Start, row.End, months) {
 				adequate++
 			}
@@ -71,14 +71,14 @@ func renderHoldoutEvidence(b *strings.Builder, result CheckResult, main TrialMet
 		center := (values[(n-1)/2] + values[n/2]) / 2
 		median, worst = &center, &values[0]
 	}
-	fmt.Fprintf(b, "\n## 冻结复验\n\nUPI 有定义 %d 窗，达到 %d 个月且至少 %d 笔 %d 窗。UPI 中位数 %s，最差 %s。\n",
+	fmt.Fprintf(b, "\n## 冻结复验\n\nSteady 有定义 %d 窗，达到 %d 个月且至少 %d 笔 %d 窗。Steady 中位数 %s，最差 %s。\n",
 		len(values), months, trades, adequate, printMetric(median), printMetric(worst))
 	if len(m.Revalidation) > 0 {
-		b.WriteString("\n| 窗口 | 品种 | 区间 UTC | UPI | 交易数 |\n|---|---|---|---:|---:|\n")
+		b.WriteString("\n| 窗口 | 品种 | 区间 UTC | Steady | 夏普 | 交易数 |\n|---|---|---|---:|---:|---:|\n")
 	}
 	for _, row := range m.Revalidation {
-		fmt.Fprintf(b, "| [%s](revalidation/trials/%s.json) | %s | `[%s, %s)` | %s | %d |\n",
-			row.ID, row.ID, strings.Join(row.Pairs, ", "), reportDate(row.Start), reportDate(row.End), printMetric(row.UPI), row.Orders)
+		fmt.Fprintf(b, "| [%s](revalidation/trials/%s.json) | %s | `[%s, %s)` | %s | %s | %d |\n",
+			row.ID, row.ID, strings.Join(row.Pairs, ", "), reportDate(row.Start), reportDate(row.End), printMetric(row.Steady), printSharpe(row.Sharpe), row.Orders)
 	}
 }
 

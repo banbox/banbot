@@ -34,7 +34,7 @@ bot optimize --datadir /path/to/data --config experiment.yml --out /path/to/resu
 
 ## 读取与应用结果
 
-日志包含参数、`loss`、订单数、收益、回撤及其他指标。`loss = -score`，因此较低 loss 对应较高分数，分数并非收益百分比。搜索结果的 YAML 策略片段会打印到标准输出；手工核对后，将完整 `run_policy` 列表写入独立覆盖配置，使用未参与搜索的区间执行 `bot backtest`。
+日志包含参数、`loss`、订单数、收益、回撤及其他指标。`loss = -score`，因此较低 loss 对应较高分数。分数是该次试验的 Steady 稳健分（盈利约 0~1，亏损为负的总对数收益），并非收益百分比；它不含收益大小，请用搜索范围约束仓位大小。搜索结果的 YAML 策略片段会打印到标准输出；手工核对后，将完整 `run_policy` 列表写入独立覆盖配置，使用未参与搜索的区间执行 `bot backtest`。
 
 顺序搜索写入 `--out` 文件；多组子进程并发时写入 `<out>.1`、`<out>.2` 等日志。试验明细写入日志同级的 `detail/` JSON；不要把搜索日志当作完整的普通回测报告。
 

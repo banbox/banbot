@@ -103,14 +103,3 @@ func CalcMeasuresByReal(real []float64, rangeSecs int64, tf string, factor int, 
 	sortino = stats.NanInfTo(sortino, 0)
 	return sharpe, sortino, nil
 }
-
-func CalcBtScore(profitPct, drawDownPct float64) float64 {
-	var score float64
-	if profitPct <= 0 {
-		score = profitPct
-	} else {
-		// 盈利时返回无回撤收益率
-		score = profitPct * math.Pow(1-drawDownPct/100, 1.5)
-	}
-	return stats.NanInfTo(score, 0)
-}

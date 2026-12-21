@@ -199,7 +199,7 @@ func RunRollBTPicker(args *Options, snapshot *config.Spec, runner *TrialRunner) 
 			}
 			score := bt.Score()
 			scores = append(scores, score)
-			row = append(row, strconv.FormatFloat(score, 'f', 1, 64))
+			row = append(row, strconv.FormatFloat(score, 'f', 3, 64))
 			items = append(items, &ValItem{Tag: picker, Score: score, Order: i})
 		}
 		slices.SortFunc(items, func(a, b *ValItem) int {

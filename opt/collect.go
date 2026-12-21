@@ -309,7 +309,7 @@ func renderOptLog(res []*OptGroup, minScore float64, pairSel string) string {
 		if gp.Score < minScore {
 			break
 		}
-		b.WriteString(fmt.Sprintf("\n  # score: %.2f\n", gp.Score))
+		b.WriteString(fmt.Sprintf("\n  # score: %.3f\n", gp.Score))
 		for i, p := range gp.Items {
 			pairStr := gp.Pair
 			if pairSel != "" {

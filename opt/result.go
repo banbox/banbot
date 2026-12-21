@@ -451,8 +451,13 @@ func (r *BTResult) collect() *errs.Error {
 	return nil
 }
 
+// Score is the objective of an optimization trial and of the rolling picker: the Steady score
+// (see stats.CalcSteadyScore). A losing run scores its (negative) total log return, an undefined score is 0.
 func (r *BTResult) Score() float64 {
-	return metrics.CalcBtScore(r.TotProfitPct, r.ShowDrawDownPct)
+	if r.SteadyScore == nil {
+		return 0
+	}
+	return stats.NanInfTo(*r.SteadyScore, 0)
 }
 
 /*

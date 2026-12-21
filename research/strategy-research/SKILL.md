@@ -29,7 +29,7 @@ description: Convert an external MQL, Python, Pine or other trading strategy to 
 2. **`compile` 编译。** 运行 MCP `build`，输出 `banbot`（Windows 为 `banbot.exe`），或在工作区使用 Go 工具链，将诊断保存为 `compile.log`。按报错核对签名和单位，最小修复并复编，保留原指标和信号语义。新进程 `list_strategies` 核对实际注册，参数以 `get_strategy_params` 和 Go 工厂为准。见[构建与执行](references/replay.md#构建与执行)。
 3. **`backtest` 短跑。** 查预热、品种、参考腿、撮合周期、候选时间切分的 K 线与成本覆盖。提交一个训练时段内的 `probe`，用预检、任务详情、`out.log`、订单、日权益和信号判读。零成交先定位数据、预热、条件、单位、时段、仓位或状态原因，保留原交易条件。兼容性修复优先局部配置改动，代码改过时重新编译、重跑。将结论写 `backtest.md`。
 4. **`optimize` 筛周期、调参数、留出。** 按当前协议建立训练窗、独立留出和候选周期。用[默认周期筛选](references/replay.md#默认周期筛选)生成矩阵并汇总训练证据，不适合的周期记录依据。以协议目标指标（默认 `steady`：`detail.json` 的 `steadyScore`，衡量净值上升的平稳程度，不含收益大小；可改为 `upi`、`sharpe` 或 `return`）、区段稳定性、回撤、交易数和集中度固定主周期。按[试验协议](references/replay.md#试验协议)限制参数组数、核查邻域并冻结候选，再跑启用的主留出、成本压力、截短前缀和[冻结复验](references/replay.md#冻结复验)。
-5. **`report` 核查与交付。** 按[报告证据门禁](references/audit.md#报告证据门禁)生成并链接证据，核对粗周期成交。共同前缀零信号、零成交且日权益平直一致时可通过。其他证据不足按[因果检查](references/lookahead.md)复核截点和实际订单。报告主试验日权益 UPI、收益、回撤和交易数，以复验窗口中位数和最差值说明稳定性。覆盖不足或交易数偏少时标明置信度，解释调参依赖，登记指标后完成报告。
+5. **`report` 核查与交付。** 按[报告证据门禁](references/audit.md#报告证据门禁)生成并链接证据，核对粗周期成交。共同前缀零信号、零成交且日权益平直一致时可通过。其他证据不足按[因果检查](references/lookahead.md)复核截点和实际订单。报告主试验 Steady、日权益 UPI、收益、回撤和交易数，以复验窗口中位数和最差值说明稳定性。覆盖不足或交易数偏少时标明置信度，解释调参依赖，登记指标后完成报告。
 
 主留出零成交时，复核信号、撮合和日权益，保留冻结配置。在已审计的训练窗或其他冻结复验窗中证明至少一笔闭仓后，以 `outcome: no_trade_holdout` 完成报告，UPI 为 `null`，`suspicion.json` 记 `no_trade`、评级 C 或 D。若所有窗口都零成交，重新打开 conversion，核查源策略、预热、信号条件、覆盖和下单。零成交留出的交付仍需一个有成交的见证窗口。
 

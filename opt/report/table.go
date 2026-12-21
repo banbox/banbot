@@ -75,7 +75,7 @@ func RenderTable(heads []string, rows [][]string, align tw.Align) string {
 func PrintGroups(groups []*RowItem, title string, measure bool, extHeads []string, prcGrp func([]*ormo.InOutOrder) []string) string {
 	heads := []string{title, "Count", "Avg Profit %", "Tot Profit %", "Sum Profit", "Duration(h'm)", "Win Rate"}
 	if measure {
-		heads = append(heads, "Sharpe/Sortino", "Ulcer Index / UPI (daily order equity)")
+		heads = append(heads, "Sharpe/Sortino", "Ulcer Index (daily order equity)")
 	}
 	if len(extHeads) > 0 {
 		heads = append(heads, extHeads...)
@@ -94,7 +94,7 @@ func PrintGroups(groups []*RowItem, title string, measure bool, extHeads []strin
 			sharpeStr := strconv.FormatFloat(sta.Sharpe, 'f', 2, 64)
 			sortinoStr := strconv.FormatFloat(sta.Sortino, 'f', 2, 64)
 			row = append(row, sharpeStr+" / "+sortinoStr)
-			row = append(row, FormatUlcer(sta.UlcerIndex, true)+" / "+FormatUlcer(sta.UlcerPerformanceIndex, false))
+			row = append(row, FormatUlcer(sta.UlcerIndex, true))
 		}
 		if prcGrp != nil {
 			cols := prcGrp(sta.Orders)

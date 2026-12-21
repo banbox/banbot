@@ -194,7 +194,6 @@
 				[m.sortino_ratio(), legacyMetric(task.sortinoRatio, isUnified, 2)],
 				[m.steady_score(), steadyText(task, isUnified)],
 				[m.ulcer_index(), riskMetric(task.ulcerIndex, '%', isUnified)],
-				[m.ulcer_performance_index(), riskMetric(task.ulcerPerformanceIndex, '', isUnified)],
 				[
 					m.leverage(),
 					(task.leverage ?? 0) > 1 ? legacyMetric(task.leverage, isUnified, undefined, 'x') : '-'

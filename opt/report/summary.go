@@ -99,7 +99,7 @@ func (s Summary) Table() string {
 		{"Win Rate", strconv.FormatFloat(s.WinRatePct, 'f', 1, 64) + "%"},
 		{"Steady", FormatSteady(s.Steady)},
 		{"Sharpe/Sortino", sharpeStr + " / " + sortinoStr},
-		{"Ulcer Index / UPI", FormatUlcer(s.UlcerIndex, true) + " / " + FormatUlcer(s.UlcerPerformance, false)},
+		{"Ulcer Index", FormatUlcer(s.UlcerIndex, true)},
 	}
 	if s.FundShortage != "" {
 		rows2 = append(rows2, []string{"Fund Shortage (rej/cut)", s.FundShortage})

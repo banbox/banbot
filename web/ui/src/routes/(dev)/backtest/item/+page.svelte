@@ -217,8 +217,7 @@
 			return_on_cost_pct: group.costSum ? (group.profitSum * 100) / group.costSum : null,
 			sharpe: hasRiskMetrics ? (group.sharpe ?? null) : null,
 			sortino: hasRiskMetrics ? (group.sortino ?? null) : null,
-			ulcer_index_pct: hasRiskMetrics ? (group.ulcerIndex ?? null) : null,
-			ulcer_performance_index: hasRiskMetrics ? (group.ulcerPerformanceIndex ?? null) : null
+			ulcer_index_pct: hasRiskMetrics ? (group.ulcerIndex ?? null) : null
 		}));
 	});
 
@@ -1433,7 +1432,6 @@ ${m.holding()}: ${fmtDuration((td.exit_at - td.enter_at) / 1000)}`;
 						sharpe: detail.sharpeRatio,
 						sortino: detail.sortinoRatio,
 						ulcer_index_pct: detail.ulcerIndex,
-						ulcer_performance_index: detail.ulcerPerformanceIndex,
 						total_fee: detail.totFee
 					})}
 					<div class="bb-kpis kpi-grid">
@@ -1494,7 +1492,6 @@ ${m.holding()}: ${fmtDuration((td.exit_at - td.enter_at) / 1000)}`;
 						<Kpi
 							label={m.ulcer_index()}
 							value={riskMetric(detail.ulcerIndex, '%')}
-							sub={`${m.ulcer_performance_index()} ${riskMetric(detail.ulcerPerformanceIndex)}`}
 						/>
 					</div>
 
@@ -1624,8 +1621,7 @@ ${m.holding()}: ${fmtDuration((td.exit_at - td.enter_at) / 1000)}`;
 										{#if groupHasRisk}
 											<th class="num">{m.sharpe_ratio()} / {m.sortino_ratio()}</th>
 											<th class="num">{m.ulcer_index()}</th>
-											<th class="num">{m.ulcer_performance_index()}</th>
-										{/if}
+											{/if}
 									</tr>
 								</thead>
 								<tbody>
@@ -1656,7 +1652,6 @@ ${m.holding()}: ${fmtDuration((td.exit_at - td.enter_at) / 1000)}`;
 													>{formatNumber(group.sharpe, 2)} / {formatNumber(group.sortino, 2)}</td
 												>
 												<td class="num">{riskMetric(group.ulcerIndex, '%')}</td>
-												<td class="num">{riskMetric(group.ulcerPerformanceIndex)}</td>
 											{/if}
 										</tr>
 									{/each}

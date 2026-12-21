@@ -462,14 +462,15 @@ func TestResearchChangedSlippageExitKeepsEntryComparison(t *testing.T) {
 func TestResearchReportGolden(t *testing.T) {
 	p, _ := Preset("default")
 	upi, stressed, later, gross, net := 1.125, -.25, .75, .125, .25
+	steady, stressSteady, laterSteady := .625, -.0625, .5
 	const start, end, next = 1735689600000, 1751328000000, 1767225600000
-	main := TrialMetrics{ID: "holdout", Phase: "holdout", Start: start, End: end, UPI: &upi, Return: 4.5, Drawdown: 2.25, Orders: 120}
-	stress := TrialMetrics{ID: "stress", Phase: "stress", UPI: &stressed, Return: -1, Drawdown: 2.25, Orders: 110}
+	main := TrialMetrics{ID: "holdout", Phase: "holdout", Start: start, End: end, UPI: &upi, Steady: &steady, Sharpe: 1.5, Return: 4.5, Drawdown: 2.25, Orders: 120}
+	stress := TrialMetrics{ID: "stress", Phase: "stress", UPI: &stressed, Steady: &stressSteady, Sharpe: -.5, Return: -1, Drawdown: 2.25, Orders: 110}
 	result := CheckResult{
 		experiment: Experiment{TrainStart: "2024-01-01", TrainEnd: "2025-01-01", FrozenTrial: "tune"},
 		protocol:   p,
 		Metrics: Assessment{Primary: main.ID, Trials: []TrialMetrics{{ID: "tune"}, main, stress, {ID: "prefix"}},
-			Revalidation: []TrialMetrics{{ID: "later", Start: end, End: next, UPI: &later, Orders: 106, Pairs: []string{"BTC/USDT"}}}},
+			Revalidation: []TrialMetrics{{ID: "later", Start: end, End: next, UPI: &later, Steady: &laterSteady, Sharpe: .75, Orders: 106, Pairs: []string{"BTC/USDT"}}}},
 		Audit: Audit{
 			Trials: map[string]TrialAudit{
 				main.ID:   {GrossWinnerShare: &gross, WinnerShare: &net, NetWithoutWinner: 75},
@@ -486,6 +487,7 @@ func TestResearchReportGolden(t *testing.T) {
 	}
 	var actual strings.Builder
 	renderHoldoutEvidence(&actual, result, main)
+
 	if actual.String() != string(want) {
 		t.Fatalf("render differs from the golden fixture:\n%s\nwant:\n%s", actual.String(), want)
 	}

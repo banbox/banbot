@@ -293,7 +293,7 @@ func (o *optRun) optAndPrint(pol *config.RunPolicyConfig, allPairs []string, fil
 		if gp.Score <= 0 {
 			break
 		}
-		file.WriteString(fmt.Sprintf("\n  # score: %.2f\n", gp.Score))
+		file.WriteString(fmt.Sprintf("\n  # score: %.3f\n", gp.Score))
 		for _, p := range gp.Items {
 			file.WriteString(p.ToYaml())
 		}

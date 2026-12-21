@@ -680,9 +680,9 @@ func renderAssessment(result CheckResult) string {
 		b.WriteString("# 回测试验证据\n")
 	}
 	fmt.Fprintf(&b, "\n## 试验与评级\n\nRun %s · 主试验 %s · %s · 评级 %s（置信度 %s）\n\n", m.RunID, m.Primary, m.Objective, result.Rating.Grade, result.Rating.Confidence)
-	b.WriteString("| 试验 | 阶段 | 日权益 UPI | 收益 | 最大回撤 | 交易数 |\n|---|---|---:|---:|---:|---:|\n")
+	b.WriteString("| 试验 | 阶段 | Steady | 夏普 | 收益 | 最大回撤 | 交易数 |\n|---|---|---:|---:|---:|---:|---:|\n")
 	for _, row := range append(slices.Clone(m.Trials), m.Revalidation...) {
-		fmt.Fprintf(&b, "| %s | %s | %s | %.3f%% | %.3f%% | %d |\n", row.ID, row.Phase, printMetric(row.UPI), row.Return, row.Drawdown, row.Orders)
+		fmt.Fprintf(&b, "| %s | %s | %s | %s | %.3f%% | %.3f%% | %d |\n", row.ID, row.Phase, printMetric(row.Steady), printSharpe(row.Sharpe), row.Return, row.Drawdown, row.Orders)
 	}
 	for _, row := range result.Audit.Slippage {
 		fmt.Fprintf(&b, "\n成本 %s · %g → %g bps · %d 不利，%d 有利\n", row.Stress, row.BPS[0], row.BPS[1], row.MoreAdverse, row.MoreFavorable)
@@ -697,6 +697,10 @@ func renderAssessment(result CheckResult) string {
 	}
 	fmt.Fprintf(&b, "\n偏离 · %s\n旗标 · %s\n置信度依据 · %s\n", strings.Join(m.Deviations, ", "), strings.Join(result.Rating.Flags, ", "), strings.Join(result.Rating.Reasons, ", "))
 	return b.String()
+}
+
+func printSharpe(v float64) string {
+	return fmt.Sprintf("%.3f", v)
 }
 
 func printMetric(v *float64) string {
