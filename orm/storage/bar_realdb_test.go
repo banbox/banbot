@@ -93,7 +93,11 @@ SELECT s, 1500000000000 + g * 86400000::bigint * 400, 1, 2, 0.5, 1.5, 10 + g, 15
 	ormtest.PgExec(t, pool, `ALTER TABLE kline_1h ADD COLUMN funding float8`)
 	ormtest.PgExec(t, pool, `UPDATE kline_1h SET funding = 0.25 WHERE sid = 2`)
 	// compressed chunks must survive the rename
-	ormtest.PgExec(t, pool, `SELECT compress_chunk(c, if_not_compressed => TRUE) FROM show_chunks('kline_1d', older_than => 1600000000000::bigint) c`)
+	// the compression policy added above may compress a chunk first (SQLSTATE 42710 despite if_not_compressed)
+	ormtest.PgExec(t, pool, `DO $$ DECLARE c regclass; BEGIN
+FOR c IN SELECT show_chunks('kline_1d', older_than => 1600000000000::bigint) LOOP
+BEGIN PERFORM compress_chunk(c, if_not_compressed => TRUE); EXCEPTION WHEN duplicate_object THEN NULL; END;
+END LOOP; END $$`)
 	ormtest.PgExec(t, pool, `INSERT INTO sranges (sid, tbl, timeframe, start_ms, stop_ms, has_data) VALUES (3, 'oi_1h', '1h', 1, 2, true)`)
 	ormtest.PgExec(t, pool, `DELETE FROM schema_migrations WHERE version >= 13`)
 
