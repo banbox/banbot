@@ -41,6 +41,7 @@ type TrialMetrics struct {
 	Start    int64    `json:"start_ms"`
 	End      int64    `json:"end_ms"`
 	Pairs    []string `json:"pairs,omitempty"`
+	Steady   *float64 `json:"steady"`
 }
 
 type ScreenMetrics struct {
@@ -490,7 +491,7 @@ func zeroTradeWitness(frozen string, trials []TrialMetrics) string {
 }
 
 func trialMetrics(r TrialRecord, d EngineMetrics) TrialMetrics {
-	return TrialMetrics{r.ID, r.Phase, r.TaskID, d.Orders, d.UPI, d.UI, d.Return, d.Drawdown, d.Sharpe, d.Start, d.End, stringsIn(r.Config["pairs"])}
+	return TrialMetrics{r.ID, r.Phase, r.TaskID, d.Orders, d.UPI, d.UI, d.Return, d.Drawdown, d.Sharpe, d.Start, d.End, stringsIn(r.Config["pairs"]), d.Steady}
 }
 
 func compareSlippage(baseID, stressID string, base, stress auditedTrial) SlippageAudit {

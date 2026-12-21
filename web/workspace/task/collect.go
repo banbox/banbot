@@ -17,7 +17,7 @@ import (
 
 // infoKeys are the detail.json metrics copied into the info column of a collected backtest row.
 var infoKeys = []string{"maxOpenOrders", "showDrawDownPct", "barNum", "maxDrawDownVal", "showDrawDownVal", "totalInvest",
-	"totProfit", "totCost", "totFee", "totProfitPct", "sortinoRatio", "ulcerIndex", "ulcerPerformanceIndex", "ulcerSource"}
+	"totProfit", "totCost", "totFee", "totProfitPct", "sortinoRatio", "steadyScore", "ulcerIndex", "ulcerPerformanceIndex", "ulcerSource"}
 
 // CollectResults reconciles the task table with the report directories below btRoot: reports
 // without a row are added, rows whose report vanished are deleted (except interrupted and running

@@ -160,9 +160,9 @@ func (h Host) MCPOps() []op.Op {
 				}
 				return PageFactorTimeline(tl, int(offset), in.Limit), nil
 			}),
-		devapi.Pure(WithPaging(devapi.McpMeta("list_backtests", "List backtest tasks newest first", op.Read), 100, 20),
+		devapi.Pure(WithPaging(devapi.McpMeta("list_backtests", "List backtest tasks newest first, or best first by a metric with sort", op.Read), 100, 20),
 			func(ctx context.Context, in mcpListIn) (op.Page[TaskRow], error) {
-				page, err := h.ListTasks(ctx, report.ListArgs{Mode: "backtest", Strat: in.Strategy, Period: in.Period}, in.PageIn)
+				page, err := h.ListTasks(ctx, report.ListArgs{Mode: "backtest", Strat: in.Strategy, Period: in.Period, Sort: in.Sort}, in.PageIn)
 				for _, task := range page.Items {
 					devapi.OmitMCPTaskInternals(task)
 				}

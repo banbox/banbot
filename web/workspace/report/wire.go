@@ -19,6 +19,7 @@ type ListArgs struct {
 	MinStart int64  `json:"min_start,omitempty" query:"min_start"`
 	MaxStart int64  `json:"max_start,omitempty" query:"max_start"`
 	Assets   bool   `json:"assets,omitempty" query:"assets" jsonschema:"Include the card equity curves"`
+	Sort     string `json:"sort,omitempty" query:"sort" jsonschema:"Order by a metric, best first, instead of newest first: steady (Steady score), sharpe or profit"`
 }
 
 // DeleteArgs names the tasks (or report directories) to delete.
@@ -179,6 +180,7 @@ type MCPBenchmarkArgs struct {
 type MCPListArgs struct {
 	Strategy string `json:"strategy,omitempty" validate:"max=200"`
 	Period   string `json:"period,omitempty" validate:"max=100"`
+	Sort     string `json:"sort,omitempty" validate:"omitempty,oneof=steady sharpe profit" jsonschema:"Order by a metric, best first, instead of newest first: steady (Steady score, how steadily the equity rises), sharpe or profit"`
 }
 
 // MCPLogArgs searches a backtest log.

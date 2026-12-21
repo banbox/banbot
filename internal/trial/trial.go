@@ -20,6 +20,7 @@ type Metrics struct {
 	Drawdown *float64           `json:"drawdown"`
 	Orders   int                `json:"orders"`
 	Sharpe   *float64           `json:"sharpe"`
+	Steady   *float64           `json:"steady,omitempty"`
 	Ulcer    *float64           `json:"ulcer,omitempty"`
 	UPI      *float64           `json:"upi,omitempty"`
 	Extra    map[string]float64 `json:"extra,omitempty"`

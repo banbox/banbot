@@ -16,6 +16,8 @@ export type Metrics = {
 	drawdown: number | null;
 	orders: number;
 	sharpe: number | null;
+	/** Steady score; absent from trials recorded before it existed. */
+	steady?: number | null;
 };
 export type Metric = keyof Metrics;
 export type Trial = {

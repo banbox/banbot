@@ -85,7 +85,7 @@ func (o *CalcPerfsOptions) Validate() error { return nil }
 
 // NewCalcPerfs is `tool calc-perfs`.
 func NewCalcPerfs() *cobra.Command {
-	command := cmdkit.Command("calc-perfs", "calculate Sharpe, Sortino, Ulcer Index and UPI for input data", &CalcPerfsOptions{},
+	command := cmdkit.Command("calc-perfs", "calculate Sharpe, Sortino, Steady score, Ulcer Index and UPI for input data", &CalcPerfsOptions{},
 		func(_ context.Context, o *CalcPerfsOptions) error {
 			return cmdkit.Err(tools.CalcFilePerfs(tools.PerfOptions{In: o.In, Out: o.Out, InType: o.InType}))
 		})

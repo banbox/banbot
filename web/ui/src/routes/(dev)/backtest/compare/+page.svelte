@@ -96,6 +96,7 @@
 	const metricFields = [
 		{ key: 'profitRate', label: m.profit_rate, unit: '%', direction: 1 },
 		{ key: 'maxDrawdown', label: m.max_drawdown, unit: '%', direction: -1 },
+		{ key: 'steadyScore', label: m.steady_score, unit: '', direction: 1 },
 		{ key: 'sharpe', label: m.sharpe_ratio, unit: '', direction: 1 },
 		{ key: 'sortinoRatio', label: m.sortino_ratio, unit: '', direction: 1 },
 		{ key: 'winRate', label: m.win_rate, unit: '%', direction: 1 },

@@ -176,7 +176,7 @@ func (s *Service) CompareRow(task *ormu.Task) CompareRow {
 			"timeWindow": nil, "dataSource": nil, "fees": nil, "parameters": nil, "strategyVersion": nil, "separate": Separate(task),
 			"configFingerprint": nil, "inputFingerprint": nil, "binaryVersion": nil, "displayTimezone": nil},
 		Metrics: map[string]*float64{"orderNum": nil, "profitRate": nil, "winRate": nil, "maxDrawdown": nil,
-			"sharpe": nil, "sortinoRatio": nil, "totFee": nil}}
+			"steadyScore": nil, "sharpe": nil, "sortinoRatio": nil, "totFee": nil}}
 	if task.StartAt > 0 && task.StopAt > 0 {
 		row.Inputs["timeWindow"] = []int64{task.StartAt, task.StopAt}
 	}
@@ -267,12 +267,13 @@ func (s *Service) CompareRow(task *ormu.Task) CompareRow {
 			WinRate      *float64 `json:"winRatePct"`
 			MaxDrawdown  *float64 `json:"maxDrawDownPct"`
 			Sharpe       *float64 `json:"sharpeRatio"`
+			Steady       *float64 `json:"steadyScore"`
 			SortinoRatio *float64 `json:"sortinoRatio"`
 			TotalFee     *float64 `json:"totFee"`
 		}
 		if json.Unmarshal(raw, &metrics) == nil {
 			row.Metrics = map[string]*float64{"orderNum": metrics.OrderNum, "profitRate": metrics.ProfitRate,
-				"winRate": metrics.WinRate, "maxDrawdown": metrics.MaxDrawdown, "sharpe": metrics.Sharpe,
+				"winRate": metrics.WinRate, "maxDrawdown": metrics.MaxDrawdown, "steadyScore": metrics.Steady, "sharpe": metrics.Sharpe,
 				"sortinoRatio": metrics.SortinoRatio, "totFee": metrics.TotalFee}
 		}
 	}

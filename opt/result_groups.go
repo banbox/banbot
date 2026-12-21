@@ -41,7 +41,7 @@ func (r *BTResult) textMetrics(orders []*ormo.InOutOrder) string {
 		ShowDrawDownVal: r.ShowDrawDownVal, MaxDrawDownVal: r.MaxDrawDownVal,
 		MaxFundOccup: r.MaxFundOccup, MaxOccupForPair: r.MaxOccupForPair,
 		TfHits: r.TfHits, WinRatePct: r.WinRatePct, Sharpe: r.SharpeRatio, Sortino: r.SortinoRatio,
-		UlcerIndex: r.UlcerIndex, UlcerPerformance: r.UlcerPerformanceIndex,
+		UlcerIndex: r.UlcerIndex, UlcerPerformance: r.UlcerPerformanceIndex, Steady: r.SteadyScore,
 		Liquidated: r.Liquidated, LiquidatedSymbol: r.LiquidatedSymbol,
 		AnnualDays: r.AnnualDays, AnnualReturnPct: r.AnnualReturnPct, AnnualReturnDays: r.AnnualReturnDays,
 		AnnualReturnReason: r.AnnualReturnReason, FXUnavailable: r.FXUnavailable, RejectCounts: r.RejectCounts,

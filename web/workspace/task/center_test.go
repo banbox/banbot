@@ -177,3 +177,56 @@ func TestMaintenanceDetails(t *testing.T) {
 		t.Fatalf("code = %q", code)
 	}
 }
+
+// A sorted task list comes best first by the metric; rows without it (older reports, failed or running tasks, a
+// plain-text info) come last, newest first, and Offset pages the order.
+func TestFindTasksSortsByMetric(t *testing.T) {
+	qu, conn, openErr := ormu.ConnAt(context.Background(), testReg(t), filepath.Join(t.TempDir(), "banpub.db"))
+	if openErr != nil {
+		t.Fatal(openErr)
+	}
+	defer conn.Close()
+	ctx := context.Background()
+	for _, p := range []ormu.AddTaskParams{
+		{Mode: ModeBacktest, Status: ormu.BtStatusDone, Sharpe: 3, Info: `{"steadyScore":0.2}`},  // 1
+		{Mode: ModeBacktest, Status: ormu.BtStatusDone, Sharpe: 1, Info: `{"steadyScore":0.7}`},  // 2
+		{Mode: ModeBacktest, Status: ormu.BtStatusDone, Sharpe: 2, Info: `{"totFee":1}`},         // 3: an older report
+		{Mode: ModeBacktest, Status: ormu.BtStatusFail, Sharpe: 9, Info: "run failed"},           // 4
+		{Mode: ModeBacktest, Status: ormu.BtStatusDone, Sharpe: 0, Info: `{"steadyScore":-0.4}`}, // 5
+	} {
+		if _, addErr := qu.AddTask(ctx, p); addErr != nil {
+			t.Fatal(addErr)
+		}
+	}
+	ids := func(arg ormu.FindTasksParams) []int64 {
+		arg.Mode = ModeBacktest
+		rows, err := qu.FindTasks(ctx, arg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		out := make([]int64, len(rows))
+		for i, row := range rows {
+			out[i] = row.ID
+		}
+		return out
+	}
+	same := func(name string, got []int64, want ...int64) {
+		t.Helper()
+		if len(got) != len(want) {
+			t.Fatalf("%s = %v, want %v", name, got, want)
+		}
+		for i := range got {
+			if got[i] != want[i] {
+				t.Fatalf("%s = %v, want %v", name, got, want)
+			}
+		}
+	}
+	same("newest first", ids(ormu.FindTasksParams{}), 5, 4, 3, 2, 1)
+	same("by steady", ids(ormu.FindTasksParams{Sort: ormu.TaskSortSteady}), 2, 1, 5, 4, 3)
+	same("by sharpe", ids(ormu.FindTasksParams{Sort: ormu.TaskSortSharpe}), 1, 3, 2, 5, 4)
+	same("second page", ids(ormu.FindTasksParams{Sort: ormu.TaskSortSteady, Offset: 2, Limit: 2}), 5, 4)
+	same("offset without limit", ids(ormu.FindTasksParams{Sort: ormu.TaskSortSteady, Offset: 3}), 4, 3)
+	if !ormu.ValidTaskSort("") || !ormu.ValidTaskSort(ormu.TaskSortProfit) || ormu.ValidTaskSort("id; DROP TABLE task") {
+		t.Fatal("sort key validation")
+	}
+}

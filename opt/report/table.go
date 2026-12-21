@@ -156,6 +156,14 @@ func KMeansDurations(durations []int, num int) string {
 	return b.String()
 }
 
+// FormatSteady prints a Steady score (stats.CalcSteadyScore); N/A when it is undefined.
+func FormatSteady(value *float64) string {
+	if value == nil {
+		return "N/A"
+	}
+	return strconv.FormatFloat(*value, 'f', 3, 64)
+}
+
 func FormatUlcer(value *float64, percent bool) string {
 	if value == nil {
 		return "N/A"

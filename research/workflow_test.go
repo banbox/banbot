@@ -661,6 +661,7 @@ func TestResearchAssessmentGolden(t *testing.T) {
 			t.Fatalf("equity differs from the golden fixture: %v %v %v", ui, upi, err)
 		}
 	}
+	p.Objective = "upi" // the rating fixture was produced with the UPI objective
 	for _, item := range fixture.Ratings {
 		t.Run(item.Name, func(t *testing.T) {
 			m := item.Metrics.Assessment

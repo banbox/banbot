@@ -912,3 +912,4 @@ OnBatchJobs: func(jobs []*strat.StratJob) {
 - 显式 `Amount`/`Notional` 受保证金上限约束，超出时被拒单（`EvtOrderRejected`）；旧引擎没有该上限，不要依赖写死的大额数量。
 - 非加密资产的点值、手数、合约乘数、MT4 `Point`/pip 阈值与 `minimal_roi` 比率表不能原样搬到加密品种，需换算成价格比例或 ATR 倍数；Supertrend/ATR 等指标用 `ta.Supertrend`/`ta.SupertrendDir`/`ta.ATR`，不要留恒 0 的占位死代码。
 - 结果出现 `distortionWarnings` 时按每项的 `suggest` 处理（如 `{"refine_tf":"1m"}`）后复核，不要把带 high 警告的结果当作可信收益；采用 `upiIntrabar` 而非日权益 UPI。
+- 比较回测好坏先看 `steadyScore`（稳健分，0–1，净值越平稳上升越高，深回撤按 (1−回撤)² 折扣，不含收益大小）和夏普，再看收益与交易数是否达到最低要求；不要只按总收益或 UPI 排序。

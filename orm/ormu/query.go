@@ -22,6 +22,31 @@ type FindTasksParams struct {
 	MaxStart int64  `json:"maxStart"` // 可选的最大开始时间
 	MaxID    int64  `json:"maxId"`    // 可选的最大ID筛选
 	Limit    int64  `json:"limit"`    // 限制返回数量
+	// Sort orders by a metric, best first, instead of newest first: TaskSortSteady, TaskSortSharpe or
+	// TaskSortProfit. Rows without the metric come last. Offset skips rows (the paging of a sorted list).
+	Sort   string `json:"sort"`
+	Offset int64  `json:"offset"`
+}
+
+// Sort keys of FindTasksParams.Sort.
+const (
+	TaskSortSteady = "steady"
+	TaskSortSharpe = "sharpe"
+	TaskSortProfit = "profit"
+)
+
+// taskSortExpr are the ORDER BY expressions of the sort keys. The Steady score lives in the info JSON (steadyScore),
+// which is plain text on some failed rows.
+var taskSortExpr = map[string]string{
+	TaskSortSteady: "CASE WHEN status = 3 AND json_valid(info) THEN json_extract(info, '$.steadyScore') END",
+	TaskSortSharpe: "CASE WHEN status = 3 THEN sharpe END",
+	TaskSortProfit: "CASE WHEN status = 3 THEN profit_rate END",
+}
+
+// ValidTaskSort reports whether sort is empty or a known sort key.
+func ValidTaskSort(sort string) bool {
+	_, ok := taskSortExpr[sort]
+	return sort == "" || ok
 }
 
 func (q *Queries) FindTasks(ctx context.Context, arg FindTasksParams) ([]*Task, *errs.Error) {
@@ -44,14 +69,21 @@ func (q *Queries) FindTasks(ctx context.Context, arg FindTasksParams) ([]*Task, 
 		{Cond: arg.MaxID > 0, Val: arg.MaxID, Tpl: "AND id < $%d "},
 	})
 
-	b.WriteString("ORDER BY id DESC ")
+	if expr, ok := taskSortExpr[arg.Sort]; ok {
+		b.WriteString("ORDER BY " + expr + " DESC NULLS LAST, id DESC ")
+	} else {
+		b.WriteString("ORDER BY id DESC ")
+	}
 
-	// LIMIT 也通过构建器添加
-	params, _ = sqlitex.BuildQuery(&b, params, paramCount, []sqlitex.IfParam{{
-		Cond: arg.Limit > 0,
-		Val:  arg.Limit,
-		Tpl:  "LIMIT $%d",
-	}})
+	// LIMIT 也通过构建器添加；OFFSET 需要 LIMIT（-1 表示不限）
+	limit := arg.Limit
+	if limit <= 0 && arg.Offset > 0 {
+		limit = -1
+	}
+	params, _ = sqlitex.BuildQuery(&b, params, paramCount, []sqlitex.IfParam{
+		{Cond: limit != 0, Val: limit, Tpl: "LIMIT $%d "},
+		{Cond: arg.Offset > 0, Val: arg.Offset, Tpl: "OFFSET $%d"},
+	})
 
 	// 执行查询
 	rows, err := q.db.QueryContext(ctx, b.String(), params...)

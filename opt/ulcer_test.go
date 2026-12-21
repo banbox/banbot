@@ -9,6 +9,7 @@ import (
 	"github.com/banbox/banbot/biz/account"
 
 	"github.com/banbox/banbot/biz"
+	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/pkg/stats"
 )
 
@@ -190,5 +191,56 @@ func TestCollectRacesWithLogState(t *testing.T) {
 		if r.DailyEquity[i][0] <= r.DailyEquity[i-1][0] {
 			t.Fatalf("non-increasing day key at %d: %v", i, r.DailyEquity[i-1:i+1])
 		}
+	}
+}
+
+// Collect reports the Steady score of the bar-level equity: a wallet that grows every bar scores close to the top
+// of the scale, the same growth with one bar 40% under water keeps (1-0.4)^2 of it, and the key is in detail.json.
+func TestCollectReportsSteadyScore(t *testing.T) {
+	const hour = int64(3600000)
+	start := int64(1700006400000)
+	run := func(dipAt int) *BTResult {
+		deps := replayReportDepsForTest(nil)
+		deps.Clock.SetTimeMS(start)
+		deps.Market.Prices.SetCcyPricesAt(start, map[string]float64{"USDT": 1}, "")
+		wallet := biz.InitFakeWallets(deps.bizRuntimeDeps())
+		item := &account.ItemWallet{Coin: "USDT", Available: 1000}
+		wallet.Items = map[string]*account.ItemWallet{"USDT": item}
+		r := NewBTResult()
+		r.reportDeps = deps
+		r.TotalInvest = 1000
+		r.StartMS, r.EndMS = start, start+600*hour
+		for i := 1; i <= 600; i++ {
+			item.Available = 1000 * (1 + 0.001*float64(i))
+			if i == dipAt {
+				item.Available *= 0.6
+			}
+			ts := start + int64(i)*hour
+			deps.Clock.SetTimeMS(ts)
+			r.observeIntrabar(&orm.DataSeries{TimeFrame: "1h"}, ts+hour)
+			r.logState(start, ts, 0)
+		}
+		item.Available = 1000 * 1.6
+		if err := r.Collect(); err != nil {
+			t.Fatal(err)
+		}
+		return r
+	}
+	steady, dipped := run(-1), run(300)
+	if steady.SteadyScore == nil || *steady.SteadyScore < 0.85 || *steady.SteadyScore >= 1 {
+		t.Fatalf("steady growth scores %v", steady.SteadyScore)
+	}
+	if dipped.SteadyScore == nil || dipped.MaxDrawDownIntrabarPct < 39 {
+		t.Fatalf("dip: score %v, bar-level drawdown %v", dipped.SteadyScore, dipped.MaxDrawDownIntrabarPct)
+	}
+	if ratio := *dipped.SteadyScore / *steady.SteadyScore; ratio < 0.3 || ratio > 0.4 {
+		t.Fatalf("a 40%% dip keeps %v of the score, want about 0.36", ratio)
+	}
+	raw, err := json.Marshal(steady)
+	if err != nil || !strings.Contains(string(raw), `"steadyScore":0.`) {
+		t.Fatalf("detail has no steadyScore: %v", err)
+	}
+	if line := steady.BriefLine(); !strings.Contains(line, "steady: 0.") {
+		t.Fatalf("brief line: %s", line)
 	}
 }

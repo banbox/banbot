@@ -94,12 +94,15 @@ func ReadResult(path string) (*opt.BTResult, error) {
 	return res, nil
 }
 
-// ListQuery filters the task list; Limit rows come back, newest first, below MaxID.
+// ListQuery filters the task list; Limit rows come back, newest first, below MaxID. With Sort (an
+// ormu.TaskSort* key) the rows come best first and Offset pages them instead of MaxID.
 type ListQuery struct {
 	Mode, Path, Strat, Period, Range string
 	MinStart, MaxStart, MaxID        int64
 	Limit                            int64
 	Assets                           bool
+	Sort                             string
+	Offset                           int64
 }
 
 // List returns task rows merged with report metadata (and the card curves on request).
@@ -109,7 +112,8 @@ func (s *Service) List(ctx context.Context, q ListQuery) ([]map[string]any, erro
 		startMS, endMS, _ = config.ParseTimeRange(q.Range)
 	}
 	tasks, err := s.FindTasks(ctx, ormu.FindTasksParams{Mode: q.Mode, Path: q.Path, Strat: q.Strat, Period: q.Period,
-		StartAt: startMS, StopAt: endMS, MinStart: q.MinStart, MaxStart: q.MaxStart, MaxID: q.MaxID, Limit: q.Limit})
+		StartAt: startMS, StopAt: endMS, MinStart: q.MinStart, MaxStart: q.MaxStart, MaxID: q.MaxID, Limit: q.Limit,
+		Sort: q.Sort, Offset: q.Offset})
 	if err != nil {
 		return nil, err
 	}

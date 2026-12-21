@@ -61,3 +61,47 @@ func TestIntrabarUPIFloorWithoutDrawdown(t *testing.T) {
 		t.Fatalf("UPI %v", *sum.UPI)
 	}
 }
+
+// The Steady score of a long run is taken on the thinned curve with the bar-level drawdown: the same steady rise
+// scores the same whatever the number of bars, a short deep dip inside it costs (1-dd)^2, and Summary leaves the
+// recorder untouched.
+func TestIntrabarSteadyScore(t *testing.T) {
+	run := func(bars int, dipAt int) (IntrabarEquity, float64) {
+		var u IntrabarEquity
+		eq := 10000.0
+		for i := 0; i <= bars; i++ {
+			cur := eq
+			if i == dipAt {
+				cur = eq * 0.7
+			}
+			u.Observe(int64(i+1)*60000, "1m", 60000, 10000, func() float64 { return cur })
+			eq *= 1 + 0.5/float64(bars)
+		}
+		return u, eq
+	}
+	short, endShort := run(3000, -1)
+	long, endLong := run(50000, -1)
+	a, _ := short.Summary(endShort, 1)
+	b, _ := long.Summary(endLong, 1)
+	if a.Steady == nil || b.Steady == nil || *a.Steady < 0.9 || *b.Steady < 0.9 || *a.Steady-*b.Steady > 0.01 || *b.Steady-*a.Steady > 0.01 {
+		t.Fatalf("steady rise: short %v long %v (%d %d)", *a.Steady, *b.Steady, len(short.curve), len(long.curve))
+	}
+	if len(long.curve) >= steadyCurveCap || len(long.curve) < steadyCurveCap/2-1 {
+		t.Fatalf("kept curve has %d points", len(long.curve))
+	}
+	kept := len(long.curve)
+	if again, _ := long.Summary(endLong, 1); len(long.curve) != kept || *again.Steady != *b.Steady {
+		t.Fatalf("Summary changed the recorder: %d -> %d", kept, len(long.curve))
+	}
+	// bar 30001 is not one of the kept points: the dip only reaches the score through the bar-level drawdown
+	dip, endDip := run(50000, 30001)
+	c, _ := dip.Summary(endDip, 1)
+	if c.Steady == nil || c.MaxDDPct < 29 || *c.Steady > *b.Steady*0.52 || *c.Steady < *b.Steady*0.46 {
+		t.Fatalf("dip: steady %v of %v, max drawdown %v", c.Steady, *b.Steady, c.MaxDDPct)
+	}
+	var few IntrabarEquity
+	few.Observe(60000, "1m", 60000, 10000, func() float64 { return 10000 })
+	if s, ok := few.Summary(10100, 1); !ok || s.Steady != nil {
+		t.Fatalf("a run of two observations has a score: %v", s.Steady)
+	}
+}

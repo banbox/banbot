@@ -1429,6 +1429,7 @@ ${m.holding()}: ${fmtDuration((td.exit_at - td.enter_at) / 1000)}`;
 						max_drawdown_amount: detail.maxDrawDownVal,
 						sampled_max_drawdown_pct: detail.showDrawDownPct,
 						sampled_max_drawdown_amount: detail.showDrawDownVal,
+						steady_score: detail.steadyScore ?? null,
 						sharpe: detail.sharpeRatio,
 						sortino: detail.sortinoRatio,
 						ulcer_index_pct: detail.ulcerIndex,
@@ -1453,14 +1454,19 @@ ${m.holding()}: ${fmtDuration((td.exit_at - td.enter_at) / 1000)}`;
 									: undefined}
 						/>
 						<Kpi
-							label={m.max_drawdown()}
-							value={formatPercent(detail.showDrawDownPct)}
-							tone="danger"
-							sub={formatNumber(detail.showDrawDownVal)}
+							label={m.steady_score()}
+							value={detail.steadyScore == null ? '--' : detail.steadyScore.toFixed(3)}
+							hint={m.steady_score_hint()}
 						/>
 						<Kpi
 							label={m.sharpe_sortino()}
 							value={`${formatNumber(detail.sharpeRatio, 2)} / ${formatNumber(detail.sortinoRatio, 2)}`}
+						/>
+						<Kpi
+							label={m.max_drawdown()}
+							value={formatPercent(detail.showDrawDownPct)}
+							tone="danger"
+							sub={formatNumber(detail.showDrawDownVal)}
 						/>
 						<Kpi
 							label={m.win_rate()}

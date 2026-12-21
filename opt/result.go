@@ -97,7 +97,12 @@ type BTResult struct {
 	EquitySamplingTF       string   `json:"equitySamplingTF,omitempty"`
 	UpiFloorApplied        bool     `json:"upiFloorApplied"`
 	UpiDaily               *float64 `json:"upiDaily"`
-	MaxDrawDownDailyPct    float64  `json:"maxDrawDownDailyPct"`
+	// SteadyScore is the default quality score of a run (stats.CalcSteadyScore): how steadily the equity rises, in
+	// [0, 1) for a profitable run and the negative log return for a losing one. It is measured on the bar-level
+	// equity (thinned evenly to a bounded curve) with MaxDrawDownIntrabarPct as the drawdown, or on the plotted
+	// equity with MaxDrawDownPct when no bar was observed. null when the curve is too short.
+	SteadyScore         *float64 `json:"steadyScore"`
+	MaxDrawDownDailyPct float64  `json:"maxDrawDownDailyPct"`
 	// IntrabarPolicy is the bar-internal ambiguity ruling in effect (adverse | legacy; bt_compat is legacy) and
 	// IntrabarAdverseTF the resolution of the adverse ruling: the period (bt_intrabar_adverse_tf), "bar" for the
 	// whole bar, "" when the ruling is not in effect.
@@ -119,15 +124,15 @@ type BTResult struct {
 	FXUnavailable []string `json:"fxUnavailable"`
 	// RejectCounts counts the orders the ledger refused, by typed reason code (below_lot, no_short, ...).
 	RejectCounts map[string]int `json:"rejectCounts"`
+	// EntryFunnel is the diagnostic funnel of the strategies' entries (closed main bars and warm-up bars delivered to
+	// callbacks, Enter requests and the ones dropped or refused, reference lookups that found nothing): counts only,
+	// never read by a decision. Absent in a file written before it existed.
+	EntryFunnel *strat.EntryFunnel `json:"entryFunnel,omitempty"`
 	// DistortionWarnings lists the suspected distortions of the result (DetectDistortions): each has code, severity
 	// (high / medium / low), message, messageZh, detail and optionally suggest. [] when none; a file written before it
 	// existed has no such key.
 	DistortionWarnings []DistortionWarning  `json:"distortionWarnings"`
 	warnedCalendars    map[string]bool      // unresolved calendars already reported by setAnnualDays
-	// EntryFunnel is the diagnostic funnel of the strategies' entries (closed main bars and warm-up bars delivered to
-	// callbacks, Enter requests and the ones dropped or refused, reference lookups that found nothing): counts only,
-	// never read by a decision. Absent in a file written before it existed.
-	EntryFunnel *strat.EntryFunnel `json:"entryFunnel,omitempty"`
 	obsCals            []*calendar.Calendar // calendars of the traded instruments: the Ulcer observation days
 	// DailyUlcer holds DailyEquity (052: [UTC day end ms, equity], every day, never decimated) and the Ulcer state.
 	metrics.DailyUlcer
@@ -372,15 +377,15 @@ func (r *BTResult) collect() *errs.Error {
 		r.TfScoreMisses = rdeps.Strategies.TfScoreReport().Misses
 	}
 	r.RejectCounts = r.rejectCounts(orders)
+	if rdeps != nil && rdeps.Strategies != nil {
+		f := rdeps.Strategies.EntryFunnel()
+		r.EntryFunnel = &f
+	}
 	r.TotProfit = sumProfit
 	r.TotCost = stats.NanInfTo(sumCost, 0)
 	r.TotFee = sumFee
 	r.TotProfitPct = r.TotProfit * 100 / r.TotalInvest
 	if r.Liquidated {
-	if rdeps != nil && rdeps.Strategies != nil {
-		f := rdeps.Strategies.EntryFunnel()
-		r.EntryFunnel = &f
-	}
 		// equity is 0 after the liquidation: the whole investment is lost
 		r.clampLiquidatedProfit(sumProfit)
 	}

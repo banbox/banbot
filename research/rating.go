@@ -202,8 +202,10 @@ func objectiveValue(objective string, t TrialMetrics) *float64 {
 		return &t.Sharpe
 	case "return":
 		return &t.Return
+	case "upi":
+		return t.UPI
 	}
-	return t.UPI
+	return t.Steady
 }
 
 // trialScan is the per-trial aggregate used by grade.

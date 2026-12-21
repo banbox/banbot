@@ -186,15 +186,28 @@ func (h Host) DeleteReports(ctx context.Context, ids []int64, hashes []string) (
 	return out, devapi.ReportErr(err)
 }
 
-// ListTasks reads one page of backtest tasks newest first; the cursor is the last ID of the previous page.
+// ListTasks reads one page of backtest tasks. Newest first, the cursor is the last ID of the previous page; with
+// args.Sort the rows come best first by that metric and the cursor is the number of rows already read.
 func (h Host) ListTasks(ctx context.Context, args report.ListArgs, page op.PageIn) (op.Page[TaskRow], error) {
-	maxID, err := op.ParseIntCursor(page.Cursor)
+	cursor, err := op.ParseIntCursor(page.Cursor)
 	if err != nil {
 		return op.Page[TaskRow]{}, err
 	}
-	rows, err := h.Service().List(ctx, report.ListQuery{Mode: args.Mode, Path: args.Path, Strat: args.Strat, Period: args.Period,
-		Range: args.Range, MinStart: args.MinStart, MaxStart: args.MaxStart, MaxID: maxID, Limit: int64(page.Limit) + 1, Assets: args.Assets})
+	if !ormu.ValidTaskSort(args.Sort) {
+		return op.Page[TaskRow]{}, op.Invalid("sort", "sort must be steady, sharpe or profit")
+	}
+	query := report.ListQuery{Mode: args.Mode, Path: args.Path, Strat: args.Strat, Period: args.Period,
+		Range: args.Range, MinStart: args.MinStart, MaxStart: args.MaxStart, Limit: int64(page.Limit) + 1, Assets: args.Assets}
+	if args.Sort == "" {
+		query.MaxID = cursor
+	} else {
+		query.Sort, query.Offset = args.Sort, max(cursor, 0)
+	}
+	rows, err := h.Service().List(ctx, query)
 	return op.NewPage(rows, page.Limit, func(last TaskRow) string {
+		if args.Sort != "" {
+			return op.IntCursor(query.Offset + int64(page.Limit))
+		}
 		id, _ := last["id"].(int64)
 		return op.IntCursor(id)
 	}), devapi.ReportErr(err)
@@ -217,7 +230,7 @@ func (h Host) FactorTimelinePage(ctx context.Context, in FactorTimelineIn) (Fact
 func (h Host) UIOps() []op.Op {
 	r, w := devapi.ReadMeta, devapi.WriteMeta
 	return []op.Op{
-		devapi.Pure(WithPaging(r("list_bt_tasks", "/bt_tasks", "List backtest tasks newest first"), 500, 20),
+		devapi.Pure(WithPaging(r("list_bt_tasks", "/bt_tasks", "List backtest tasks newest first, or best first by a metric with sort"), 500, 20),
 			func(ctx context.Context, in listIn) (op.Page[TaskRow], error) {
 				return h.ListTasks(ctx, in.ListArgs, in.PageIn)
 			}),

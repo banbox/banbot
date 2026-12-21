@@ -43,6 +43,8 @@ export interface BacktestDetail {
 	maxDrawDownVal: number;
 	sharpeRatio: number;
 	sortinoRatio: number;
+	/** Steady score (stats.CalcSteadyScore); absent from old reports. */
+	steadyScore?: number | null;
 	ulcerIndex?: number | null;
 	ulcerPerformanceIndex?: number | null;
 	startMS: number;
@@ -108,6 +110,8 @@ export interface BackTestTask {
 	showDrawDownVal: number;
 	sharpe: number;
 	sortinoRatio: number;
+	/** Steady score (stats.CalcSteadyScore); absent from old reports. */
+	steadyScore?: number | null;
 	ulcerIndex?: number | null;
 	ulcerPerformanceIndex?: number | null;
 	totCost: number;

@@ -35,6 +35,7 @@ type Summary struct {
 	WinRatePct                      float64
 	Sharpe, Sortino                 float64
 	UlcerIndex, UlcerPerformance    *float64
+	Steady                          *float64
 	// FundShortage is "rejects / reduced" text; empty hides the row.
 	FundShortage     string
 	Liquidated       bool
@@ -96,6 +97,7 @@ func (s Summary) Table() string {
 		{"Max Occupy by Pair", strconv.FormatFloat(s.MaxOccupForPair, 'f', 0, 64)},
 		{"TimeFrames", SortTfMap(s.TfHits)},
 		{"Win Rate", strconv.FormatFloat(s.WinRatePct, 'f', 1, 64) + "%"},
+		{"Steady", FormatSteady(s.Steady)},
 		{"Sharpe/Sortino", sharpeStr + " / " + sortinoStr},
 		{"Ulcer Index / UPI", FormatUlcer(s.UlcerIndex, true) + " / " + FormatUlcer(s.UlcerPerformance, false)},
 	}

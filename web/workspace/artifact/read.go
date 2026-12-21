@@ -374,7 +374,7 @@ func (s *Store) ReportSnapshot(task *ormu.Task, result int) (ReportView, error) 
 		return view, fail(Unavailable, "task_id", "backtest report is invalid")
 	}
 	metrics := make(map[string]any)
-	for _, key := range strings.Fields("startMS endMS createMS orderNum barNum maxOpenOrders minReal maxReal maxDrawDownPct showDrawDownPct maxDrawDownVal showDrawDownVal maxFundOccup maxOccupForPair delistExits gapExits gapExitPnlShare delistExitPnlShare totProfit totCost totFee totProfitPct winRatePct finBalance finWithdraw totalInvest sharpeRatio sortinoRatio ulcerIndex ulcerPerformanceIndex calcDiff stability hitSlTp liquidated liquidated_at_ms") {
+	for _, key := range strings.Fields("startMS endMS createMS orderNum barNum maxOpenOrders minReal maxReal maxDrawDownPct showDrawDownPct maxDrawDownVal showDrawDownVal maxFundOccup maxOccupForPair delistExits gapExits gapExitPnlShare delistExitPnlShare totProfit totCost totFee totProfitPct winRatePct finBalance finWithdraw totalInvest sharpeRatio sortinoRatio steadyScore ulcerIndex ulcerPerformanceIndex calcDiff stability hitSlTp liquidated liquidated_at_ms") {
 		if raw, ok := fields[key]; ok {
 			var value any
 			if json.Unmarshal(raw, &value) == nil {

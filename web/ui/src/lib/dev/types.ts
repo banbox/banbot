@@ -33,6 +33,7 @@ export interface BtTask {
 	showDrawDownVal?: number; // 显示的回撤值
 	totFee?: number; // 总费用
 	sortinoRatio?: number; // 索提诺比率
+	steadyScore?: number | null; // 稳健分（Steady），旧报告没有
 	ulcerIndex?: number | null;
 	ulcerPerformanceIndex?: number | null;
 	leverage?: number;

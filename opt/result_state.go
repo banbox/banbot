@@ -144,6 +144,10 @@ func (r *BTResult) observeIntrabar(evt *orm.DataSeries, endMS int64) {
 // collectIntrabar fills the bar-level metrics and the aliases of the daily ones.
 func (r *BTResult) collectIntrabar() {
 	r.UpiDaily, r.MaxDrawDownDailyPct = r.UlcerPerformanceIndex, r.MaxDrawDownPct
+	r.SteadyScore = nil
+	if score, ok := stats.CalcSteadyScoreWith(r.Plots.Real, min(max(r.MaxDrawDownPct, 0), 100)/100); ok {
+		r.SteadyScore = &score
+	}
 	wallets := r.reportWallet()
 	if wallets == nil {
 		return
@@ -158,6 +162,9 @@ func (r *BTResult) collectIntrabar() {
 		return
 	}
 	r.UlcerIntrabar, r.UpiIntrabar, r.UpiFloorApplied = sum.Ulcer, sum.UPI, sum.Floored
+	if sum.Steady != nil {
+		r.SteadyScore = sum.Steady
+	}
 	r.MaxDrawDownIntrabarPct, r.EquitySamplingTF = sum.MaxDDPct, sum.TF
 	if r.Liquidated {
 		r.MaxDrawDownIntrabarPct = 100

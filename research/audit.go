@@ -34,6 +34,7 @@ type EngineMetrics struct {
 	Fee         float64      `json:"totFee"`
 	Profit      float64      `json:"totProfit"`
 	Sharpe      float64      `json:"sharpeRatio"`
+	Steady      *float64     `json:"steadyScore"`
 	Start       int64        `json:"startMS"`
 	End         int64        `json:"endMS"`
 	Marks       [][2]float64 `json:"dailyEquity"`
@@ -256,7 +257,24 @@ func (r *Run) loadEngineDetail(rec TrialRecord, dir string, w span, result *audi
 	if summary.Source.TaskID != rec.TaskID || summary.Source.Version != r.Manifest.Version || !reflect.DeepEqual(summary.Data.Detail, d) {
 		return nil, fmt.Errorf("%s: engine summary differs from raw detail", rec.ID)
 	}
+	if d.Steady == nil {
+		result.detail.Steady = steadyFromMarks(d)
+	}
 	return raw, nil
+}
+
+// steadyFromMarks is the Steady score of a report written before the engine reported it: the daily equity marks
+// with the reported maximum drawdown. nil when the marks are too few.
+func steadyFromMarks(d EngineMetrics) *float64 {
+	values := make([]float64, len(d.Marks))
+	for i, mark := range d.Marks {
+		values[i] = mark[1]
+	}
+	score, ok := stats.CalcSteadyScoreWith(values, min(max(d.Drawdown, 0), 100)/100)
+	if !ok {
+		return nil
+	}
+	return &score
 }
 
 // checkAsRunConfig verifies the as-run config.yml honours the submitted overrides.
@@ -518,7 +536,9 @@ func metric(d EngineMetrics, name string) *float64 {
 		return &d.Sharpe
 	case "return":
 		return &d.Return
-	default:
+	case "upi":
 		return d.UPI
+	default:
+		return d.Steady
 	}
 }

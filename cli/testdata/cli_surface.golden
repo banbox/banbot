@@ -940,7 +940,7 @@ args=ok,no,no,no
   --out short="" type=string default="" hidden=false noopt="" usage="output file or directory"
   --tz short="" type=string default="" hidden=false noopt="" usage="IANA display and CLI input timezone; defaults to the host timezone"
 ## banbot tool calc-perfs
-use="calc-perfs" short="calculate Sharpe, Sortino, Ulcer Index and UPI for input data" aliases=[calc_perfs] hidden=false runnable=true
+use="calc-perfs" short="calculate Sharpe, Sortino, Steady score, Ulcer Index and UPI for input data" aliases=[calc_perfs] hidden=false runnable=true
 args=ok,no,no,no
   --config short="" type=stringArray default="[]" hidden=false noopt="" usage="config path; may be repeated"
   --config-data short="" type=string default="" hidden=false noopt="" usage="inline YAML config"

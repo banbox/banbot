@@ -62,5 +62,6 @@
 |  Max Occupy by Pair |                               120 |
 |          TimeFrames |                                1h |
 |            Win Rate |                             62.5% |
+|              Steady |                               N/A |
 |      Sharpe/Sortino |                       1.75 / 2.50 |
 |   Ulcer Index / UPI |                    1.500% / 3.250 |

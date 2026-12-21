@@ -110,6 +110,7 @@ func CalcFilePerfsWithLogger(opts PerfOptions, logger *zap.Logger) *errs.Error {
 		data            []decimal.Decimal
 		raw             []string
 		ulcerIndex, upi *float64
+		steady          *float64
 	}
 	var items []*Col
 	val0 := decimal.NewFromInt(0)
@@ -143,11 +144,24 @@ func CalcFilePerfsWithLogger(opts PerfOptions, logger *zap.Logger) *errs.Error {
 		if !isPrice {
 			ui, upi, _ = stats.CalcUlcerPerformanceByReturns(nav, years, 0)
 		}
+		// the Steady score reads a value curve: returns are compounded from 1
+		curve := nav
+		if !isPrice {
+			curve = make([]float64, 0, len(nav)+1)
+			curve = append(curve, 1)
+			for _, ret := range nav {
+				curve = append(curve, curve[len(curve)-1]*(1+ret))
+			}
+		}
+		var steady *float64
+		if score, ok := stats.CalcSteadyScore(curve); ok {
+			steady = &score
+		}
 		items = append(items, &Col{
 			name:       names[startCol+i],
 			data:       append(col, sharpe, sortino),
 			raw:        cols[startCol+i][1:],
-			ulcerIndex: ui, upi: upi,
+			ulcerIndex: ui, upi: upi, steady: steady,
 		})
 	}
 	// sort columns by sharpe ratio
@@ -185,12 +199,15 @@ func CalcFilePerfsWithLogger(opts PerfOptions, logger *zap.Logger) *errs.Error {
 				row = append(row, item.data[len(item.data)-1].String())
 			}
 			outRows = append(outRows, row)
-			for _, metric := range []string{"ulcerIndex", "upi"} {
+			for _, metric := range []string{"steady", "ulcerIndex", "upi"} {
 				row = []string{metric}
 				for _, item := range items {
 					value := item.ulcerIndex
-					if metric == "upi" {
+					switch metric {
+					case "upi":
 						value = item.upi
+					case "steady":
+						value = item.steady
 					}
 					text := "N/A"
 					if value != nil {

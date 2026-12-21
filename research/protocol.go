@@ -55,7 +55,7 @@ type RatingRules struct {
 func Preset(name string) (Protocol, error) {
 	p := Protocol{
 		Preset: name, RequiredPhases: slices.Clone(phases), OptionalPhases: []string{},
-		TrialMin: 15, TrialMax: 40, Objective: "upi", MinScreens: 1,
+		TrialMin: 15, TrialMax: 40, Objective: "steady", MinScreens: 1,
 		Timeframes:  []string{"1m", "5m", "15m", "1h", "4h", "8h", "1d"},
 		TrainMonths: 12, HoldoutMonths: 6, RevalidationMin: 2,
 		ProbeSlippageBPS: 2, StressBPS: []float64{10},
@@ -100,8 +100,8 @@ func (p Protocol) validate() error {
 		p.HoldoutMonths < 0 || p.RevalidationMin < 0 || p.MinScreens < 0 || p.MinScreens > len(p.Timeframes) {
 		return fmt.Errorf("invalid protocol window, screen count or trial budget")
 	}
-	if !slices.Contains([]string{"upi", "sharpe", "return"}, p.Objective) {
-		return fmt.Errorf("objective must be upi, sharpe or return")
+	if !slices.Contains([]string{"steady", "upi", "sharpe", "return"}, p.Objective) {
+		return fmt.Errorf("objective must be steady, upi, sharpe or return")
 	}
 	order := -1
 	for _, stage := range p.Stages {

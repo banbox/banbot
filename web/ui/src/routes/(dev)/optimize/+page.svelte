@@ -203,9 +203,10 @@
 		return: m.opt_return,
 		drawdown: m.opt_drawdown,
 		orders: m.opt_orders,
+		steady: m.steady_score,
 		sharpe: m.opt_sharpe
 	};
-	const metrics: Metric[] = ['return', 'drawdown', 'orders', 'sharpe'];
+	const metrics: Metric[] = ['return', 'drawdown', 'orders', 'steady', 'sharpe'];
 	const number = (value: number | null | undefined, digits = 2) =>
 		value == null
 			? '-'

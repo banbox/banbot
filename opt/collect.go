@@ -378,7 +378,7 @@ func trialToOptInfo(row *WorkbenchTrial) *OptInfo {
 	}
 	if m := row.Metrics; m != nil {
 		res.OrderNum = m.Orders
-		res.UlcerIndex, res.UlcerPerformanceIndex = m.Ulcer, m.UPI
+		res.UlcerIndex, res.UlcerPerformanceIndex, res.SteadyScore = m.Ulcer, m.UPI, m.Steady
 		if m.Return != nil {
 			res.TotProfitPct = *m.Return
 		}

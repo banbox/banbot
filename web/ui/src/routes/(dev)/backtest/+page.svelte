@@ -40,7 +40,10 @@
 	let expandedRows = $state<number[]>([]);
 	let expandedBatches = $state<string[]>([]);
 	const filtered = $derived(!!selectedStrat || !!selectedPeriod || selectedRange !== null);
-	const columnCount = 13;
+	const columnCount = 14;
+	// 按指标从优到劣排序；空串为按时间倒序（默认）
+	type SortKey = '' | 'steady' | 'sharpe' | 'profit';
+	let sortKey = $state<SortKey>('');
 
 	let selectedTasks = $state<BtTask[]>([]);
 	const pageSelected = $derived(
@@ -126,6 +129,7 @@
 			period: selectedPeriod,
 			range: selectedRange,
 			assets: true,
+			sort: sortKey || undefined,
 			limit: pageSize,
 			cursor
 		});
@@ -188,6 +192,7 @@
 		if (task.status === 3) {
 			facts.push(
 				[m.sortino_ratio(), legacyMetric(task.sortinoRatio, isUnified, 2)],
+				[m.steady_score(), steadyText(task, isUnified)],
 				[m.ulcer_index(), riskMetric(task.ulcerIndex, '%', isUnified)],
 				[m.ulcer_performance_index(), riskMetric(task.ulcerPerformanceIndex, '', isUnified)],
 				[
@@ -213,11 +218,20 @@
 
 	$effect(() => {
 		// 读取三个筛选值以建立依赖，任一变化都立即重新请求；过期的响应由 requestSequence 丢弃
-		void [selectedStrat, selectedPeriod, selectedRange];
+		void [selectedStrat, selectedPeriod, selectedRange, sortKey];
 		setTimeout(() => {
 			void doFetchTasks(undefined, true);
 		}, 0);
 	});
+
+	function sortBy(key: SortKey) {
+		sortKey = sortKey === key ? '' : key;
+	}
+
+	function steadyText(task: BtTask, unified: boolean) {
+		const value = task.steadyScore;
+		return unified || value == null || !Number.isFinite(value) ? '-' : value.toFixed(3);
+	}
 
 	function clearFilters() {
 		selectedStrat = '';
@@ -506,6 +520,9 @@
 			{done ? profitText(task.profitRate, isUnified) : '-'}
 		</td>
 		<td class="num">{done ? legacyMetric(task.maxDrawdown, isUnified, 1, '%') : '-'}</td>
+		<td class="num font-medium" title={m.steady_score_hint()}>
+			{done ? steadyText(task, isUnified) : '-'}
+		</td>
 		<td class="num">{done ? legacyMetric(task.sharpe, isUnified, 2) : '-'}</td>
 		<td class="num">{done ? legacyMetric(task.winRate, isUnified, 1, '%') : '-'}</td>
 		<td class="num">{done ? legacyMetric(task.orderNum, isUnified) : '-'}</td>
@@ -615,6 +632,20 @@
 			</td>
 		</tr>
 	{/if}
+{/snippet}
+
+{#snippet sortHead(key: 'steady' | 'sharpe' | 'profit', label: string, extra = '', hint = '')}
+	<th class="num {extra}" aria-sort={sortKey === key ? 'descending' : undefined}>
+		<button
+			type="button"
+			class="inline-flex items-center gap-0.5 hover:text-base-content"
+			class:text-base-content={sortKey === key}
+			title={hint ? `${hint}\n${m.bt_sort_metric()}` : m.bt_sort_metric()}
+			onclick={() => sortBy(key)}
+		>
+			{label}<Icon name="chevron-down" class="size-3 {sortKey === key ? '' : 'opacity-30'}" />
+		</button>
+	</th>
 {/snippet}
 
 <div class="bb-page">
@@ -752,9 +783,10 @@
 						<th>{m.bt_col_range()}</th>
 						<th class="max-sm:hidden">{m.status()}</th>
 						<th class="col-equity">{m.bt_equity()}</th>
-						<th class="num max-sm:hidden">{m.profit_rate()}</th>
+						{@render sortHead('profit', m.profit_rate(), 'max-sm:hidden')}
 						<th class="num">{m.max_drawdown_short()}</th>
-						<th class="num">{m.sharpe_ratio()}</th>
+						{@render sortHead('steady', m.steady_score(), '', m.steady_score_hint())}
+						{@render sortHead('sharpe', m.sharpe_ratio())}
 						<th class="num">{m.win_rate()}</th>
 						<th class="num">{m.order_num()}</th>
 						<th>{m.create_time()}</th>

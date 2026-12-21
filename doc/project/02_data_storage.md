@@ -414,7 +414,7 @@ data 与策略运行时之间的契约：订阅词汇，以及 data 反向调用
 | 文件 | 作用 |
 |---|---|
 | tick.go | Tick 归档格式转换（`RunFormatTick`、`ConvertFiles`）与由 Tick 合成 1m K 线（`Build1mWithTicks`）；`TickWorker` 持有单次调用的并发与去重状态，`TickOptions` |
-| perf.go / xlsx.go | 由 CSV/XLSX 收益或净值文件计算 Sharpe、Sortino、Ulcer Index、UPI（`CalcFilePerfs`、`PerfOptions`、`FilePerfPeriods`/`FilePerfYears`） |
+| perf.go / xlsx.go | 由 CSV/XLSX 收益或净值文件计算 Sharpe、Sortino、Steady、Ulcer Index、UPI（Steady 取净值列本身，收益列先从 1 复利成净值）（`CalcFilePerfs`、`PerfOptions`、`FilePerfPeriods`/`FilePerfYears`） |
 
 ## 核心类型与接口
 

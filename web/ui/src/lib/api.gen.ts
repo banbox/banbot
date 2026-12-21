@@ -166,6 +166,7 @@ export interface DevListBtTasksInput {
 	min_start?: number;
 	max_start?: number;
 	assets?: boolean;
+	sort?: string;
 	cursor?: string;
 	limit?: number;
 }
@@ -374,7 +375,7 @@ export interface DevGetOptimizeTrialsInput {
 	limit?: number;
 }
 
-export type DevGetOptimizeTrialsOutput = { next_cursor?: string; task: { created_ms: number; error?: string; id: number; progress: number; status: number; strategy: string; }; trials: null | Array<{ batch?: number; detail?: string; end_ms: number; error?: string; group: string; id: string; metrics?: null | { drawdown: null | number; extra?: Record<string, number>; orders: number; return: null | number; sharpe: null | number; ulcer?: null | number; upi?: null | number; }; out_of_sample?: Record<string, number>; params: Record<string, number>; phase?: string; replay_pairs?: null | Array<string>; replay_policy?: string; score?: null | number; section?: string; seq?: number; source?: string; start_ms: number; status: string; }>; windows: null | Array<{ cumulative?: null | { drawdown: null | number; extra?: Record<string, number>; orders: number; return: null | number; sharpe: null | number; ulcer?: null | number; upi?: null | number; }; policies?: Record<string, Record<string, number>>; status: string; test_end_ms: number; test_orders: number; train_end_ms: number; train_start_ms: number; }>; };
+export type DevGetOptimizeTrialsOutput = { next_cursor?: string; task: { created_ms: number; error?: string; id: number; progress: number; status: number; strategy: string; }; trials: null | Array<{ batch?: number; detail?: string; end_ms: number; error?: string; group: string; id: string; metrics?: null | { drawdown: null | number; extra?: Record<string, number>; orders: number; return: null | number; sharpe: null | number; steady?: null | number; ulcer?: null | number; upi?: null | number; }; out_of_sample?: Record<string, number>; params: Record<string, number>; phase?: string; replay_pairs?: null | Array<string>; replay_policy?: string; score?: null | number; section?: string; seq?: number; source?: string; start_ms: number; status: string; }>; windows: null | Array<{ cumulative?: null | { drawdown: null | number; extra?: Record<string, number>; orders: number; return: null | number; sharpe: null | number; steady?: null | number; ulcer?: null | number; upi?: null | number; }; policies?: Record<string, Record<string, number>>; status: string; test_end_ms: number; test_orders: number; train_end_ms: number; train_start_ms: number; }>; };
 
 export interface DevGetOptTrialDetailInput {
 	task_id: number;
