@@ -30,6 +30,9 @@ const (
 	FunnelEnterBadOpts
 	// FunnelRefMiss counts Feeds().Env lookups that found no environment (the reference series has no bar yet or does not exist).
 	FunnelRefMiss
+	// FunnelAuxDropped counts the orders a strategy queued in an auxiliary callback (Info/Trades/Depth/Live, OnWs*) that did
+	// not process them with ProcessJobOrders: the queued request is dropped, so the strategy trades less than it is written to.
+	FunnelAuxDropped
 	// FunnelKinds is the number of kinds.
 	FunnelKinds
 )
@@ -45,12 +48,14 @@ type EntryFunnel struct {
 	// EnterBadOpts is the part of EnterErrors that failed option validation (before any request was built).
 	EnterBadOpts int64 `json:"enterBadOpts,omitempty"`
 	RefMissing   int64 `json:"refMissing"`
+	// AuxOrdersDropped is the number of orders queued in auxiliary callbacks without ProcessJobOrders (dropped).
+	AuxOrdersDropped int64 `json:"auxOrdersDropped,omitempty"`
 }
 
 // FunnelFromCounts builds the sum from the per-kind counters.
 func FunnelFromCounts(c [FunnelKinds]int64) EntryFunnel {
 	return EntryFunnel{MainBars: c[FunnelMainBar], WarmBars: c[FunnelWarmBar], DataEvents: c[FunnelDataEvent],
-		EnterCalls: c[FunnelEnterCall], EnterWarm: c[FunnelEnterWarm], EnterErrors: c[FunnelEnterErr], EnterBadOpts: c[FunnelEnterBadOpts], RefMissing: c[FunnelRefMiss]}
+		EnterCalls: c[FunnelEnterCall], EnterWarm: c[FunnelEnterWarm], EnterErrors: c[FunnelEnterErr], EnterBadOpts: c[FunnelEnterBadOpts], RefMissing: c[FunnelRefMiss], AuxOrdersDropped: c[FunnelAuxDropped]}
 }
 
 // FunnelHost is the optional Host extension that records the entry funnel; a Host without it counts nothing.

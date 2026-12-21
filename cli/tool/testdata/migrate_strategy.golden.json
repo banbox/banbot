@@ -50,7 +50,16 @@
           "reason": "orders.ProcessJobOrders (github.com/banbox/banbot/biz/orders) is outside the stable import set: engine API: the stable set has no call that processes the requests queued in an auxiliary callback"
         }
       ],
-      "notes": []
+      "notes": [],
+      "lint": [
+        {
+          "rule": "no-exit-path",
+          "severity": "high",
+          "line": 38,
+          "message": "the strategy opens positions but has no exit, stop-loss or take-profit anywhere: it is a buy-and-hold stub, not the described strategy",
+          "suggest": "implement the source's exit conditions (opposite signal, trailing/time stop) before trusting the result"
+        }
+      ]
     }
   ],
   "summary": {

@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/banbox/banbot/config"
+	"github.com/banbox/banbot/strat/lint"
 	"github.com/banbox/banbot/strat/migrate"
 	"gopkg.in/yaml.v3"
 )
@@ -64,6 +65,18 @@ type MigrationNote struct {
 	Message string `json:"message"`
 }
 
+// MigrationLint is one finding of the static strategy check (package strat/lint) on the converted source: a pattern
+// that made recheck backtests meaningless. It is advisory: it never changes the file, never sets the exit status and
+// is not a site.
+type MigrationLint struct {
+	Rule     string `json:"rule"`
+	Severity string `json:"severity"` // high, medium or low
+	// Line is the line in the converted file.
+	Line    int    `json:"line"`
+	Message string `json:"message"`
+	Suggest string `json:"suggest,omitempty"`
+}
+
 // MigrationFile is the outcome for one file.
 type MigrationFile struct {
 	// Path is the input path as found under its argument.
@@ -75,7 +88,9 @@ type MigrationFile struct {
 	Applied int             `json:"applied"`
 	Sites   []MigrationSite `json:"sites"`
 	Notes   []MigrationNote `json:"notes"`
-	Error   string          `json:"error,omitempty"`
+	// Lint lists the findings of the static strategy check on the converted source (strategies only).
+	Lint  []MigrationLint `json:"lint,omitempty"`
+	Error string          `json:"error,omitempty"`
 }
 
 // MigrationSummary counts the files per status and the sites per severity.
@@ -276,6 +291,9 @@ func convertStrategy(file *MigrationFile, in migrationInput, raw []byte, opts Mi
 		}
 		return file.Sites[i].NewLine < file.Sites[j].NewLine
 	})
+	for _, f := range lint.Check(in.path, out) {
+		file.Lint = append(file.Lint, MigrationLint{Rule: f.Rule, Severity: f.Severity, Line: f.Line, Message: f.Message, Suggest: f.Suggest})
+	}
 	file.finish(!bytes.Equal(out, raw))
 	return out
 }

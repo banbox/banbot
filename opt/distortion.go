@@ -29,6 +29,7 @@ const (
 	DistRejectHeavy         = "REJECT_HEAVY"
 	DistLeverageOverLimit   = "LEVERAGE_OVER_LIMIT"
 	DistConcentration       = "CONCENTRATION"
+	DistAuxOrderDropped     = "AUX_CALLBACK_ORDER_DROPPED"
 	DistNegStopParam        = engine.WarnNegStopParam
 )
 
@@ -99,6 +100,7 @@ type DistortionInput struct {
 	Leverage      float64 // configured leverage, 0 = unknown
 	RejectCounts  map[string]int
 	ParamWarnings []engine.ParamWarning
+	AuxDropped    int64 // orders queued in auxiliary callbacks without ProcessJobOrders
 }
 
 func f2(v float64) float64 { return math.Round(v*100) / 100 }
@@ -142,6 +144,12 @@ func checkPathAssumptions(in DistortionInput, add func(DistortionWarning)) {
 			Message:   fmt.Sprintf("%d of %d entry bars have no usable stored %s bars (missing, or not matching the bar): the adverse ruling (bt_intrabar_policy) used the whole bar there, which is more pessimistic than bt_intrabar_adverse_tf; download the %s data or set bt_intrabar_adverse_tf: bar to accept the whole bar", in.Path.AdverseFallbackBars, in.Path.AdverseFallbackBars+in.Path.AdverseWindows, tf, tf),
 			MessageZh: fmt.Sprintf("%d/%d 个入场 bar 缺少可用的 %s K 线（缺失或与该 bar 不吻合），adverse 裁决在这些 bar 上退回整根 bar，比 bt_intrabar_adverse_tf 的设定更悲观；请补齐 %s 数据，或设 bt_intrabar_adverse_tf: bar 明确采用整根 bar", in.Path.AdverseFallbackBars, in.Path.AdverseFallbackBars+in.Path.AdverseWindows, tf, tf),
 			Detail:    map[string]any{"fallbackBars": in.Path.AdverseFallbackBars, "subBarWindows": in.Path.AdverseWindows, "adverseTF": tf}})
+	}
+	if in.AuxDropped > 0 {
+		add(DistortionWarning{Code: DistAuxOrderDropped, Severity: SevHigh,
+			Message:   fmt.Sprintf("%d orders were placed in an auxiliary-timeframe callback (Info/Trades/Depth/Live) that never called ProcessJobOrders: those orders were dropped, so the strategy trades less than written; call orders.ProcessJobOrders(s) in the callback", in.AuxDropped),
+			MessageZh: fmt.Sprintf("%d 笔订单在辅助周期回调（Info/Trades/Depth/Live）里下单，但回调未调用 ProcessJobOrders，订单被丢弃，策略实际交易少于代码所写；请在回调里调用 orders.ProcessJobOrders(s)", in.AuxDropped),
+			Detail:    map[string]any{"dropped": in.AuxDropped}})
 	}
 	if in.Path.DecisionStamps > 0 {
 		add(DistortionWarning{Code: DistAuxTFOrderDecision, Severity: SevLow,
@@ -408,6 +416,9 @@ func (r *BTResult) collectDistortion(history []*ormo.InOutOrder, conv func(*ormo
 	}
 	if deps.paths != nil {
 		in.Path = deps.paths.PathStats()
+	}
+	if r.EntryFunnel != nil {
+		in.AuxDropped = r.EntryFunnel.AuxOrdersDropped
 	}
 	if deps.state != nil {
 		in.ParamWarnings = deps.state.ParamWarnings()

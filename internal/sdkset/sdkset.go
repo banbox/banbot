@@ -157,7 +157,7 @@ func EngineOnly() map[string][]string {
 			"CollectDataSubsWithSymbolState", "CollectFinSubs", "CollectWsSubs",
 			// the entry funnel is the engine's own counter set for the site's zero-order diagnosis (BtSummary.EntryFunnel), not a strategy API
 			"EntryFunnel", "FunnelHost", "FunnelKind", "FunnelKinds", "FunnelFromCounts", "FunnelMainBar", "FunnelWarmBar",
-			"FunnelDataEvent", "FunnelRefMiss", "FunnelEnterCall", "FunnelEnterErr", "FunnelEnterWarm", "FunnelEnterBadOpts",
+			"FunnelDataEvent", "FunnelRefMiss", "FunnelEnterCall", "FunnelEnterErr", "FunnelEnterWarm", "FunnelEnterBadOpts", "FunnelAuxDropped",
 		},
 	}
 }

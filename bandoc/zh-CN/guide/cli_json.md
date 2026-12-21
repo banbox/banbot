@@ -211,6 +211,7 @@ title: "CLI JSON 契约"
 | `applied` | 该文件应用的改写条数 |
 | `sites[]` | 需要注意的位置：策略为 `line`（**原文件**即转换前的行号）与 `new_line`（**转换后文件**里同一处的行号；转换会增删、移动行，两者通常不同，没有任何改写使行数变化时相等；只在转换删除了该处代码时省略，始终输出的前提是该处在转换后仍存在），配置为 `key`（键路径）；`severity` 为 `manual`（阻塞退出码）或 `review`（只需复核）；`rule`、`reason`，以及可直接替换的 `suggest`（可省略）。稳定 import 集合之外的 `pkg.Name` 以规则 `outside-stable-set` 报告；配置里被删除的键以规则 `key-removed` 报告，未知键一律出现在这里，不会静默丢弃 |
 | `notes[]` | 不需要决定的说明（`key`、`message`） |
+| `lint[]` | 对策略转换后源码的静态检查结果（`strat/lint`），为空时省略：`rule`、`severity`（`high`/`medium`/`low`）、`line`（**转换后**文件的行号）、`message`、`suggest`。仅作提示，不改文件也不影响退出状态。规则：`no-exit-path`（只开仓、没有任何平仓方式：买入持有桩）、`info-callback-order`（辅助周期回调里下单却没调用 `ProcessJobOrders`，订单被丢弃）、`od-chg-new`（`OdChgNew` 从不派发）、`stop-price-vs-distance`（距离选项里给了价位，或价位字段里给了距离）、`highest-includes-current`（含当前 bar 的 `Highest`/`Lowest` 窗口与当前价比较）、`constant-zero-variable`（初始化为 0 且从不更新的指标占位变量）、`pure-stop-no-bars`（纯 `Stop` 入场未设 `StopBars`） |
 | `summary`、`needs_manual` | 按状态与严重程度的计数；任一文件失败或有 `manual` 位置时 `needs_manual` 为 `true`，此时退出码为 `1`，结果仍在 `data` 中 |
 
 `schema_version` 4：`sites[].line` 在 3 及以前对 `manual` 位置是转换后文件的行号、对 `review` 位置是发现它的那一轮改写所面对的中间源码的行号，现统一为原文件行号，新增 `new_line`。

@@ -585,4 +585,7 @@ func CheckJobInOutNum(job *StratJob, tag string, inNum, outNum int) {
 	if exits > outNum {
 		log.Warn("CloseOrder "+msg, zap.String("method", tag))
 	}
+	for i := 0; i < entries-inNum+exits-outNum; i++ {
+		job.countFunnel(FunnelAuxDropped)
+	}
 }

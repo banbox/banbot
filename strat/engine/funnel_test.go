@@ -179,3 +179,23 @@ func TestEntryFunnelSeparatesNeverRequestedFromRefused(t *testing.T) {
 		t.Fatalf("warm-up refusal: %+v", f)
 	}
 }
+
+// An order queued in an auxiliary callback that does not process it is dropped; the funnel counts it so the result can
+// carry AUX_CALLBACK_ORDER_DROPPED.
+func TestEntryFunnelCountsAuxCallbackOrdersNotProcessed(t *testing.T) {
+	job, state := enterJob(t, false)
+	job.Strat.OnData = strat.RouteData(strat.DataHandlers{Info: func(s *strat.StratJob, _ *strat.DataEvent) {
+		Of(s).Eng().EnqueueEntry(&strat.EnterReq{Tag: "aux"}) // what a successful Enter leaves in the job's queue
+	}})
+	env := job.Env
+	if err := env.OnBar(3600000, 100, 101, 99, 100, 10, 0, 0, 0); err != nil {
+		t.Fatal(err)
+	}
+	Of(job).Eng().SetWarmUp(false)
+	if !Of(job).Eng().DeliverData(strat.DataRoleInfo, &strat.DataFields{}, job.Ins, env) {
+		t.Fatal("the Info handler did not run")
+	}
+	if got := state.EntryFunnel().AuxOrdersDropped; got != 1 {
+		t.Fatalf("AuxOrdersDropped = %d, want 1", got)
+	}
+}

@@ -59,6 +59,8 @@ func TestDetectDistortions(t *testing.T) {
 		{"1m main never asks for refine", coarseCase(1000, 200, 60, false), map[string]string{}},
 		{"aux decision", DistortionInput{Orders: manyOrders(300, 10, 1000), EndMS: week * 60, TotalInvest: 10000, SlippageBps: 5,
 			Path: orders.PathStats{DecisionStamps: 3}}, map[string]string{DistAuxTFOrderDecision: SevLow}},
+		{"aux callback orders dropped", DistortionInput{Orders: manyOrders(300, 10, 1000), EndMS: week * 60, TotalInvest: 10000, SlippageBps: 5,
+			AuxDropped: 4}, map[string]string{DistAuxOrderDropped: SevHigh}},
 		{"adverse fallback", DistortionInput{Orders: manyOrders(300, 10, 1000), EndMS: week * 60, TotalInvest: 10000, SlippageBps: 5, AdverseTF: "5m",
 			Path: orders.PathStats{AdverseFallbackBars: 3, AdverseWindows: 7}}, map[string]string{DistAdverseFallback: SevMedium}},
 		{"adverse windows without fallback", DistortionInput{Orders: manyOrders(300, 10, 1000), EndMS: week * 60, TotalInvest: 10000, SlippageBps: 5, AdverseTF: "5m",

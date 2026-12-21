@@ -107,6 +107,13 @@ in the converted file.`,
 				}
 				fmt.Fprintln(stdout, line)
 			}
+			for _, l := range f.Lint {
+				line := fmt.Sprintf("%s:%d: lint %s %s: %s", f.Path, l.Line, l.Severity, l.Rule, l.Message)
+				if l.Suggest != "" {
+					line += " -> " + l.Suggest
+				}
+				fmt.Fprintln(stdout, line)
+			}
 			for _, n := range f.Notes {
 				fmt.Fprintf(stdout, "%s: note %s: %s\n", f.Path, n.Key, n.Message)
 			}
