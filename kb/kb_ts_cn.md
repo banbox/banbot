@@ -693,7 +693,7 @@ OnData: strat.RouteData(strat.DataHandlers{
 2. **指标每根K线无条件计算**再用 `if` 判断（放进分支会使缓存序列错位）。
 3. **派生序列用 `Series.To`**，别在回调反复 `NewSeries`，否则序列数增长触发致命错误 `series too many … try replace NewSeries with Series.To` 并停机。
 4. `Cross` 交叉事件判断用 `== 1` / `== -1`（`CrossUp()`/`CrossDown()` 为方向持续状态，见 §2.2）。
-6. **比较 Close 与 Highest/Lowest 前先 `Back(1)`**，否则当前收盘永远无法突破含自身的最高价：`e.Close.Get(0) > ta.Highest(e.High, n).Back(1).Get(0)`。
+6. **比较 Close 与 Highest/Lowest 前先 `Back(1)`**，否则当前收盘永远无法突破含自身的最高价：`e.Close.Get(0) > ta.Highest(e.High, n).Back(1).Get(0)`。例外：移植既有策略时，若**源文自己的窗口就含被比较的这根 bar**（原策略本来恒假），忠实保留、不加 `Back(1)`，并注释“原文如此”；只有源文窗口排除该 bar（如 `[1]`）时才用 `Back(1)` 对齐。
 7. `s.Env` 是主周期；读辅助周期或跨品种参考 K 线优先用 `s.Feeds().Ref(symbol, tf)` + `s.Feeds().Env(symbol, tf)`（或 `data.BarEnv()`/`data.Series(...)`），读自定义序列用 `data.Series(...)`/`data.Float64(...)`。
 9. `Enter` 的 `Tag` 必填；`Exit` 有订单时 `Tag` 必填。`OnSide` 默认是 Both，只平多/空须显式 `strat.OnSide(strat.Long)`/`strat.Short`。
 10. 超参只读共享：不要写入 `More`；按品种不同用 `pair_params`。`More` 只存每品种会变化的数据。
@@ -907,7 +907,7 @@ OnBatchJobs: func(jobs []*strat.StratJob) {
 - 高频反手/每根 bar 调仓类必须覆盖往返成本（手续费+滑点），回测不要把 `bt_slippage_bps` 设 0（高频会报 `ZERO_SLIPPAGE`/`HIGH_TURNOVER_LOW_EDGE`）。
 - 先用主周期回测；只有结果出现 `COARSE_BAR_NO_REFINE` 警告（≥5% 的订单依赖 bar 内价格路径假设，含同 bar 多个止损入场或 OCO 两侧可触发，常见于 15m 及更粗主周期上的止损/止盈/限价单/`StopBars`/追踪止损）时，再设置 `refine_tf`（建议 `1m`）复核。不要预先开启：小周期撮合有明显性能损耗。
 - 止损参数符号要在读参时一次性规范化（`-math.Abs(v)` 或 `math.Abs(v)`，全文一种约定）；不要用符号判断“有无止损”：负的优化后止损不是“无止损”，传给 `StopLossDist` 的必须是正距离，否则止损价会高于入场价或直接失效。
-- `strat.Info(key, value string)` 存的是字符串：读用 `od.GetInfoString(key)` + `strconv.ParseFloat`；`GetInfoFloat64`/`GetInfoInt64` 只适用于以数值 `SetInfo` 写入的键，读字符串恒为 0（止损/止盈会永不触发）。
+- `strat.Info(key, value string)` 存的是字符串：读用 `od.GetInfoString(key)` + `strconv.ParseFloat`；`GetInfoFloat64`/`GetInfoInt64` 也能读数值字符串（解析失败为 0），所以 `strat.Info("sl","0.02")` 之后可直接 `od.GetInfoFloat64("sl")`。
 - 仅设 `Stop`、无 `Limit` 的纯 Stop 入场要显式 `StopBars(n)`，且条件仍成立时每根 bar 会重新挂单（旧引擎对纯 Stop 的 `StopBars` 不过期，不要依赖该行为）。
 - 显式 `Amount`/`Notional` 受保证金上限约束，超出时被拒单（`EvtOrderRejected`）；旧引擎没有该上限，不要依赖写死的大额数量。
 - 非加密资产的点值、手数、合约乘数、MT4 `Point`/pip 阈值与 `minimal_roi` 比率表不能原样搬到加密品种，需换算成价格比例或 ATR 倍数；Supertrend/ATR 等指标用 `ta.Supertrend`/`ta.SupertrendDir`/`ta.ATR`，不要留恒 0 的占位死代码。

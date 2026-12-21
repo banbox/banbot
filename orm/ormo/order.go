@@ -147,6 +147,11 @@ func (i *InOutOrder) GetInfoFloat64(key string) float64 {
 	if !ok {
 		return 0
 	}
+	// strat.Info stores strings; a numeric string must read back as its number, not as 0.
+	if str, isStr := val.(string); isStr {
+		f, _ := stats.ToFloat64(strings.TrimSpace(str))
+		return f
+	}
 	return stats.ConvertFloat64(val)
 }
 
@@ -155,6 +160,14 @@ func (i *InOutOrder) GetInfoInt64(key string) int64 {
 	val, ok := i.Info[key]
 	if !ok {
 		return 0
+	}
+	if str, isStr := val.(string); isStr {
+		str = strings.TrimSpace(str)
+		if n, err := stats.ToInt64(str); err == nil {
+			return n
+		}
+		f, _ := stats.ToFloat64(str)
+		return int64(f)
 	}
 	return stats.ConvertInt64(val)
 }
