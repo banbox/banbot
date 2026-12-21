@@ -3,8 +3,10 @@ package entry
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"github.com/banbox/banbot/pkg/cliui"
 	"github.com/banbox/banbot/pkg/sysx"
@@ -83,6 +85,7 @@ func newDevRuntimeServer(root *Root, args *dev.CmdArgs, allowSetup bool, parse B
 	}
 	spec, err := process.loadSpec()
 	if err != nil {
+		warnSetupOnly("configuration is invalid", err)
 		if !allowSetup {
 			return nil, nil, errors.New("MCP research configuration is invalid")
 		}
@@ -97,6 +100,7 @@ func newDevRuntimeServer(root *Root, args *dev.CmdArgs, allowSetup bool, parse B
 	}
 	session, snapshot, err := openExplicitEntrySessionFromSpec(process, spec)
 	if err != nil {
+		warnSetupOnly("storage could not be opened", err)
 		snapshot, snapshotErr := spec.ForRuntime()
 		if snapshotErr != nil {
 			snapshot = config.NewSpecWithDirs(spec.View(), fallback.DataDir(), fallback.StrategyDir(), spec.Location())
@@ -112,6 +116,7 @@ func newDevRuntimeServer(root *Root, args *dev.CmdArgs, allowSetup bool, parse B
 	}
 	rt, err := session.newRuntime(snapshot, core.RunModeData, btime.UTCStamp())
 	if err != nil {
+		warnSetupOnly("runtime could not start", err)
 		return setup(snapshot, session)
 	}
 	// the instrument master of the venues is loaded by the runtime's start-up sync (newRuntime)
@@ -146,6 +151,13 @@ func newDevRuntimeServer(root *Root, args *dev.CmdArgs, allowSetup bool, parse B
 		session.close()
 	}
 	return server, cleanup, nil
+}
+
+// warnSetupOnly tells the console why the workbench fell back to setup-only mode. In that mode only the setup
+// routes exist, so every other /api/dev route answers 404; without this line the cause would be invisible.
+func warnSetupOnly(reason string, err error) {
+	cause, _, _ := strings.Cut(err.Error(), "\n") // the first line; the rest is the stack
+	fmt.Fprintf(os.Stderr, "WARN web: %s, starting in setup-only mode (only the setup pages work, other /api/dev routes return 404): %s\n", reason, cause)
 }
 
 func newSetupDevWebServer(process Process, snapshot *config.Spec, session *explicitEntrySession) (*dev.DevServer, func(), error) {

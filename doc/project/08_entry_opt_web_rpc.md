@@ -250,7 +250,7 @@ banbot tool compare-backtests /path/to/left-run /path/to/right-run
 `RegAPI` 不逐条写路由，而是按顺序挂载各领域处理器提供的 `op.Operation` 清单（`op.Fiber`，主体一律是 `base.OwnerPrincipal`；少数流式响应、WebSocket 与助手路由不是 JSON 操作）：
 
 1. `GET /openapi.json`（`apiMounts` 构建的 OpenAPI 文档）；
-2. 设置与连接：`deploy.RegSetupAPI`（`SameOriginGuard`）、`deploy.RegConnectAPI`（`AgentLocalGuard`）。设置模式（`SetupOnly`）的服务到此为止；
+2. 设置与连接：`deploy.RegSetupAPI`（`SameOriginGuard`）、`deploy.RegConnectAPI`（`AgentLocalGuard`）。设置模式（`SetupOnly`）的服务到此为止（其余 `/api/dev/*` 均返回 404；`newDevRuntimeServer` 因配置无效、存储无法打开或运行时无法启动而降级时，经 `warnSetupOnly` 向 stderr 输出一行 WARN 说明原因）；
 3. 读操作（`readOps`：品种、数据、编辑器）、`GET /ws`（开发端状态 WebSocket）、因子工作台（`RegFactorResearchAPI`）；
 4. 回测报告文件操作（`ReportFileOps`：`bt_html`、`download`、`compare_assets`，返回 `op.Stream`，不进 OpenAPI）与 `btOps`（任务中心、回测报告、回测扩展、优化）；
 5. `RegOptimizeAPI`（不挂路由，仅启动优化调度）、助手 `regAgentAPI`、脚本操作 `ScriptOps`、`RegTaskCenterAPI`（仅 `task_artifact`）、托管模拟盘 `RegDeployAPI`、部署包 `RegPackageAPI`；
