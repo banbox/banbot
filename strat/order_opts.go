@@ -358,6 +358,10 @@ func buildExit(opts []Opt) (*ExitReq, error) {
 func (s *StratJob) Enter(side Side, opts ...Opt) *errs.Error {
 	req, err := buildEnter(side, opts)
 	if err != nil {
+		// a refused option list is still a request for an entry: the funnel must not read it as "never asked"
+		s.countEnterCall()
+		s.countFunnel(FunnelEnterErr)
+		s.countFunnel(FunnelEnterBadOpts)
 		return errs.NewMsgNoStack(errs.CodeParamInvalid, "%s", err.Error())
 	}
 	return s.submitEnter(req)

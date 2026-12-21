@@ -64,6 +64,25 @@ func (s *State) AddFailOpen(account, tag string) { s.AddAccFailOpen(account, tag
 // CountReject implements Host.
 func (s *State) CountReject(symbol, reason string) { s.rejects.add(symbol, reason) }
 
+// CountFunnel implements strat.FunnelHost.
+func (s *State) CountFunnel(kind strat.FunnelKind) {
+	if kind < strat.FunnelKinds {
+		s.funnel[kind].Add(1)
+	}
+}
+
+// EntryFunnel returns the entry-funnel counters summed over every job of the run (a pure diagnostic).
+func (s *State) EntryFunnel() strat.EntryFunnel {
+	if s == nil {
+		return strat.EntryFunnel{}
+	}
+	var c [strat.FunnelKinds]int64
+	for i := range c {
+		c[i] = s.funnel[i].Load()
+	}
+	return strat.FunnelFromCounts(c)
+}
+
 // ObservesRequests implements Host.
 func (s *State) ObservesRequests() bool { return s.orderRequestObserver != nil }
 

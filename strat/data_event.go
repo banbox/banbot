@@ -123,6 +123,12 @@ func (s *StratJob) event(role DataRole, fields *DataFields, ins *orm.Instrument,
 // DeliverMain delivers the closed main-timeframe bar: to OnBar when the strategy has one, else to OnData.
 func (e JobEngine) DeliverMain(fields *DataFields) {
 	s := e.job
+	if h := s.funnelHost(); h != nil {
+		h.CountFunnel(FunnelMainBar)
+		if s.IsWarmUp() {
+			h.CountFunnel(FunnelWarmBar)
+		}
+	}
 	if s.Strat.OnBar != nil {
 		s.Strat.OnBar(s)
 	} else if s.Strat.OnData != nil {
@@ -138,6 +144,7 @@ func (e JobEngine) DeliverData(role DataRole, fields *DataFields, ins *orm.Instr
 		return false
 	}
 	num1, num2 := GetJobInOutNum(s)
+	s.countFunnel(FunnelDataEvent)
 	s.Strat.OnData(s, s.event(role, fields, ins, env))
 	CheckJobInOutNum(s, "OnData", num1, num2)
 	return true

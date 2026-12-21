@@ -124,6 +124,10 @@ type BTResult struct {
 	// existed has no such key.
 	DistortionWarnings []DistortionWarning  `json:"distortionWarnings"`
 	warnedCalendars    map[string]bool      // unresolved calendars already reported by setAnnualDays
+	// EntryFunnel is the diagnostic funnel of the strategies' entries (closed main bars and warm-up bars delivered to
+	// callbacks, Enter requests and the ones dropped or refused, reference lookups that found nothing): counts only,
+	// never read by a decision. Absent in a file written before it existed.
+	EntryFunnel *strat.EntryFunnel `json:"entryFunnel,omitempty"`
 	obsCals            []*calendar.Calendar // calendars of the traded instruments: the Ulcer observation days
 	// DailyUlcer holds DailyEquity (052: [UTC day end ms, equity], every day, never decimated) and the Ulcer state.
 	metrics.DailyUlcer
@@ -373,6 +377,10 @@ func (r *BTResult) collect() *errs.Error {
 	r.TotFee = sumFee
 	r.TotProfitPct = r.TotProfit * 100 / r.TotalInvest
 	if r.Liquidated {
+	if rdeps != nil && rdeps.Strategies != nil {
+		f := rdeps.Strategies.EntryFunnel()
+		r.EntryFunnel = &f
+	}
 		// equity is 0 after the liquidation: the whole investment is lost
 		r.clampLiquidatedProfit(sumProfit)
 	}

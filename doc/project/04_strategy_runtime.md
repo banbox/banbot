@@ -32,6 +32,7 @@
 | `strat/engine/state_accessors.go` | `State` 的 job 注册表读写、快照（`CollectJobs`、`LookupJob`、`SetJobMap`）、env/version 访问 |
 | `strat/engine/state_ext.go` | `State` 的每实例扩展槽 `Ext/SetExt/LoadOrStoreExt`（脚本宿主存放其中） |
 | `strat/engine/reject.go` | 拒单统一出口：`NotifyOrderRejected/NotifyRequestRejected`、`RejectCounts`/`RejectCountsBySymbol` |
+| `strat/funnel.go` | 入场漏斗计数（只计数的诊断）：`FunnelKind`、`EntryFunnel`、可选 Host 扩展 `FunnelHost`（`State.CountFunnel/EntryFunnel`，`strat/engine/host.go`）；挂点：`DeliverMain`/`DeliverData`、`submitEnter`、`Feeds().Env` 查空；结果写入回测 `detail.json` 的 `entryFunnel`（见 08） |
 | `strat/engine/order_request_observer.go` | `State.SetOrderRequestObserver`：普通时序回测在回放边界绑定。策略 API 直接拒绝的入场/出场请求、无持仓的出场请求以及转为保护单的限价出场从这里导出；正常入队的请求由订单管理器记录；预热不产生记录；实盘不设置 |
 | `strat/engine/account_metrics.go`、`bridge.go`、`bond.go`、`derived.go` | `BindAccountMetrics`/净值峰值 `ObserveAccountEquity`；`BindAccountBridge`（账本视图）；`SetBondLoader`；`ConfigureDerivedJob`（外部绑定的 Job 注册派生流） |
 | `strat/engine/tf_score_report.go` | `TfScoreReport`/`TfScoreMiss`：最近一次加载中低于 `min_tf_score` 的品种及各周期评分 |

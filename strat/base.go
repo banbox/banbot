@@ -297,15 +297,25 @@ func (s *StratJob) shortAllowed() bool {
 }
 
 func (s *StratJob) submitEnter(req *EnterReq) *errs.Error {
-	if err := s.refusedByPlan("OpenOrder"); err != nil {
-		return err
+	// the request is counted before any gate, so every early return below (planning job, nil request, missing tag, market
+	// rule, ...) still leaves "requested" in the funnel
+	if s.planning() {
+		// an inspection job runs no bars: no warm-up flag to read, and it has no Host to count into
+		s.countFunnel(FunnelEnterCall)
+		s.countFunnel(FunnelEnterErr)
+		return s.refusedByPlan("OpenOrder")
 	}
-	doLog := !s.IsWarmUp() && req != nil && req.Log
+	s.countEnterCall()
+	warm := s.IsWarmUp()
+	doLog := !warm && req != nil && req.Log
 	var q *EnterReq
 	if doLog {
 		q = req.Clone()
 	}
 	err := s.openOrder(req)
+	if err != nil {
+		s.countFunnel(FunnelEnterErr)
+	}
 	if err != nil && req != nil && s.observesRequests() {
 		s.observeOrderRequest(req, nil, nil, err.Short())
 	}

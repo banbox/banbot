@@ -114,6 +114,14 @@ func (v JobFeeds) Ws(kind WsKind, pair string) *DataSub {
 // non-nil, Open, High, Low, Close, Volume, Quote, BuyVolume, and TradeNum are
 // all guaranteed non-nil.
 func (v JobFeeds) Env(symbol, timeframe string) *ta.BarEnv {
+	env := v.env(symbol, timeframe)
+	if env == nil {
+		v.j.countFunnel(FunnelRefMiss)
+	}
+	return env
+}
+
+func (v JobFeeds) env(symbol, timeframe string) *ta.BarEnv {
 	s := v.j
 	if s == nil || timeframe == "" {
 		return nil

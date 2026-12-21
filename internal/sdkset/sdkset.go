@@ -155,6 +155,9 @@ func EngineOnly() map[string][]string {
 			"NewJob", "NewPlanJob", "NewDataHub", "InvokeFactory", "LookupFactory", "PrepareStratPolicy", "CloneTradeStrat",
 			"SnapshotStrategyFactories", "CheckCustomExits", "CheckJobInOutNum", "GetJobInOutNum", "CollectDataSubs",
 			"CollectDataSubsWithSymbolState", "CollectFinSubs", "CollectWsSubs",
+			// the entry funnel is the engine's own counter set for the site's zero-order diagnosis (BtSummary.EntryFunnel), not a strategy API
+			"EntryFunnel", "FunnelHost", "FunnelKind", "FunnelKinds", "FunnelFromCounts", "FunnelMainBar", "FunnelWarmBar",
+			"FunnelDataEvent", "FunnelRefMiss", "FunnelEnterCall", "FunnelEnterErr", "FunnelEnterWarm", "FunnelEnterBadOpts",
 		},
 	}
 }

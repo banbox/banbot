@@ -130,6 +130,7 @@ type State struct {
 
 	// rejects counts refused entries and exits by reason (RejectCounts); eventIdx finds the job of an order.
 	rejects    rejectBook
+	funnel     [strat.FunnelKinds]atomic.Int64 // entry funnel counters (EntryFunnel), diagnostics only
 	eventIdxMu sync.Mutex
 	eventIdx   *jobIndex
 	// ext holds per-State wiring owned by packages strat does not import (see Ext).
