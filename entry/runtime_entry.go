@@ -24,7 +24,6 @@ import (
 	"github.com/banbox/banbot/orm"
 	ormCatalog "github.com/banbox/banbot/orm/catalog"
 	ormDownload "github.com/banbox/banbot/orm/download"
-	"github.com/banbox/banbot/orm/schemas"
 	"github.com/banbox/banbot/orm/series"
 	ormStorage "github.com/banbox/banbot/orm/storage"
 	"github.com/banbox/banbot/pkg/cliui"
@@ -147,8 +146,10 @@ func openExplicitEntrySessionFromSpecContext(parent context.Context, p Process, 
 		cancel()
 		return nil, nil, err
 	}
-	if err = storage.EnsureSchema(ctx, cfg.Database, schemas.RefSteps()); err != nil {
-		storage.Close()
+	if storage, err = ensureSchemaGuarded(ctx, storage, cfg.Database, snapshot.DataDir()); err != nil {
+		if storage != nil {
+			storage.Close()
+		}
 		cancel()
 		return nil, nil, err
 	}

@@ -61,6 +61,41 @@ func loadRaw(args *LoadOptions, showLog, lenient bool) (*Raw, *errs.Error) {
 	input.Configs = slices.Clone(args.Configs)
 	input.Pairs, input.TimeFrames = slices.Clone(args.Pairs), slices.Clone(args.TimeFrames)
 	dir := ResolveDataDir(input.DataDir)
+	paths, pathErr := configFilePaths(&input, dir)
+	if pathErr != nil {
+		return nil, pathErr
+	}
+	var inline [][]byte
+	var names []string
+	if input.ConfigData != "" {
+		inline, names = [][]byte{[]byte(input.ConfigData)}, []string{"ConfigData"}
+	}
+	var userLevel []bool
+	if input.UserLevel {
+		// the default files are worker-level; every --config file and the inline document are user-level
+		userLevel = make([]bool, len(paths)+len(inline))
+		for i := len(paths) - len(input.Configs); i < len(userLevel); i++ {
+			userLevel[i] = true
+		}
+	}
+	raw, err := readRaw(paths, inline, names, userLevel, showLog, lenient, input.Env)
+	if err != nil {
+		return nil, err
+	}
+	raw.args, raw.dataDir, raw.strategyDir = input, dir, os.Getenv("BanStratDir")
+	return raw, nil
+}
+
+// ConfigFilePaths lists the YAML files a load with args reads, in merge order: the default config.yml and
+// config.local.yml of the data directory that exist, then the --config files.
+func ConfigFilePaths(args *LoadOptions) ([]string, *errs.Error) {
+	if args == nil {
+		return nil, errs.NewMsg(core.ErrBadConfig, "command arguments are required")
+	}
+	return configFilePaths(args, ResolveDataDir(args.DataDir))
+}
+
+func configFilePaths(input *LoadOptions, dir string) ([]string, *errs.Error) {
 	var paths []string
 	if !input.NoDefault {
 		if dir == "" {
@@ -84,25 +119,7 @@ func loadRaw(args *LoadOptions, showLog, lenient bool) (*Raw, *errs.Error) {
 		}
 		paths = append(paths, path)
 	}
-	var inline [][]byte
-	var names []string
-	if input.ConfigData != "" {
-		inline, names = [][]byte{[]byte(input.ConfigData)}, []string{"ConfigData"}
-	}
-	var userLevel []bool
-	if input.UserLevel {
-		// the default files are worker-level; every --config file and the inline document are user-level
-		userLevel = make([]bool, len(paths)+len(inline))
-		for i := len(paths) - len(input.Configs); i < len(userLevel); i++ {
-			userLevel[i] = true
-		}
-	}
-	raw, err := readRaw(paths, inline, names, userLevel, showLog, lenient, input.Env)
-	if err != nil {
-		return nil, err
-	}
-	raw.args, raw.dataDir, raw.strategyDir = input, dir, os.Getenv("BanStratDir")
-	return raw, nil
+	return paths, nil
 }
 
 // ParseRaw parses in-memory YAML documents (paths name them for messages and path resolution). env decides

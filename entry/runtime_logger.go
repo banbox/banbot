@@ -21,7 +21,7 @@ import (
 // process-wide fallback of library diagnostics.
 func (p *Process) loadSpec() (*config.Spec, *errs.Error) {
 	root := p.root()
-	spec, err := config.LoadSpec(&p.Load, false)
+	spec, err := p.loadSpecWithUpgrade()
 	if err == nil && root.ownsDisplay.Load() {
 		location := spec.Location()
 		log.SetDisplayLocation(location)
