@@ -17,7 +17,7 @@ const (
 //
 // Mode selects directional semantics:
 //   - "" or "reversion" (default): +1 is long the spread (z <= -Entry), -1 is short the
-//     spread (z >= Entry). Exit closes when |z| <= Exit. Stop (optional, > Entry) closes
+//     spread (z >= Entry). Exit closes when |z| <= Exit (Exit == 0: when z crosses zero). Stop (optional, > Entry) closes
 //     when |z| >= Stop and blocks re-entry until |z| falls back inside Exit or z crosses zero, so a diverging
 //     spread is never re-bought on the next bar.
 //   - "momentum": breakout/relative-strength mode where z >= Entry goes long the spread (+1)
@@ -63,6 +63,16 @@ func (c BandConfig) Validate() error {
 	return nil
 }
 
+// reversionExit reports whether a reversion position pos (+1 long the spread, entered at z <= -Entry; -1 short, entered at
+// z >= Entry) is taken off at z. Exit > 0 closes inside the |z| <= Exit band; Exit == 0 closes when z crosses the zero line
+// (z >= 0 for a long, z <= 0 for a short), because |z| <= 0 practically never holds.
+func (c BandConfig) reversionExit(pos int, z float64) bool {
+	if c.Exit == 0 {
+		return (pos > 0 && z >= 0) || (pos < 0 && z <= 0)
+	}
+	return math.Abs(z) <= c.Exit
+}
+
 // CloseReason classifies why a previously open position prevPos (-1 or +1) closed at z.
 func (c BandConfig) CloseReason(prevPos int, z float64) string {
 	if c.isMomentum() {
@@ -79,7 +89,7 @@ func (c BandConfig) CloseReason(prevPos int, z float64) string {
 	switch {
 	case c.Stop > 0 && abs >= c.Stop:
 		return "stop"
-	case abs <= c.Exit:
+	case c.reversionExit(prevPos, z):
 		return "exit"
 	default:
 		return "maxhold"
@@ -141,7 +151,7 @@ func (b *BandTrader) Step(z float64) int {
 		switch {
 		case b.cfg.Stop > 0 && abs >= b.cfg.Stop:
 			b.close(true, z)
-		case abs <= b.cfg.Exit:
+		case b.cfg.reversionExit(b.pos, z):
 			b.close(false, z)
 		case b.cfg.MaxHold > 0 && b.held >= b.cfg.MaxHold:
 			b.close(true, z)

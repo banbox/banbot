@@ -258,3 +258,21 @@ func TestBandTraderMaxHoldBlockLiftsOnZeroCrossing(t *testing.T) {
 		})
 	}
 }
+
+// Reversion with Exit == 0 closes when z crosses zero (|z| <= 0 practically never holds).
+func TestBandTraderReversionExitZeroClosesOnCrossing(t *testing.T) {
+	b, err := NewBandTrader(BandConfig{Entry: 2, Exit: 0})
+	if err != nil {
+		t.Fatal(err)
+	}
+	zs := []float64{-2.5, -1, -0.2, 0.1, 0.5, 2.5, 1, 0.3, -0.1}
+	want := []int{1, 1, 1, 0, 0, -1, -1, -1, 0}
+	for i, z := range zs {
+		if got := b.Step(z); got != want[i] {
+			t.Fatalf("step %d z=%v: position %d, want %d", i, z, got, want[i])
+		}
+	}
+	if r := (BandConfig{Entry: 2}).CloseReason(1, 0.1); r != "exit" {
+		t.Fatalf("close reason %q", r)
+	}
+}

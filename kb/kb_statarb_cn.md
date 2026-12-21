@@ -116,7 +116,7 @@ func (b *BandTrader) Position() int
 1. 每次 `Step` 先：`blocked` 且 `|z|<=Exit` → 清除。
 2. 非有限 z：返回当前仓位，状态不变。
 3. `"reversion"`（默认均值回归）：
-   - 持仓：`held++`，按优先级：`Stop>0 且 |z|>=Stop` → 平仓并置 `blocked`；`|z|<=Exit` → 平仓（不置 blocked）；`MaxHold>0 且 held>=MaxHold` → 平仓并置 `blocked`。
+   - 持仓：`held++`，按优先级：`Stop>0 且 |z|>=Stop` → 平仓并置 `blocked`；`|z|<=Exit`（均值回归且 `Exit==0` 时为 z 过零）→ 平仓（不置 blocked）；`MaxHold>0 且 held>=MaxHold` → 平仓并置 `blocked`。
    - 空仓：`blocked` 或 `|z|>=Stop`（Stop>0）→ 保持 0；否则 `z<=-Entry` → +1（做多价差），`z>=Entry` → -1（做空价差），受 LongOnly/ShortOnly 限制。
 4. `"momentum"`（相对强弱顺势突破）：
    - 持仓：`held++`，按优先级：`Stop>0` 且反向跌破（`pos>0 && z<=-Stop` 或 `pos<0 && z>=Stop`）→ 平仓并置 `blocked`（`stop`）；回落至均线带（`pos>0 && z<=Exit` 或 `pos<0 && z>=-Exit`）→ 止盈平仓（`exit`，不置 blocked）；`MaxHold>0 且 held>=MaxHold` → 平仓并置 `blocked`（`maxhold`）。

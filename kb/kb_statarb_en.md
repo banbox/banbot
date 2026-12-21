@@ -116,7 +116,7 @@ State transitions:
 1. Each `Step` first: if `blocked` and `|z|<=Exit` → clear it.
 2. Non-finite z: return the current position, state unchanged.
 3. `"reversion"` (default mean-reversion):
-   - Holding: `held++`, then by priority: `Stop>0 and |z|>=Stop` → close and set `blocked`; `|z|<=Exit` → close (does not set blocked); `MaxHold>0 and held>=MaxHold` → close and set `blocked`.
+   - Holding: `held++`, then by priority: `Stop>0 and |z|>=Stop` → close and set `blocked`; `|z|<=Exit` (reversion with `Exit==0`: z crosses zero) → close (does not set blocked); `MaxHold>0 and held>=MaxHold` → close and set `blocked`.
    - Flat: `blocked` or `|z|>=Stop` (Stop>0) → stay 0; otherwise `z<=-Entry` → +1 (long spread), `z>=Entry` → -1 (short spread), subject to LongOnly/ShortOnly.
 4. `"momentum"` (relative-strength breakout):
    - Holding: `held++`, then by priority: `Stop>0` and reverse breakdown (`pos>0 && z<=-Stop` or `pos<0 && z>=Stop`) → close and set `blocked` (`stop`); pullback to mean band (`pos>0 && z<=Exit` or `pos<0 && z>=-Exit`) → take-profit close (`exit`, not blocked); `MaxHold>0 and held>=MaxHold` → close and set `blocked` (`maxhold`).
