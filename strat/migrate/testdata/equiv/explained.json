@@ -64,5 +64,161 @@
   "key": "detail",
   "field": "maxDrawDownPct",
   "reason": "orders identical, drawdown 0.0513 vs 0.0524: orders and per-order profits are identical; the equity curve differs through the wallet-balance term only (equity = balance without unrealized profit + the open orders' profit). In the old wallet that balance depends on mutable state: margin funded by the cached unrealized profit (ItemWallet.UsedUPol, refreshed only by UpdateOds) and margin recomputed per bar at the mark price; the new AccountLedger values margin exactly at the mark. It only shows when open orders carry unrealized profit and others fill (stoploss, with the same 5610 orders, has the same drawdown). First divergence for takeprofit: the 05:00 sample of 2024-02-05, balance -0.7125 with 24 open orders; disabling the UsedUPol branch in the old engine moves its curve up to 9.8 away from the new one, so the branch is active there. See doc/project/01_foundation.md residual differences"
+ },
+ {
+  "case": "batch_rank@fixture-timescale",
+  "key": "ETH/USDT:USDT|2024-02-08 12:00:15|long|top#1",
+  "field": "entPrice",
+  "reason": "the synthetic intrabar path no longer lets the pre-move overshoot the bar range (0ba444ac, execution/sim/ohlc_profile.go PriceRange/MarketRate): a market fill at a fraction of the bar lands a few ticks away from the frozen v0.9.7 price; orders, amounts and fill bars are identical"
+ },
+ {
+  "case": "batch_rank@fixture-timescale",
+  "key": "ETH/USDT:USDT|2024-02-08 12:00:15|long|top#1",
+  "field": "entCost",
+  "reason": "the synthetic intrabar path no longer lets the pre-move overshoot the bar range (0ba444ac, execution/sim/ohlc_profile.go PriceRange/MarketRate): a market fill at a fraction of the bar lands a few ticks away from the frozen v0.9.7 price; orders, amounts and fill bars are identical"
+ },
+ {
+  "case": "batch_rank@fixture-timescale",
+  "key": "ETH/USDT:USDT|2024-02-08 12:00:15|long|top#1",
+  "field": "profit",
+  "reason": "the synthetic intrabar path no longer lets the pre-move overshoot the bar range (0ba444ac, execution/sim/ohlc_profile.go PriceRange/MarketRate): a market fill at a fraction of the bar lands a few ticks away from the frozen v0.9.7 price; orders, amounts and fill bars are identical"
+ },
+ {
+  "case": "demo@fixture-timescale",
+  "key": "BTC/USDT:USDT|2024-02-09 17:15:15|long|long#1",
+  "field": "exitPrice",
+  "reason": "the synthetic intrabar path no longer lets the pre-move overshoot the bar range (0ba444ac, execution/sim/ohlc_profile.go PriceRange/MarketRate): a market fill at a fraction of the bar lands a few ticks away from the frozen v0.9.7 price; orders, amounts and fill bars are identical"
+ },
+ {
+  "case": "demo@fixture-timescale",
+  "key": "BTC/USDT:USDT|2024-02-09 17:15:15|long|long#1",
+  "field": "exitGot",
+  "reason": "the synthetic intrabar path no longer lets the pre-move overshoot the bar range (0ba444ac, execution/sim/ohlc_profile.go PriceRange/MarketRate): a market fill at a fraction of the bar lands a few ticks away from the frozen v0.9.7 price; orders, amounts and fill bars are identical"
+ },
+ {
+  "case": "demo@fixture-timescale",
+  "key": "BTC/USDT:USDT|2024-02-09 17:15:15|long|long#1",
+  "field": "profit",
+  "reason": "the synthetic intrabar path no longer lets the pre-move overshoot the bar range (0ba444ac, execution/sim/ohlc_profile.go PriceRange/MarketRate): a market fill at a fraction of the bar lands a few ticks away from the frozen v0.9.7 price; orders, amounts and fill bars are identical"
+ },
+ {
+  "case": "demo@fixture-timescale",
+  "key": "BTC/USDT:USDT|2024-02-09 21:15:15|short|short#1",
+  "field": "entPrice",
+  "reason": "the synthetic intrabar path no longer lets the pre-move overshoot the bar range (0ba444ac, execution/sim/ohlc_profile.go PriceRange/MarketRate): a market fill at a fraction of the bar lands a few ticks away from the frozen v0.9.7 price; orders, amounts and fill bars are identical"
+ },
+ {
+  "case": "demo@fixture-timescale",
+  "key": "BTC/USDT:USDT|2024-02-09 21:15:15|short|short#1",
+  "field": "entCost",
+  "reason": "the synthetic intrabar path no longer lets the pre-move overshoot the bar range (0ba444ac, execution/sim/ohlc_profile.go PriceRange/MarketRate): a market fill at a fraction of the bar lands a few ticks away from the frozen v0.9.7 price; orders, amounts and fill bars are identical"
+ },
+ {
+  "case": "demo@fixture-timescale",
+  "key": "BTC/USDT:USDT|2024-02-09 21:15:15|short|short#1",
+  "field": "profit",
+  "reason": "the synthetic intrabar path no longer lets the pre-move overshoot the bar range (0ba444ac, execution/sim/ohlc_profile.go PriceRange/MarketRate): a market fill at a fraction of the bar lands a few ticks away from the frozen v0.9.7 price; orders, amounts and fill bars are identical"
+ },
+ {
+  "case": "demo2@fixture-timescale",
+  "key": "BTC/USDT:USDT|2024-02-09 17:15:15|long|open#1",
+  "field": "exitPrice",
+  "reason": "the synthetic intrabar path no longer lets the pre-move overshoot the bar range (0ba444ac, execution/sim/ohlc_profile.go PriceRange/MarketRate): a market fill at a fraction of the bar lands a few ticks away from the frozen v0.9.7 price; orders, amounts and fill bars are identical"
+ },
+ {
+  "case": "demo2@fixture-timescale",
+  "key": "BTC/USDT:USDT|2024-02-09 17:15:15|long|open#1",
+  "field": "exitGot",
+  "reason": "the synthetic intrabar path no longer lets the pre-move overshoot the bar range (0ba444ac, execution/sim/ohlc_profile.go PriceRange/MarketRate): a market fill at a fraction of the bar lands a few ticks away from the frozen v0.9.7 price; orders, amounts and fill bars are identical"
+ },
+ {
+  "case": "demo2@fixture-timescale",
+  "key": "BTC/USDT:USDT|2024-02-09 17:15:15|long|open#1",
+  "field": "profit",
+  "reason": "the synthetic intrabar path no longer lets the pre-move overshoot the bar range (0ba444ac, execution/sim/ohlc_profile.go PriceRange/MarketRate): a market fill at a fraction of the bar lands a few ticks away from the frozen v0.9.7 price; orders, amounts and fill bars are identical"
+ },
+ {
+  "case": "exit_check@fixture-timescale",
+  "key": "SOL/USDT:USDT|2024-02-07 17:30:15|short|rsi_high#1",
+  "field": "exitPrice",
+  "reason": "the synthetic intrabar path no longer lets the pre-move overshoot the bar range (0ba444ac, execution/sim/ohlc_profile.go PriceRange/MarketRate): a market fill at a fraction of the bar lands a few ticks away from the frozen v0.9.7 price; orders, amounts and fill bars are identical"
+ },
+ {
+  "case": "exit_check@fixture-timescale",
+  "key": "SOL/USDT:USDT|2024-02-07 17:30:15|short|rsi_high#1",
+  "field": "exitGot",
+  "reason": "the synthetic intrabar path no longer lets the pre-move overshoot the bar range (0ba444ac, execution/sim/ohlc_profile.go PriceRange/MarketRate): a market fill at a fraction of the bar lands a few ticks away from the frozen v0.9.7 price; orders, amounts and fill bars are identical"
+ },
+ {
+  "case": "exit_check@fixture-timescale",
+  "key": "SOL/USDT:USDT|2024-02-07 17:30:15|short|rsi_high#1",
+  "field": "profit",
+  "reason": "the synthetic intrabar path no longer lets the pre-move overshoot the bar range (0ba444ac, execution/sim/ohlc_profile.go PriceRange/MarketRate): a market fill at a fraction of the bar lands a few ticks away from the frozen v0.9.7 price; orders, amounts and fill bars are identical"
+ },
+ {
+  "case": "exit_check@fixture-timescale",
+  "key": "SOL/USDT:USDT|2024-02-08 14:00:15|short|rsi_high#1",
+  "field": "exitPrice",
+  "reason": "the synthetic intrabar path no longer lets the pre-move overshoot the bar range (0ba444ac, execution/sim/ohlc_profile.go PriceRange/MarketRate): a market fill at a fraction of the bar lands a few ticks away from the frozen v0.9.7 price; orders, amounts and fill bars are identical"
+ },
+ {
+  "case": "exit_check@fixture-timescale",
+  "key": "SOL/USDT:USDT|2024-02-08 14:00:15|short|rsi_high#1",
+  "field": "exitGot",
+  "reason": "the synthetic intrabar path no longer lets the pre-move overshoot the bar range (0ba444ac, execution/sim/ohlc_profile.go PriceRange/MarketRate): a market fill at a fraction of the bar lands a few ticks away from the frozen v0.9.7 price; orders, amounts and fill bars are identical"
+ },
+ {
+  "case": "exit_check@fixture-timescale",
+  "key": "SOL/USDT:USDT|2024-02-08 14:00:15|short|rsi_high#1",
+  "field": "profit",
+  "reason": "the synthetic intrabar path no longer lets the pre-move overshoot the bar range (0ba444ac, execution/sim/ohlc_profile.go PriceRange/MarketRate): a market fill at a fraction of the bar lands a few ticks away from the frozen v0.9.7 price; orders, amounts and fill bars are identical"
+ },
+ {
+  "case": "sl_tp@fixture-timescale",
+  "key": "BTC/USDT:USDT|2024-02-09 21:15:15|short|short#1",
+  "field": "entPrice",
+  "reason": "the synthetic intrabar path no longer lets the pre-move overshoot the bar range (0ba444ac, execution/sim/ohlc_profile.go PriceRange/MarketRate): a market fill at a fraction of the bar lands a few ticks away from the frozen v0.9.7 price; orders, amounts and fill bars are identical"
+ },
+ {
+  "case": "sl_tp@fixture-timescale",
+  "key": "BTC/USDT:USDT|2024-02-09 21:15:15|short|short#1",
+  "field": "entCost",
+  "reason": "the synthetic intrabar path no longer lets the pre-move overshoot the bar range (0ba444ac, execution/sim/ohlc_profile.go PriceRange/MarketRate): a market fill at a fraction of the bar lands a few ticks away from the frozen v0.9.7 price; orders, amounts and fill bars are identical"
+ },
+ {
+  "case": "sl_tp@fixture-timescale",
+  "key": "BTC/USDT:USDT|2024-02-09 21:15:15|short|short#1",
+  "field": "profit",
+  "reason": "the synthetic intrabar path no longer lets the pre-move overshoot the bar range (0ba444ac, execution/sim/ohlc_profile.go PriceRange/MarketRate): a market fill at a fraction of the bar lands a few ticks away from the frozen v0.9.7 price; orders, amounts and fill bars are identical"
+ },
+ {
+  "case": "sl_tp@fixture-timescale",
+  "key": "ETH/USDT:USDT|2024-02-11 17:45:15|long|long#1",
+  "field": "exitAt",
+  "reason": "the synthetic intrabar path no longer lets the pre-move overshoot the bar range (0ba444ac, execution/sim/ohlc_profile.go PriceRange/MarketRate): a market fill at a fraction of the bar lands a few ticks away from the frozen v0.9.7 price; orders, amounts and fill bars are identical"
+ },
+ {
+  "case": "sl_tp@fixture-questdb",
+  "key": "BTC/USDT:USDT|2024-02-09 21:15:15|short|short#1",
+  "field": "entPrice",
+  "reason": "the synthetic intrabar path no longer lets the pre-move overshoot the bar range (0ba444ac, execution/sim/ohlc_profile.go PriceRange/MarketRate): a market fill at a fraction of the bar lands a few ticks away from the frozen v0.9.7 price; orders, amounts and fill bars are identical"
+ },
+ {
+  "case": "sl_tp@fixture-questdb",
+  "key": "BTC/USDT:USDT|2024-02-09 21:15:15|short|short#1",
+  "field": "entCost",
+  "reason": "the synthetic intrabar path no longer lets the pre-move overshoot the bar range (0ba444ac, execution/sim/ohlc_profile.go PriceRange/MarketRate): a market fill at a fraction of the bar lands a few ticks away from the frozen v0.9.7 price; orders, amounts and fill bars are identical"
+ },
+ {
+  "case": "sl_tp@fixture-questdb",
+  "key": "BTC/USDT:USDT|2024-02-09 21:15:15|short|short#1",
+  "field": "profit",
+  "reason": "the synthetic intrabar path no longer lets the pre-move overshoot the bar range (0ba444ac, execution/sim/ohlc_profile.go PriceRange/MarketRate): a market fill at a fraction of the bar lands a few ticks away from the frozen v0.9.7 price; orders, amounts and fill bars are identical"
+ },
+ {
+  "case": "sl_tp@fixture-questdb",
+  "key": "ETH/USDT:USDT|2024-02-11 17:45:15|long|long#1",
+  "field": "exitAt",
+  "reason": "the synthetic intrabar path no longer lets the pre-move overshoot the bar range (0ba444ac, execution/sim/ohlc_profile.go PriceRange/MarketRate): a market fill at a fraction of the bar lands a few ticks away from the frozen v0.9.7 price; orders, amounts and fill bars are identical"
  }
 ]

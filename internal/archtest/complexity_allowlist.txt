@@ -3,3 +3,6 @@
 execution/ledger/book.go Book.Trade 77  # per-fill hot path: splitting it into stages made Trade/TradeResult escape to the heap (BookTrade 0 -> 3 allocs, +177%); keep it in one function
 execution/sim/ohlc_profile.go OHLCProfile.MatchPending 45  # per-bar match kernel (~18ns, 0 allocs): splitting into stage helpers measured +13..39% ns/op in BenchmarkMatchKernelBars (12 interleaved rounds); keep it in one function
 goods/filter_stat.go CorrelationFilter.filter 44  # backlog: sequential validation/normalisation; split into named stages when next touched
+strat/migrate/calls.go pass.selectorExpr 45  # backlog: one switch over the legacy API selectors of the migration rewriter; split into per-package stages when next touched
+strat/migrate/enter_var.go pass.enterVarCall 168  # backlog: AST rewrite of dynamic EnterReq variables, one case per legacy field; split into named stages when next touched
+strat/migrate/moves.go pass.packageSelector 42  # backlog: package-move table lookup of the migration rewriter; split when next touched
