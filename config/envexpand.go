@@ -38,6 +38,9 @@ var envNamePattern = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 type EnvPolicy struct {
 	mode   envMode
 	lookup func(name string) (string, bool)
+	// tolerateMissing turns an unset ${VAR} (env_var_missing) into a warning and an empty value instead of a
+	// configuration error. See TolerateMissing.
+	tolerateMissing bool
 }
 
 type envMode uint8
@@ -102,6 +105,15 @@ func EnvLookup(fn func(name string) (string, bool)) EnvPolicy {
 // unescaped. A field typed other than string (`port: ${PORT}`) holds text and fails or warns like any other text
 // of the wrong type. Never use it for a configuration that will run.
 func EnvKeepLiteral() EnvPolicy { return EnvPolicy{mode: envKeep} }
+
+// TolerateMissing returns the policy with unset ${VAR} references downgraded from a configuration error to a
+// warning (Spec.Warnings): the field stays empty. It is for the web workbench, which must open and browse data
+// and backtests without exchange credentials; a command that trades keeps the strict policy. Other env problems
+// (invalid reference, expansion disabled) stay errors.
+func (p EnvPolicy) TolerateMissing() EnvPolicy {
+	p.tolerateMissing = true
+	return p
+}
 
 // Enabled reports whether the policy expands any reference.
 func (p EnvPolicy) Enabled() bool { return p.mode == envAll || p.mode == envFunc }

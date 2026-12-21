@@ -62,7 +62,7 @@ func newDevRuntimeServer(root *Root, args *dev.CmdArgs, allowSetup bool, parse B
 	process := Process{
 		Root: root,
 		Load: config.LoadOptions{DataDir: config.ResolveDataDir(args.DataDir), TimeZone: args.TimeZone,
-			Configs: args.Configs, ConfigData: args.ConfigData, Env: config.EnvForCommand(args.NoEnvExpand)},
+			Configs: args.Configs, ConfigData: args.ConfigData, Env: config.EnvForCommand(args.NoEnvExpand).TolerateMissing()},
 		Log: config.LogOptions{File: args.LogFile, Level: args.LogLevel},
 	}
 	if process.Load.DataDir == "" {
@@ -84,6 +84,9 @@ func newDevRuntimeServer(root *Root, args *dev.CmdArgs, allowSetup bool, parse B
 		return nil, nil, errors.New("MCP research runtime is unavailable")
 	}
 	spec, err := process.loadSpec()
+	if err == nil {
+		config.LogStoredWarnings("workbench configuration", spec.Warnings())
+	}
 	if err != nil {
 		warnSetupOnly("configuration is invalid", err)
 		if !allowSetup {
@@ -115,6 +118,20 @@ func newDevRuntimeServer(root *Root, args *dev.CmdArgs, allowSetup bool, parse B
 		return nil, nil, err
 	}
 	rt, err := session.newRuntime(snapshot, core.RunModeData, btime.UTCStamp())
+	if err != nil && !session.netDisable {
+		// An unreachable exchange (blocked region, no proxy) must not take the whole workbench down: stored data,
+		// reports and back-tests need only the stored instrument master. Retry offline and say so.
+		first := err
+		session.netDisable = true
+		var retryErr *errs.Error
+		if rt, retryErr = session.newRuntime(snapshot, core.RunModeData, btime.UTCStamp()); retryErr == nil {
+			err = nil
+			fmt.Fprintf(os.Stderr, "WARN web: exchange unreachable, running OFFLINE on the stored instrument master (downloads and live data are unavailable; set venues.<id>.proxy or fix the network, then restart): %s\n", firstLine(first.Error()))
+		} else {
+			session.netDisable = false
+			fmt.Fprintf(os.Stderr, "WARN web: offline retry failed too: %s\n", firstLine(retryErr.Error()))
+		}
+	}
 	if err != nil {
 		warnSetupOnly("runtime could not start", err)
 		return setup(snapshot, session)

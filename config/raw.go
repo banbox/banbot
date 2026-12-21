@@ -257,7 +257,7 @@ func parseRawLayers(raws [][]byte, paths []string, userLevel []bool, lenient boo
 			return nil, errs.New(core.ErrBadConfig, yamlIssue(err, paths[i]))
 		}
 		for _, issue := range envIssues {
-			if lenient {
+			if lenient || (env.tolerateMissing && issue.Code == CodeEnvVarMissing) {
 				warnings = append(warnings, paths[i]+": "+issue.Message)
 			} else {
 				pendingEnv = append(pendingEnv, pendingEnvIssue{issue: issue, source: paths[i]})

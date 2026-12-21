@@ -193,3 +193,21 @@ func TestEnvPlaceholderOverriddenByLaterLayerIsNotAnError(t *testing.T) {
 		t.Fatalf("overridden placeholder reported: %v", err)
 	}
 }
+
+func TestEnvTolerateMissingWarnsInsteadOfFailing(t *testing.T) {
+	yml := []byte("accounts: {a: {prod: {api_key: '${BB_GONE_TOL}', api_secret: '${BB_GONE_TOL2}'}}}\n")
+	if _, err := ParseSpec(yml, "e.yml", EnvExpandAll()); err == nil {
+		t.Fatal("the strict policy must reject a missing variable")
+	}
+	spec, err := ParseSpec(yml, "e.yml", EnvExpandAll().TolerateMissing())
+	if err != nil {
+		t.Fatalf("a missing variable is only a warning here: %v", err)
+	}
+	if got := strings.Join(spec.Warnings(), "\n"); !strings.Contains(got, "BB_GONE_TOL") || !strings.Contains(got, "BB_GONE_TOL2") {
+		t.Fatalf("the missing variables must be reported: %q", got)
+	}
+	// only a missing variable is tolerated; an invalid reference stays an error
+	if _, err := ParseSpec([]byte("base_currency: ${BB-BAD}\n"), "e.yml", EnvExpandAll().TolerateMissing()); err == nil {
+		t.Fatal("an invalid reference must stay an error")
+	}
+}
