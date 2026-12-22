@@ -4,7 +4,7 @@
 	import { displayTimezone } from '$lib/stores/timezone';
 	import { fmtTime } from '$lib/dateutil';
 	import { fmtAmount } from '$lib/common';
-	import { fmtPct } from '$lib/format';
+	import { fmtOrderDrawdown, fmtPct } from '$lib/format';
 	import * as m from '$lib/paraglide/messages';
 	import type { ExOrder, InOutOrder } from '$lib/order/types';
 	import { Kpi, SideTag } from '$lib/ui';
@@ -183,7 +183,11 @@
 					trend={currentOrder.profit_rate}
 				/>
 				<Kpi compact label={m.max_pft_rate()} value={fmtPct(currentOrder.max_pft_rate)} />
-				<Kpi compact label={m.max_draw_down()} value={fmtPct(currentOrder.max_draw_down)} />
+				<Kpi
+					compact
+					label={m.max_draw_down()}
+					value={fmtOrderDrawdown(currentOrder.max_draw_down)}
+				/>
 			</div>
 		</section>
 
