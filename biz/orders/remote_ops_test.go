@@ -220,4 +220,12 @@ func TestRemoteOpsForceEnterFindsTheTaskByPair(t *testing.T) {
 	if _, err := service.Run(command); err != nil || manager.entries.Load() != 1 {
 		t.Fatalf("entries = %d, err = %v", manager.entries.Load(), err)
 	}
+	// a task paused by pair name is listed as paused and resumable
+	command.Action, command.Idempotency, command.Enable = control.RemoteActionSetJobEnabled, "pause", false
+	if _, err := service.Run(command); err != nil {
+		t.Fatal(err)
+	}
+	if got := service.JobControls("acc"); len(got) != 1 || got[0].Enabled || !got[0].CanToggle {
+		t.Fatalf("controls after pause = %+v", got)
+	}
 }

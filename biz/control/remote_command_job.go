@@ -96,6 +96,10 @@ func (s *RemoteCommandService) remoteJob(account string, id RemoteJobID) *strat.
 func (s *RemoteCommandService) JobControlState(account string, id RemoteJobID, job *strat.StratJob) *remoteJobState {
 	s.jobsMu.Lock()
 	defer s.jobsMu.Unlock()
+	// one state per task, however the caller named it (the dashboard sends no instrument id, listings do)
+	if job.Ins != nil {
+		id.Sid, id.Pair = job.Ins.ID, job.Ins.Symbol
+	}
 	key := remoteJobKey{account, id}
 	state := s.jobs[key]
 	if state == nil || state.job != job {
