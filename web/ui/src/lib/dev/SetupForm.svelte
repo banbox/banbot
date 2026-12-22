@@ -7,6 +7,7 @@
 	import {
 		isSecret,
 		secretDisplay,
+		failureKind,
 		setupChanges,
 		sharedDraft,
 		type SetupChanges,
@@ -130,7 +131,8 @@
 
 	async function load(nextAccount?: string, preserveShared = false) {
 		busy = true;
-		clearPasswords();
+		// switching accounts keeps the replacements typed for shared fields (the database URL)
+		clearPasswords(preserveShared);
 		errors = {};
 		setStatus('');
 		try {
@@ -182,8 +184,15 @@
 		errors = Object.fromEntries(
 			Object.entries(remoteErrors ?? {}).filter(([key]) => Object.hasOwn(labels, key))
 		);
-		const conflict = response.code === 409 || Object.values(errors).includes('conflict');
-		setStatus(conflict ? m.setup_conflict() : fallback, true);
+		const kind = failureKind(response.code, errors);
+		setStatus(
+			kind === 'conflict'
+				? m.setup_conflict()
+				: kind === 'invalid_fields'
+					? m.setup_review_fields()
+					: fallback,
+			true
+		);
 	}
 
 	async function submit(target?: 'database' | 'market') {

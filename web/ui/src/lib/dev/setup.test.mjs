@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { secretDisplay, secretMask, setupChanges, sharedDraft } from './setup.ts';
+import { failureKind, secretDisplay, secretMask, setupChanges, sharedDraft } from './setup.ts';
 
 const field = (key, group, kind, value) => ({ key, group, kind, value, effect: 'restart' });
 const fields = [
@@ -105,4 +105,11 @@ test('connection tests send only drafts relevant to the selected target', () => 
 		},
 		errors: {}
 	});
+});
+
+test('rejected inputs are not reported as a failed connection', () => {
+	assert.equal(failureKind(400, { 'database.max_pool_size': 'invalid' }), 'invalid_fields');
+	assert.equal(failureKind(400, { 'database.url': 'connection_failed' }), 'other');
+	assert.equal(failureKind(502, {}), 'other');
+	assert.equal(failureKind(409, {}), 'conflict');
 });
