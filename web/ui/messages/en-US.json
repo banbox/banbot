@@ -2091,7 +2091,6 @@
 	"dashm_select_all": "Select all",
 	"dashm_select_none": "Select none",
 	"dashm_close_all": "Close all",
-	"dashm_filtered_count": "Filtered: {shown}/{total}",
 	"dashm_orders_empty_title": "No matching orders",
 	"dashm_orders_empty_desc": "Change the filters above. Orders appear here once the bot places them.",
 	"dashm_exg_hint_title": "Look up exchange orders",

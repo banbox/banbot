@@ -112,7 +112,6 @@
 	let privateData = $state<'loading' | 'hub' | 'ready' | 'error'>('loading');
 	let privateRetry = $state(0);
 	let detailExchange = $state('');
-	let exFilter = $state('');
 	let selectedOrder = $state<InOutOrder | null>(null);
 	const setAgentContext = getContext<SetAgentContext | undefined>(agentContext);
 	$effect(() => {
@@ -301,7 +300,6 @@
 			return;
 		}
 		let res = rsp.items ?? [];
-		exFilter = '';
 
 		if (tabName === 'bot') {
 			if (res.length === 0 && page > currentPage) return;
@@ -310,11 +308,6 @@
 			banodList = res;
 			pageCursors = [...pageCursors.slice(0, page), ...(rsp.next_cursor ? [rsp.next_cursor] : [])];
 		} else if (tabName === 'exchange') {
-			if (search.status) {
-				const oldNum = res.length;
-				res = res.filter((od: BanExgOrder) => od.filled);
-				exFilter = m.dashm_filtered_count({ shown: res.length, total: oldNum });
-			}
 			exgodList = res;
 		} else {
 			exgposList = res;
@@ -1065,7 +1058,6 @@
 						submitSearch();
 					}}
 				>
-					{#if exFilter}<span class="text-xs text-info">{exFilter}</span>{/if}
 					<select class="select select-sm w-28" aria-label={m.side()} bind:value={search.dirt}>
 						<option value="">{m.side()}: {m.all()}</option>
 						<option value="long">{m.long()}</option>
