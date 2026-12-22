@@ -412,7 +412,7 @@ func (h *Portfolio) readStratJobs(ctx context.Context, acc string) (*stratJobs, 
 			lock.Unlock()
 			return nil, err
 		}
-		if od != nil {
+		if od != nil && od.Status < ormo.InOutStatusFullExit {
 			counts[orderKey{od.Symbol, od.Timeframe, od.Strategy}]++
 		}
 	}

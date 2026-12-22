@@ -15,6 +15,7 @@ import (
 	exgmarket "github.com/banbox/banbot/exg/market"
 	exgvenue "github.com/banbox/banbot/exg/venue"
 	"github.com/banbox/banbot/marketstate"
+	"github.com/banbox/banbot/orm/ormo"
 	"github.com/banbox/banbot/pkg/textx"
 	"github.com/banbox/banbot/web/live/common"
 	"github.com/banbox/banbot/web/live/portfolio"
@@ -105,6 +106,10 @@ func (h *Orders) calcProfits(acc string) (int, error) {
 	updated := 0
 	fails := make(map[string]bool)
 	for _, od := range openOds {
+		// the live table also keeps closed lots for a while, and a closed order is final
+		if od.Status >= ormo.InOutStatusFullExit {
+			continue
+		}
 		if price, ok := prices[int32(od.Sid)]; ok {
 			od.UpdateProfits(price)
 			if err := od.UpdateTrailing(price); err != nil {

@@ -10,6 +10,7 @@ import (
 	"github.com/banbox/banbot/entry/preflight"
 	"github.com/banbox/banbot/execution/account"
 	exgvenue "github.com/banbox/banbot/exg/venue"
+	"github.com/banbox/banbot/orm/ormo"
 	"github.com/banbox/banbot/web/live/common"
 	"github.com/banbox/banbot/web/mcp"
 	"github.com/banbox/banbot/web/op"
@@ -142,7 +143,10 @@ func (h *Orders) switchPositionMode(ctx context.Context, acc string, exchange ba
 	openOds, lock := h.OpenOrders(acc)
 	if lock != nil {
 		lock.Lock()
-		busy := len(openOds) > 0
+		busy := false
+		for _, od := range openOds {
+			busy = busy || od.Status < ormo.InOutStatusFullExit
+		}
 		lock.Unlock()
 		if busy {
 			return control.PositionModeSwitchResult{}, account.ErrPositionModeBusy

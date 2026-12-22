@@ -111,11 +111,14 @@ func (h *Portfolio) todayStatsCore(ctx context.Context, acc string) (*todayStats
 		return nil, errs.NewMsg(core.ErrBadConfig, "runtime orders are required")
 	}
 	lock.Lock()
-	dayOpenNum := len(openOds)
 	openList := make([]*ormo.InOutOrder, 0, len(openOds))
 	for _, od := range openOds {
-		openList = append(openList, od)
+		// closed lots stay in the live table for a while; the finished orders below count them
+		if od.Status < ormo.InOutStatusFullExit {
+			openList = append(openList, od)
+		}
 	}
+	dayOpenNum := len(openList)
 	lock.Unlock()
 	nowMS := h.NowMS()
 	conv := h.Deps.BaseConv(acc, openList)
