@@ -35,6 +35,7 @@
 	} from '$lib/ui';
 	import { acc } from '$lib/dash/store';
 	import { holdsRole } from '$lib/dash/roles';
+	import { closeAmount } from '$lib/dash/close-amount';
 	import { watchDashboard } from '$lib/dash/events';
 	import DiagnosticLinks from '$lib/dash/DiagnosticLinks.svelte';
 	import DiagnosticError from '$lib/dash/DiagnosticError.svelte';
@@ -389,7 +390,7 @@
 	}
 
 	function onPosAmountChg(percent: number) {
-		closeExgPos.amount = parseFloat(((closeExgPos.initAmount * percent) / 100).toFixed(5));
+		closeExgPos.amount = closeAmount(closeExgPos.initAmount, percent);
 	}
 
 	function showOrder(idx: number) {
