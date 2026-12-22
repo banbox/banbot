@@ -86,4 +86,8 @@ func TestLiveOpsAuthenticationAndAccountRoles(t *testing.T) {
 	request(http.MethodGet, "/remote_audit?source=web&actor=operator&action=set_entry_pause", "acc", guest, "", "", 200, `"status":"idempotent"`)
 	request(http.MethodGet, "/remote_audit", "acc", guest, "", "", 200, `"dropped":0`)
 	request(http.MethodGet, "/remote_audit?action=set_entry_pause", "read-only", admin, "", "", 200, `"records":[]`)
+	// delay_entry answers a rate limit like the other remote controls and is audited under the dashboard user
+	request(http.MethodPost, "/delay_entry", "acc", admin, `{"secs":1}`, "delay", 200, `"idempotent":false`)
+	request(http.MethodPost, "/delay_entry", "acc", admin, `{"secs":2}`, "delay2", 429, "rate limited")
+	request(http.MethodGet, "/remote_audit?actor=operator&action=trading_switch", "acc", admin, "", "", 200, `"actor":"operator"`)
 }

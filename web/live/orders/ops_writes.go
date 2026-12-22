@@ -283,14 +283,14 @@ func (h *Orders) delayEntry(ctx context.Context, acc string, in delayEntryIn) (d
 	p, _ := op.PrincipalFrom(ctx)
 	res, err := h.Remote.Run(control.RemoteCommand{
 		Source:      control.RemoteSourceWeb,
-		Actor:       strings.Clone(p.IP),
+		Actor:       remoteActor(p),
 		Account:     strings.Clone(acc),
 		Action:      control.RemoteActionTradingSwitch,
 		Idempotency: common.IdempotencyKey(ctx, in.IdempotencyKey),
 		UntilMS:     h.NowMS() + int64(in.Secs*1000),
 	})
 	if err != nil {
-		return delayEntryOut{}, err
+		return delayEntryOut{}, remoteError(err)
 	}
 	return delayEntryOut{AllowTradeAt: res.UntilMS, Idempotent: res.Idempotent}, nil
 }

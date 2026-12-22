@@ -9,6 +9,7 @@ import (
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/web/mcp"
 	"github.com/banbox/banbot/web/op"
+	"github.com/banbox/banexg/errs"
 	"github.com/gofiber/fiber/v2"
 )
 
@@ -74,21 +75,31 @@ func (h *Orders) runRemote(ctx context.Context, in remoteOpIn, cmd ctl.RemoteCom
 	if key == "" {
 		key = in.IdempotencyKey
 	}
-	actor := p.User
-	if actor == "" {
-		actor = p.IP
-	}
 	// the request buffer is pooled while the command outlives the request
-	cmd.Source, cmd.Actor, cmd.Account = ctl.RemoteSourceWeb, strings.Clone(actor), strings.Clone(p.Account)
+	cmd.Source, cmd.Actor, cmd.Account = ctl.RemoteSourceWeb, remoteActor(p), strings.Clone(p.Account)
 	cmd.Idempotency, cmd.Confirmed = strings.Clone(key), in.Confirm
 	res, rerr := h.Remote.Run(cmd)
 	if rerr != nil {
-		if rerr.Code == core.ErrOutOfResource {
-			return remoteResult{}, fiber.NewError(fiber.StatusTooManyRequests, rerr.Short())
-		}
-		return remoteResult{}, rerr
+		return remoteResult{}, remoteError(rerr)
 	}
 	return remoteResult{Idempotent: res.Idempotent, Submitted: res.Submitted, EntryUntilMS: res.UntilMS}, nil
+}
+
+// remoteActor is who the remote command audit names: the dashboard user, else the client address. The string is
+// copied because the request buffer is pooled while the audit record outlives the request.
+func remoteActor(p op.Principal) string {
+	if p.User != "" {
+		return strings.Clone(p.User)
+	}
+	return strings.Clone(p.IP)
+}
+
+// remoteError answers a rate-limited command with 429.
+func remoteError(err *errs.Error) error {
+	if err.Code == core.ErrOutOfResource {
+		return fiber.NewError(fiber.StatusTooManyRequests, err.Short())
+	}
+	return err
 }
 
 // remoteControlOps are the dashboard's remote controls (administrator role): manual entry, strategy parameters, job
