@@ -73,7 +73,7 @@ func (o *PendingOrder) AdvanceProtection(account AccountKey, instrument Instrume
 	if o.ProtectionDone == nil {
 		o.ProtectionDone = make(map[string]bool)
 	}
-	fillPrice := basis.Div(dnum.NewFromInt(held).Mul(instrument.QuantityStep).Mul(instrument.ContractSize))
+	fillPrice := instrument.AveragePrice(held, basis)
 	byKind := make(map[ProtectionKind]PositionProtection)
 	for _, spec := range specs {
 		byKind[spec.Kind] = spec

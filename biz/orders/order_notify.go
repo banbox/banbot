@@ -8,6 +8,7 @@ import (
 
 	"github.com/banbox/banbot/notify"
 	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/orm/odvalue"
 	"github.com/banbox/banbot/orm/ormo"
 )
 
@@ -48,8 +49,8 @@ func NewOrderMessage(od *ormo.InOutOrder, isEnter bool, account string) (msg map
 		"leverage":      od.Leverage,
 		"amount":        filled,
 		"price":         price,
-		"value":         filled * price,
-		"cost":          filled * price / od.Leverage,
+		"value":         odvalue.Value(od, price, filled, filled*price),
+		"cost":          odvalue.Value(od, price, filled, filled*price) / od.Leverage,
 		"strategy":      od.Strategy,
 		"pair":          od.Symbol,
 		"timeframe":     od.Timeframe,
@@ -219,7 +220,7 @@ func NewSignalOrderMsg(od *ormo.InOutOrder, isEnter bool, secret string, maxDela
 		Amount:       leg.Amount,
 		Filled:       leg.Filled,
 		Average:      leg.Average,
-		Cost:         leg.Filled * leg.Average,
+		Cost:         odvalue.Value(od, leg.Average, leg.Filled, leg.Filled*leg.Average),
 		Fee:          leg.Fee,
 		FeeAsset:     leg.FeeType,
 		Status:       int32(leg.Status),

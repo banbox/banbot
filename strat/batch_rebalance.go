@@ -7,6 +7,7 @@ import (
 	"slices"
 
 	"github.com/banbox/banbot/core"
+	"github.com/banbox/banbot/orm/odvalue"
 	"github.com/banbox/banbot/orm/ormo"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
@@ -604,7 +605,7 @@ func calcJobOrdersNotional(job *StratJob, orders []*ormo.InOutOrder, _ bool) flo
 				continue
 			}
 			if isFinitePositive(markPx) {
-				total += amt * markPx
+				total += odvalue.Value(od, markPx, amt, amt*markPx)
 			} else if hc := od.HoldCost(); isFinitePositive(hc) {
 				total += hc
 			}
@@ -618,7 +619,7 @@ func calcJobOrdersNotional(job *StratJob, orders []*ormo.InOutOrder, _ bool) flo
 				px = od.Enter.Price
 			}
 			if isFinitePositive(px) {
-				total += od.Enter.Amount * px
+				total += odvalue.Value(od, px, od.Enter.Amount, od.Enter.Amount*px)
 			}
 		}
 	}

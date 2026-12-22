@@ -141,3 +141,20 @@ func TestIntentBridgeExitOwnershipFiltersAndQuantity(t *testing.T) {
 		}
 	}
 }
+
+// Inverse contracts are sized in coin: 1 contract of 100 USD at 50000 is 0.002 BTC, so a 0.021 BTC stake buys 10
+// contracts (0.02 BTC). Priced as size x price (100 x 50000 = 5,000,000) every entry was rejected.
+func TestIntentBridgeInverseEntrySizing(t *testing.T) {
+	c := bridgeContext()
+	c.Valuation = ledger.ValuationInversePerpetual
+	c.QuantityStep, c.ContractSize, c.ReferencePrice = dnum.NewFromInt(1), dnum.NewFromInt(100), dnum.NewFromInt(50000)
+	c.StrategyNAV, c.MaxNotional = dnum.NewFromInt(1), dnum.RequireFromString("0.02")
+	got, err := BridgeEntryReq(c, &strat.EnterReq{LegalCost: 0.021})
+	if err != nil || got.Intent.QuantitySteps != 10 {
+		t.Fatal(got, err)
+	}
+	// 12 contracts are 0.024 BTC, above the 0.02 BTC allowance
+	if _, err := BridgeEntryReq(c, &strat.EnterReq{Amount: 12}); err != errEntrySizeRejected {
+		t.Fatal("allowance ignored", err)
+	}
+}

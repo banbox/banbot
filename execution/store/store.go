@@ -410,7 +410,7 @@ func validateRealOrder(order *ledger.OrderIntent, nowMS int64) error {
 	if !ledger.CanonicalID(order.ID) || !ledger.CanonicalID(order.PlanID) || order.Steps <= 0 || (order.Side != ledger.Buy && order.Side != ledger.Sell) || order.Limit.IsNegative() || order.PostOnly && !order.Limit.IsPositive() || nowMS < 0 {
 		return errors.New("execution: invalid real order")
 	}
-	if order.Steps < order.Instrument.MinSteps || !order.ReduceOnly && order.Instrument.Notional(order.Steps, order.Observation.Price).LessThan(order.Instrument.MinNotional) {
+	if order.Steps < order.Instrument.MinSteps || !order.ReduceOnly && order.Instrument.BelowMinNotional(order.Steps, order.Observation.Price) {
 		return errors.New("execution: order below instrument minimum units/notional")
 	}
 	var sum int64

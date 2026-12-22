@@ -222,12 +222,15 @@ func filterByMinCostWithRuntime(exchange banexg.Venue, symbols []*SymbolVol, cfg
 			continue
 		}
 		minAmt := mar.Limits.Amount.Min
-		minCost := minAmt * item.Price
+		// in the quote currency: amount x price, or the face value of an inverse contract
+		minCost := banexg.FillCost(mar, minAmt, item.Price)
 		// 部分市场只给出最小名义价值（Amount.Min 为 0），取两者较大者
 		if mar.Limits.Cost.Min > minCost {
 			minCost = mar.Limits.Cost.Min
 		}
-		if item.Rate > 0 {
+		if mar.Inverse && item.Price > 0 && strings.EqualFold(cfg.BaseCurrency, mar.Settle) {
+			minCost /= item.Price // a stake in the settlement (base) currency needs no FX rate
+		} else if item.Rate > 0 {
 			minCost *= item.Rate // the stake is in the base currency, the market's limits in its quote currency
 		}
 		if accCost < minCost {

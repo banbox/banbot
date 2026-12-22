@@ -335,3 +335,38 @@ func TestHubViewProfitRateUsesContractSize(t *testing.T) {
 		t.Fatalf("profit = %v, rate = %v, want 0.2 and 0.2", od.Profit, od.ProfitRate)
 	}
 }
+
+// An inverse lot: 5 contracts at 40000 (0.0125 BTC) and 5 at 50000 (0.01 BTC), 100 USD each.
+//   - average entry 1000/0.0225 = 44444.44 (also the ladder's reference);
+//   - mark 50000: long unrealized 0.0225 - 0.02 = 0.0025 BTC, rate 0.0025/0.0225 = 1/9;
+//   - exit 5 at 50000 (0.01 BTC, realized 0.01125 - 0.01 = 0.00125), remaining 5 marked at 40000:
+//     0.01125 - 0.0125 = -0.00125, total 0.
+func TestHubViewInverseLot(t *testing.T) {
+	m := hubProjectionTestManager(t)
+	i := m.Config.Bridge.Instruments["BTC"]
+	i.Valuation, i.SettlementCurrency, i.MoneyScale = ledger.ValuationInversePerpetual, "BTC", 8
+	i.QuantityStep, i.ContractSize = dnum.NewFromInt(1), dnum.NewFromInt(100)
+	m.Config.Bridge.Instruments["BTC"] = i
+	lot := hubViewTestLot(t, m, nil)
+	lot.EntryCost = dnum.RequireFromString("0.0225")
+	near := func(a, b float64) bool { return math.Abs(a-b) < 1e-9 }
+	if avg := m.lotAverage(lot).InexactFloat64(); !near(avg, 1000/0.0225) {
+		t.Fatal("ladder average", avg)
+	}
+	m.marks = map[string]float64{"BTC": 50000}
+	od, err := m.viewLocked(lot, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !near(od.Enter.Average, 1000/0.0225) || !near(od.Profit, 0.0025) || !near(od.ProfitRate, 1.0/9) || !near(od.EnterCost(), 0.0225) {
+		t.Fatal("open view", od.Enter.Average, od.Profit, od.ProfitRate, od.EnterCost())
+	}
+	lot.Exited, lot.ExitCost, lot.Realized = 5, dnum.RequireFromString("0.01"), dnum.RequireFromString("0.00125")
+	m.marks["BTC"] = 40000
+	if od, err = m.viewLocked(lot, true); err != nil {
+		t.Fatal(err)
+	}
+	if !near(od.Exit.Average, 50000) || !near(od.Profit, 0) {
+		t.Fatal("partial view", od.Exit.Average, od.Profit)
+	}
+}

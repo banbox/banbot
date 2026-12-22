@@ -949,7 +949,7 @@ func viewExit(od *ormo.InOutOrder, lot *HubProjectedLot, p ledger.PendingDefinit
 	}
 
 	if lot.Exited > 0 {
-		od.Exit.Average = lot.ExitCost.Div(dnum.NewFromInt(lot.Exited).Mul(instrument.QuantityStep).Mul(instrument.ContractSize)).InexactFloat64()
+		od.Exit.Average = instrument.AveragePrice(lot.Exited, lot.ExitCost).InexactFloat64()
 		status, exitStatus, _ := exitProgress(lot.Entered, lot.Exited)
 		od.Status = status
 		if exitStatus == ormo.OdStatusClosed {
@@ -1030,7 +1030,7 @@ func (m *TSOrderMgr) viewLocked(lot *HubProjectedLot, latest bool) (*ormo.InOutO
 	}
 	if status, enterStatus, ok := enterProgress(quantity.InexactFloat64(), amount); ok && quantity.IsPositive() {
 		od.Status, od.Enter.Status = status, enterStatus
-		od.Enter.Average = lot.EntryCost.Div(quantity.Mul(instrument.ContractSize)).InexactFloat64()
+		od.Enter.Average = instrument.AveragePrice(lot.Entered, lot.EntryCost).InexactFloat64()
 	}
 	if lot.Exited > 0 || r.ExitQuantitySteps > 0 || latest && p.Order.Exit != nil {
 		viewExit(od, lot, p, instrument, quantity, latest)

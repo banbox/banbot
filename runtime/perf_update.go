@@ -10,6 +10,7 @@ import (
 	"github.com/banbox/banbot/biz"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/internal/goroutine"
+	"github.com/banbox/banbot/orm/odvalue"
 	"github.com/banbox/banbot/orm/ormo"
 	"go.uber.org/zap"
 )
@@ -174,7 +175,7 @@ func perfWithRate(od *ormo.InOutOrder) {
 		} else if od.Enter.Price > 0 {
 			price = od.Enter.Price
 		}
-		if notional := price * od.Enter.Filled; notional > 0 {
+		if notional := odvalue.Value(od, price, od.Enter.Filled, price*od.Enter.Filled); notional > 0 {
 			od.ProfitRate = od.Profit / notional
 		}
 	}

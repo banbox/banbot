@@ -7,6 +7,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/banbox/banbot/orm/odvalue"
 	"github.com/banbox/banbot/rtenv"
 
 	"github.com/banbox/banbot/marketstate"
@@ -520,7 +521,12 @@ func badStopLossErr(symbol string, slPrice, enterPrice float64, short bool, dirT
 
 // sizeByRisk sets LegalCost so that hitting the stop loss loses RiskRate of the equity.
 func (s *StratJob) sizeByRisk(req *EnterReq, enterPrice, curSLPrice float64) {
-	slDistRate := math.Abs(enterPrice-curSLPrice) / enterPrice
+	// loss per unit of notional: |entry-stop|/entry, or /stop for an inverse contract (PnL = face x (1/entry - 1/stop))
+	lossBase := enterPrice
+	if s.Ins != nil && s.Ins.Inverse {
+		lossBase = curSLPrice
+	}
+	slDistRate := math.Abs(enterPrice-curSLPrice) / lossBase
 	if slDistRate <= 0 {
 		return
 	}
@@ -1059,8 +1065,8 @@ func (v JobOrders) AvgPrice(side Side, enterTag string) float64 {
 		totalCost += od.HoldCost()
 		totalAmount += od.HoldAmount()
 	}
-	if totalAmount > 0 {
-		return totalCost / totalAmount
+	if totalAmount > 0 && len(orders) > 0 {
+		return odvalue.AveragePrice(orders[0], totalCost, totalAmount)
 	}
 	return 0
 }
@@ -1129,7 +1135,7 @@ func (JobOrders) AvgCost(odList ...*ormo.InOutOrder) float64 {
 	if totalAmt == 0 {
 		return 0
 	}
-	return totalCost / totalAmt
+	return odvalue.AveragePrice(odList[0], totalCost, totalAmt)
 }
 
 func (f JobFeeds) TmpEnv(stamp int64, o, h, l, c, v, quote, buyVolume float64, tradeNum int64) *ta.BarEnv {

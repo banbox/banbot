@@ -360,12 +360,15 @@ func floatBoundary(value dnum.Dec) (float64, error) {
 	return n, nil
 }
 
-// venueNotional turns banexg's Order.Cost (Filled x Average, no contract multiplier) into the settlement notional
-// the ledger books: Notional(filled, average). Without it a lot-quoted contract (ContractSize 10) is booked at a
-// tenth of its value and at a tenth of its price. An inverse contract's Cost is a face value, not price based, and
-// is kept as reported.
-func venueNotional(cost dnum.Dec, instrument ledger.Instrument) dnum.Dec {
-	if instrument.IsInverse() || !instrument.ContractSize.IsPositive() {
+// venueNotional turns banexg's Order.Cost into the settlement notional the ledger books: Notional(filled,
+// average). A linear Cost is Filled x Average without the contract multiplier (a lot-quoted contract, ContractSize
+// 10, would be booked at a tenth of its value and price); an inverse Cost is the quote face value of the fills,
+// not an amount in the settlement currency, so the notional is computed from the average fill price.
+func venueNotional(cost, average dnum.Dec, filled int64, instrument ledger.Instrument) dnum.Dec {
+	if instrument.IsInverse() {
+		return instrument.Notional(filled, average)
+	}
+	if !instrument.ContractSize.IsPositive() {
 		return cost
 	}
 	return cost.Mul(instrument.ContractSize)
@@ -646,7 +649,13 @@ func (a *BanexgAdapter) orderSnapshot(raw *banexg.Order, order ledger.StoredOrde
 	if err != nil || cost.IsNegative() || filled > 0 && !cost.IsPositive() {
 		return ledger.QueryResult{}, errors.New("execution: banexg cumulative cost incomplete")
 	}
-	cost = venueNotional(cost, instrument)
+	average := dnum.Zero
+	if instrument.IsInverse() && filled > 0 {
+		if average, err = ledger.DecimalBoundary(raw.Average); err != nil || !average.IsPositive() {
+			return ledger.QueryResult{}, errors.New("execution: banexg inverse fill lacks its average price")
+		}
+	}
+	cost = venueNotional(cost, average, filled, instrument)
 	fee := dnum.Zero
 	if raw.Fee != nil {
 		if raw.Fee.Currency != instrument.SettlementCurrency {
@@ -669,7 +678,7 @@ func (a *BanexgAdapter) orderSnapshot(raw *banexg.Order, order ledger.StoredOrde
 	}
 	price := order.Intent.Observation.Price
 	if filled > 0 {
-		price = cost.Div(instrument.Notional(filled, dnum.NewFromInt(1)))
+		price = instrument.AveragePrice(filled, cost)
 	}
 	if !price.IsPositive() {
 		price = dnum.NewFromInt(1)

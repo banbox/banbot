@@ -119,7 +119,7 @@ func planInstrument(request CombinedRebalance, r InstrumentRebalance, facts Reba
 		return p, err
 	}
 	for _, leg := range coordination.Legs {
-		if leg.Steps < r.Instrument.MinSteps || !leg.ReduceOnly && r.Instrument.Notional(leg.Steps, price).LessThan(r.Instrument.MinNotional) {
+		if leg.Steps < r.Instrument.MinSteps || !leg.ReduceOnly && r.Instrument.BelowMinNotional(leg.Steps, price) {
 			return p, &VenueMinimumError{Instrument: r.Instrument.ID}
 		}
 	}

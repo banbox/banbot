@@ -129,7 +129,12 @@ func externalTradeEvents(raw *banexg.Order, instrument ledger.Instrument, totals
 			return nil, errors.New("execution: external trade price is incomplete")
 		}
 		tradeCost, err := ledger.DecimalBoundary(trade.Cost)
-		if err != nil || !tradeCost.Equal(instrument.Notional(steps, price)) {
+		// an inverse Cost is the face value of the fill, not an amount in the settlement currency
+		expected := instrument.Notional(steps, price)
+		if instrument.IsInverse() {
+			expected = dnum.NewFromInt(steps).Mul(instrument.QuantityStep).Mul(instrument.ContractSize)
+		}
+		if err != nil || !tradeCost.Equal(expected) {
 			return nil, errors.New("execution: external trade cost does not match exact units")
 		}
 		tradeFee, err := ledger.DecimalBoundary(trade.Fee.Cost)

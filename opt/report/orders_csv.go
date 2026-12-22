@@ -8,6 +8,7 @@ import (
 	"sort"
 	"strconv"
 
+	"github.com/banbox/banbot/orm/odvalue"
 	"github.com/banbox/banbot/orm/ormo"
 )
 
@@ -63,12 +64,12 @@ func WriteOrdersCSV(orders []*ormo.InOutOrder, outPath string, dateStr func(ms i
 		row[5] = dateStr(od.RealEnterMS())
 		row[6] = od.EnterTag
 		if od.Enter != nil {
-			row[7], row[8], row[9], row[10] = calcExOrder(od.Enter)
+			row[7], row[8], row[9], row[10] = calcExOrder(od, od.Enter)
 		}
 		row[11] = dateStr(od.RealExitMS())
 		row[12] = od.ExitTag
 		if od.Exit != nil {
-			row[13], row[14], row[15], row[16] = calcExOrder(od.Exit)
+			row[13], row[14], row[15], row[16] = calcExOrder(od, od.Exit)
 		}
 		// funding is the ledger's own entry of the order (positive = paid), not part of the exit fee
 		funding := od.GetInfoFloat64("funding")
@@ -85,12 +86,12 @@ func WriteOrdersCSV(orders []*ormo.InOutOrder, outPath string, dateStr func(ms i
 	return nil
 }
 
-func calcExOrder(od *ormo.ExOrder) (string, string, string, string) {
+func calcExOrder(order *ormo.InOutOrder, od *ormo.ExOrder) (string, string, string, string) {
 	price := od.Average
 	if price == 0 {
 		price = od.Price
 	}
-	exitGot := price * od.Filled
+	exitGot := odvalue.Value(order, price, od.Filled, price*od.Filled)
 	priceStr := strconv.FormatFloat(price, 'f', 8, 64)
 	amtStr := strconv.FormatFloat(od.Filled, 'f', 8, 64)
 	valStr := strconv.FormatFloat(exitGot, 'f', 4, 64)

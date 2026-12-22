@@ -111,7 +111,7 @@ func (m *TSOrderMgr) adoptTakeoversLocked(page exacct.TimeSeriesProjectionPage, 
 		if !bound {
 			instrument := m.Config.Bridge.Instruments[symbol]
 			quantity := absSharedSteps(request.ExpectedSignedSteps)
-			price := adopted.Position.CostBasis.Div(dnum.NewFromInt(quantity).Mul(request.Instrument.QuantityStep).Mul(request.Instrument.ContractSize))
+			price := request.Instrument.AveragePrice(quantity, adopted.Position.CostBasis)
 			amount := dnum.NewFromInt(quantity).Mul(instrument.QuantityStep).InexactFloat64()
 			short := request.ExpectedSignedSteps < 0
 			payload, err := json.Marshal(TimeSeriesEntryPayload{
