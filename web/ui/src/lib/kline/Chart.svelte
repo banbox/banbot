@@ -358,7 +358,7 @@
 	// 监听周期变化
 	const period = derived(save, ($save) => $save.period.timeframe);
 	const stopPeriod = period.subscribe(() => {
-		if ($ctx.loadingKLine) return;
+		// a switch during a load is honoured: the newer request supersedes the running one
 		if (customLoad) {
 			fireLoadBump();
 			return;
@@ -369,7 +369,7 @@
 	// 监听币种变化
 	const symbol = derived(save, ($save) => $save.symbol.ticker);
 	const stopSymbol = symbol.subscribe(() => {
-		if ($ctx.loadingKLine) return;
+		// a switch during a load is honoured: the newer request supersedes the running one
 		if (customLoad) {
 			fireLoadBump();
 			return;
