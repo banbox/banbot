@@ -37,6 +37,8 @@ export interface BacktestDetail {
 	plots: BackTestPlots;
 	totProfit: number;
 	totProfitPct: number;
+	/** set when the funds never got a rate to the base currency: totProfitPct and totalInvest mean nothing */
+	returnUnavailable?: string;
 	winRatePct: number;
 	orderNum: number;
 	maxDrawDownPct: number;

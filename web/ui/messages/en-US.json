@@ -3006,6 +3006,7 @@
 	"research_return_annual_obs": "{days} observation days",
 	"research_annual_reason_no_observations": "no observation days",
 	"research_annual_reason_too_short": "fewer than 30 observation days",
+	"return_unavailable_investment": "n/a: the funds have no rate to the base currency",
 	"research_annual_reason_total_loss": "equity reached zero",
 	"research_annual_reason_no_annual_days": "report has no annual days",
 	"research_annual_reason_overflow": "annualised value overflows",

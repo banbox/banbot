@@ -1609,6 +1609,7 @@ binance,BTC/USDT:USDT,2022-01-01,5,0.001,0.0004
 - 订单结算币取 `InOutOrder.Currency()`（账本 `OrderLedger.Currency`）。`ormo.BaseConv{Base, Rate}` 由 `biz.RuntimeDeps.BaseConv` 构造：基础币取钱包基础币，其次配置 `base_currency`，再次首单结算币；汇率依次为固定 `fx_rates`、存储的 FX 序列在订单时刻的汇率、钱包当前汇率。每单按其出场时刻汇率折算；基础币或无币种订单不折算。
 - 报表的初始权益（`wallet_amounts` 折算，`orderEquityCurve`）先取运行时价格（基准币与 `pegged_currencies` 为 1），无价格再用同一 `BaseConv` 在首单时刻折算（含固定 `fx_rates`），仍无汇率则报 `no valid runtime price for wallet currency`。
 - **缺汇率不按 0、也不静默跳过**：该币种订单被排除出金额合计，并记入 `BTResult.FXUnavailable`、`RowPart.FXUnavailable`（`opt/report`）、`TradeSummary.FXUnavailable`（`fx_unavailable`，`ormo.SummarizeTradesIn`）与 `/today_num`、`/statistics` 的 `fxUnavailable`；文本报告多一行 `FX Unavailable (excluded)`。`SummarizeTradesIn(orders, conv)` 不解析符号字符串，订单须同币种或传入 `conv`。
+- **初始投入的估值**：`TotalInvest` 是初始资金按基础货币的价值。资金含非基础货币且构建钱包时尚无价格（如 `base_currency: USD`、资金只有 BTC）时，`BackTestLite.priceInvest` 在首根非预热 bar 处按当时价格（预热末收盘，无预热则为该 bar）估值一次；此后最终余额随该币种汇率波动，`calcDiff` 记 0、不报账实不符。始终得不到汇率时 `totalInvest=0`、`totProfitPct=0`、`returnUnavailable="investment_unpriced"`（仅此时出现），文本报告与页面显示 n/a，试验指标的收益为 `null`；任何情况下不输出 `Inf`/`NaN`（无订单时均值行同样为 n/a）。爆仓钳位在无投入估值时不改写利润。
 
 **年化因子**
 

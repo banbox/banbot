@@ -3006,6 +3006,7 @@
 	"research_return_annual_obs": "{days} 个观测日",
 	"research_annual_reason_no_observations": "没有观测日",
 	"research_annual_reason_too_short": "观测日不足 30 天",
+	"return_unavailable_investment": "无法计算：资金币种没有到基础货币的汇率",
 	"research_annual_reason_total_loss": "权益已归零",
 	"research_annual_reason_no_annual_days": "报告缺少年化天数",
 	"research_annual_reason_overflow": "折算结果溢出",

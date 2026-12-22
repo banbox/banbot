@@ -1052,7 +1052,9 @@ ${m.holding()}: ${fmtDuration((td.exit_at - td.enter_at) / 1000)}`;
 					label: m.total_invest(),
 					value: task?.walletAmount
 						? formatNumber(task.walletAmount)
-						: formatNumber(detail.totalInvest)
+						: detail.returnUnavailable
+							? m.return_unavailable_investment()
+							: formatNumber(detail.totalInvest)
 				},
 				{ label: m.final_balance(), value: formatNumber(detail.finBalance) },
 				{ label: m.total_withdraw(), value: formatNumber(detail.finWithdraw) },
@@ -1419,11 +1421,12 @@ ${m.holding()}: ${fmtDuration((td.exit_at - td.enter_at) / 1000)}`;
 				{#if task?.status == 3}
 					{@const annual = annualReturnView(detail)}
 					{@const metricRows = metricExportRows({
-						initial_equity: task?.walletAmount || detail.totalInvest,
+						initial_equity:
+							task?.walletAmount || (detail.returnUnavailable ? null : detail.totalInvest),
 						final_balance: detail.finBalance,
 						total_withdrawn: detail.finWithdraw,
 						total_profit: detail.totProfit,
-						total_return_pct: detail.totProfitPct,
+						total_return_pct: detail.returnUnavailable ? null : detail.totProfitPct,
 						annualized_return_pct: annual.status === 'ready' ? annual.pct : null,
 						annualized_return_days: annual.status === 'old' ? null : annual.days,
 						win_rate_pct: detail.winRatePct,
@@ -1443,9 +1446,11 @@ ${m.holding()}: ${fmtDuration((td.exit_at - td.enter_at) / 1000)}`;
 					<div class="bb-kpis kpi-grid">
 						<Kpi
 							label={m.profit_rate()}
-							value={formatPercent(detail.totProfitPct, 1)}
-							trend={detail.totProfitPct}
-							sub={`${m.tot_profit()} ${formatNumber(detail.totProfit, 2)}`}
+							value={detail.returnUnavailable ? '-' : formatPercent(detail.totProfitPct, 1)}
+							trend={detail.returnUnavailable ? undefined : detail.totProfitPct}
+							sub={detail.returnUnavailable
+								? m.return_unavailable_investment()
+								: `${m.tot_profit()} ${formatNumber(detail.totProfit, 2)}`}
 						/>
 						<Kpi
 							label={m.annualized_return()}
