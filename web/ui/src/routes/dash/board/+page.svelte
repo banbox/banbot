@@ -148,8 +148,10 @@
 		order_halt: (detail: string) => m.mm_alert_order_halt_hint({ detail }),
 		roll_failed: (detail: string) => m.mm_alert_roll_failed_hint({ detail })
 	};
+	// Date.now() is not reactive: tick so an expired pause stops reading as "no entries"
+	let now = $state(getUTCStamp());
 	let entryStatus = $derived(
-		data.allowTradeAt <= getUTCStamp()
+		data.allowTradeAt <= now
 			? m.allow_entry()
 			: m.no_entry_until({ date: fmtTime(data.allowTradeAt, $displayTimezone, true) })
 	);
@@ -159,6 +161,8 @@
 	const canRefreshWallet = $derived(holdsRole($acc.role, 'operate'));
 
 	async function saveAllowEntry() {
+		// a cleared field is null, which would post 0 and lift an existing pause
+		if (delayHours == null || !(delayHours >= 0)) return;
 		const secs = delayHours * 3600;
 		const isCurrent = receiptSession.capture();
 		const rsp = await postAccApi('/delay_entry', { secs });
@@ -189,6 +193,7 @@
 	}
 
 	onMount(() => {
+		const clock = setInterval(() => (now = getUTCStamp()), 5000);
 		const unsubscribe = acc.subscribe((account) => {
 			if (receiptSession.select(account)) timingReceipt = walletReceipt = undefined;
 			selectCurveAccount(account.id);
@@ -196,6 +201,7 @@
 		return () => {
 			receiptSession.select();
 			unsubscribe();
+			clearInterval(clock);
 			clearTimeout(curveTimer);
 			curveRequest++;
 		};
@@ -229,7 +235,7 @@
 		resume_entries: m.approvals_action_resume
 	};
 
-	const entryAllowed = $derived(data.allowTradeAt <= getUTCStamp());
+	const entryAllowed = $derived(data.allowTradeAt <= now);
 	const envText = $derived(
 		data.env === 'dry_run'
 			? m.env_dry_run()

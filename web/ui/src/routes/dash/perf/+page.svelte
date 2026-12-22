@@ -127,19 +127,26 @@
 		const request = ++performanceRequest;
 		const times = timeFilters(timezone);
 		if (!times) return;
+		// every pair selected means no filter: the server limits the list to 100 names
+		const none = allPairs.length > 0 && selectedPairs.length === 0;
 		const data = {
 			group_by: tabName,
-			pairs: selectedPairs,
+			pairs: selectedPairs.length < allPairs.length ? selectedPairs : undefined,
 			...times,
 			timezone
 		};
 
 		loading = true;
 		appliedRange = { start: times.start_ms, end: times.end_ms };
-		const rsp = await getAccApi('/performance', data);
+		// an empty selection shows nothing; sending no pairs would show everything
+		const rsp = none ? { code: 200 } : await getAccApi('/performance', data);
 		if (request !== performanceRequest) return;
 		loading = false;
 		loaded = true;
+		if (rsp.code !== 200) {
+			alerts.error(rsp.msg || m.ui_load_failed());
+			return;
+		}
 		totals = perfTotals(rsp.total);
 		dataList.splice(0, dataList.length, ...(rsp.items ?? []));
 		exitTags.splice(0, exitTags.length, ...(rsp.exits ?? []));
