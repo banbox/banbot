@@ -230,6 +230,14 @@ func (h *Portfolio) statisticsCore(ctx context.Context, acc string) (*accountSta
 	if err != nil {
 		return nil, err
 	}
+	// an execution-backed runtime stores closed orders only: add its open projections like /orders does
+	if h.OrderReadExecutionBacked(acc) {
+		projected, err := h.projectedOpenOrders(ctx, acc, newBotOrderFilter(BotOrderArgs{}, false), BotOrderArgs{})
+		if err != nil {
+			return nil, err
+		}
+		orders = append(orders, projected...)
+	}
 	_, _, backed, _ := h.ExecutionAccount(acc)
 	var wallets *acct.VenueBalances
 	if !backed {
@@ -299,10 +307,17 @@ func (h *Portfolio) statisticsCore(ctx context.Context, acc string) (*accountSta
 	profitFactor := winValue / max(1e-6, math.Abs(lossValue))
 	winRate := float64(winNum) / float64(max(1, doneNum))
 
+	// the database returns orders by ID, not by entry time
 	firstEntMs, lastEntMs := int64(0), int64(0)
-	if odNum > 0 {
-		firstEntMs = orders[0].RealEnterMS()
-		lastEntMs = orders[len(orders)-1].RealEnterMS()
+	for _, od := range orders {
+		if od.Status < ormo.InOutStatusPartEnter || od.Status > ormo.InOutStatusFullExit {
+			continue
+		}
+		at := od.RealEnterMS()
+		if firstEntMs == 0 || at < firstEntMs {
+			firstEntMs = at
+		}
+		lastEntMs = max(lastEntMs, at)
 	}
 
 	expProfit, expRatio := stats.CalcExpectancy(dayProfits)
