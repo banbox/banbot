@@ -132,6 +132,7 @@ func InspectBacktestRunSpecWith(spec *config.Spec, opts InspectOptions) (*dev.Ba
 	if err != nil {
 		return nil, err
 	}
-	report.EffectiveConfig = string(raw)
+	// the preflight document is shown to the page: also hide notification recipients and URLs with credentials
+	report.EffectiveConfig = config.RedactConfigText(string(raw))
 	return report, nil
 }

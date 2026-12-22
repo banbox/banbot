@@ -226,6 +226,23 @@
 		void loadRuns();
 		void loadApprovals();
 		if (!current || !rows.some((r) => r.name === current)) await select(rows[0]?.name);
+		else await reloadVersions();
+	}
+
+	// A refresh picks up versions saved elsewhere (assistant, MCP). The view follows the newest version
+	// only when the newest was shown and not edited.
+	async function reloadVersions() {
+		const name = current;
+		if (!name) return;
+		const rsp = await api.history(name);
+		if (current !== name || rsp.code !== 200) return;
+		const previous = versions.at(-1)?.version;
+		versions = sortVersions((rsp.data ?? []) as HistoryVersion[]);
+		const last = versions.at(-1)?.version;
+		if (!last || last === previous) return;
+		diffB = last;
+		diffA = versions.at(-2)?.version ?? last;
+		if (!edited && (!shown || shown.version === previous)) await show(last);
 	}
 
 	async function loadRuns() {
@@ -285,6 +302,7 @@
 			notice = { text: failText(rsp.code, rsp.msg), error: true };
 			return;
 		}
+		if (shown?.version !== version) runOut = runErr = undefined;
 		shown = rsp.data as ScriptVersion;
 		draft = shown.source ?? '';
 	}
@@ -377,7 +395,10 @@
 		notice = { text: doneText(action, version), error: false };
 		const name = current;
 		await load(true);
-		if (name) await select(name);
+		if (!name) return;
+		await select(name);
+		// keep showing the version that was just turned on, not the newest one
+		if (action !== 'disable') await show(version);
 	}
 
 	async function copy(i: number, text: string) {

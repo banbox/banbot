@@ -138,7 +138,7 @@
 
 | 文件 | 作用 |
 |---|---|
-| `analysis.go` | 单因子分析结果 `Analysis`/`StrategyAnalysis`（`BuildStrategyAnalysis`、`AnalysisSchemaVersion`，见「核心类型与接口」；`Analysis.Issues` 为运行问题列表）；`AnalysisQuantiles`（默认 5）与 `MaxAnalysisQuantiles`（50） |
+| `analysis.go` | 单因子分析结果 `Analysis`/`StrategyAnalysis`（`BuildStrategyAnalysis`、`AnalysisSchemaVersion`，见「核心类型与接口」；`Analysis.Issues` 为运行问题列表，`Analysis.Incomplete` 为各策略输入快照不完整的决策汇总）；`AnalysisQuantiles`（默认 5）与 `MaxAnalysisQuantiles`（50） |
 | `icstats.go` | `ICStats`：每个标签的 IC / Rank IC 序列的 HAC（Newey-West，Bartlett 权重）显著性、有效样本数、偏度峰度，以及 `adjustICStats` 的 Benjamini-Hochberg 校正 |
 | `layered.go` | 分层分位组合回测：`LayerBook`（评估间保存各列各标签的漂移持仓）、`LayerSection`（每次调仓一条，写入报告）、`LayeredBacktest`/`LayerStats`（`buildLayers` 汇总净值与绩效） |
 | `decay.go` | 延迟衰减：`LaggedColumns`/`LagIC`、`lagICs`/`lagAutocorrelations`（逐决策）、`DecayAnalysis`（`buildDecay`）与指数拟合 `fitHalfLife` |
@@ -360,7 +360,7 @@ lifecycle policy 下的 PIT：被剔标的若已有标记/持仓/policy 状态�
 
 不变量：（1）评估设置只改变报告，不进入 `StrategyHash`/`ManifestID`，实盘不使用；（2）每个新统计只用传入 `Evaluate` 时已成熟、可见的标签与已冻结的因子值，没有前视；（3）旧事件缺少新字段时照常分析，对应对象为 nil/空，不推断；（4）不可得的数值一律为 null，不输出 0、NaN、Inf；（5）对 map 的累加按排序后的键进行，结果逐位确定。
 
-开发端 `/factor` 的预览编译独立表达式规格。启用研究后，工作台将 `BanDataDir/factor-archives` 中的归档快照传给现有 `research` 命令，使用表达式或内置 `momentum-vol` 定义及 `top-bottom-k-v1` 组合。默认执行账户隔离，资金费口径可声明 `execution.funding_policy: explicit-zero` 或 `required-stream`。结果查看器直接读 CLI 的清单与统计摘要、评估事件（标签名、IC、Rank IC、五分位收益）、组合事件与 panel 行。未成熟标签与关闭 panel 的行为遵循 CLI。任务上限为单个开发端实例同时运行一个，每任务 10 分钟、归档快照 128 MiB、输出 64 MiB，`BanDataDir/factor-research` 最多保留 32 个任务目录，由本地管理员清理。
+开发端 `/factor` 的预览编译独立表达式规格。启用研究后，工作台将 `BanDataDir/factor-archives` 中的归档快照传给现有 `research` 命令，使用表达式或内置 `momentum-vol` 定义及 `top-bottom-k-v1` 组合。默认执行账户隔离，资金费口径可声明 `execution.funding_policy: explicit-zero` 或 `required-stream`。结果查看器直接读 CLI 的清单与统计摘要、评估事件（标签名、IC、Rank IC、五分位收益）、组合事件与 panel 行。未成熟标签与关闭 panel 的行为遵循 CLI。任务上限为单个开发端实例同时运行一个，每任务 10 分钟、归档快照 128 MiB、输出 64 MiB，`BanDataDir/factor-research` 最多保留 32 个任务目录，由本地管理员清理。结果页展示运行问题与不完整决策的逐流明细；评估已成熟但没有任何可计价的前向收益时提示 `decision.expiry_ms`。页面自带示例用 1h 收盘价作价格流，因此设 `decision: {expiry_ms: 3600000}`。
 
 ### 9. 统计套利（配对、多腿篮子与截面残差套利）
 
@@ -450,6 +450,7 @@ lifecycle policy 下的 PIT：被剔标的若已有标记/持仓/policy 状态�
 **决策网格与 bar 时间戳。** 日历市场的 K 线标签约定（`doc/project/09_calendar.md`）：日线及更长周期 bar 的 `TimeMS` 是其首个交易日在日历时区的当地零点（A 股日线为前一日 16:00 UTC），`EndMS` 是最后一个出 bar 时段的真实收盘（15:00/16:00 当地），日内 bar 从首个出 bar 时段的开盘起算、按日截断（A 股 1h：09:30、10:30、13:00、14:00）。因子存储输入把 `EventTime` 与 `AvailableAt` 设为 `EndMS`，所以日线在收盘时可见，而不是在标签时刻。决策网格只有一条规则，`fcore.GridClock`（`factor/core/grid_clock.go`）：会话日历下网格点就是 `market/calendar.Grid` 的 bar 结束时刻（与时序引擎的 `cal.Bind(tf).Align`、聚合器同源，含夏令时），24x7 下是 `offset + k*interval` 的 UTC 倍数（3d/1w 取 `barGridOrigin`）。回放（`decisionGrid`、`replayInput`）、实盘（`Live.ValidateWarmup/advanceWarmGrids`、`runtime/shared_sources.go:closesDecisionGrid`）与研究面板（`fpanel.NewPanelGrid`，1d 的 `Times` 与 `GridClock` 逐点相同）使用同一个时钟。`classify` 要求 `row.EventTime == required.EventTime`：网格即 bar 结束时刻时，恰好在 T 收盘的那根 bar 才是被要求的 bar，该等式正确；其他日历的流必须使用 `AsOfField`（最新 `END <= T`）。
  - 参考日历：`Config.Decision.GridCalendar`/`GridCalendarID`（不进 YAML）由 `entry/factor_grid.go:bindFactorGridCalendar` 在存储回放与实盘入口按多数日历（`fpanel.MajorityCalendar`，平局取最小 id，24x7 记为“24x7”）自动绑定；参考日历为 24x7 时保持 UTC 网格；日历不覆盖运行窗口时以 `factor_grid_calendar_range` 失败。无法解析日历的品种（`Instrument.CalendarUnresolved()`）按 24x7 处理，其会话日历数据会与网格错位，见下条。
  - 错位诊断：回放结束时，被判无效、且已收盘、其 `EndMS` 不在网格上的必需行计入 `alignmentTally`。占必需行比例 `>= research.GridMisalignErrorShare`（0.5）时 `Result.Issues` 含错误 `factor_grid_misaligned`，运行状态为 `incomplete`；低于该比例为警告 `factor_grid_partly_misaligned`。`research.Issue` 为 `{severity, code, path, strategy_id, message, grid}`，`grid` 含周期、日历 id、必需/错位行数与占比、阈值、期望与实际 bar 相位（当日偏移）、最多 5 个样本（sid、symbol、source、结束时间、偏移、下一个网格点）与涉及的流。统计只观察决策轮次中不完整的快照，部分错位会被低估（例如未绑定日历的 A 股 1h 约报告 10% 而实际近半 bar 不被决策）。`tool factor-analysis --json` 的 `issues` 读取 `events.jsonl` 中 `run-completed` 行的这些问题（空列表表示干净）。
+ - 不完整决策：同一 `run-completed` 行的 `Incomplete>0` 时，分析的 `incomplete` 按策略给出 `decisions`/`incomplete` 与逐流 `streams`（`sid`、`source`、`timeframe`、`missing`、`invalid`、首末决策时点；`found_event_ms`/`want_event_ms` 为首个无效行的事件时间与应等于的决策时点）。`Result.IncompleteStreams` 同样记录首个无效行。开发端因子结果页与回测报告页展示 `issues` 与该汇总。
 
 **混合日历。** 决策网格跟随一个参考日历。其他日历的标的按 bar END 对齐：取 `END <= GridTime` 的最新 bar，同日较晚收盘的市场只贡献上一交易日的收盘。自上一网格以来没有新 bar 的标的沿用旧值并被标记为陈旧。陈旧值默认参与 rank/zscore/组内中性化（它是该时刻的最新已知信息），`Fresh`（DAG）或 `CSOptions.DropStale`/`Panel.Fresh`（面板）把它排除；硬上限（as-of 流的 `MaxAge`、`AlignOptions.MaxStaleMS`）使其无效。DAG 中该规则由 `AsOfField` + `StaleFlag` 表达，面板中由 `AlignBars` 实现（`StaleByInterval` 默认，`StaleBySameDate` 要求 bar 属于网格当日）。
 

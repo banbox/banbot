@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { lifecycleText } from '$lib/dash/lifecycle-labels';
 	import { getContext, onMount } from 'svelte';
 	import { agentContext, type SetAgentContext } from '$lib/agent/api';
 	import { pageDraft } from '$lib/agent/context';
@@ -1273,7 +1274,7 @@
 								<ul class="mt-2 space-y-1 text-[0.8125rem]">
 									{#each section.lifecycle.current.events as event, _i (_i)}
 										<li class="flex flex-wrap justify-between gap-x-3 wrap-anywhere">
-											<span>{event.kind} · {event.result}</span>
+											<span>{lifecycleText(event.kind, event.result)}</span>
 											{#if event.at_ms}<time class="num bb-subtle"
 													>{fmtTime(event.at_ms, $displayTimezone)}</time
 												>{/if}

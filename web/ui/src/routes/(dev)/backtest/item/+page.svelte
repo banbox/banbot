@@ -1495,10 +1495,7 @@ ${m.holding()}: ${fmtDuration((td.exit_at - td.enter_at) / 1000)}`;
 								.filter(Boolean)
 								.join(' · ') || undefined}
 						/>
-						<Kpi
-							label={m.ulcer_index()}
-							value={riskMetric(detail.ulcerIndex, '%')}
-						/>
+						<Kpi label={m.ulcer_index()} value={riskMetric(detail.ulcerIndex, '%')} />
 					</div>
 
 					{#if detail.fxUnavailable?.length}
@@ -1615,6 +1612,11 @@ ${m.holding()}: ${fmtDuration((td.exit_at - td.enter_at) / 1000)}`;
 								{/each}
 							</div>
 						</div>
+						{#if activeGroupTab === 'dates' && runInfo?.inputs?.displayTimezone && runInfo.inputs.displayTimezone !== $displayTimezone}
+							<p class="bb-muted px-3 py-1 text-xs">
+								{m.bt_date_groups_zone({ zone: String(runInfo.inputs.displayTimezone) })}
+							</p>
+						{/if}
 						{#if activeGroups.length}
 							<table class="table table-sm bb-table-sticky-first">
 								<thead>
@@ -1627,7 +1629,7 @@ ${m.holding()}: ${fmtDuration((td.exit_at - td.enter_at) / 1000)}`;
 										{#if groupHasRisk}
 											<th class="num">{m.sharpe_ratio()} / {m.sortino_ratio()}</th>
 											<th class="num">{m.ulcer_index()}</th>
-											{/if}
+										{/if}
 									</tr>
 								</thead>
 								<tbody>
@@ -1728,7 +1730,10 @@ ${m.holding()}: ${fmtDuration((td.exit_at - td.enter_at) / 1000)}`;
 					<ReturnAnalytics report={detail} />
 				</Panel>
 				<Panel title={m.bt_enters()} flush>
-					<FramePanel path={`/dev/bt_html?task_id=${id}&type=enters`} title={m.bt_enters()} />
+					<FramePanel
+						path={`/dev/bt_html?task_id=${id}&type=enters&timezone=${encodeURIComponent($displayTimezone)}`}
+						title={m.bt_enters()}
+					/>
 				</Panel>
 				<details
 					class="bb-panel"
@@ -1738,7 +1743,7 @@ ${m.holding()}: ${fmtDuration((td.exit_at - td.enter_at) / 1000)}`;
 						>{m.research_original_assets()}</summary
 					>
 					<FramePanel
-						path={`/dev/bt_html?task_id=${id}&type=assets`}
+						path={`/dev/bt_html?task_id=${id}&type=assets&timezone=${encodeURIComponent($displayTimezone)}`}
 						title={m.bt_assets()}
 						active={assetsOpen}
 						class="overflow-hidden rounded-b-md border-t border-base-300"

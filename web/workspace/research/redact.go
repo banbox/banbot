@@ -7,12 +7,14 @@ import (
 	"maps"
 	"net/url"
 	"os"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/web/workspace/fail"
 	"github.com/banbox/banbot/web/workspace/report"
 	"github.com/banbox/banbot/web/workspace/setup"
@@ -72,6 +74,7 @@ func redact(raw []byte, prefix string, sensitive func(*yaml.Node, string, string
 	}
 	secrets := make(map[string]Secret)
 	err := walk(&doc, "", "", func(node *yaml.Node, path, key string) (bool, error) {
+		config.RedactComments(node)
 		if !sensitive(node, path, key) {
 			return false, nil
 		}
@@ -105,6 +108,9 @@ func sensitiveField(node *yaml.Node, path, key string) bool {
 		(strings.Contains(path, `["rpc_channels"]`) && (lower == "url" || lower == "webhook")) {
 		return true
 	}
+	if node.Kind == yaml.ScalarNode && config.SecretScalar(pathKeys(path), node.Value) {
+		return true
+	}
 	if node.Kind != yaml.ScalarNode || node.Tag != "!!str" {
 		return false
 	}
@@ -112,6 +118,19 @@ func sensitiveField(node *yaml.Node, path, key string) bool {
 	return err == nil && endpoint.Host != "" &&
 		(endpoint.User != nil || endpoint.RawQuery != "" || endpoint.Fragment != "")
 }
+
+// pathKeys lists the mapping keys of a walk path ("[\"a\"][0][\"b\"]"), sequence positions omitted.
+func pathKeys(path string) []string {
+	var keys []string
+	for _, match := range walkKey.FindAllString(path, -1) {
+		if key, err := strconv.Unquote(match); err == nil {
+			keys = append(keys, key)
+		}
+	}
+	return keys
+}
+
+var walkKey = regexp.MustCompile(`"(?:[^"\\]|\\.)*"`)
 
 func walk(node *yaml.Node, path, key string, visit func(*yaml.Node, string, string) (bool, error)) error {
 	stop, err := visit(node, path, key)

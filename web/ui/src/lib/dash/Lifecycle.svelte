@@ -13,31 +13,10 @@
 		type LifecycleScope,
 		type LifecycleSnapshot
 	} from './lifecycle';
+	import { lifecycleKinds as kinds, lifecycleResults as results } from './lifecycle-labels';
 
 	let snapshot = $state<LifecycleSnapshot | null>(null);
 	let availability = $state<'loading' | 'ready' | 'unavailable'>('loading');
-	const kinds = {
-		startup: m.lifecycle_startup,
-		disconnect: m.lifecycle_disconnect,
-		recovery: m.lifecycle_recovery,
-		error: m.live_error,
-		stop_requested: m.lifecycle_stop_requested,
-		cancel_orders: m.lifecycle_cancel_orders,
-		order_finality: m.lifecycle_order_finality,
-		positions: m.lifecycle_positions,
-		stopped: m.lifecycle_stopped
-	} satisfies Record<LifecycleEvent['kind'], () => string>;
-
-	const results = {
-		started: { label: m.lifecycle_started, color: 'bb-muted' },
-		ok: { label: m.lifecycle_ok, color: 'text-success' },
-		failed: { label: m.lifecycle_failed, color: 'text-error' },
-		not_performed: { label: m.lifecycle_not_performed, color: 'text-warning' },
-		unconfirmed: { label: m.lifecycle_unconfirmed, color: 'text-warning' },
-		interrupted: { label: m.lifecycle_interrupted, color: 'text-warning' },
-		unknown: { label: m.live_unknown, color: 'bb-muted' }
-	} satisfies Record<LifecycleEvent['result'] | 'unknown', { label: () => string; color: string }>;
-
 	const attentionResults = new Set(['failed', 'interrupted', 'unconfirmed', 'not_performed']);
 	const needsAttention = (events: LifecycleEvent[], status: string) =>
 		status === 'interrupted' || events.some((event) => attentionResults.has(event.result));

@@ -99,6 +99,8 @@ func runLive(ctx context.Context, env *LiveEnv) (result error) {
 		return openErr
 	}
 	env.Session, env.Snapshot = session, snapshot
+	// registered first so that the shutdown messages of closeSession are still captured
+	defer session.captureGlobalLog()()
 	defer func() { result = errors.Join(result, env.closeSession()) }()
 	if err := env.openVenues(); err != nil {
 		return err

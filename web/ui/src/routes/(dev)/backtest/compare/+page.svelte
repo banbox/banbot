@@ -673,7 +673,7 @@
 				<FramePanel
 					title={m.compare_assets()}
 					class="overflow-hidden rounded-b-md"
-					path={`/dev/compare_assets?ids=${assetIDs.join(',')}`}
+					path={`/dev/compare_assets?ids=${assetIDs.join(',')}&timezone=${encodeURIComponent($displayTimezone)}`}
 				/>
 			{:else}
 				<p class="bb-muted px-4 py-6 text-center text-[0.8125rem]">{m.bt_assets_unavailable()}</p>
