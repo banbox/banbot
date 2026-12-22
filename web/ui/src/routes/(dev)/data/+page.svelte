@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { offsetCursor } from '$lib/cursor';
+	import { latestOnly } from '$lib/latest';
 	import { displayTimezone } from '$lib/stores/timezone';
 	import { getContext, onMount } from 'svelte';
 	import { agentContext, type SetAgentContext } from '$lib/agent/api';
@@ -138,7 +139,10 @@
 		sourcesLoading = false;
 	}
 
+	const startRanges = latestOnly();
 	async function fetchSeriesRanges() {
+		// filters change while older requests are still running: only the newest may fill the table
+		const current = startRanges();
 		rangesLoading = true;
 		rangesError = false;
 		const rsp = await getApi('/dev/series_ranges', {
@@ -150,6 +154,7 @@
 			cursor: offsetCursor((seriesPage - 1) * seriesPageSize),
 			limit: seriesPageSize
 		});
+		if (!current()) return;
 		seriesRanges = rsp.items ?? [];
 		seriesTotal = rsp.total ?? 0;
 		rangesError = rsp.code !== 200;
