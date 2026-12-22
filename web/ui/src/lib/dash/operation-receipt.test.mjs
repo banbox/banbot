@@ -62,16 +62,16 @@ test('in-flight receipts expire on host, account or JWT changes and after teardo
 });
 
 test('a refused operation shows why, an internal failure does not', () => {
-	assert.deepEqual(operationReceipt({ code: 400, detail: 'open order disabled' }), {
+	assert.deepEqual(operationReceipt({ code: 400, serverMessage: 'open order disabled' }), {
 		status: 'error',
 		reason: 'open order disabled'
 	});
-	assert.deepEqual(operationReceipt({ code: 500, detail: 'dial tcp 10.0.0.1: refused' }), {
+	assert.deepEqual(operationReceipt({ code: 500, serverMessage: 'dial tcp 10.0.0.1: refused' }), {
 		status: 'error'
 	});
 	assert.equal(
 		operationReceipt({ code: 200, errMsg: 'order not found', failNum: 1 }, true).reason,
 		'order not found'
 	);
-	assert.equal(operationReceipt({ code: 409, detail: 'x'.repeat(300) }).reason.length, 201);
+	assert.equal(operationReceipt({ code: 409, serverMessage: 'x'.repeat(300) }).reason.length, 201);
 });

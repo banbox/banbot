@@ -29,7 +29,7 @@ interface OperationResult {
 	failNum?: unknown;
 	doneNum?: unknown;
 	errMsg?: unknown;
-	detail?: unknown;
+	serverMessage?: unknown;
 }
 
 export interface OperationReceipt {
@@ -56,7 +56,7 @@ function count(value: unknown) {
 export function operationReceipt(result: OperationResult, closing = false): OperationReceipt {
 	if (result.code !== 200) {
 		if (result.code === 401 || result.code === 403) return { status: 'forbidden' };
-		return { status: 'error', ...(refusals.has(result.code) ? shown(result.detail) : {}) };
+		return { status: 'error', ...(refusals.has(result.code) ? shown(result.serverMessage) : {}) };
 	}
 	const replayed = result.idempotent === true;
 	if (!closing) return { status: 'success', replayed };
