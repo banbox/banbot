@@ -299,11 +299,7 @@ func (h *Portfolio) statisticsCore(ctx context.Context, acc string) (*accountSta
 	profitFactor := winValue / max(1e-6, math.Abs(lossValue))
 	winRate := float64(winNum) / float64(max(1, doneNum))
 
-	firstEntMs, lastEntMs := int64(0), int64(0)
-	if odNum > 0 {
-		firstEntMs = orders[0].RealEnterMS()
-		lastEntMs = orders[len(orders)-1].RealEnterMS()
-	}
+	firstEntMs, lastEntMs := entrySpan(orders)
 
 	expProfit, expRatio := stats.CalcExpectancy(dayProfits)
 	var totalLegal float64
@@ -588,4 +584,19 @@ func (h *Portfolio) groupStaCore(ctx context.Context, acc string, data groupStat
 		})
 	}
 	return &GroupStaPage{SchemaVersion: common.SchemaGroupStats, Items: staList}, nil
+}
+
+// entrySpan is the earliest and latest entry time of the orders that have entered, in any query order (0, 0 = none).
+func entrySpan(orders []*ormo.InOutOrder) (first, last int64) {
+	for _, od := range orders {
+		if od.Status < ormo.InOutStatusPartEnter || od.Status > ormo.InOutStatusFullExit {
+			continue
+		}
+		ms := od.RealEnterMS()
+		if first == 0 || ms < first {
+			first = ms
+		}
+		last = max(last, ms)
+	}
+	return first, last
 }
