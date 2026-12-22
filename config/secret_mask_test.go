@@ -85,3 +85,12 @@ func TestRestoreConfigFileRefusals(t *testing.T) {
 		t.Fatalf("saved a redacted view over credentials: %v", err)
 	}
 }
+
+func TestSecretStringsScrubFreeText(t *testing.T) {
+	cfg := &Config{RPCChannels: map[string]map[string]interface{}{"t": {"token": "123456:telegram-token"}},
+		Database: &DatabaseConfig{Url: "postgresql://u:db-pass@h/db"}}
+	got := Scrub("Post https://api.telegram.org/bot123456:telegram-token/send failed; postgresql://u:db-pass@h/db", cfg.SecretStrings())
+	if strings.Contains(got, "telegram-token") || strings.Contains(got, "db-pass") {
+		t.Fatalf("scrubbed = %q", got)
+	}
+}

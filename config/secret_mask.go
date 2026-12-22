@@ -150,6 +150,26 @@ func RestoreConfigFile(edited, current string) (string, error) {
 	return edited, nil
 }
 
+// SecretStrings lists the credential values of the configuration (see SecretScalar), for scrubbing free-form text
+// such as a log page, where an error message of a venue or notification client may quote one.
+func (c *Config) SecretStrings() []string {
+	if c == nil {
+		return nil
+	}
+	data, err := c.DumpYaml()
+	if err != nil {
+		return nil
+	}
+	var res []string
+	_, _ = MaskSecrets(string(data), func(raw string) string {
+		if value := strings.Trim(raw, `"' `); len(value) >= 6 {
+			res = append(res, value)
+		}
+		return raw
+	})
+	return res
+}
+
 type secretSpan struct{ from, to int }
 
 // MaskSecrets replaces the source text of every secret value of a YAML document (see SecretScalar), and every
