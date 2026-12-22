@@ -128,6 +128,14 @@
 				)
 			: undefined
 	);
+	// the account(s) the header and confirmations name; a multi-market deployment picks one per market
+	const paperNames = $derived(
+		multi
+			? [...new Set([paperPick?.account, ...Object.values(paperPick?.accounts ?? {})])]
+					.filter(Boolean)
+					.join(' + ')
+			: account
+	);
 	const request = $derived(
 		previewRequest(
 			source,
@@ -521,7 +529,7 @@
 		if (!preview?.can_start || action) return;
 		if (
 			!(await modals.confirm(
-				m.dev_deploy_confirm_start({ account, port: port ?? '' }),
+				m.dev_deploy_confirm_start({ account: paperNames, port: port ?? '' }),
 				m.deploy_start()
 			))
 		)
@@ -624,7 +632,7 @@
 		<div>
 			<dt>{m.account()}</dt>
 			<dd>
-				{#if account}<span class="font-medium wrap-anywhere">{account}</span>{:else}<span
+				{#if paperNames}<span class="font-medium wrap-anywhere">{paperNames}</span>{:else}<span
 						class="bb-subtle">{m.dev_deploy_not_selected()}</span
 					>{/if}
 			</dd>
@@ -998,7 +1006,7 @@
 						<a class="link link-primary" href="#runs-title">{m.deploy_runs()}</a>
 					{:else}
 						<p class="mr-auto min-w-0 flex-1 basis-64 bb-muted">
-							{m.dev_deploy_start_note({ account, port: port ?? '' })}
+							{m.dev_deploy_start_note({ account: paperNames, port: port ?? '' })}
 						</p>
 						<button
 							type="button"

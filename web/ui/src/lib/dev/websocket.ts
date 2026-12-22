@@ -9,6 +9,8 @@ const callbacks: Record<string, (res: Record<string, any>) => void> = {};
 const listeners: Record<string, ((res: Record<string, any>) => void)[]> = {};
 const btPrgs: Record<number, number> = {};
 let msgId = 0;
+let retryTimer: ReturnType<typeof setTimeout> | undefined;
+let retries = 0;
 
 /**
  * 添加消息监听器
@@ -28,7 +30,8 @@ export function addListener(key: string, callback: (res: Record<string, any>) =>
  * @param cb 连接成功后的回调函数
  */
 export function initWsConn(cb?: () => void) {
-	if (ws?.readyState === WebSocket.OPEN) return;
+	if (ws?.readyState === WebSocket.OPEN || ws?.readyState === WebSocket.CONNECTING) return;
+	clearTimeout(retryTimer);
 
 	const protocol = window.location.protocol === 'https:' ? 'wss' : 'ws';
 	let host = get(site).apiHost;
@@ -43,6 +46,7 @@ export function initWsConn(cb?: () => void) {
 	ws = new WebSocket(wsUrl);
 
 	ws.onopen = () => {
+		retries = 0;
 		console.log(`WebSocket ${path} connected`);
 		cb?.();
 		sendWsMsg({ action: 'status' });
@@ -118,6 +122,8 @@ export function initWsConn(cb?: () => void) {
 
 	ws.onclose = () => {
 		console.log(`WebSocket ${path} disconnected`);
+		// the server restarts on rebuild and upgrades: reconnect, backing off to 30s
+		retryTimer = setTimeout(() => initWsConn(cb), Math.min(1000 * 2 ** retries++, 30000));
 	};
 }
 
