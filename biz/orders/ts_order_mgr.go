@@ -111,6 +111,8 @@ type TSOrderMgr struct {
 	archiver orderArchiver
 	Pending  map[string]ledger.PendingDefinition
 	Backoff  map[string]*hubBackoff // per-lot follow-up retry state, memory only
+	// eventExact holds, while an event is folded, the unrounded inverse notional of its ledger entries (memory only).
+	eventExact map[int64]dnum.Dec
 	// takeoverWarned dedupes takeover warnings; memory only.
 	takeoverWarned map[string]bool
 	// tombstoneSweepAt is when Journal.Retired is next swept for tombstones past their memory (memory only).

@@ -370,3 +370,49 @@ func TestHubViewInverseLot(t *testing.T) {
 		t.Fatal("partial view", od.Exit.Average, od.Profit)
 	}
 }
+
+// An inverse view shows the fills' price: the booked notional is rounded to the coin's money scale, which moved the
+// average by parts in a million (10 contracts at 43210.5 read as 43210.505).
+func TestHubViewInverseAverageIsFillPrice(t *testing.T) {
+	m := hubProjectionTestManager(t)
+	i := m.Config.Bridge.Instruments["BTC"]
+	i.Valuation, i.SettlementCurrency, i.MoneyScale = ledger.ValuationInversePerpetual, "BTC", 8
+	i.QuantityStep, i.ContractSize = dnum.NewFromInt(1), dnum.NewFromInt(100)
+	m.Config.Bridge.Instruments["BTC"] = i
+	lot := hubViewTestLot(t, m, nil)
+	lot.LotTotals, lot.EntryCost = LotTotals{}, dnum.Zero
+	records := map[string]exacct.TimeSeriesProjectionRecord{hubLotKey("a", "lot"): lot.Record}
+	id := int64(0)
+	fill := func(report ledger.FillReport, delta int64) {
+		t.Helper()
+		id++
+		body, _ := json.Marshal(report)
+		event := exacct.CommittedEvent{Kind: "ExchangeFill", Payload: body, Ledger: []ledger.LedgerEntry{{ID: id, Strategy: "a", Lot: "lot", QuantityDelta: delta}}}
+		costs, err := m.eventCostsLocked(event, records)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err = m.foldLotLocked(event, lot.Record.TimeSeriesLotKey, lot.Record, exacct.StrategyAcceptedEvent{}, report.OrderID, costs, true); err != nil {
+			t.Fatal(err)
+		}
+	}
+	view := func() *ormo.InOutOrder {
+		t.Helper()
+		od, err := m.viewLocked(lot, true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return od
+	}
+	same := func(a, b float64) bool { return math.Abs(a/b-1) < 1e-12 }
+	// a cumulative venue report: 4, then 10 in total
+	fill(ledger.FillReport{OrderID: "in", Steps: 4, Cumulative: true, Price: dnum.RequireFromString("43210.5")}, 4)
+	fill(ledger.FillReport{OrderID: "in", Steps: 10, Cumulative: true, Price: dnum.RequireFromString("43210.5")}, 6)
+	if avg := view().Enter.Average; !same(avg, 43210.5) {
+		t.Fatalf("entry average = %v, want 43210.5", avg)
+	}
+	fill(ledger.FillReport{OrderID: "out", Steps: 3, Price: dnum.RequireFromString("44987.3")}, -3)
+	if avg := view().Exit.Average; !same(avg, 44987.3) {
+		t.Fatalf("exit average = %v, want 44987.3", avg)
+	}
+}

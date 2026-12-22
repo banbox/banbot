@@ -36,7 +36,10 @@ type HubProjectedLot struct {
 	Record                                 exacct.TimeSeriesProjectionRecord
 	LotTotals                              // Entered, Exited, Fees, ExitFees
 	EntryCost, ExitCost, Realized, Funding dnum.Dec
-	EntryMS, ExitMS                        int64
+	// EntryExact and ExitExact sum face value / fill price of an inverse lot's fills without the settlement
+	// rounding of EntryCost and ExitCost, so that the view's average price is the fills' (see viewAverage).
+	EntryExact, ExitExact dnum.Dec `json:",omitzero"`
+	EntryMS, ExitMS       int64
 	// AutoExitTag is why the LAST reduction of the lot happened when the Hub
 	// owner's software/native protection (stop-loss, take-profit, ladder rung,
 	// trailing) executed it. It is captured from the owner's pending definition
@@ -506,11 +509,14 @@ func (m *TSOrderMgr) foldLotLocked(event exacct.CommittedEvent, key exacct.TimeS
 		}
 		isEnter := leg.Entry
 		notional := costs[entry.ID]
+		exact := m.eventExact[entry.ID]
 		if isEnter {
 			lot.EntryCost = lot.EntryCost.Add(notional)
+			lot.EntryExact = lot.EntryExact.Add(exact)
 			lot.EntryMS = entry.AtMS
 		} else {
 			lot.ExitCost = lot.ExitCost.Add(notional)
+			lot.ExitExact = lot.ExitExact.Add(exact)
 			lot.ExitMS = entry.AtMS
 			if event.Kind == "ExchangeFill" || event.Kind == "InternalFill" {
 				// Last reduction wins; an explicit exit resets it to "".
@@ -688,6 +694,27 @@ func (m *TSOrderMgr) settlePageLocked(page exacct.TimeSeriesProjectionPage, reco
 type hubFillTotal struct {
 	Steps int64
 	Cost  dnum.Dec
+	Exact dnum.Dec `json:",omitzero"` // as HubProjectedLot.EntryExact, inverse only
+}
+
+// exactScale is the decimal scale of the unrounded inverse notionals.
+const exactScale = 24
+
+// exactNotional is steps x face / price of an inverse contract at exactScale; zero for other instruments.
+func exactNotional(i ledger.Instrument, steps int64, price dnum.Dec) dnum.Dec {
+	if !i.IsInverse() || !price.IsPositive() {
+		return dnum.Zero
+	}
+	return dnum.NewFromInt(steps).Mul(i.QuantityStep).Mul(i.ContractSize).DivRound(price, exactScale)
+}
+
+// viewAverage is the average price of steps of a lot worth cost at the money scale. An inverse lot averages its
+// unrounded notionals, unless they miss part of the lot (a lot adopted or journaled without them).
+func viewAverage(i ledger.Instrument, steps int64, cost, exact dnum.Dec) dnum.Dec {
+	if exact.IsPositive() && !exact.Sub(cost).Abs().GreaterThan(dnum.New(1000, -i.MoneyScale)) {
+		return i.AveragePrice(steps, exact)
+	}
+	return i.AveragePrice(steps, cost)
 }
 
 // Reconstruct the same exact notional allocation used by the account ledger.
@@ -695,15 +722,16 @@ type hubFillTotal struct {
 // execution at the lifetime average price.
 func (m *TSOrderMgr) eventCostsLocked(event exacct.CommittedEvent, records map[string]exacct.TimeSeriesProjectionRecord) (map[int64]dnum.Dec, error) {
 	costs := map[int64]dnum.Dec{}
+	m.eventExact = nil
 	instrument := m.eventInstrument(event, records)
 	if instrument.ID == "" {
 		return costs, nil
 	}
 	switch event.Kind {
 	case "InternalFill":
-		return internalFillCosts(event, instrument, costs)
+		return m.internalFillCosts(event, instrument, costs)
 	case "TerminalSettlement", "OptionExpiry":
-		return settlementCosts(event, instrument, costs)
+		return m.settlementCosts(event, instrument, costs)
 	case "ExchangeFill":
 		return m.exchangeFillCosts(event, instrument, costs)
 	}
@@ -730,7 +758,18 @@ func absQty(n int64) int64 {
 	return n
 }
 
-func internalFillCosts(event exacct.CommittedEvent, instrument ledger.Instrument, costs map[int64]dnum.Dec) (map[int64]dnum.Dec, error) {
+// setExact records the unrounded notional of one ledger entry of the event being folded.
+func (m *TSOrderMgr) setExact(id int64, value dnum.Dec) {
+	if value.IsZero() {
+		return
+	}
+	if m.eventExact == nil {
+		m.eventExact = map[int64]dnum.Dec{}
+	}
+	m.eventExact[id] = value
+}
+
+func (m *TSOrderMgr) internalFillCosts(event exacct.CommittedEvent, instrument ledger.Instrument, costs map[int64]dnum.Dec) (map[int64]dnum.Dec, error) {
 	var match ledger.InternalMatch
 	if err := json.Unmarshal(event.Payload, &match); err != nil {
 		return nil, err
@@ -742,11 +781,12 @@ func internalFillCosts(event exacct.CommittedEvent, instrument ledger.Instrument
 			continue
 		}
 		costs[e.ID] = instrument.Notional(absQty(e.QuantityDelta), price)
+		m.setExact(e.ID, exactNotional(instrument, absQty(e.QuantityDelta), price))
 	}
 	return costs, nil
 }
 
-func settlementCosts(event exacct.CommittedEvent, instrument ledger.Instrument, costs map[int64]dnum.Dec) (map[int64]dnum.Dec, error) {
+func (m *TSOrderMgr) settlementCosts(event exacct.CommittedEvent, instrument ledger.Instrument, costs map[int64]dnum.Dec) (map[int64]dnum.Dec, error) {
 	var price dnum.Dec
 	if event.Kind == "TerminalSettlement" {
 		var e exacct.TerminalSettlement
@@ -764,6 +804,7 @@ func settlementCosts(event exacct.CommittedEvent, instrument ledger.Instrument, 
 	for _, e := range event.Ledger {
 		if e.Strategy != "" && e.Lot != "" {
 			costs[e.ID] = instrument.Notional(absQty(e.QuantityDelta), price)
+			m.setExact(e.ID, exactNotional(instrument, absQty(e.QuantityDelta), price))
 		}
 	}
 	return costs, nil
@@ -779,11 +820,15 @@ func (m *TSOrderMgr) exchangeFillCosts(event exacct.CommittedEvent, instrument l
 	if cost.IsZero() {
 		cost = instrument.Notional(fill.Steps, fill.Price)
 	}
+	exact := exactNotional(instrument, fill.Steps, fill.Price)
 	if fill.Cumulative {
-		m.Journal.FillTotals[fill.OrderID] = hubFillTotal{fill.Steps, cost}
+		m.Journal.FillTotals[fill.OrderID] = hubFillTotal{fill.Steps, cost, exact}
 		cost = cost.Sub(old.Cost)
+		if exact.IsPositive() {
+			exact = exact.Sub(old.Exact)
+		}
 	} else {
-		m.Journal.FillTotals[fill.OrderID] = hubFillTotal{old.Steps + fill.Steps, old.Cost.Add(cost)}
+		m.Journal.FillTotals[fill.OrderID] = hubFillTotal{old.Steps + fill.Steps, old.Cost.Add(cost), old.Exact.Add(exact)}
 	}
 	var steps int64
 	for _, e := range event.Ledger {
@@ -795,6 +840,13 @@ func (m *TSOrderMgr) exchangeFillCosts(event exacct.CommittedEvent, instrument l
 		return costs, nil
 	}
 	allocateFillCost(event, instrument, cost, steps, costs)
+	if exact.IsPositive() {
+		for _, e := range event.Ledger {
+			if n := absQty(e.QuantityDelta); e.Strategy != "" && e.Lot != "" && n > 0 {
+				m.setExact(e.ID, exact.Mul(dnum.NewFromInt(n)).DivRound(dnum.NewFromInt(steps), exactScale))
+			}
+		}
+	}
 	return costs, nil
 }
 
@@ -949,7 +1001,7 @@ func viewExit(od *ormo.InOutOrder, lot *HubProjectedLot, p ledger.PendingDefinit
 	}
 
 	if lot.Exited > 0 {
-		od.Exit.Average = instrument.AveragePrice(lot.Exited, lot.ExitCost).InexactFloat64()
+		od.Exit.Average = viewAverage(instrument, lot.Exited, lot.ExitCost, lot.ExitExact).InexactFloat64()
 		status, exitStatus, _ := exitProgress(lot.Entered, lot.Exited)
 		od.Status = status
 		if exitStatus == ormo.OdStatusClosed {
@@ -1030,7 +1082,7 @@ func (m *TSOrderMgr) viewLocked(lot *HubProjectedLot, latest bool) (*ormo.InOutO
 	}
 	if status, enterStatus, ok := enterProgress(quantity.InexactFloat64(), amount); ok && quantity.IsPositive() {
 		od.Status, od.Enter.Status = status, enterStatus
-		od.Enter.Average = instrument.AveragePrice(lot.Entered, lot.EntryCost).InexactFloat64()
+		od.Enter.Average = viewAverage(instrument, lot.Entered, lot.EntryCost, lot.EntryExact).InexactFloat64()
 	}
 	if lot.Exited > 0 || r.ExitQuantitySteps > 0 || latest && p.Order.Exit != nil {
 		viewExit(od, lot, p, instrument, quantity, latest)
