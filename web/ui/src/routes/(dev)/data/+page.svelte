@@ -17,6 +17,7 @@
 	import { pagination } from '$lib/Snippets.svelte';
 	import { localizeHref } from '$lib/paraglide/runtime';
 	import { dataSearch } from '$lib/backtest/research';
+	import { rangeKey } from '$lib/dev/coverage';
 
 	// 状态变量
 	let symbols: SymbolView[] = $state([]);
@@ -407,7 +408,7 @@
 						{#if rangesLoading}
 							{@render skeleton(9)}
 						{:else}
-							{#each seriesRanges as row (`${row.sid}:${row.table}:${row.timeframe}`)}
+							{#each seriesRanges as row (rangeKey(row))}
 								{@const href = itemHref(row.sid)}
 								<tr class="cursor-pointer" onclick={(event) => openRow(event, href)}>
 									<td class="whitespace-nowrap">
