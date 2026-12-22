@@ -142,6 +142,7 @@ markets:
 - `base_currency` 是基准货币：`stake_amount`、`strat.Notional` 等单笔金额、钱包与账户权益都以它表示，不论品种用什么货币计价。框架按汇率、合约乘数、保证金和手数把金额换算成下单数量。
 - 省略 `base_currency` 时，只有每个声明了 `quote` 的市场都只写一个 `quote`、且是同一种货币、且没有 `type: inverse` 的市场才能自动推导；否则报 `base_currency_required`（无法推导，如多个市场计价币不同）或 `base_currency_ambiguous`（某个市场写了多个 `quote`，或有币本位市场）。`quote` 同时是品种过滤和简写名的优先顺序，引擎不会因此静默取第一个。
 - 币本位市场（`type: inverse`）：持仓用结算币（如 `BTC`）保证金和结算，账本按结算币记账（`wallet_amounts` 的键写 `BTC`），而 `quote`（如 `USD`）只是报价币，说不出权益用哪种货币表示，所以必须显式写 `base_currency`。写结算币（`BTC`）时单笔金额、钱包与权益以币计，写 `USD`/`USDT` 时按币对价格折算：币对价格来自报价该币对的品种（合约自身的 `BTC/USD` 价格）或 `fx_rates`，缺失时按 `fx_unavailable` 处理（见汇率口径）。
+  时序策略的 `dry_run`/实盘里，`base_currency` 必须写结算币（如 `BTC`），`stake_amount`、`wallet_amounts` 都按币计；一个账户只能持有一种结算币的合约（BTC 本位与 ETH 本位分开账户）。回测可以写 `USD`/`USDT` 并同时跑多种结算币。
 - `fx_rates` 是固定汇率，写法 `"FROM/TO": 汇率`，表示 1 FROM 折合多少 TO，反方向自动取倒数。它只用于没有行情可换算的货币对（如把 `USDT` 视作 1 `USD`）；其余货币对取报价该货币对的品种的最新价格。
 - 查不到汇率时不会按 0 计：相关订单被拒（`EvtOrderRejected`，原因 `fx_unavailable`；账户无法估值时为 `value_unavailable`），账户估值报告为不可用。
 - `wallet_amounts` 是回测与 `dry_run` 的初始资金，键是货币代码，值是该货币的初始余额。

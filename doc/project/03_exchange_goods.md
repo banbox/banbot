@@ -325,7 +325,7 @@ producer 种类（`config.UniverseConfig`，至多一个）：
 
 ### 10. 最小下单额过滤
 
-`filterByMinCostWithRuntime`（`filterByMinCostWithRuntime`，经 `download.LookupVenueMarket` 从场所的全量市场表取元数据）：取所有非 NoTrade 账户的 `stakeAmount` 最大值（若为 0 则用 default 账户的 stake），对每个标的 `minCost = max(Limits.Amount.Min * Price, Limits.Cost.Min)`（部分市场只给出最小名义价值，`Amount.Min` 为 0），超过则跳过并记录。`Limits` 是值类型，零值表示无限制（最小额按 0 处理）；无市场的标的不进入结果（`AllowRetiredPairs` 时库内有窗口内数据的由 `keepRetiredStaticPairs`（goods/biz.go） 放回）。
+`filterByMinCostWithRuntime`（`filterByMinCostWithRuntime`，经 `download.LookupVenueMarket` 从场所的全量市场表取元数据）：取所有非 NoTrade 账户的 `stakeAmount` 最大值（若为 0 则用 default 账户的 stake），对每个标的 `minCost = max(banexg.FillCost(market, Limits.Amount.Min, Price), Limits.Cost.Min)`（计价币；反向合约为面值 `Amount.Min × ContractSize`，线性为数量×价格；部分市场只给出最小名义价值，`Amount.Min` 为 0），超过则跳过并记录。`base_currency` 为反向合约的结算币时按 `minCost / Price` 换算，否则乘计价币汇率。`Limits` 是值类型，零值表示无限制（最小额按 0 处理）；无市场的标的不进入结果（`AllowRetiredPairs` 时库内有窗口内数据的由 `keepRetiredStaticPairs`（goods/biz.go） 放回）。
 
 ## 配置项与外部依赖
 
@@ -404,5 +404,5 @@ producer 种类（`config.UniverseConfig`，至多一个）：
 - `RuleSpec`：只映射 banexg 当前值，历史上的手数、费率、保证金由 `instrument` 版本表达；最小数量、最小金额、乘数等普通数值的零仍表示未知。保证金与费用的币种只是原样带出，`rule` 按结算币计算，不做折算；场所费用组件的币种与 profile 其余组件不一致时 `Resolve` 报错。
 - 归档 URL、账户导出、历史市场表（`MarketHistoryProvider`）是 banexg 的可选能力，当前没有适配器实现：`BuildArchiveURLForExchange` 恒返回 `CodeNotSupport`，除非预设 `WsSymbol.ArchiveURL`。
 - banexg 的 `china` 适配器是离线规则库（品种目录、乘数/保证金/费用/时段、`CalculateFee`、杠杆档位），没有行情/下单/查询能力（`Require[...]` 返回 `CodeNotSupport`），实盘不可用（行情与交易见 `tqsdk`）；`doc/cn_markets` 描述的 CTP、主力连续合约（888/88）与拼接复权在仓库中没有实现。
-- 最小下单额按 `Limits.Amount.Min * Price` 与 `Limits.Cost.Min` 的较大者计算，单位语义取决于 banexg 对 `Limits.Amount` 的归一化。
+- 最小下单额按 `Limits.Amount.Min * Price`（反向合约为面值）与 `Limits.Cost.Min` 的较大者计算，单位语义取决于 banexg 对 `Limits.Amount` 的归一化。
 - `rule.Spec` 与 `calendar_id` 推导（`CalendarRefOf`）不迁入 banexg：`rule.Spec`、`calendar.Template` 是 banbot 类型，banexg 以中性事实（`Market` 的 Limits/Precision/Rules/FeeSpec/MarginSpec/Sessions/Calendar/ExgReal）提供，`rulemap.RuleSpec`、`CalendarRefOf` 是唯一的映射层；若在 banexg 另造一套中性结构，只会在两侧各多一层字段映射。

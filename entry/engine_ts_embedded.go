@@ -195,6 +195,11 @@ func completeTimeSeriesAccount(root *config.Config, c *runner.Config) error {
 	funding := false
 	for _, unit := range c.Execution.Instruments {
 		funding = funding || unit.HasPerpetualFunding()
+		// EnterReq amounts (stake_amount, LegalCost) are in base_currency, but the time-series owner sizes orders
+		// in the settlement currency without FX conversion: a coin-margined account quoted in USD would order in coin.
+		if unit.IsInverse() && root.BaseCurrency != "" && !strings.EqualFold(root.BaseCurrency, c.Manifest.Currency) {
+			return fmt.Errorf("time-series execution: account %s holds coin-margined contracts settled in %s: set base_currency: %s (base_currency %s amounts are not converted)", c.AccountID, c.Manifest.Currency, c.Manifest.Currency, root.BaseCurrency)
+		}
 	}
 	policy := c.Manifest.Costs.FundingPolicy
 	switch {

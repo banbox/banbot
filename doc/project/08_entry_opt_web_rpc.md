@@ -1029,7 +1029,8 @@ binance,BTC/USDT:USDT,2022-01-01,5,0.001,0.0004
 - 两处订单页按需计算已平仓交易诊断。回测使用 `/api/dev/bt_order_summary` 的当前筛选，实盘使用 `/api/bot/trade_summary`（`get_trade_diagnostics`，参数 `start_ms`/`end_ms`/`symbols`/`strategy`/`timeframe`/`side`/`enter_tag`/`exit_tag`，响应为裸对象）；匹配的已平仓订单超过 10,000 条时返回 `invalid_argument` 要求缩小范围。持仓时长取两条订单腿记录的成交时间差。回撤以累计已实现盈亏计量，同毫秒平仓先求和，按深度列出前十段及其恢复时刻。回测侧纳入盈亏计算的订单结算币种不同或未知时金额回撤为空；实盘侧按平仓时刻折算为基础货币（未记录结算币种的订单视为基础货币，与盈亏统计一致），缺汇率时金额回撤为空并在 `fx_unavailable` 列出币种。两种情况下持仓时长都可读取。实盘时序订单视图把品种的结算币种写入订单账本的 `Currency`。
 - 实盘 `statistics` 的 `firstOdTs`/`lastOdTs` 是已入场订单中最早与最晚的入场时刻（秒），与订单查询顺序无关。
 - 交易所订单和持仓页签通过 `GET /api/bot/private_exchange_data` 检查 Hub 账户凭据范围。Hub 机器人显示凭据说明。
-- `GET /api/bot/close_preview`（`get_close_preview`，`web/live/orders/order_api.go`）在 JWT 与账户鉴权下返回账户和影响项（`items`：`order_id`、`symbol`、`side`、`quantity`、`notional`、`pnl`）。机器人订单使用 `source=bot&order_id=<ID|all>`，持仓使用 `source=position&symbol=<标的>&side=<long|short>&amount=<数量>` 或 `source=position&symbol=all`。机器人订单按已成交减已退出的数量和可用行情估算名义金额及未实现盈亏。交易所持仓将现有名义金额与未实现盈亏按平仓比例折算；数量超过现有持仓时 409，持仓归 execution 账户所有时拒绝并提示改平策略订单。缺少价格或必要字段时返回 `null`。确认后仍由 `exit_order` 或 `close_exg_pos` 按执行时状态提交。
+- 前端账户金额的小数位由结算币决定（`web/ui/src/lib/format.ts:moneyDigits`：法币与稳定币 2 位，其它币种如币本位的 BTC 8 位），用于 Dashboard 权益/盈亏/权益曲线与订单列表利润。
+- `GET /api/bot/close_preview`（`get_close_preview`，`web/live/orders/order_api.go`）在 JWT 与账户鉴权下返回账户和影响项（`items`：`order_id`、`symbol`、`side`、`quantity`、`notional`、`pnl`）。机器人订单使用 `source=bot&order_id=<ID|all>`，持仓使用 `source=position&symbol=<标的>&side=<long|short>&amount=<数量>` 或 `source=position&symbol=all`。机器人订单按已成交减已退出的数量和可用行情估算名义金额及未实现盈亏。交易所持仓将现有名义金额与未实现盈亏按平仓比例折算；数量超过现有持仓时 409，持仓归 execution 账户所有时拒绝并提示改平策略订单。缺少价格或必要字段时返回 `null`（反向合约不估算名义与盈亏，恒为 `null`）。确认后仍由 `exit_order` 或 `close_exg_pos` 按执行时状态提交。
 
 #### WebSocket Hub
 
