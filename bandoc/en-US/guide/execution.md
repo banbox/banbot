@@ -72,7 +72,7 @@ Derivation (explicitly written `execution.*` / `accounts.<name>.*` keys always w
 
 `wallet_amounts[settlement currency]` is **the amount allocated to the robot on this account**. It is not the account balance and is never read from the venue. It decides:
 
-- the strategy capital = capital x `capital_weight` (all of it with one strategy; a plain time-series account with several strategies and no `capital_weight` splits it equally, and `stake_pct` stays relative to the account capital); the single-order amount of `stake_amount` / `stake_pct` is relative to the strategy capital (`StakeNAVFraction`), and profit percentages use it as the base.
+- the strategy capital = capital x `capital_weight` (all of it with one strategy; a plain time-series account with several strategies and no `capital_weight` splits it equally, and `stake_pct` stays relative to the account capital, capped at one strategy share, so an order is smaller than `stake_pct` when `stake_pct` x strategies exceeds 100; a backtest of these policies shares one wallet, so compounding differs from live. Declare `capital_weight` on every strategy to fix the allocation); the single-order amount of `stake_amount` / `stake_pct` is relative to the strategy capital (`StakeNAVFraction`), and profit percentages use it as the base.
 - the defaults of the risk limits: `max_account_margin` = the capital, `max_virtual_gross` = `strategy_gross_limit` = capital x leverage; the account margin limit is `min(max_account_margin, account equity)`.
 - `dry_run`: the cash of the simulated account is this amount; no venue balance is involved.
 
