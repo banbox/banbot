@@ -269,7 +269,7 @@ func StartCatalogDownload(ctx context.Context, h ToolHost, deps *bdata.RuntimeDe
 	}()
 
 	params, details := (&ToolArgs{
-		Action: "download", Market: marketLabel, Exg: deps.Exchange,
+		Action: "download", Market: marketLabel, Exg: deps.Venue(),
 		Pairs: []string{sub.Ins.Symbol}, Periods: []string{sub.TimeFrame},
 		StartMs: args.StartMS, EndMs: args.EndMS,
 	}).TaskParams()
