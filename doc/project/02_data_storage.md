@@ -335,7 +335,7 @@ data/feaserver gRPC 特征服务（FeaFeeder）       只依赖根包；监听�
 | bar_cache.go | `BarWindowCache`：试验运行共享的只读历史窗口缓存，键为（sid, tf, 字段, 区间, 页长, 读取方式），已解码的 `[]*orm.DataSeries` 不改 `Values`；`Load` 给每个读者逐行浅拷贝（feeder 会就地写 `Ins/Sid/IsWarmUp`），同窗口并发读只触发一次读库，超过字节预算的窗口直通不缓存；`TfSeriesLoader.SetNext` 与 `Feeder.getTfKlines`（预热）经 `RuntimeDeps.SetBarCache` 安装的缓存读取 |
 | feeder.go | 单交易对 feeder：`Feeder` / `SeriesFeeder`，持有 `[]*pipeline.BarAssembler`，多周期聚合、预热、单一出口 `FireCallBacks`；`IDataFeeder`。`ingest` 默认粗周期先于最细周期触发；回测且最细周期是 `refine_tf` 细周期（`core.State.MarkRefineTimeFrame`，由 `strat/engine` publish 标记，且 `OrderMatchEnabled` 仅它一个）时它先触发（`matchesOnFinestOnly`）；无 refine 时最细 state 就是策略周期，仍按粗到细触发（Info/Ref 周期先于策略周期回调），使策略 bar 回调前最后一根撮合 bar 的成交与 `StopBars` 到期已完成 |
 | db_feeder.go | 回测的库内 feeder：`DBSeriesFeeder`（`IHistFeeder`/`IHistDataFeeder`）与粗周期批次 `CoarseBatch` |
-| tf_loader.go | `TfSeriesLoader`：分批读库、逐行游标 |
+| tf_loader.go | `TfSeriesLoader`：分批读库、逐行游标；回放缺口按需下载（`DownIfNeed`），下载窗口越过回放时钟，已收盘上限取墙上时钟 |
 | feeder_adjust.go | feeder 的读取时复权（`FeederAdjust`：因子线、模式、锚点）、因子变化时的 `reAnchor`（`AdjEvent`、价位换算、预热重放）、实盘因子线刷新 |
 | feeder_source.go | 以任意 `FeederSource` 驱动的 `SeriesFeeder`（`NewSourceSeriesFeeder`） |
 | feeder_subscription.go | 订阅 kline 字段与 Live 订阅入口绑定（`BindSubscriptionIngress` 等）、`AdoptLine` |
