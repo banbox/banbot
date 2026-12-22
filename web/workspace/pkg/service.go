@@ -1,6 +1,7 @@
 // Package pkg builds live deployment packages: a zip with the cross-compiled binary (current strategies),
-// the generated live configuration and start scripts. Builds run in the background; the plaintext access
-// key exists only in the creation response, the server and the package keep a bcrypt hash only. The package
+// the generated live configuration and start scripts. Builds run in the background. The package and the
+// disk keep a bcrypt hash of the access key only; the plaintext stays in memory for Resume until the browser
+// releases it (key copied or dialog closed), so that a reload does not lose it. The package
 // has no HTTP or MCP knowledge: web/dev adapts Service to the routes and tools.
 package pkg
 
@@ -100,6 +101,9 @@ type task struct {
 	cancel  context.CancelFunc
 	path    string // absolute zip path, set only when ready
 	status  Status
+	// access is the plaintext credentials, kept in memory only until Release; dismissed hides the task from Resume.
+	access    *Access
+	dismissed bool
 }
 
 // BuildFunc compiles the current project for the target platform into out and returns the (possibly
@@ -419,7 +423,8 @@ func (p *Service) Create(req Request) (CreateOut, error) {
 		}
 	}
 	ctx, cancel := context.WithTimeout(parent, packageBuildTimeout)
-	t := &task{id: id, created: now, cancel: cancel, status: Status{
+	access := Access{Username: req.Username, Key: key, AddressHint: address, ConnectionCode: code}
+	t := &task{id: id, created: now, cancel: cancel, access: &access, status: Status{
 		State: "building", Progress: 0.02, Message: "preparing",
 	}}
 	fileName := fmt.Sprintf("banbot-live-%s-%s-%s.zip", req.OS, req.Arch, now.UTC().Format("20060102150405"))
@@ -431,7 +436,7 @@ func (p *Service) Create(req Request) (CreateOut, error) {
 	}
 	p.running.Add(1)
 	goroutine.Detached("pkg.Service.Create", func() { p.run(ctx, cancel, t, req, generated, dir, fileName, center, now) })
-	return CreateOut{TaskID: id, Access: Access{Username: req.Username, Key: key, AddressHint: address, ConnectionCode: code}}, nil
+	return CreateOut{TaskID: id, Access: access}, nil
 }
 
 func (p *Service) finishJournal(id int64, req Request, name string, outcome Outcome, message string) {
@@ -459,6 +464,7 @@ func (p *Service) run(ctx context.Context, cancel context.CancelFunc, t *task, r
 		msg = tasks.SafeText(msg)
 		p.setStatus(t, func(st *Status) {
 			st.State, st.Error, st.Message, st.Progress = "failed", msg, "failed", 1
+			t.access = nil
 		})
 		p.finishJournal(center, req, fileName, outcome, msg)
 	}
@@ -533,6 +539,61 @@ func runGoBuild(ctx context.Context, goos, goarch, out string) (string, error) {
 	cmd.Env = append(os.Environ(), "CGO_ENABLED=0", "GOOS="+goos, "GOARCH="+goarch)
 	output, err := cmd.CombinedOutput()
 	return string(output), err
+}
+
+// ResumeOut is the package a reloaded page continues with; TaskID is empty when there is none. Access is
+// nil once the credentials were released.
+type ResumeOut struct {
+	TaskID string  `json:"task_id"`
+	Access *Access `json:"access,omitempty"`
+}
+
+// Resume returns the newest building or ready package that was not dismissed.
+func (p *Service) Resume() ResumeOut {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	var latest *task
+	for _, t := range p.tasks {
+		if t.dismissed || (t.status.State != "building" && t.status.State != "ready") || p.clock().Sub(t.created) >= packageTTL {
+			continue
+		}
+		if latest == nil || t.created.After(latest.created) {
+			latest = t
+		}
+	}
+	if latest == nil {
+		return ResumeOut{}
+	}
+	out := ResumeOut{TaskID: latest.id}
+	if latest.access != nil {
+		access := *latest.access
+		out.Access = &access
+	}
+	return out
+}
+
+// ReleaseIn drops the stored credentials of a package; Dismiss also stops Resume returning it.
+type ReleaseIn struct {
+	ID      string `json:"id" validate:"required,len=26,lowercase,alphanum"`
+	Dismiss bool   `json:"dismiss"`
+}
+
+// ReleaseOut acknowledges a release.
+type ReleaseOut struct {
+	TaskID string `json:"task_id"`
+}
+
+// Release forgets the plaintext credentials of task id.
+func (p *Service) Release(in ReleaseIn) (ReleaseOut, error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	t := p.tasks[in.ID]
+	if t == nil {
+		return ReleaseOut{}, fail.New(404, "task not found")
+	}
+	t.access = nil
+	t.dismissed = t.dismissed || in.Dismiss
+	return ReleaseOut{TaskID: in.ID}, nil
 }
 
 // CancelOut acknowledges a cancellation.

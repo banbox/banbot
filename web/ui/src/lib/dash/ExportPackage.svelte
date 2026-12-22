@@ -97,6 +97,33 @@
 		pollFails = 0;
 	}
 
+	// A reload loses the dialog's memory: continue the package the server still holds for it.
+	let resumed = false;
+	$effect(() => {
+		if (!show) {
+			resumed = false;
+		} else if (!resumed) {
+			resumed = true;
+			void resume();
+		}
+	});
+
+	async function resume() {
+		if (phase !== 'form' || taskId) return;
+		const rsp = await withData(postApi('/dev/deploy_package_resume', {}));
+		const data = rsp.data as { task_id?: string; access?: Access } | undefined;
+		if (rsp.code !== 200 || !data?.task_id || phase !== 'form') return;
+		taskId = data.task_id;
+		access = data.access ?? null;
+		keyCopied = !access;
+		phase = 'building';
+		schedulePoll(0);
+	}
+
+	function release(dismiss: boolean) {
+		if (taskId) void postApi('/dev/deploy_package_release', { id: taskId, dismiss });
+	}
+
 	onDestroy(() => {
 		stopPolling();
 		clearTimeout(copyTimer);
@@ -169,6 +196,7 @@
 
 	function backToForm() {
 		stopPolling();
+		release(true);
 		access = null;
 		taskId = '';
 		build = null;
@@ -202,7 +230,10 @@
 			copyError = m.lb_copy_failed();
 			return;
 		}
-		if (isKey) keyCopied = true;
+		if (isKey) {
+			keyCopied = true;
+			release(false);
+		}
 		copiedField = field;
 		clearTimeout(copyTimer);
 		copyTimer = setTimeout(() => (copiedField = ''), 1600);
@@ -221,6 +252,7 @@
 		)
 			return;
 		if (phase === 'building' && taskId) void postApi('/dev/deploy_package_cancel', { id: taskId });
+		release(true);
 		resetAll();
 		show = false;
 	}
@@ -274,7 +306,8 @@
 	}
 >
 	<div class="flex flex-col gap-4">
-		{#if access}
+		{#if access || taskId}
+			{#if access}
 			<section class="flex flex-col gap-3" aria-labelledby="{uid}-access-title">
 				<h4 id="{uid}-access-title" class="text-sm font-semibold">{m.lb_access_title()}</h4>
 				<div class="alert alert-soft alert-warning py-2 text-[0.8125rem]" role="alert">
@@ -293,6 +326,7 @@
 				{@render copyRow('code', m.lb_access_code(), access.connection_code, true)}
 				{#if copyError}<p class="text-error text-xs" role="alert">{copyError}</p>{/if}
 			</section>
+			{/if}
 
 			<section
 				class="flex flex-col gap-2 border-t border-base-300 pt-3"
