@@ -172,6 +172,9 @@ func NewSharedAccount(owner *AccountHandle, opts SharedExecutionOptions) (*Share
 	if err := store.CheckUnitMultipliers(ctx, opts.Instruments); err != nil {
 		cancel()
 		_ = store.Close()
+		if errors.Is(err, storepkg.ErrContractSizeUnits) {
+			err = fmt.Errorf("%w (store %s)", err, opts.StorePath)
+		}
 		return nil, err
 	}
 	guard := NewSubmitGuard(opts.SubmitGuard)
