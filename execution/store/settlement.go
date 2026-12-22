@@ -443,6 +443,9 @@ func (s *Store) ApplyExternalPosition(ctx context.Context, event ExternalPositio
 			return err
 		}
 		freeze := true
+		if err := noteRiskFreeze(tx, event.ID, "external fill on the account", event.AtMS); err != nil {
+			return err
+		}
 		if err := s.commitEventCash(tx, event.ID, currency, accountCash, &freeze); err != nil {
 			return err
 		}

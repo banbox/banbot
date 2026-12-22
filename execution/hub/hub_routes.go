@@ -60,6 +60,10 @@ type hubAdvanceReq struct {
 	Through    int64
 }
 
+type hubUnfreezeReply struct {
+	Refused string `json:"refused,omitempty"`
+}
+
 type hubResetHaltReq struct {
 	Account ledger.AccountKey
 	By      string
@@ -133,6 +137,11 @@ var (
 	})
 	routeResetOrderHalt = NewHubRoute("reset-order-halt", func(ctx context.Context, h *Hub, r hubResetHaltReq) (HubNone, error) {
 		return HubNone{}, h.ResetOrderHalt(ctx, r.Account, r.By)
+	})
+	// a refusal is part of the reply: route errors reach the caller only as a generic failure, and the operator
+	// needs to know why the account stays frozen
+	routeUnfreezeRisk = NewHubRoute("unfreeze-risk", func(ctx context.Context, h *Hub, r hubResetHaltReq) (hubUnfreezeReply, error) {
+		return hubUnfreezeReply{Refused: account.FailureText(h.UnfreezeRisk(ctx, r.Account, r.By))}, nil
 	})
 	routeEntryGate = NewHubRoute("entry-gate", func(ctx context.Context, h *Hub, r hubAccountReq) (store.EntryGateStatus, error) {
 		return h.EntryGateStatus(ctx, r.Account)
@@ -234,7 +243,7 @@ func HubRouteTable() map[string]hubEndpoint {
 	for _, e := range []hubEndpoint{
 		routeWriterLease.endpoint(), routeRegister.endpoint(), routeRegisterContributor.endpoint(), routeSnapshot.endpoint(),
 		routeRecoveryStatus.endpoint(), routeDashboardStatus.endpoint(), routeDashboardTargets.endpoint(), routeLifecycle.endpoint(),
-		routeSetLossStop.endpoint(), routeOrderHalt.endpoint(), routeResetOrderHalt.endpoint(), routeEntryGate.endpoint(), routeSetEntryGate.endpoint(), routeLossStop.endpoint(), routeOrderReopen.endpoint(),
+		routeSetLossStop.endpoint(), routeOrderHalt.endpoint(), routeResetOrderHalt.endpoint(), routeUnfreezeRisk.endpoint(), routeEntryGate.endpoint(), routeSetEntryGate.endpoint(), routeLossStop.endpoint(), routeOrderReopen.endpoint(),
 		routeSetAdmission.endpoint(), routeAdmission.endpoint(), routeAccountRisk.endpoint(), routeStrategyTotals.endpoint(),
 		routeVisibleQuote.endpoint(), routeDefaultLimitPrice.endpoint(), routeInstrumentSettled.endpoint(), RouteSettleEvent.endpoint(),
 		RouteSettleState.endpoint(), routeSettleStatus.endpoint(), routeSettleMarket.endpoint(), RouteRebalance.endpoint(), routeTargetResume.endpoint(),

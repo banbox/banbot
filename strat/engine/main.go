@@ -664,7 +664,7 @@ func marketsAccept(symbols *ormCatalog.Catalog, exs *orm.Instrument) bool {
 		return true
 	}
 	for _, market := range markets.List() {
-		if market.Accepts(exs.Asset, exs.Kind, exs.Quote, exs.Settle) {
+		if market.Accepts(exs.Asset, exs.Kind, exs.Inverse, exs.Quote, exs.Settle) {
 			return true
 		}
 	}

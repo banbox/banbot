@@ -148,10 +148,11 @@ func (m *MarketConfig) MayHold(label, symbol string) bool {
 	if m == nil {
 		return false
 	}
-	if !SymbolFitsMarketType(symbol, m.Type) {
+	_, quote, settle, ident := core.SplitSymbol(symbol)
+	// the market type is read off the quote and settle parts: a name without them (`BTC`) says nothing about it
+	if quote != "" && !SymbolFitsMarketType(symbol, m.Type) {
 		return false
 	}
-	_, quote, settle, ident := core.SplitSymbol(symbol)
 	switch {
 	case quote != "":
 		if len(m.Quote) > 0 && !slices.Contains(m.Quote, quote) {

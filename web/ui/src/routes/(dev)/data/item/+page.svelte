@@ -10,7 +10,8 @@
 	import * as m from '$lib/paraglide/messages.js';
 	import { alerts } from '$lib/stores/alerts';
 	import { fmtNum } from '$lib/format';
-	import { fmtDurationDays, fmtDateStr, TFToSecs, parseInputTime } from '$lib/dateutil';
+	import { fmtDateStr, TFToSecs, parseInputTime } from '$lib/dateutil';
+	import { fmtSpan } from '$lib/duration';
 	import { makePeriod } from '$lib/kline/coms';
 	import Icon from '$lib/Icon.svelte';
 	import { PageHeader, Panel, EmptyState, Kpi, Notice } from '$lib/ui';
@@ -313,6 +314,9 @@
 		}
 		return filtered;
 	}
+
+	const span = (seconds: number) =>
+		fmtSpan(seconds, { days: m.days(), hours: m.hours(), mins: m.mins() });
 </script>
 
 <div class="bb-page">
@@ -437,7 +441,7 @@
 			<Kpi
 				compact
 				label={m.duration()}
-				value={firstMS && lastMS ? fmtDurationDays((lastMS - firstMS) / 1000) : '-'}
+				value={firstMS && lastMS ? span((lastMS - firstMS) / 1000) : '-'}
 			/>
 		</div>
 
@@ -523,7 +527,7 @@
 									<td class="whitespace-nowrap"
 										>{fmtDateStr(info.stop_ms, undefined, $displayTimezone)}</td
 									>
-									<td class="num">{fmtDurationDays((info.stop_ms - info.start_ms) / 1000)}</td>
+									<td class="num">{span((info.stop_ms - info.start_ms) / 1000)}</td>
 									<td class="num">{estimatedRows(info)}</td>
 									<td
 										><span

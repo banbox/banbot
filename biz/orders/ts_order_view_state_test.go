@@ -2,6 +2,7 @@ package orders
 
 import (
 	exacct "github.com/banbox/banbot/execution/account"
+	"math"
 
 	"encoding/json"
 	"net"
@@ -316,5 +317,21 @@ func TestHubPollPublishesProfitFieldsAndKeepsStrategyInfo(t *testing.T) {
 	}
 	if final := registry(); final.ProfitRate != 0.1 || final.MaxPftRate != 0.2 {
 		t.Fatal("closed registry view", final.ProfitRate, final.MaxPftRate)
+	}
+}
+
+// Quantities of a contract instrument are contracts: the profit rate is taken on the notional of the
+// underlying, not on price x contracts, or a 0.01 BTC contract reports a rate a hundred times too small.
+func TestHubViewProfitRateUsesContractSize(t *testing.T) {
+	m := hubProjectionTestManager(t)
+	instrument := m.Config.Bridge.Instruments["BTC"]
+	instrument.ContractSize = dnum.RequireFromString("0.01")
+	m.marks = map[string]float64{"BTC": 120}
+	lot := &HubProjectedLot{}
+	lot.Entered = 10
+	od := &ormo.InOutOrder{IOrder: &ormo.IOrder{Symbol: "BTC"}, Enter: &ormo.ExOrder{Average: 100, Filled: 1}}
+	m.applyProfitsLocked(lot, od, instrument)
+	if math.Abs(od.Profit-0.2) > 1e-12 || math.Abs(od.ProfitRate-0.2) > 1e-12 {
+		t.Fatalf("profit = %v, rate = %v, want 0.2 and 0.2", od.Profit, od.ProfitRate)
 	}
 }

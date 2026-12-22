@@ -132,3 +132,38 @@ VALUES ($1, $2, 1, 1, 1, 1, 1, 1, 1, 1)`, sid, base+240_000); execErr != nil {
 		t.Fatal("complete source bucket was not rebuilt")
 	}
 }
+
+// FindSRanges backs the Web UI gap list; it must run on TimescaleDB, which has no LATEST BY, and page with
+// bound OFFSET/LIMIT arguments.
+func TestFindSRangesPgPagesGaps(t *testing.T) {
+	testutil.RequireIntegration(t)
+	catalogtest.OpenIntegrationPg(t)
+
+	const (
+		tbl = "bar_crypto_1h"
+		tf  = "1h"
+	)
+	sid := testutil.UniqueSID(1_100_000)
+	ctx := context.Background()
+	q, conn, err := catalogtest.IntegrationConn(ctx)
+	if err != nil {
+		t.Fatalf("Conn fail: %v", err)
+	}
+	defer conn.Release()
+	if _, err_ := q.DB.Exec(ctx, `DELETE FROM sranges WHERE sid = $1`, sid); err_ != nil {
+		t.Fatalf("cleanup fail: %v", err_)
+	}
+	for _, start := range []int64{100, 300, 500} {
+		if err_ := On(q).UpdateSRanges(ctx, sid, tbl, tf, start, start+50, false); err_ != nil {
+			t.Fatalf("UpdateSRanges: %v", err_)
+		}
+	}
+	hasData := false
+	rows, total, findErr := On(q).FindSRanges(ctx, FindSRangesArgs{Sid: sid, Table: tbl, TimeFrame: tf, HasData: &hasData, Offset: 1, Limit: 5})
+	if findErr != nil {
+		t.Fatal(findErr)
+	}
+	if total != 3 || len(rows) != 2 || rows[0].StartMs != 300 || rows[1].StartMs != 100 {
+		t.Fatalf("total=%d rows=%d", total, len(rows))
+	}
+}

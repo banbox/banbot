@@ -174,5 +174,5 @@ func Conn(ctx context.Context, deps *bdata.RuntimeDeps) (*storage.Queries, *pgxp
 	if err != nil {
 		return nil, nil, err
 	}
-	return catalog.On(sess).WithSeriesCatalog(deps.Symbols).WithExchange(deps.Exchange), conn, nil
+	return catalog.On(sess).WithSeriesCatalog(deps.Symbols).WithExchange(deps.Venue()), conn, nil
 }

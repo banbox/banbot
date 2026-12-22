@@ -20,6 +20,8 @@ type DashboardAccountStatus struct {
 	LastLossStop  *DashboardLossStop
 	// Settle is the account's settlement-event delivery record (Degraded: an event could not be applied).
 	Settle *SettleStatus
+	// RiskFreeze is the last recorded freeze cause; it applies only while the snapshot reports RiskFrozen.
+	RiskFreeze *store.RiskFreeze
 }
 
 // DashboardLossStop is the most recent trip retained by the loss-stop checkpoint.
@@ -68,6 +70,13 @@ func (b *SharedAccountBorrow) DashboardStatus(ctx context.Context, checkpoint, d
 			return err
 		}
 		status.PausedUntilMS = state.PausedUntilMS
+		freeze, err := s.AccountStore.LoadRiskFreeze(ctx)
+		if err != nil {
+			return err
+		}
+		if freeze.SinceMS > 0 || freeze.Source != "" {
+			status.RiskFreeze = &freeze
+		}
 		if state.TrippedAtMS > 0 {
 			status.LastLossStop = &DashboardLossStop{
 				TrippedAtMS: state.TrippedAtMS, PausedUntilMS: state.PausedUntilMS,

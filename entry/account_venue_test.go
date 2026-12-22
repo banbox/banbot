@@ -3,6 +3,7 @@ package entry
 import (
 	"encoding/json"
 	"errors"
+	"maps"
 	"strings"
 	"testing"
 
@@ -13,6 +14,7 @@ import (
 	"github.com/banbox/banbot/execution/ledger"
 	"github.com/banbox/banbot/execution/venue"
 	exgvenue "github.com/banbox/banbot/exg/venue"
+	"github.com/banbox/banbot/factor/runner"
 	"github.com/banbox/banbot/market/rule"
 	"github.com/banbox/banbot/market/rule/profile"
 	"github.com/banbox/banexg/errs"
@@ -235,5 +237,54 @@ func TestAccountUnitsApplyMarketRuleOverrides(t *testing.T) {
 	back, err := HubInstrumentMarket{Override: override.String()}.override()
 	if err != nil || back == nil || back.String() != override.String() {
 		t.Fatalf("override round trip: %v %v", back, err)
+	}
+}
+
+// A short pair name (`BTC` in a linear market quoted in USDT) registers the symbol the venue gives it, as `pairs`
+// resolve in a backtest; a name also written in full is registered once.
+func TestShortPairNamesResolveAgainstTheAccountMarkets(t *testing.T) {
+	f := newEntryMarketsFixture(t, core.RunEnvDryRun, twoBrokerAccounts)
+	markets, err := f.session.ensureVenues(f.snapshot, core.RunModeLive)
+	if err != nil {
+		t.Fatal(err)
+	}
+	perp, err := f.session.accountVenue(f.cfg, "perp")
+	if err != nil {
+		t.Fatal(err)
+	}
+	base, _, _, _ := core.SplitSymbol(f.usdtPerp)
+	for name, tc := range map[string]struct {
+		sids map[int32]string
+		want map[int32]string
+	}{
+		"short":      {map[int32]string{-1: base}, map[int32]string{-1: f.usdtPerp}},
+		"both":       {map[int32]string{-1: base, -2: f.usdtPerp}, map[int32]string{-2: f.usdtPerp}},
+		"not listed": {map[int32]string{-1: "ZZZ"}, map[int32]string{-1: "ZZZ"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			c := &runner.Config{}
+			c.Snapshot.SIDMap = maps.Clone(tc.sids)
+			c.Execution.Instruments = map[int32]ledger.Instrument{}
+			for sid, symbol := range tc.sids {
+				c.Execution.Instruments[sid] = ledger.Instrument{ID: symbol}
+			}
+			if _, _, _, err := bindingUnits(perp, markets, c, f.cfg); err != nil && name != "not listed" {
+				t.Fatal(err)
+			}
+			if name == "not listed" {
+				return
+			}
+			if !maps.Equal(c.Snapshot.SIDMap, tc.want) || len(c.Execution.Instruments) != 1 {
+				t.Fatalf("sids = %v, instruments = %v, want %v", c.Snapshot.SIDMap, c.Execution.Instruments, tc.want)
+			}
+			for sid, unit := range c.Execution.Instruments {
+				if unit.ID != f.usdtPerp || unit.Valuation != ledger.ValuationLinearPerpetual || tc.want[sid] != f.usdtPerp {
+					t.Fatalf("unit = %+v", unit)
+				}
+			}
+		})
+	}
+	if got := registeredNamed([]venue.BanexgInstrument{{Symbol: f.usdtPerp}, {Symbol: "ETH/USDT:USDT"}}, map[string]venue.BanexgInstrument{}, base); len(got) != 1 || got[0].Symbol != f.usdtPerp {
+		t.Fatalf("registered instruments of %s = %v", base, got)
 	}
 }

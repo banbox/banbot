@@ -73,6 +73,15 @@ func SpecFromProgram(p *script.Program, act Activation) Spec {
 	return Spec{ID: p.Meta.Name, Hash: p.Hash, Meta: p.Meta, Prog: p, Act: act}
 }
 
+// RunReport is one executed trigger: Result is nil when Err is not.
+type RunReport struct {
+	Name, Hash string
+	TimeMS     int64
+	Duration   time.Duration
+	Result     *script.Result
+	Err        error
+}
+
 // BarReader returns closed bars. rows are ascending, the last one must open at
 // expectOpenMS, otherwise the reader returns ErrDataNotReady.
 type BarReader interface {

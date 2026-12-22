@@ -9,6 +9,7 @@
 	interface Summary {
 		drawdowns: { peak_ms: number; trough_ms: number; recovery_ms: number; depth: number }[] | null;
 		holding_duration: { from_ms: number; to_ms: number; count: number }[];
+		fx_unavailable?: string[];
 	}
 	let {
 		request,
@@ -95,7 +96,11 @@
 						</tbody>
 					</table>
 				{:else if data.drawdowns === null}
-					<p class="bb-subtle text-xs">{m.order_drawdown_currency_unavailable()}</p>
+					<p class="bb-subtle text-xs">
+						{data.fx_unavailable?.length
+							? m.order_drawdown_fx_unavailable({ currencies: data.fx_unavailable.join(', ') })
+							: m.order_drawdown_currency_unavailable()}
+					</p>
 				{:else}
 					<p class="bb-subtle text-xs">-</p>
 				{/if}

@@ -485,7 +485,34 @@ func claimListCandidates(state *catalog.Catalog, exsMap map[int32]*orm.Instrumen
 	return candidates
 }
 
-// discoverListMS finds the listing time of exs as the first 1m bar, from the venue (hasFetch) or the stored
+// fetchListMS locates the listing on daily bars first and refines it with 1m bars from that day. Daily bars
+// reach back much further than 1m ones on venues that keep a limited 1m history (they would otherwise report a
+// recent time as the listing), and a 1m-only search from the start of history is very slow on venues that page
+// forward through every window.
+func fetchListMS(fetcher banexg.OHLCVFetcher, symbol string) (int64, *errs.Error) {
+	from := core.MSMinStamp
+	days, dayErr := fetcher.FetchOHLCV(symbol, "1d", from, 1, nil)
+	if dayErr == nil && len(days) > 0 {
+		from = days[0].Time
+	}
+	klines, err := fetcher.FetchOHLCV(symbol, "1m", from, 1, nil)
+	if err != nil {
+		return 0, err
+	}
+	const dayMS = 24 * 60 * 60 * 1000
+	if len(days) > 0 && dayErr == nil {
+		// 1m bars that start later than the first listed day are only what the venue still keeps
+		if len(klines) == 0 || klines[0].Time >= days[0].Time+2*dayMS {
+			return days[0].Time, nil
+		}
+	}
+	if len(klines) > 0 {
+		return klines[0].Time, nil
+	}
+	return 0, dayErr
+}
+
+// discoverListMS finds the listing time of exs as the first bar, from the venue (hasFetch) or the stored 1m
 // bars; 0 when there is none.
 func discoverListMS(ctx context.Context, sess *storage.Queries, exchange banexg.Venue, exs *orm.Instrument, hasFetch bool) (int64, *errs.Error) {
 	startMS := core.MSMinStamp
@@ -494,11 +521,7 @@ func discoverListMS(ctx context.Context, sess *storage.Queries, exchange banexg.
 		if err != nil {
 			return 0, err
 		}
-		klines, err := fetcher.FetchOHLCV(exs.Symbol, "1m", startMS, 1, nil)
-		if len(klines) > 0 {
-			return klines[0].Time, err
-		}
-		return 0, err
+		return fetchListMS(fetcher, exs.Symbol)
 	}
 	rows, err := series.On(sess).Read(ctx, series.ReadRequest{Ins: exs, TimeFrame: "1m", StartMS: startMS, EndMS: 0, Limit: 1, WithUnfinished: false})
 	if len(rows) > 0 {

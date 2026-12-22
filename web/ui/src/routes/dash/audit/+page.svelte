@@ -20,6 +20,7 @@
 		'trading_switch',
 		...liveActions,
 		'set_position_mode',
+		'unfreeze_risk',
 		'kill_switch'
 	];
 	const sourceLabels: Record<string, () => string> = {
@@ -36,6 +37,7 @@
 		set_job_enabled: m.audit_act_set_job_enabled,
 		set_entry_pause: m.audit_act_set_entry_pause,
 		set_position_mode: m.audit_act_set_position_mode,
+		unfreeze_risk: m.audit_act_unfreeze_risk,
 		kill_switch: m.audit_act_kill_switch
 	};
 	// Audit outcomes that no status badge knows.

@@ -50,3 +50,23 @@ export function fmtHold(secs: number): string {
 	const clock = `${pad(Math.floor((mins % 1440) / 60))}:${pad(mins % 60)}`;
 	return days > 0 ? `${days}d ${clock}` : clock;
 }
+
+/** The most pairs a performance request may name (the server refuses a longer list). */
+export const MAX_PAIR_FILTER = 100;
+
+export type PairFilter = 'all' | 'none' | 'some' | 'too_many';
+
+/**
+ * What the checked pairs ask for: every pair checked needs no filter, so it has no limit; a partial selection
+ * of more than MAX_PAIR_FILTER names cannot be requested.
+ */
+export function pairFilter(selected: number, total: number): PairFilter {
+	if (selected >= total) return 'all';
+	if (selected === 0) return 'none';
+	return selected > MAX_PAIR_FILTER ? 'too_many' : 'some';
+}
+
+/** Whether one more pair may be checked: not past the limit, unless it completes "all". */
+export function canCheckPair(selected: number, total: number): boolean {
+	return selected < MAX_PAIR_FILTER || selected + 1 >= total;
+}

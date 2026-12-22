@@ -129,6 +129,15 @@ func (questSeries) PageSQL(_, offset, limit int) (string, []any) {
 	return fmt.Sprintf("LIMIT %d, %d", offset, offset+limit), nil
 }
 
+func (questSeries) SRangeSegmentsFrom(keyWhere, where string) string {
+	return fmt.Sprintf(`FROM (
+    SELECT sid, tbl, timeframe, start_ms, stop_ms, has_data, is_deleted
+    FROM sranges_q LATEST BY sid, tbl, timeframe, start_ms
+    WHERE %s
+  )
+  WHERE coalesce(is_deleted, false) = false AND %s`, keyWhere, where)
+}
+
 func (questSeries) SRangeSummaryFrom(args ListSeriesRangeSummariesArgs, where string) string {
 	keyArgs := args
 	keyArgs.HasData = nil

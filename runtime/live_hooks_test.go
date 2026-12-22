@@ -351,3 +351,47 @@ func TestLiveJobWithoutDataSubsIgnoresOtherStreams(t *testing.T) {
 		t.Fatalf("deliveries = %v, want one for each job", calls)
 	}
 }
+
+// A side stream another job declared for itself is not an input of a job without OnDataSubs, even on the
+// same instrument: a backtest delivers it to its subscriber only.
+func TestLiveJobWithoutDataSubsIgnoresStreamsClaimedByOthers(t *testing.T) {
+	var plain, subscriber []strat.DataRole
+	x := newLiveHooksFixture(t, func(stg *strat.TradeStrat) {
+		stg.OnData = func(_ *strat.StratJob, evt *strat.DataEvent) { plain = append(plain, evt.Role) }
+	})
+	r := x.f.rt
+	funding := &series.DataSub{Source: orm.SeriesSourceFundingRate, Ins: x.symbol, TimeFrame: "8h"}
+	other := &strat.TradeStrat{Spec: strat.Spec{Name: "legacy"}}
+	other.OnData = func(_ *strat.StratJob, evt *strat.DataEvent) { subscriber = append(subscriber, evt.Role) }
+	other.OnDataSubs = func(*strat.StratJob) []*series.DataSub { return []*series.DataSub{funding} }
+	env := &ta.BarEnv{Exchange: "observer", MarketType: "linear", Symbol: "BTC", TimeFrame: "5m", TFMSecs: 300000}
+	otherJob := &strat.StratJob{Account: "default", Ins: x.symbol, TimeFrame: "5m", Strat: other, Env: env}
+	if err := r.BindFactorTSJobs([]*strat.StratJob{x.job, otherJob}, []*series.DataSub{x.sub, funding}); err != nil {
+		t.Fatal(err)
+	}
+	x.feed(t, &orm.DataSeries{Source: orm.SeriesSourceFundingRate, Sid: 1, TimeFrame: "8h", TimeMS: 0, EndMS: 1, Closed: true, IsWarmUp: true,
+		Values: map[string]any{"funding_rate": 0.001}})
+	if len(plain) != 0 || len(subscriber) != 1 {
+		t.Fatalf("plain = %v, subscriber = %v, want the funding row for the subscriber only", plain, subscriber)
+	}
+}
+
+// The live binding accepts every declaration a backtest accepts: a push stream or a point-in-time view has no
+// feed, and a subscription without an instrument is of the job's own.
+func TestLiveBindingNormalizesDataSubs(t *testing.T) {
+	for name, sub := range map[string]func(*strat.StratJob) *series.DataSub{
+		"push stream": func(j *strat.StratJob) *series.DataSub { return j.Feeds().Ws(strat.WsDepth, "_cur_") },
+		"point-in-time view": func(j *strat.StratJob) *series.DataSub {
+			return &series.DataSub{Source: "fin_income", Ins: j.Ins, TimeFrame: "1d"}
+		},
+		"own instrument": func(*strat.StratJob) *series.DataSub { return &series.DataSub{TimeFrame: "1m"} },
+	} {
+		t.Run(name, func(t *testing.T) {
+			x := newLiveHooksFixture(t, func(stg *strat.TradeStrat) { stg.OnData = func(*strat.StratJob, *strat.DataEvent) {} })
+			x.job.Strat.OnDataSubs = func(j *strat.StratJob) []*series.DataSub { return []*series.DataSub{sub(j)} }
+			if err := x.f.rt.BindFactorTSJobs([]*strat.StratJob{x.job}, []*series.DataSub{x.sub}); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}

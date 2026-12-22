@@ -5,6 +5,7 @@ import (
 	"errors"
 	"math"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -378,3 +379,40 @@ func TestWatchAccountDepthFallsBackToDefaultWhenUnsupported(t *testing.T) {
 func (e *accountDepthExchange) UnWatchOrderBooks([]string, map[string]any) *errs.Error { return nil }
 
 func (e *isolatedDepthExchange) UnWatchOrderBooks([]string, map[string]any) *errs.Error { return nil }
+
+type throttledDepthExchange struct {
+	accountDepthExchange
+	limited atomic.Bool
+	reads   atomic.Int64
+}
+
+func (e *throttledDepthExchange) FetchOrderBook(symbol string, depth int, params map[string]any) (*banexg.OrderBook, *errs.Error) {
+	e.reads.Add(1)
+	if e.limited.Load() {
+		err := errs.NewMsg(errs.CodeRateLimit, "exchange request failed with HTTP status 429")
+		err.Data = int64(1) // Retry-After
+		return nil, err
+	}
+	return e.accountDepthExchange.FetchOrderBook(symbol, depth, params)
+}
+
+// A rate-limited depth read is transient, so the stream keeps running: it must wait out Retry-After instead of
+// asking again on every tick.
+func TestAccountMarketStreamBacksOffOnRateLimit(t *testing.T) {
+	borrow, service := bootstrapService(t)
+	defer borrow.Release()
+	exchange := &throttledDepthExchange{}
+	exchange.updates = make(chan *banexg.OrderBook, 1)
+	stream, err := StartBanexgMarketStream(context.Background(), service, exchange, []BanexgInstrument{{Symbol: "BTC/USDT:USDT", Instrument: ledgerInstrument()}}, 100*time.Millisecond, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer stream.Close()
+	exchange.limited.Store(true)
+	time.Sleep(200 * time.Millisecond)
+	before := exchange.reads.Load()
+	time.Sleep(500 * time.Millisecond)
+	if got := exchange.reads.Load() - before; got > 1 {
+		t.Fatalf("%d depth reads during a rate limit pause", got)
+	}
+}

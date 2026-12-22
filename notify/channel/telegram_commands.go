@@ -3,6 +3,7 @@ package channel
 import (
 	"context"
 	"fmt"
+	"html"
 	"regexp"
 	"strconv"
 	"strings"
@@ -159,6 +160,7 @@ func (t *Telegram) commandTable() []botCommand {
 		text("/wallet", matchTypeExact, t.handleWalletCommand),
 		text("/disable", matchTypePrefix, t.handleDisableCommand),
 		text("/enable", matchTypeExact, t.handleEnableCommand),
+		text("/unfreeze", matchTypeExact, t.handleUnfreezeCommand),
 		text("/account", matchTypeExact, t.handleAccountCommand),
 		text("/switch", matchTypePrefix, t.handleSwitchCommand),
 		text("/help", matchTypeExact, t.handleHelpCommand),
@@ -273,6 +275,29 @@ func (t *Telegram) handleEnableCommand(ctx context.Context, b *bot.Bot, update *
 
 	response := t.enableTrading()
 	t.sendResponse(update, response)
+}
+
+// handleUnfreezeCommand handles /unfreeze: lift the account's risk freeze after re-verifying it.
+func (t *Telegram) handleUnfreezeCommand(ctx context.Context, b *bot.Bot, update *models.Update) {
+	if !t.isAuthorized(update) {
+		return
+	}
+	t.sendResponse(update, t.unfreezeRisk())
+}
+
+func (t *Telegram) unfreezeRisk() string {
+	errorLabel := t.langMsg("error_label", "❌ 错误")
+	if t.orders() == nil {
+		return fmt.Sprintf("%s: %s", errorLabel, t.langMsg("order_manager_not_initialized", "订单管理器未初始化"))
+	}
+	if refusal := t.chosenAccountNeeded(); refusal != "" {
+		return refusal
+	}
+	account := t.activeAccountSnapshot()
+	if err := t.orders().UnfreezeRisk(account); err != nil {
+		return fmt.Sprintf("%s: %s", errorLabel, html.EscapeString(err.Error()))
+	}
+	return fmt.Sprintf(t.langMsg("risk_unfrozen_message", "✅ <b>风控冻结已解除</b>\n\n🎯 <b>账户:</b> <code>%s</code>"), account)
 }
 
 // handleHelpCommand 处理 /help 命令 - 显示帮助信息
