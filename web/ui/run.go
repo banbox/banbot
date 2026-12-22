@@ -44,7 +44,7 @@ func assetState(uiDistDir string) (reDown int, errMsg string) {
 	if !fsx.Exists(indexPath) {
 		return 1, "$uidist/index.html not exists"
 	}
-	if err2 != nil || oldVer != core.UIVersion {
+	if err2 != nil || strings.TrimSpace(oldVer) != core.UIVersion {
 		return 2, "uidist is too old"
 	}
 	return 0, ""
