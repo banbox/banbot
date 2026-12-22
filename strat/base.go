@@ -585,11 +585,16 @@ func markLocalExit(req *EnterReq, key string) {
 
 // applyEntryTakeProfit validates the tiered TakeProfits ladder or the single take-profit price.
 func (s *StratJob) applyEntryTakeProfit(req *EnterReq, enterPrice, dirFlag float64, dirType int) *errs.Error {
+	// refPrice is what an explicit take-profit must be beyond: the Stop of a crossed entry, which the market passed
+	refPrice := enterPrice
+	if req.CrossedStop > 0 {
+		refPrice = req.CrossedStop
+	}
 	if len(req.TakeProfits) > 0 {
 		if req.TakeProfit != 0 || req.TakeProfitVal != 0 || req.TakeProfitLimit != 0 {
 			return errs.NewMsgNoStack(errs.CodeParamInvalid, "TakeProfit and TakeProfits cannot be used together")
 		}
-		if err := s.checkTakeProfitLadder(req, enterPrice, dirFlag, dirType); err != nil {
+		if err := s.checkTakeProfitLadder(req, refPrice, dirFlag, dirType); err != nil {
 			return err
 		}
 		if s.localTakeProfit() {
@@ -601,14 +606,14 @@ func (s *StratJob) applyEntryTakeProfit(req *EnterReq, enterPrice, dirFlag float
 	req.TakeProfitVal = 0
 	req.TakeProfit = 0
 	if curTPPrice > 0 {
-		if (curTPPrice-enterPrice)*dirFlag <= 0 {
+		if (curTPPrice-refPrice)*dirFlag <= 0 {
 			rel := ">"
 			if req.Short {
 				rel = "<"
 			}
 			s.addFailOpen(FailOpenBadTakeProfit)
 			return errs.NewMsgNoStack(errs.CodeParamInvalid, "%s takeProfit %f must %s %f for %v order",
-				s.Ins.Symbol, curTPPrice, rel, enterPrice, dirType)
+				s.Ins.Symbol, curTPPrice, rel, refPrice, dirType)
 		}
 		req.TakeProfit = curTPPrice
 		if s.localTakeProfit() {
@@ -686,15 +691,20 @@ func (s *StratJob) finishLimitEntry(req *EnterReq, curPrice float64) *errs.Error
 
 func normalizeEntryStop(req *EnterReq, curPrice float64, isLimit, backtest, legacyIntrabar bool) float64 {
 	stopPrice := req.Stop
-	stopActsAsLimit := req.Stop < curPrice
+	crossed := req.Stop < curPrice
 	if req.Short {
-		stopActsAsLimit = req.Stop > curPrice
+		crossed = req.Stop > curPrice
 	}
-	if backtest && legacyIntrabar && !stopActsAsLimit {
-		return curPrice
-	}
-	if stopActsAsLimit {
+	if backtest && legacyIntrabar {
+		// bt_compat v0.9: a crossed Stop rests as a limit order at the trigger price
+		if !crossed {
+			return curPrice
+		}
 		isLimit = true
+	} else if crossed && !isLimit && curPrice > 0 {
+		// the trigger is already reached: enter at market
+		req.Stop, req.OrderType, req.CrossedStop = 0, core.OrderTypeMarket, stopPrice
+		return curPrice
 	}
 	if isLimit {
 		req.Limit = req.Stop

@@ -370,10 +370,10 @@ func (o *SimBroker) adverseStopFill(od *ormo.InOutOrder, sl *ormo.TriggerState, 
 // already hit).
 func protectionReachable(short bool, bar *orm.SeriesOHLCV, sl, tp *sim.OHLCProtection) bool {
 	reach := func(p *sim.OHLCProtection) bool {
-		return p != nil && (p.Hit || short && bar.High >= p.Price || !short && bar.Low <= p.Price)
+		return p != nil && (p.Hit || p.Crossed || short && bar.High >= p.Price || !short && bar.Low <= p.Price)
 	}
 	reachTP := func(p *sim.OHLCProtection) bool {
-		return p != nil && (p.Hit || short && bar.Low <= p.Price || !short && bar.High >= p.Price)
+		return p != nil && (p.Hit || p.Crossed || short && bar.Low <= p.Price || !short && bar.High >= p.Price)
 	}
 	return reach(sl) || reachTP(tp)
 }

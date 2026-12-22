@@ -239,3 +239,17 @@ func TestPriceRangeStaysInsideBar(t *testing.T) {
 		}
 	}
 }
+
+func TestMatchProtectionCrossedFillsAtOpen(t *testing.T) {
+	bar := &orm.SeriesOHLCV{Time: 0, EndMS: 60000, Open: 100, High: 102, Low: 99, Close: 101}
+	// long position, stop-loss above the whole bar: not reachable by price, but already crossed
+	fill := (OHLCProfile{}).MatchProtection(bar, false, &OHLCProtection{Price: 110, Crossed: true}, nil, 0, 60, 60000)
+	if !fill.HitSL || !fill.Ready || fill.Price != 100 || fill.Rate != 0 {
+		t.Fatalf("stop-loss: %+v", fill)
+	}
+	// a crossed take-profit limit better than the market rests as a limit
+	fill = (OHLCProfile{}).MatchProtection(bar, false, nil, &OHLCProtection{Price: 110, Limit: 110, Crossed: true}, 0, 60, 60000)
+	if fill.Ready {
+		t.Fatalf("take-profit limit above the bar filled: %+v", fill)
+	}
+}

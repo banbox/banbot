@@ -312,6 +312,7 @@ type EnterReq struct {
 	OrderType       int                // 订单类型, core.OrderType*
 	Limit           float64            // Limit price (with Stop > 0 submits a Stop-Limit entry) 限价单入场价格（同时设置Stop>0时为触发限价单Stop-Limit）
 	Stop            float64            // Stop trigger price, buy orders enter when the price rises to the trigger price (vice versa for sell orders). 触发价格，做多订单时价格上涨到触发价格才触发（做空相反）
+	CrossedStop     float64            // set by the engine: Stop of an entry that was already crossed and became a market order; its take-profit is validated against it
 	OCOGroup        string             // One-Cancels-the-Other pending entry group identifier OCO挂单组标识（组内任一挂单入场成交后自动撤销其余未成交挂单）
 	CostRate        float64            // The opening ratio is set to 1 times by default according to the configuration. Used for calculating LegalList 开仓倍率、默认按配置1倍。用于计算LegalCost
 	RiskRate        float64            // Account equity risk ratio per trade (e.g. 0.01 = 1%); auto-computes LegalCost from stop-loss distance when Amount and LegalCost are unset 单笔止损最大亏损占当前AccountEquity的比例（如0.01表示1%），未指定Amount和LegalCost时结合止损距离自动计算LegalCost

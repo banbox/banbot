@@ -167,7 +167,8 @@
 
 ### 4. 开单意图（`Enter` → `strat/base.go:submitEnter` → `openOrder`）
 1. 基础校验（`openOrder`）：`Tag` 非空；`gateEntryDirection`：规则集 `ShortAllowed` 为假的品种开空以 `no_short` 经 `EvtOrderRejected` 拒绝（不返回错误），`Orders().CanOpen(short)`（`Spec.EachMaxLong/Short` 的有效开仓上限与运行时禁开）为假时返回开仓被禁用的错误；`checkEnterReqValues`：NaN/Inf、`Risk`（`[0, 1]`）与 `Trail` 回调率（`[0.05, 50]`）范围、`Limit/Stop` 非负有限，显式 `OrderTypeMarket` 时拒绝 `Limit > 0`。
-2. 价格：预热期用 `Env.Close`，否则 `currentPrice(side)`；限价取更优价；同时设置 `Stop > 0` 与 `Limit > 0` 时保留 `Stop-Limit` 双参数（触发价已越过时退化为限价挂单）。
+2. 价格：预热期用 `Env.Close`，否则 `currentPrice(side)`；限价取更优价；同时设置 `Stop > 0` 与 `Limit > 0` 时保留 `Stop-Limit` 双参数（触发价已越过时退化为限价挂单）。只有 `Stop` 且触发价已越过时（`normalizeEntryStop`）按市价单立即入场，原触发价记在 `EnterReq.CrossedStop`，该单的止盈以它为基准校验；显式限价类型的单仍在触发价挂限价。`bt_compat: v0.9` 保持旧行为（在触发价挂限价）。
+   已入场订单设置的止损/止盈价若已被现价越过（`ormo.InOutOrder.SetExitTrigger`），照常登记并立即按市价退出：回测记 `TriggerState.Crossed`，撮合在下一根 bar 的首个价格成交（限价不优于该价时按限价触发规则）；实盘由账户层按观测价立即触发。未成交订单仍拒绝方向错误的触发价；`bt_compat: v0.9` 一律返回错误（`OrderState.SetRejectCrossedTriggers`）。
 3. 金额（`sizeEntryCost`，仅在 `Amount` 与 `LegalCost` 都未指定时执行）：若 `Risk > 0` 且解析出有效止损价（`|enterPrice - slPrice| > 0`），按 `LegalCost = (s.Wallet().Equity() * req.RiskRate) / (|enterPrice - slPrice| / enterPrice)` 计算并受账户/请求最大杠杆与 `max_stake_amt` 封顶；否则按 `LegalCost = 基准金额 × StakeRate × CostRate` 计算；随后经 `open_vol_rate` 封顶（以最近 5 根均量与单位基础货币价值折算）；金额舍入为零报 `rounds_to_zero`，最小下单量由规则集决定（`probeEntry`）；`Rules().AdjustableLeverage` 为假的品种 `Leverage` 置 0。
 4. 止损：`StopLossDist`（`StopLossVal`）> `StopLoss` > `Spec.StopLoss`（`strat/base.go:resolveStopLossPrice`）；方向错误返回错误。`Spec.LocalStopLoss` 时写入 `ormo.OdInfoLocalStopLoss` 标记，实盘不在远端交易所预挂止损/追踪条件单，但回测与实盘均继续保留本地价格监控止损。
 5. 止盈：指定 `TakeProfitLadder`（`TakeProfits`）时校验各级 `Price/Val/Rate` 与 `ExitRate`（总和不超过 1，且与单级止盈互斥，忽略 `Spec.TakeProfit`）；否则按 `TakeProfitDist` > `TakeProfit` > `Spec.TakeProfit`（`strat/base.go:resolveTakeProfitPrice`）解析并校验方向；`Spec.LocalTakeProfit` 时写入 `ormo.OdInfoLocalTakeProfit` 标记仅本地监控止盈。

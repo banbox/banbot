@@ -42,6 +42,7 @@ type OrderState struct {
 	fakeID           *int64
 	editListener     *func(*InOutOrder, string)
 	softwareEdits    bool
+	rejectCrossed    bool
 	liveMode         bool
 	runtimeCore      *core.State
 	runtimeClock     *btime.ClockState
@@ -399,6 +400,22 @@ func (s *OrderState) SetSoftwareEditListener(listener func(*InOutOrder, string))
 	s.softwareEdits = true
 	s.stateGuard.Unlock()
 }
+
+// SetRejectCrossedTriggers makes an already reached stop-loss or take-profit an error instead of an immediate
+// market exit, as bt_compat v0.9 did.
+func (s *OrderState) SetRejectCrossedTriggers(reject bool) {
+	s.stateGuard.Lock()
+	s.rejectCrossed = reject
+	s.stateGuard.Unlock()
+}
+
+func (s *OrderState) rejectsCrossedTriggers() bool {
+	s.stateGuard.Lock()
+	reject := s.rejectCrossed
+	s.stateGuard.Unlock()
+	return reject
+}
+
 func (s *OrderState) softwareEditEnabled() bool {
 	s.stateGuard.Lock()
 	enabled := s.softwareEdits

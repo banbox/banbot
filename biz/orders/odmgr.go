@@ -1233,6 +1233,10 @@ func applyEntryExitTriggers(od *ormo.InOutOrder, req *strat.EnterReq, enterPrice
 	if len(req.TakeProfits) > 0 {
 		od.SetTakeProfits(takeProfitRungs(req.TakeProfits))
 	} else if req.TakeProfit > 0 {
+		if req.CrossedStop > 0 {
+			// the take-profit was set against the Stop price; the market entry may already be beyond it
+			enterPrice = req.CrossedStop
+		}
 		return od.SetExitTrigger(ormo.OdInfoTakeProfit, &ormo.ExitTrigger{
 			Price: req.TakeProfit,
 			Limit: req.TakeProfitLimit,

@@ -131,6 +131,7 @@ func (q *EnterReq) Clone() *EnterReq {
 		OrderType:       q.OrderType,
 		Limit:           q.Limit,
 		Stop:            q.Stop,
+		CrossedStop:     q.CrossedStop,
 		OCOGroup:        q.OCOGroup,
 		CostRate:        q.CostRate,
 		RiskRate:        q.RiskRate,
@@ -195,6 +196,9 @@ func (q *EnterReq) GetZapFields(s *StratJob, fields ...zap.Field) []zap.Field {
 	}
 	if q.Stop != 0 {
 		fields = append(fields, zap.Float64("trigger", q.Stop))
+	}
+	if q.CrossedStop != 0 {
+		fields = append(fields, zap.Float64("crossedTrigger", q.CrossedStop))
 	}
 	if q.OCOGroup != "" {
 		fields = append(fields, zap.String("ocoGroup", q.OCOGroup))

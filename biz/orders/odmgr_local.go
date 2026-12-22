@@ -134,6 +134,9 @@ func InitSimOrderMgr(deps *biz.RuntimeDeps, callBack FnOdCb, showLog bool, stops
 			odMgr.subscribeAdjEvents(deps)
 			odMgr.AfterEnter = makeLocalAfterEnter(odMgr)
 			deps.Trading.SetOrderManager(account, odMgr)
+			if state := odMgr.OrderState(); state != nil {
+				state.SetRejectCrossedTriggers(odMgr.LegacyIntrabarEnabled())
+			}
 			continue
 		}
 		if odMgr, ok := manager.(*SimBroker); ok {
@@ -1409,7 +1412,7 @@ func ohlcProtectionView(trigger *ormo.TriggerState) *sim.OHLCProtection {
 	if trigger == nil {
 		return nil
 	}
-	return &sim.OHLCProtection{Price: trigger.Price, Limit: trigger.Limit, Hit: trigger.Hit}
+	return &sim.OHLCProtection{Price: trigger.Price, Limit: trigger.Limit, Hit: trigger.Hit, Crossed: trigger.Crossed}
 }
 
 func (o *SimBroker) onLowFunds() {

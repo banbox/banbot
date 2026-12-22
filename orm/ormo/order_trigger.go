@@ -44,16 +44,19 @@ func (i *InOutOrder) SetExitTrigger(key string, args *ExitTrigger, price float64
 			price = i.runtimePrice(side, marketstate.Day10MSecs)
 		}
 	}
+	var crossed bool
+	var relation string
 	if isStopLoss == (side == banexg.OdSideSell) {
 		// 触发价低于最新价：平多止损、平空止盈
-		if args.Price > price {
-			return errs.NewMsg(errs.CodeParamInvalid, "%v price must <= latest price for %v", key, side)
-		}
+		crossed, relation = args.Price > price, "<="
 	} else {
 		// 触发价高于最新价：平多止盈、平空止损
-		if args.Price < price {
-			return errs.NewMsg(errs.CodeParamInvalid, "%v price must >= latest price for %v", key, side)
-		}
+		crossed, relation = args.Price < price, ">="
+	}
+	// A position whose trigger is already reached exits at market. An unfilled order has no position to
+	// exit, its trigger on the wrong side of the entry price is an input error.
+	if crossed && (i.Status < InOutStatusPartEnter || i.state != nil && i.state.rejectsCrossedTriggers()) {
+		return errs.NewMsg(errs.CodeParamInvalid, "%v price must %v latest price for %v", key, relation, side)
 	}
 	var rangeVal float64
 	if args.Limit != 0 {
@@ -68,6 +71,7 @@ func (i *InOutOrder) SetExitTrigger(key string, args *ExitTrigger, price float64
 	}
 	tg.Range = rangeVal
 	tg.ExitTrigger = args
+	tg.Crossed = crossed
 	i.SetInfo(key, tg)
 	if changed {
 		fireOdEdit(i, key)
@@ -390,6 +394,7 @@ func (s *TriggerState) Clone() *TriggerState {
 		ExitTrigger: et,
 		Range:       s.Range,
 		Hit:         s.Hit,
+		Crossed:     s.Crossed,
 		OrderId:     s.OrderId,
 		ClientId:    s.ClientId,
 		Old:         s.Old.Clone(),

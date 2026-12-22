@@ -1,6 +1,10 @@
 package strat
 
-import "testing"
+import (
+	"testing"
+
+	"github.com/banbox/banbot/core"
+)
 
 func TestNormalizeEntryStopConvertsCrossedLegacyStopToLimit(t *testing.T) {
 	for _, test := range []struct {
@@ -22,5 +26,23 @@ func TestNormalizeEntryStopConvertsCrossedLegacyStopToLimit(t *testing.T) {
 					price, req.Stop, req.Limit, test.wantPrice, test.wantStop, test.wantLimit)
 			}
 		})
+	}
+}
+
+func TestNormalizeEntryStopEntersCrossedStopAtMarket(t *testing.T) {
+	for _, test := range []struct {
+		short, backtest bool
+		stop            float64
+	}{{backtest: true, stop: 90}, {short: true, backtest: true, stop: 110}, {stop: 90}} {
+		req := &EnterReq{Short: test.short, Stop: test.stop}
+		price := normalizeEntryStop(req, 100, false, test.backtest, false)
+		if price != 100 || req.Stop != 0 || req.Limit != 0 || req.OrderType != core.OrderTypeMarket || req.CrossedStop != test.stop {
+			t.Fatalf("%+v: price=%v req=%+v", test, price, req)
+		}
+	}
+	// an explicit limit order stays a limit order at the trigger price
+	req := &EnterReq{Stop: 90}
+	if price := normalizeEntryStop(req, 100, true, true, false); price != 90 || req.Limit != 90 || req.Stop != 0 {
+		t.Fatalf("explicit limit: price=%v req=%+v", price, req)
 	}
 }

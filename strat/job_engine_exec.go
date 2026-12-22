@@ -201,6 +201,7 @@ func (e JobEngine) RescaleLevels(ratio float64) {
 		}
 		req.Limit *= ratio
 		req.Stop *= ratio
+		req.CrossedStop *= ratio
 		req.StopLossVal *= ratio
 		req.StopLoss *= ratio
 		req.StopLossLimit *= ratio

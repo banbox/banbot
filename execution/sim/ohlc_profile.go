@@ -388,6 +388,8 @@ func (p OHLCProfile) matchMidBarPending(bar *orm.SeriesOHLCV, order OHLCOrder, c
 type OHLCProtection struct {
 	Price, Limit float64
 	Hit          bool
+	// Crossed: the market was already beyond Price when the protection was set, so it fills at once.
+	Crossed bool
 }
 
 type OHLCProtectionFill struct {
@@ -448,6 +450,11 @@ func (p OHLCProfile) MatchProtection(bar *orm.SeriesOHLCV, short bool, sl, tp *O
 	if bar == nil {
 		return fill
 	}
+	if sl != nil && sl.Crossed || tp != nil && tp.Crossed {
+		if crossed, ok := p.matchCrossed(bar, short, sl, tp, afterRate, tfSecs, nowMS); ok {
+			return crossed
+		}
+	}
 	fill.HitSL = sl != nil && (sl.Hit || short && bar.High >= sl.Price || !short && bar.Low <= sl.Price)
 	fill.HitTP = tp != nil && (tp.Hit || short && bar.Low <= tp.Price || !short && bar.High >= tp.Price)
 	if fill.HitSL {
@@ -484,6 +491,24 @@ func (p OHLCProfile) MatchProtection(bar *orm.SeriesOHLCV, short bool, sl, tp *O
 	fill.TimeMS = p.ProtectionTime(bar, tfSecs, nowMS, fill.Rate)
 	fill.Ready = true
 	return fill
+}
+
+// matchCrossed fills an already reached protection at the first price of the bar (stop-loss first). ok is false
+// when its limit price keeps it from filling there; the regular match then handles it.
+func (p OHLCProfile) matchCrossed(bar *orm.SeriesOHLCV, short bool, sl, tp *OHLCProtection, afterRate, tfSecs float64, nowMS int64) (fill OHLCProtectionFill, ok bool) {
+	target, isStop := sl, true
+	if sl == nil || !sl.Crossed {
+		target, isStop = tp, false
+	}
+	price := p.MarketPrice(bar, afterRate)
+	if target.Limit > 0 && (short && price > target.Limit || !short && price < target.Limit) {
+		return fill, false
+	}
+	return OHLCProtectionFill{
+		HitSL: isStop, HitTP: !isStop, Ready: true,
+		TriggerPrice: target.Price, Price: p.Slip(price, short), Rate: afterRate,
+		TimeMS: p.ProtectionTime(bar, tfSecs, nowMS, afterRate), OrderType: banexg.OdTypeMarket,
+	}, true
 }
 
 // Entry helpers preserve SDK precision for spot/inverse/significant-digit

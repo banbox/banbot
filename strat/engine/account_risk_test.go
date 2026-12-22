@@ -28,6 +28,7 @@ func TestEnterReqCloneAndZapFieldsCompleteness(t *testing.T) {
 		OrderType:       core.OrderTypeLimit,
 		Limit:           1950.5,
 		Stop:            1960.0,
+		CrossedStop:     1960.0,
 		OCOGroup:        "straddle-1",
 		CostRate:        0.75,
 		RiskRate:        0.015,
