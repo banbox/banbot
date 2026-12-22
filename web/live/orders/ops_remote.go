@@ -96,10 +96,13 @@ func remoteActor(p op.Principal) string {
 
 // remoteError answers a rate-limited command with 429.
 func remoteError(err *errs.Error) error {
-	if err.Code == core.ErrOutOfResource {
-		return fiber.NewError(fiber.StatusTooManyRequests, err.Short())
+	if err != nil {
+		if err.Code == core.ErrOutOfResource {
+			return fiber.NewError(fiber.StatusTooManyRequests, err.Short())
+		}
+		return err
 	}
-	return err
+	return nil
 }
 
 // remoteControlOps are the dashboard's remote controls (administrator role): manual entry, strategy parameters, job
