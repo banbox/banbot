@@ -126,31 +126,33 @@ func (q Store) FindSRanges(ctx context.Context, args FindSRangesArgs) ([]*orm.SR
 	defer unlock()
 
 	var whereParts []string
-	whereParts = append(whereParts, fmt.Sprintf("sid = %d", args.Sid))
+	var params []any
+	add := func(cond string, val any) {
+		params = append(params, val)
+		whereParts = append(whereParts, fmt.Sprintf(cond, len(params)))
+	}
+	add("sid = $%d", args.Sid)
 	if args.Table != "" {
-		whereParts = append(whereParts, fmt.Sprintf("tbl = '%s'", args.Table))
+		add("tbl = $%d", args.Table)
 	}
 	if args.TimeFrame != "" {
-		whereParts = append(whereParts, fmt.Sprintf("timeframe = '%s'", args.TimeFrame))
+		add("timeframe = $%d", args.TimeFrame)
 	}
 	if args.Start > 0 {
-		whereParts = append(whereParts, fmt.Sprintf("start_ms >= %d", args.Start))
+		add("start_ms >= $%d", args.Start)
 	}
-	keyWhereClause := strings.Join(whereParts, " AND ")
+	keyWhere := strings.Join(whereParts, " AND ")
 	if args.Stop > 0 {
-		whereParts = append(whereParts, fmt.Sprintf("stop_ms <= %d", args.Stop))
+		add("stop_ms <= $%d", args.Stop)
 	}
 	if args.HasData != nil {
-		whereParts = append(whereParts, fmt.Sprintf("has_data = %v", *args.HasData))
+		add("has_data = $%d", *args.HasData)
 	}
-	whereClause := strings.Join(whereParts, " AND ")
+	backend := q.SeriesBackend()
+	fromSQL := backend.SRangeSegmentsFrom(keyWhere, strings.Join(whereParts, " AND "))
 
-	countSQL := fmt.Sprintf(`SELECT count(*) FROM (
-  SELECT * FROM sranges_q LATEST BY sid, tbl, timeframe, start_ms WHERE %s
-) WHERE coalesce(is_deleted, false) = false AND %s
-`, keyWhereClause, whereClause)
 	var total int64
-	if err := q.DB.QueryRow(ctx, countSQL).Scan(&total); err != nil {
+	if err := q.DB.QueryRow(ctx, "SELECT count(*) "+fromSQL, params...).Scan(&total); err != nil {
 		return nil, 0, storage.NewDbErr(core.ErrDbReadFail, err)
 	}
 
@@ -158,20 +160,12 @@ func (q Store) FindSRanges(ctx context.Context, args FindSRangesArgs) ([]*orm.SR
 	if args.Limit > 0 {
 		limit = args.Limit
 	}
-	dataSQL := fmt.Sprintf(`SELECT sid, tbl, timeframe, start_ms, stop_ms, has_data
-FROM (
-  SELECT sid, tbl, timeframe, start_ms, stop_ms, has_data, is_deleted
-  FROM sranges_q
-  LATEST BY sid, tbl, timeframe, start_ms
-  WHERE %s
-)
-WHERE coalesce(is_deleted, false) = false AND %s
-ORDER BY start_ms DESC`, keyWhereClause, whereClause)
-	// QuestDB has no OFFSET keyword: PageSQL emits "LIMIT offset, offset+limit".
-	page, _ := q.SeriesBackend().PageSQL(0, args.Offset, limit)
-	dataSQL += " " + page
+	// QuestDB has no OFFSET keyword: PageSQL emits the page clause of each engine.
+	page, pageArgs := backend.PageSQL(len(params), args.Offset, limit)
+	dataSQL := "SELECT sid, tbl, timeframe, start_ms, stop_ms, has_data\n" + fromSQL + "\nORDER BY start_ms DESC " + page
+	params = append(params, pageArgs...)
 
-	rows, err := q.DB.Query(ctx, dataSQL)
+	rows, err := q.DB.Query(ctx, dataSQL, params...)
 	if err != nil {
 		return nil, 0, storage.NewDbErr(core.ErrDbReadFail, err)
 	}

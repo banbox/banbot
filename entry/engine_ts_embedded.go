@@ -417,13 +417,7 @@ func (a *timeSeriesExecutionAssembly) bringUp(ctx context.Context, rt *runtimepk
 			return err
 		}
 	}
-	if err := account.RecoverStartupOrders(ctx, journal); err != nil {
-		return err
-	}
-	if err := a.adapter.RecoverCash(ctx, account); err != nil {
-		return err
-	}
-	if err := account.ReconcileStartup("time-series-live-startup", rt.Clock.TimeMS(), journal); err != nil {
+	if err := startupAccountChecks(ctx, account, a.adapter.RecoverCash, "time-series-live-startup", rt.Clock.TimeMS, journal); err != nil {
 		return err
 	}
 	return account.StartObservedReports(ctx, journal)

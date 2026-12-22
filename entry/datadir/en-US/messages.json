@@ -88,6 +88,7 @@
 	"default_1hour": "Default 1 hour",
 	"skip_default_account": "Skip the default account that has been tried",
 	"trading_disabled_format": "🚫 <b>Trading Disabled</b>\n\n⏰ <b>Disable Duration:</b> %d hours\n📅 <b>Recovery Time:</b> %s\n\nUse <code>/enable</code> to recover trading early",
+	"risk_unfrozen_message": "✅ <b>Risk freeze lifted</b>\n\n🎯 <b>Account:</b> <code>%s</code>",
 	"trading_enabled_message": "✅ <b>Trading Recovered</b>\n\nAll accounts' trading functions have been re-enabled",
 	"hours_format": "%d hours %d minutes",
 	"minutes_format": "%d minutes",

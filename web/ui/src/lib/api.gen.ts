@@ -1118,6 +1118,18 @@ export interface LiveUpdateKillSwitchInput {
 
 export type LiveUpdateKillSwitchOutput = { approvals_enabled: boolean; at_ms: number; block_marker: boolean; by: string; can_reset: boolean; can_trip: boolean; on: boolean; real_account: boolean; reason: string; };
 
+export interface LiveGetRiskFreezeInput {
+}
+
+export type LiveGetRiskFreezeOutput = { can_unfreeze: boolean; frozen: boolean; reason?: string; since_ms?: number; source?: string; };
+
+export interface LiveUnfreezeRiskInput {
+	password?: string;
+	idempotency_key?: string;
+}
+
+export type LiveUnfreezeRiskOutput = { can_unfreeze: boolean; frozen: boolean; reason?: string; since_ms?: number; source?: string; };
+
 export interface LiveGetBotInfoInput {
 }
 
@@ -1701,6 +1713,7 @@ export const liveOperations = {
 	get_performance: { method: 'GET', path: '/api/bot/performance', level: 'read' },
 	get_position_mode: { method: 'GET', path: '/api/bot/position_mode', level: 'read' },
 	get_private_exchange_data: { method: 'GET', path: '/api/bot/private_exchange_data', level: 'read' },
+	get_risk_freeze: { method: 'GET', path: '/api/bot/risk_freeze', level: 'read' },
 	get_risk_summary: { method: 'GET', path: '/api/bot/risk_summary', level: 'read' },
 	get_series: { method: 'GET', path: '/api/bot/kline/series', level: 'read' },
 	get_shutdown_progress: { method: 'GET', path: '/api/bot/lifecycle', level: 'read' },
@@ -1747,6 +1760,7 @@ export const liveOperations = {
 	start_trade_download: { method: 'POST', path: '/api/bot/start_trade_download', level: 'operate' },
 	tail_log: { method: 'GET', path: '/api/bot/log', level: 'read' },
 	test_notifications: { method: 'POST', path: '/api/bot/settings_notifications_test', level: 'trade' },
+	unfreeze_risk: { method: 'POST', path: '/api/bot/risk_freeze', level: 'read' },
 	update_kill_switch: { method: 'POST', path: '/api/bot/kill_switch', level: 'read' },
 	verify_approval: { method: 'POST', path: '/api/bot/approval/verify', level: 'read' },
 } as const;
@@ -1793,6 +1807,7 @@ export interface LiveOperationTypes {
 	get_performance: { input: LiveGetPerformanceInput; output: LiveGetPerformanceOutput };
 	get_position_mode: { input: LiveGetPositionModeInput; output: LiveGetPositionModeOutput };
 	get_private_exchange_data: { input: LiveGetPrivateExchangeDataInput; output: LiveGetPrivateExchangeDataOutput };
+	get_risk_freeze: { input: LiveGetRiskFreezeInput; output: LiveGetRiskFreezeOutput };
 	get_risk_summary: { input: LiveGetRiskSummaryInput; output: LiveGetRiskSummaryOutput };
 	get_series: { input: LiveGetSeriesInput; output: LiveGetSeriesOutput };
 	get_shutdown_progress: { input: LiveGetShutdownProgressInput; output: LiveGetShutdownProgressOutput };
@@ -1839,6 +1854,7 @@ export interface LiveOperationTypes {
 	start_trade_download: { input: LiveStartTradeDownloadInput; output: LiveStartTradeDownloadOutput };
 	tail_log: { input: LiveTailLogInput; output: LiveTailLogOutput };
 	test_notifications: { input: LiveTestNotificationsInput; output: LiveTestNotificationsOutput };
+	unfreeze_risk: { input: LiveUnfreezeRiskInput; output: LiveUnfreezeRiskOutput };
 	update_kill_switch: { input: LiveUpdateKillSwitchInput; output: LiveUpdateKillSwitchOutput };
 	verify_approval: { input: LiveVerifyApprovalInput; output: LiveVerifyApprovalOutput };
 }

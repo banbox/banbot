@@ -83,6 +83,9 @@ func routeCases() []routeCase {
 		{"reset-order-halt", func(ctx context.Context, c *hubpkg.HubClient, k ledger.AccountKey) (any, error) {
 			return nil, c.ResetOrderHalt(ctx, k, "operator")
 		}},
+		{"unfreeze-risk", func(ctx context.Context, c *hubpkg.HubClient, k ledger.AccountKey) (any, error) {
+			return nil, c.UnfreezeRisk(ctx, k, "operator")
+		}},
 		{"entry-gate", func(ctx context.Context, c *hubpkg.HubClient, k ledger.AccountKey) (any, error) {
 			return c.EntryGateStatus(ctx, k)
 		}},

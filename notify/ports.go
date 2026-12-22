@@ -25,6 +25,8 @@ type OrderManagerInterface interface {
 	GetOrderStats(account string) (longCount, shortCount int, err error)
 	DisableTrading(account string, hours int) (int64, error)
 	EnableTrading(account string) error
+	// UnfreezeRisk re-verifies the account against the venue and lifts its risk freeze.
+	UnfreezeRisk(account string) error
 }
 
 // WalletInfoProvider is the wallet access of bot commands.

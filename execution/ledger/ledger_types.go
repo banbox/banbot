@@ -330,6 +330,8 @@ type CashEvent struct {
 	AccountDelta dnum.Dec
 	Postings     []CashPosting
 	AtMS         int64
+	// Detail says why a freezing event was recorded; it is kept with the account's risk-freeze record.
+	Detail string `json:",omitempty"`
 }
 
 type LedgerEntry struct {

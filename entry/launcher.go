@@ -6,6 +6,7 @@ import (
 	"sync"
 
 	"github.com/banbox/banbot/biz"
+	"github.com/banbox/banbot/btime"
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
 	datalive "github.com/banbox/banbot/data/live"
@@ -395,7 +396,7 @@ func (s *explicitEntrySession) liveAccountConfig(snapshot *config.Spec, account 
 // liveRuntimeOptions are the runtime options every live robot shares; the caller adds its account owner or Hub
 // wiring.
 func (s *explicitEntrySession) liveRuntimeOptions(ctx context.Context, snapshot *config.Spec, cfg *config.Config, venue *accountVenue, catalog *datasource.DataSourceCatalog, sourceOptions datasource.SubscriptionPlanOptions) runtimepkg.Options {
-	return runtimepkg.Options{Context: ctx, Logger: s.logger, Config: cfg, DataDir: snapshot.DataDir(), StrategyDir: snapshot.StrategyDir(), Mode: core.RunModeLive, Env: cfg.Env, Markets: s.accountMarkets(venue), Storage: s.storage, Catalog: catalog, SourcePlanOptions: sourceOptions, NetDisable: s.netDisable, DisplayLocation: snapshot.Location()}
+	return runtimepkg.Options{Context: ctx, StartAt: btime.UTCStamp(), Logger: s.logger, Config: cfg, DataDir: snapshot.DataDir(), StrategyDir: snapshot.StrategyDir(), Mode: core.RunModeLive, Env: cfg.Env, Markets: s.accountMarkets(venue), Storage: s.storage, Catalog: catalog, SourcePlanOptions: sourceOptions, NetDisable: s.netDisable, DisplayLocation: snapshot.Location()}
 }
 
 // tsJobsBinder binds the time-series jobs of a binding to a runtime (nil without TS jobs).

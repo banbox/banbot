@@ -322,6 +322,15 @@ func (c *HubClient) OrderHaltStatus(ctx context.Context, account ledger.AccountK
 	return CallHub(ctx, c, routeOrderHalt, hubAccountReq{account})
 }
 
+// UnfreezeRisk re-verifies the Hub account and lifts its risk freeze; by names the operator.
+func (c *HubClient) UnfreezeRisk(ctx context.Context, account ledger.AccountKey, by string) error {
+	reply, err := CallHub(ctx, c, routeUnfreezeRisk, hubResetHaltReq{account, by})
+	if err == nil && reply.Refused != "" {
+		err = errors.New(reply.Refused)
+	}
+	return err
+}
+
 // ResetOrderHalt clears the order-rate halt of the Hub account; by names the operator.
 func (c *HubClient) ResetOrderHalt(ctx context.Context, account ledger.AccountKey, by string) error {
 	_, err := CallHub(ctx, c, routeResetOrderHalt, hubResetHaltReq{account, by})

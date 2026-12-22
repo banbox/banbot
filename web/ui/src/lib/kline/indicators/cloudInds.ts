@@ -1,5 +1,6 @@
 import type { IndicatorTemplate, KLineData } from 'klinecharts';
 import { postApi } from '../../netio';
+import { alerts } from '../../stores/alerts';
 import { drawCloudInd } from './common';
 import { IndFieldsMap } from '../coms';
 import * as m from '$lib/paraglide/messages';
@@ -24,11 +25,12 @@ export const makeCsvIndicator = (csvName: string): IndicatorTemplate => {
 			if (dataList.length === 0) return [];
 
 			const startMs = dataList[0].timestamp;
-			const endMs = dataList[dataList.length - 1].timestamp;
 			const tfSecs =
 				dataList.length > 1
 					? Math.round((dataList[1].timestamp - dataList[0].timestamp) / 1000)
 					: 60;
+			// the server returns one row per period in [start, end): end after the last bar, or it gets no value
+			const endMs = dataList[dataList.length - 1].timestamp + tfSecs * 1000;
 
 			const fetchKey = `${csvName}_${startMs}_${endMs}_${tfSecs}`;
 
@@ -42,7 +44,10 @@ export const makeCsvIndicator = (csvName: string): IndicatorTemplate => {
 				});
 
 				if (rsp.code !== 200 || !rsp.data) {
-					console.error('fetch csv data fail:', rsp);
+					alerts.error(`${csvName}: ${rsp.msg || m.ui_load_failed()}`);
+					// ask again only when the chart range changes, not on every recalculation
+					lastFetchKey = fetchKey;
+					cachedData.clear();
 					return dataList.map(() => ({}));
 				}
 

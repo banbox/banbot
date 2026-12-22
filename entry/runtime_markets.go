@@ -153,7 +153,7 @@ func (s *explicitEntrySession) identityExchange(markets *exgmarket.Markets, pare
 		return nil, err
 	}
 	exchange := created.First().DataExchange()
-	if _, err = exchange.LoadMarkets(false, nil); err != nil {
+	if err = loadMarketsAtStart(s.ctx, exchange); err != nil {
 		return nil, err
 	}
 	return exchange, nil
@@ -193,7 +193,7 @@ func (s *explicitEntrySession) ensureVenues(snapshot *config.Spec, mode string) 
 		return nil, err
 	}
 	for _, venue := range markets.TradeVenues() {
-		if _, err = venue.Exchange().LoadMarkets(false, map[string]any{banexg.ParamContext: s.ctx}); err != nil {
+		if err = loadMarketsAtStart(s.ctx, venue.Exchange()); err != nil {
 			return nil, err
 		}
 	}

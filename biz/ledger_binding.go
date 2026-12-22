@@ -137,6 +137,40 @@ func (l DashboardLedger) ResetOrderHalt(ctx context.Context, by string) (bound b
 	return true, hub.ResetOrderHalt(ctx, l.Account, by)
 }
 
+// RiskFreeze reads the recorded cause of the bound account's risk freeze; nil when none is known.
+func (l DashboardLedger) RiskFreeze(ctx context.Context) *exacct.RiskFreeze {
+	if l.owner != nil {
+		rec, err := l.owner.Service().AccountStore.LoadRiskFreeze(ctx)
+		if err != nil || rec.Source == "" {
+			return nil
+		}
+		return &rec
+	}
+	if hub, ok := l.Hub.(interface {
+		DashboardStatus(context.Context, ledger.AccountKey, int64) (account.DashboardAccountStatus, error)
+	}); ok {
+		if state, err := hub.DashboardStatus(ctx, l.Account, 0); err == nil {
+			return state.RiskFreeze
+		}
+	}
+	return nil
+}
+
+// UnfreezeRisk re-verifies the bound account and lifts its risk freeze. bound is false when no execution
+// account supports it.
+func (l DashboardLedger) UnfreezeRisk(ctx context.Context, by string) (bound bool, err error) {
+	if l.owner != nil {
+		return true, l.owner.Unfreeze(ctx, by)
+	}
+	hub, ok := l.Hub.(interface {
+		UnfreezeRisk(context.Context, ledger.AccountKey, string) error
+	})
+	if !ok {
+		return false, nil
+	}
+	return true, hub.UnfreezeRisk(ctx, l.Account, by)
+}
+
 // EntryGate reads the merged entry gate of the bound account: the embedded one directly, a Hub one through the
 // Hub RPC. ok is false when no account is bound or the Hub does not answer.
 func (l DashboardLedger) EntryGate(ctx context.Context) (gate exacct.EntryGateStatus, ok bool) {

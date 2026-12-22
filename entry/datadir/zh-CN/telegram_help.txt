@@ -13,6 +13,7 @@
 • <code>/status</code> - 查看当前账户的交易状态
 • <code>/disable [小时]</code> - 禁止当前账户开单(默认1小时)
 • <code>/enable</code> - 重新启用当前账户开单
+• <code>/unfreeze</code> - 复核当前账户并解除风控冻结（复核不通过则保持冻结）
 
 <b>钱包信息:</b>
 • <code>/wallet</code> - 查看当前账户钱包总额/可用/未实现盈亏

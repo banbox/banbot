@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { orderPageQuery } from './order-query.ts';
+import { needsOrderRefresh, orderPageQuery } from './order-query.ts';
 
 const applied = { side: 'long', symbol: undefined, limit: 15, cursor: undefined };
 const draft = { side: 'long', symbol: 'ETH/USDT:USDT' };
@@ -18,4 +18,10 @@ test('later pages keep the filters their cursor belongs to', () => {
 		limit: 30,
 		cursor: 'c1'
 	});
+});
+
+test('the first event run does not repeat a load already issued', () => {
+	assert.equal(needsOrderRefresh(true, true), false);
+	assert.equal(needsOrderRefresh(true, false), true);
+	assert.equal(needsOrderRefresh(false, true), true);
 });

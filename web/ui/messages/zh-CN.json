@@ -370,6 +370,7 @@
 	"order_drawdown_trough": "谷值时间",
 	"order_drawdown_depth": "回撤金额",
 	"order_drawdown_currency_unavailable": "金额回撤需要统一的报价币种。",
+	"order_drawdown_fx_unavailable": "缺少 {currencies} 的汇率，无法计算回撤。",
 	"order_recovery_duration": "谷值至恢复",
 	"order_holding_distribution": "持仓时长分布",
 	"wp16_event": "事件",
@@ -3271,6 +3272,8 @@
 	"perf_total_row": "合计",
 	"perf_reason_col": "原因",
 	"perf_pairs_search": "搜索品种",
+	"perf_pairs_limit": "最多勾选 {num} 个品种，或直接全选。",
+	"perf_pairs_too_many": "已勾选 {selected} 个品种，筛选最多支持 {num} 个：请减少勾选或全选后查看结果。",
 	"factor_sid": "实例 SID",
 	"factor_deviations": "偏离标的",
 	"factor_ledger_ok": "账本就绪",
@@ -3311,5 +3314,15 @@
 	"bt_show_all_fields": "显示全部字段 ({count})",
 	"bt_inputs_identical": "输入完全一致",
 	"bt_select_all_short": "全选",
-	"sm_params_invalid": "参数不是合法的 JSON"
+	"sm_params_invalid": "参数不是合法的 JSON",
+	"risk_frozen_title": "账户已被风控冻结",
+	"risk_frozen_hint": "冻结期间拒绝新的开单。解除前会重新向交易所核对账户，核对不通过则保持冻结。",
+	"risk_frozen_since": "触发时间",
+	"risk_frozen_source": "来源",
+	"risk_frozen_reason": "原因",
+	"risk_frozen_unknown": "未记录原因（请查看进程日志）",
+	"risk_unfreeze": "核对并解除冻结",
+	"risk_unfreeze_admin": "需要管理员解除冻结。",
+	"risk_unfreeze_failed": "解除失败，账户保持冻结：{reason}",
+	"audit_act_unfreeze_risk": "解除风控冻结"
 }
