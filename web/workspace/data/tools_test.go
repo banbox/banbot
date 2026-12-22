@@ -11,18 +11,21 @@ func TestCheckTool(t *testing.T) {
 		action, folder string
 		periods        []string
 		start          int64
+		end            int64
 		want           string
 	}{
-		{"export", "", nil, 0, "folder is required"},
-		{"import", "backup", nil, 0, ""},
-		{"download", "", []string{"1m"}, 0, "startTime is required"},
-		{"download", "", nil, 5, "periods is required"},
-		{"download", "", []string{"bogus"}, 5, "invalid download timeframe"},
-		{"download", "", []string{"1m"}, 5, ""},
-		{"correct", "", nil, 0, ""},
-		{"purge", "", nil, 0, "startTime is required"},
+		{"export", "", nil, 0, 0, "folder is required"},
+		{"import", "backup", nil, 0, 0, ""},
+		{"download", "", []string{"1m"}, 0, 0, "startTime is required"},
+		{"download", "", nil, 5, 0, "periods is required"},
+		{"download", "", []string{"bogus"}, 5, 0, "invalid download timeframe"},
+		{"download", "", []string{"1m"}, 5, 0, ""},
+		{"correct", "", nil, 0, 0, ""},
+		{"download", "", []string{"1m"}, 10, 5, "endTime must be after startTime"},
+		{"purge", "", []string{"1m"}, 10, 10, "endTime must be after startTime"},
+		{"purge", "", nil, 0, 0, "startTime is required"},
 	} {
-		if got := CheckTool(tc.action, tc.folder, tc.periods, tc.start); got != tc.want {
+		if got := CheckTool(tc.action, tc.folder, tc.periods, tc.start, tc.end); got != tc.want {
 			t.Errorf("%s: got %q want %q", tc.action, got, tc.want)
 		}
 	}
@@ -33,7 +36,7 @@ func TestCheckTool(t *testing.T) {
 
 func TestToolPlan(t *testing.T) {
 	plan := ToolPlan("download", "crypto", "binance", "", 2, []string{"1m"}, 0, 60_000*1000, 0)
-	for _, want := range []string{"Market: crypto", "Venue: binance", "Pairs: 2", "Cost Time:"} {
+	for _, want := range []string{"Market: crypto", "Venue: binance", "Pairs: 2", "Start: -", "End: 1970-01-01", "Cost Time:"} {
 		if !strings.Contains(plan, want) {
 			t.Errorf("plan lacks %q: %s", want, plan)
 		}

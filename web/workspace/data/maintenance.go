@@ -119,7 +119,7 @@ func StartTool(ctx context.Context, h ToolHost, args *ToolArgs, save SaveTask) (
 	}
 	var market *exgmarket.MarketCtx
 	mustMarket := ToolNeedsMarket(args.Action)
-	if msg := CheckTool(args.Action, args.Folder, args.Periods, args.StartMs); msg != "" {
+	if msg := CheckTool(args.Action, args.Folder, args.Periods, args.StartMs, args.EndMs); msg != "" {
 		return ToolSubmission{Code: 400, Message: msg}, nil
 	}
 

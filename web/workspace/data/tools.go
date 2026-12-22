@@ -6,6 +6,7 @@ import (
 	tasks "github.com/banbox/banbot/web/workspace/task"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/banbox/banbot/core"
 	utils2 "github.com/banbox/banexg/utils"
@@ -25,7 +26,7 @@ func ValidTool(action string) bool {
 func ToolNeedsMarket(action string) bool { return action != "export" && action != "import" }
 
 // CheckTool names the first missing or malformed argument of a data tool request, or returns "".
-func CheckTool(action, folder string, periods []string, startMs int64) string {
+func CheckTool(action, folder string, periods []string, startMs, endMs int64) string {
 	if !ValidTool(action) {
 		return "invalid action"
 	}
@@ -36,6 +37,8 @@ func CheckTool(action, folder string, periods []string, startMs int64) string {
 	} else if action != "correct" {
 		if startMs == 0 {
 			return "startTime is required"
+		} else if endMs != 0 && endMs <= startMs {
+			return "endTime must be after startTime"
 		} else if len(periods) == 0 {
 			return "periods is required"
 		}
@@ -53,8 +56,8 @@ func CheckTool(action, folder string, periods []string, startMs int64) string {
 
 // ToolPlan describes an unconfirmed data tool run. concurrency is the download concurrency of the runtime.
 func ToolPlan(action, market, venue, folder string, pairs int, periods []string, startMs, endMs int64, concurrency int) string {
-	msg := fmt.Sprintf("\nMarket: %s\nVenue: %s\nPairs: %v\nPeriods: %v\nStartMs: %d\nEndMs: %d\n",
-		market, venue, pairs, periods, startMs, endMs)
+	msg := fmt.Sprintf("\nMarket: %s\nVenue: %s\nPairs: %v\nPeriods: %v\nStart: %s\nEnd: %s\n",
+		market, venue, pairs, periods, planTime(startMs), planTime(endMs))
 	if action == "download" {
 		barNum := 0
 		for _, tf := range periods {
@@ -68,6 +71,14 @@ func ToolPlan(action, market, venue, folder string, pairs int, periods []string,
 		msg = fmt.Sprintf("\nFolder: %s", folder)
 	}
 	return msg
+}
+
+// planTime renders a plan bound for the confirmation dialog.
+func planTime(ms int64) string {
+	if ms == 0 {
+		return "-"
+	}
+	return time.UnixMilli(ms).UTC().Format("2006-01-02 15:04 UTC")
 }
 
 // ToolProgress lists the progress stages of an action and their weights.
