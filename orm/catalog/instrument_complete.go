@@ -75,7 +75,7 @@ func (s *Catalog) planVenueCompletion(market *exgmarket.MarketCtx, venueID strin
 	var plan venueCompletion
 	for _, symbol := range symbols {
 		want, insErr := orm.NewInstrument(venueID, info, all[symbol])
-		if insErr != nil || !market.Accepts(want.Asset, want.Kind, want.Quote, want.Settle) {
+		if insErr != nil || !market.Accepts(want.Asset, want.Kind, want.Inverse, want.Quote, want.Settle) {
 			continue
 		}
 		cur := s.Get(want.Scope, want.Symbol)
@@ -115,7 +115,7 @@ func (s *Catalog) planVenueCompletion(market *exgmarket.MarketCtx, venueID strin
 			continue
 		}
 		next := symbolCurrencies(exchange, cur)
-		if next == nil || !market.Accepts(next.Asset, next.Kind, next.Quote, next.Settle) {
+		if next == nil || !market.Accepts(next.Asset, next.Kind, next.Inverse, next.Quote, next.Settle) {
 			continue
 		}
 		plan.fills = append(plan.fills, next)

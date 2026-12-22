@@ -282,7 +282,7 @@ func volumeMarketSymbols(deps *FilterContext, exchange banexg.Venue, cfg *config
 		}
 		if deps.Market != nil {
 			ins, err := orm.NewInstrument(info.ID, info, market)
-			if err != nil || !deps.Market.Accepts(ins.Asset, ins.Kind, ins.Quote, ins.Settle) {
+			if err != nil || !deps.Market.Accepts(ins.Asset, ins.Kind, ins.Inverse, ins.Quote, ins.Settle) {
 				continue
 			}
 		}

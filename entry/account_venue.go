@@ -204,7 +204,7 @@ func accountUnits(venue *accountVenue, all *exgmarket.Markets, declared map[int3
 		}
 		var owner *exgmarket.MarketCtx
 		for _, candidate := range venue.Markets {
-			if candidate.Accepts(ins.Asset, ins.Kind, ins.Quote, ins.Settle) {
+			if candidate.Accepts(ins.Asset, ins.Kind, ins.Inverse, ins.Quote, ins.Settle) {
 				owner = candidate
 				break
 			}

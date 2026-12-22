@@ -358,11 +358,11 @@ func TestNewMarketsReportsConfigurationAndFactoryErrors(t *testing.T) {
 
 func TestMarketCtxAcceptsAppliesTheInstrumentFilter(t *testing.T) {
 	open := &MarketCtx{Label: "open"}
-	if !open.Accepts(banexg.AssetStock, "spot", "USD", "") {
+	if !open.Accepts(banexg.AssetStock, "spot", false, "USD", "") {
 		t.Fatal("a market without a filter accepts everything")
 	}
 	var none *MarketCtx
-	if none.Accepts("", "", "", "") {
+	if none.Accepts("", "", false, "", "") {
 		t.Fatal("a nil market accepts nothing")
 	}
 	perp := &MarketCtx{Label: "crypto", Type: banexg.MarketLinear, Assets: []string{banexg.AssetCrypto},
@@ -383,7 +383,7 @@ func TestMarketCtxAcceptsAppliesTheInstrumentFilter(t *testing.T) {
 		{"other settle", banexg.AssetCrypto, "perp", "USDT", "USDC", false},
 	}
 	for _, tc := range cases {
-		if got := perp.Accepts(tc.asset, tc.kind, tc.quote, tc.settle); got != tc.want {
+		if got := perp.Accepts(tc.asset, tc.kind, false, tc.quote, tc.settle); got != tc.want {
 			t.Errorf("%s: Accepts = %v, want %v", tc.name, got, tc.want)
 		}
 	}
@@ -402,12 +402,23 @@ func TestMarketCtxAcceptsAppliesTheInstrumentFilter(t *testing.T) {
 	}
 	for _, tc := range byType {
 		market := &MarketCtx{Label: "m", Type: tc.marketType}
-		if got := market.Accepts(banexg.AssetCrypto, tc.kind, "USDT", "USDT"); got != tc.want {
+		if got := market.Accepts(banexg.AssetCrypto, tc.kind, tc.marketType == banexg.MarketInverse, "USDT", "USDT"); got != tc.want {
 			t.Errorf("type %q kind %s: Accepts = %v, want %v", tc.marketType, tc.kind, got, tc.want)
 		}
 	}
+	// linear and inverse markets of one venue must not claim each other's contracts
+	linear := &MarketCtx{Label: "l", Type: banexg.MarketLinear}
+	inverse := &MarketCtx{Label: "i", Type: banexg.MarketInverse}
+	for _, kind := range []string{"perp", "future"} {
+		if linear.Accepts(banexg.AssetCrypto, kind, true, "USD", "BTC") || !linear.Accepts(banexg.AssetCrypto, kind, false, "USDT", "USDT") {
+			t.Errorf("linear %s: must accept linear contracts only", kind)
+		}
+		if inverse.Accepts(banexg.AssetCrypto, kind, false, "USDT", "USDT") || !inverse.Accepts(banexg.AssetCrypto, kind, true, "USD", "BTC") {
+			t.Errorf("inverse %s: must accept inverse contracts only", kind)
+		}
+	}
 	explicit := &MarketCtx{Label: "m", Type: banexg.MarketSpot, Kinds: []string{"perp"}}
-	if !explicit.Accepts(banexg.AssetCrypto, "perp", "USDT", "USDT") || explicit.Accepts(banexg.AssetCrypto, "spot", "USDT", "") {
+	if !explicit.Accepts(banexg.AssetCrypto, "perp", false, "USDT", "USDT") || explicit.Accepts(banexg.AssetCrypto, "spot", false, "USDT", "") {
 		t.Fatal("explicit kinds override the market type")
 	}
 }
