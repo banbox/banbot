@@ -175,7 +175,7 @@ func (m *TSOrderMgr) markPriceLocked(symbol string) float64 {
 //     while no price is known.
 //   - fully exited: the ledger result (realized + funding - fees).
 //
-// ProfitRate is Profit / (Enter.Average * Enter.Filled) like the archive row.
+// ProfitRate is Profit / entry notional (Enter.Average * Enter.Filled * contract size) like the archive row.
 // MaxPftRate / MaxDrawDown are running extremes kept on the lot, updated with
 // UpdateProfits' own rules.
 func (m *TSOrderMgr) applyProfitsLocked(lot *HubProjectedLot, od *ormo.InOutOrder, instrument ledger.Instrument) {
@@ -195,7 +195,7 @@ func (m *TSOrderMgr) applyProfitsLocked(lot *HubProjectedLot, od *ormo.InOutOrde
 		}
 		od.Profit = lot.Realized.Add(lot.Funding).Add(unrealized).Sub(lot.Fees).InexactFloat64()
 	}
-	od.ProfitRate = od.Profit / (od.Enter.Average * od.Enter.Filled)
+	od.ProfitRate = od.Profit / (od.Enter.Average * od.Enter.Filled * instrument.ContractSize.InexactFloat64())
 	if math.IsNaN(od.ProfitRate) || math.IsInf(od.ProfitRate, 0) {
 		od.ProfitRate = 0
 		return

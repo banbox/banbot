@@ -67,7 +67,11 @@ func (a *orderArchiver) archive(deps *biz.RuntimeDeps, od *ormo.InOutOrder, key 
 	view := od.Clone()
 	view.TaskID, view.ExitAt = taskID, exitAt
 	// The projection carries realized profit but not its rate.
-	if notional := view.Enter.Average * view.Enter.Filled; notional > 0 && view.ProfitRate == 0 {
+	notional := view.Enter.Average * view.Enter.Filled
+	if l := view.Ledger(); l != nil && l.Multiplier > 0 {
+		notional *= l.Multiplier
+	}
+	if notional > 0 && view.ProfitRate == 0 {
 		view.ProfitRate = view.Profit / notional
 	}
 	if _, err := deps.Orders.ArchiveOrder(deps.Context(), view, key); err != nil {
