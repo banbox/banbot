@@ -173,7 +173,9 @@
 			alerts.error(m.dr_timeframe_required());
 			return;
 		}
-		if (!start && startDate) {
+		// paging backwards passes only `end`: filling the start date there would return the first page again
+		const floor = !start && end && startDate ? parseInputTime(startDate, $displayTimezone) : 0;
+		if (!start && !end && startDate) {
 			start = parseInputTime(startDate, $displayTimezone);
 		}
 		if (!end && endDate) {
@@ -196,7 +198,7 @@
 			alerts.error(rsp.msg || m.dr_load_data_failed());
 			return;
 		}
-		dataList = rsp.data;
+		dataList = floor ? rsp.data.filter((row: number[]) => row[0] >= floor) : rsp.data;
 	}
 
 	$effect(() => {

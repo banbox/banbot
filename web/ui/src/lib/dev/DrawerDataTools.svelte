@@ -120,11 +120,15 @@
 	});
 
 	// pages through the symbol list (at most 5000 per page) until every symbol is read
+	let symbolsSeq = 0;
 	async function loadAllSymbols(market: string) {
+		// a slow list of the previously chosen market must not replace the newer one
+		const seq = ++symbolsSeq;
 		const res: string[] = [];
 		let cursor = '';
 		for (;;) {
 			const rsp = await getApi(`/dev/symbols`, { market, limit: 5000, cursor });
+			if (seq !== symbolsSeq) return;
 			if (Array.isArray(rsp.markets)) {
 				marketOptions = rsp.markets;
 				// a runtime with one market needs no choice

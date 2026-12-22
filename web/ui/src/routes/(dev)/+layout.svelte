@@ -137,7 +137,8 @@
 		const res = await getApi('/dev/logs', params);
 		if (res.code === 200) {
 			if (cursor) {
-				logs = logs + res.data;
+				// the cursor points at older text, so it goes above what is shown
+				logs = res.data + logs;
 			} else {
 				logs = res.data;
 			}

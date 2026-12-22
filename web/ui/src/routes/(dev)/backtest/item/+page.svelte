@@ -404,6 +404,12 @@
 		return { items, total: rsp.total as number, next: rsp.next_cursor as string | undefined };
 	}
 
+	// a new filter or page size restarts from the first page
+	function filterOrders() {
+		currentPage = 1;
+		void loadOrders();
+	}
+
 	async function loadOrders() {
 		const request = ++orderRequest;
 		loadingOrders = true;
@@ -883,7 +889,7 @@ ${m.holding()}: ${fmtDuration((td.exit_at - td.enter_at) / 1000)}`;
 
 	function handlePageSizeChange(newSize: number) {
 		pageSize = newSize;
-		loadOrders();
+		filterOrders();
 	}
 
 	// 处理排序变化
@@ -1775,8 +1781,8 @@ ${m.holding()}: ${fmtDuration((td.exit_at - td.enter_at) / 1000)}`;
 							aria-label={m.symbol()}
 							class="input input-sm w-32"
 							bind:value={symbol}
-							onchange={loadOrders}
-							onkeydown={(event) => event.key === 'Enter' && loadOrders()}
+							onchange={filterOrders}
+							onkeydown={(event) => event.key === 'Enter' && filterOrders()}
 						/>
 						<input
 							type="text"
@@ -1784,8 +1790,8 @@ ${m.holding()}: ${fmtDuration((td.exit_at - td.enter_at) / 1000)}`;
 							aria-label={m.strategy()}
 							class="input input-sm w-32"
 							bind:value={strategy}
-							onchange={loadOrders}
-							onkeydown={(event) => event.key === 'Enter' && loadOrders()}
+							onchange={filterOrders}
+							onkeydown={(event) => event.key === 'Enter' && filterOrders()}
 						/>
 						<input
 							type="text"
@@ -1793,8 +1799,8 @@ ${m.holding()}: ${fmtDuration((td.exit_at - td.enter_at) / 1000)}`;
 							aria-label={m.enter_tag()}
 							class="input input-sm w-28"
 							bind:value={enterTag}
-							onchange={loadOrders}
-							onkeydown={(event) => event.key === 'Enter' && loadOrders()}
+							onchange={filterOrders}
+							onkeydown={(event) => event.key === 'Enter' && filterOrders()}
 						/>
 						<input
 							type="text"
@@ -1802,8 +1808,8 @@ ${m.holding()}: ${fmtDuration((td.exit_at - td.enter_at) / 1000)}`;
 							aria-label={m.exit_tag()}
 							class="input input-sm w-28"
 							bind:value={exitTag}
-							onchange={loadOrders}
-							onkeydown={(event) => event.key === 'Enter' && loadOrders()}
+							onchange={filterOrders}
+							onkeydown={(event) => event.key === 'Enter' && filterOrders()}
 						/>
 						<input
 							type="date"
@@ -1812,7 +1818,7 @@ ${m.holding()}: ${fmtDuration((td.exit_at - td.enter_at) / 1000)}`;
 							title={m.start_time()}
 							bind:value={startDate}
 							disabled={!!selection}
-							onchange={loadOrders}
+							onchange={filterOrders}
 						/>
 						<span class="bb-subtle text-xs" aria-hidden="true">–</span>
 						<input
@@ -1822,13 +1828,13 @@ ${m.holding()}: ${fmtDuration((td.exit_at - td.enter_at) / 1000)}`;
 							title={m.end_time()}
 							bind:value={endDate}
 							disabled={!!selection}
-							onchange={loadOrders}
+							onchange={filterOrders}
 						/>
 						<button
 							class="btn btn-sm btn-ghost btn-square"
 							aria-label={m.refresh()}
 							title={m.refresh()}
-							onclick={loadOrders}
+							onclick={filterOrders}
 						>
 							<Icon name="refresh" class="size-4" />
 						</button>
@@ -1961,8 +1967,8 @@ ${m.holding()}: ${fmtDuration((td.exit_at - td.enter_at) / 1000)}`;
 							type="text"
 							class="input input-sm w-28"
 							bind:value={symbol}
-							onchange={loadOrders}
-							onkeydown={(event) => event.key === 'Enter' && loadOrders()}
+							onchange={filterOrders}
+							onkeydown={(event) => event.key === 'Enter' && filterOrders()}
 							placeholder={m.symbol()}
 							aria-label={m.symbol()}
 						/>
@@ -1971,8 +1977,8 @@ ${m.holding()}: ${fmtDuration((td.exit_at - td.enter_at) / 1000)}`;
 							type="text"
 							class="input input-sm w-28"
 							bind:value={strategy}
-							onchange={loadOrders}
-							onkeydown={(event) => event.key === 'Enter' && loadOrders()}
+							onchange={filterOrders}
+							onkeydown={(event) => event.key === 'Enter' && filterOrders()}
 							placeholder={m.strategy()}
 							aria-label={m.strategy()}
 						/>
@@ -1981,8 +1987,8 @@ ${m.holding()}: ${fmtDuration((td.exit_at - td.enter_at) / 1000)}`;
 							type="text"
 							class="input input-sm w-28"
 							bind:value={enterTag}
-							onchange={loadOrders}
-							onkeydown={(event) => event.key === 'Enter' && loadOrders()}
+							onchange={filterOrders}
+							onkeydown={(event) => event.key === 'Enter' && filterOrders()}
 							placeholder={m.enter_tag()}
 							aria-label={m.enter_tag()}
 						/>
@@ -1991,12 +1997,12 @@ ${m.holding()}: ${fmtDuration((td.exit_at - td.enter_at) / 1000)}`;
 							type="text"
 							class="input input-sm w-28"
 							bind:value={exitTag}
-							onchange={loadOrders}
-							onkeydown={(event) => event.key === 'Enter' && loadOrders()}
+							onchange={filterOrders}
+							onkeydown={(event) => event.key === 'Enter' && filterOrders()}
 							placeholder={m.exit_tag()}
 							aria-label={m.exit_tag()}
 						/>
-						<button class="btn btn-sm" onclick={loadOrders}>{m.load_orders()}</button>
+						<button class="btn btn-sm" onclick={filterOrders}>{m.load_orders()}</button>
 					{/snippet}
 					{#if orders.length}
 						<div class="max-h-[26rem] overflow-y-auto">
