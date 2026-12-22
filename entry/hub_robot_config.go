@@ -78,7 +78,7 @@ func robotPublicBinding(ctx context.Context, venue *accountVenue, markets *exgma
 	if !core.RealEnv(cfg.Env) && cfg.Env != core.RunEnvDryRun {
 		return binding, errors.New("hub robot: prod, test or dry_run environment required")
 	}
-	symbols, units, refused, err := bindingUnits(venue, markets, c, cfg.BaseCurrency)
+	symbols, units, refused, err := bindingUnits(venue, markets, c, cfg)
 	if err != nil {
 		return binding, fmt.Errorf("hub robot: %w", err)
 	}
