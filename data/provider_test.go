@@ -3,6 +3,7 @@ package data
 import (
 	"fmt"
 	"reflect"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -239,5 +240,35 @@ func TestDBSeriesFeederPhysicalConsumerAuthorization(t *testing.T) {
 	if feeder.AllowPhysicalRead || feeder.PhysicalConsumerTimeframe != "" || feeder.States[0].PhysicalOnly {
 		t.Fatalf("explicit 1h retained physical authorization: physical=%v consumer=%q state=%#v",
 			feeder.AllowPhysicalRead, feeder.PhysicalConsumerTimeframe, feeder.States[0])
+	}
+}
+
+// A timeframe that is no whole multiple of 1h (90m) cannot be assembled from the 1h loader: it must come from
+// the finest bars, and must not require the loader by itself.
+func TestSubTfsNonHourMultiples(t *testing.T) {
+	symbol := &orm.Instrument{Scope: "binance", Kind: orm.KindSpot, Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT"}
+	for _, tc := range []struct {
+		tfs, states []string
+		coarse      bool
+		consumer    string
+	}{
+		{[]string{"90m"}, []string{"90m"}, false, ""},
+		{[]string{"20m", "90m"}, []string{"10m", "20m", "90m"}, false, ""},
+		{[]string{"90m", "4h"}, []string{"30m", "1h", "90m", "4h"}, true, "4h"},
+		{[]string{"32h"}, []string{"1h", "32h"}, true, "32h"},
+	} {
+		feeder := &Feeder{Instrument: symbol, Deps: feederTestExchangeDeps("binance", banexg.MarketSpot)}
+		feeder.SubTfs(tc.tfs, false)
+		var got []string
+		for _, state := range feeder.States {
+			got = append(got, state.TimeFrame)
+		}
+		consumer := ""
+		if feeder.Hour != nil {
+			consumer = feeder.Hour.PhysicalConsumerTimeframe
+		}
+		if !slices.Equal(got, tc.states) || (feeder.Hour != nil) != tc.coarse || consumer != tc.consumer {
+			t.Fatalf("%v: states=%v coarse=%v consumer=%q", tc.tfs, got, feeder.Hour != nil, consumer)
+		}
 	}
 }

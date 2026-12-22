@@ -1233,14 +1233,18 @@ func RepairKlineRangesWithQueries(ctx context.Context, sess *storage.Queries, ex
 
 // repairKlineStorageTimeframe maps a requested consumer timeframe to the
 // table that physically stores its bars.  Unconfigured periods such as 4h
-// are read by aggregating their download timeframe (1h), so their metadata
+// are read by aggregating a stored timeframe (1h), so their metadata
 // must be rebuilt against that table rather than a table of the unstored timeframe.
 // Explicit configured aggregates retain their own physical table.
 func repairKlineStorageTimeframe(timeFrame string) (string, *errs.Error) {
 	if orm.IsAggTimeframe(timeFrame) {
 		return timeFrame, nil
 	}
-	return series.GetDownTF(timeFrame)
+	if _, err := series.GetDownTF(timeFrame); err != nil {
+		return "", err
+	}
+	subTF, _ := orm.GetSubTf(timeFrame)
+	return subTF, nil
 }
 
 func repairKlineWindow(exs *orm.Instrument, startMS, endMS, tfMSecs int64) (int64, int64) {

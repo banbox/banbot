@@ -1048,44 +1048,37 @@ func (q Store) getKlineNumQuest(ctx context.Context, sid int32, timeFrame string
 
 /*
 GetDownTF
-Retrieve the download time period corresponding to the specified period.
-Only 1m and 1h allow downloading and writing to the super table. All other dimensions are aggregated from these two dimensions.
+Returns the timeframe to download for timeFrame: the longest of 1d, 1h, 15m and 1m that divides it exactly. Any
+timeframe of whole minutes can be served this way; longer bars are aggregated from the downloaded ones.
 
-	获取指定周期对应的下载的时间周期。
-	只有1m和1h允许下载并写入超表。其他维度都是由这两个维度聚合得到。
+	返回指定周期应下载的周期：1d、1h、15m、1m 中能整除它的最大者。
+	任意整分钟周期都可支持，大周期由下载的小周期聚合得到。
 */
 func GetDownTF(timeFrame string) (string, *errs.Error) {
-	secs := utils2.TFToSecs(timeFrame)
-	if secs >= utils2.SecsDay {
-		if secs%utils2.SecsDay > 0 {
-			return "", errs.NewMsg(core.ErrInvalidTF, "invalid tf: %s", timeFrame)
-		}
-		return "1d", nil
-	} else if secs >= utils2.SecsHour {
-		if secs%utils2.SecsHour > 0 {
-			return "", errs.NewMsg(core.ErrInvalidTF, "invalid tf: %s", timeFrame)
-		}
-		return "1h", nil
-	} else if secs >= utils2.SecsMin*15 {
-		if secs%(utils2.SecsMin*15) > 0 {
-			return "", errs.NewMsg(core.ErrInvalidTF, "invalid tf: %s", timeFrame)
-		}
-		return "15m", nil
-	} else if secs < utils2.SecsMin || secs%utils2.SecsMin > 0 {
+	secs, err := utils2.TFToSecSafe(timeFrame)
+	if err != nil || secs < utils2.SecsMin || secs%utils2.SecsMin > 0 {
 		return "", errs.NewMsg(core.ErrInvalidTF, "invalid tf: %s", timeFrame)
+	}
+	switch {
+	case secs%utils2.SecsDay == 0:
+		return "1d", nil
+	case secs%utils2.SecsHour == 0:
+		return "1h", nil
+	case secs%(utils2.SecsMin*15) == 0:
+		return "15m", nil
 	}
 	return "1m", nil
 }
 
 // GetDownTFFor returns the stored timeframe that is downloaded to serve timeFrame for an instrument. Around the
 // clock it is GetDownTF. On a session calendar every intraday timeframe is built from downloaded 1m bars, whose
-// labels are unambiguous, and a day or more is served by downloaded daily bars (see sessionAggFrom).
+// labels are unambiguous, and whole days are served by downloaded daily bars (see sessionAggFrom).
 func GetDownTFFor(exs *orm.Instrument, timeFrame string) (string, *errs.Error) {
 	downTF, err := GetDownTF(timeFrame)
 	if err != nil || exs.Calendar().Full() {
 		return downTF, err
 	}
-	if utils2.TFToSecs(timeFrame) >= utils2.SecsDay {
+	if downTF == "1d" {
 		return "1d", nil
 	}
 	return "1m", nil

@@ -117,13 +117,12 @@ func LoadZipFile(inPath string, _ int, file *zip.File, deps *KlineLoadRuntimeDep
 	}
 	startMS, endMS := klines[0].Time, klines[len(klines)-1].Time
 	timeFrame := utils2.SecsToTF(int(tfMSecs / 1000))
-	timeFrame, err = ormSeries.GetDownTF(timeFrame)
-	if err != nil {
-		log.Warn("get down tf fail", zap.Int64("ms", tfMSecs), zap.String("id", exs.Symbol),
-			zap.String("path", inPath), zap.String("error", err.Short()))
+	// The rows are written as they are, so their period must be one that has a table of its own.
+	if !orm.IsStoredKlineTimeframe(timeFrame) {
+		log.Warn("skip csv: kline timeframe is not stored", zap.String("tf", timeFrame), zap.String("id", exs.Symbol),
+			zap.String("path", inPath), zap.Strings("stored", orm.StoredKlineTimeframes()))
 		return nil
 	}
-	tfMSecs = int64(utils2.TFToSecs(timeFrame) * 1000)
 	// Filter non-trading time periods and trading volumes of 0
 	// 过滤非交易时间段，成交量为0的
 	// The non-trading stretches come from the instrument's calendar (none for one that trades around the

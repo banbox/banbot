@@ -93,6 +93,11 @@ func TestGetDownTFMapping(t *testing.T) {
 		{in: "2h", want: "1h"},
 		{in: "1d", want: "1d"},
 		{in: "3d", want: "1d"},
+		{in: "17m", want: "1m"},
+		{in: "20m", want: "1m"},
+		{in: "90m", want: "15m"},
+		{in: "25h", want: "1h"},
+		{in: "32h", want: "1h"},
 	}
 	for _, tt := range tests {
 		got, err := GetDownTF(tt.in)
@@ -106,14 +111,10 @@ func TestGetDownTFMapping(t *testing.T) {
 }
 
 func TestGetDownTFInvalid(t *testing.T) {
-	if _, err := GetDownTF("59s"); err == nil {
-		t.Fatal("GetDownTF(59s) should fail")
-	}
-	if _, err := GetDownTF("17m"); err == nil {
-		t.Fatal("GetDownTF(17m) should fail")
-	}
-	if _, err := GetDownTF("25h"); err == nil {
-		t.Fatal("GetDownTF(25h) should fail")
+	for _, tf := range []string{"30s", "59s", "90s", "bad"} {
+		if _, err := GetDownTF(tf); err == nil {
+			t.Fatalf("GetDownTF(%s) should fail", tf)
+		}
 	}
 }
 

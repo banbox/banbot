@@ -222,8 +222,14 @@ func (f *Feeder) SubTfs(timeFrames []string, delOther bool) []string {
 	// 对所有周期从小到大排序，第一个必须是后续所有states的最小公倍数，以便能从第一个更新后续所有
 	slices.SortFunc(newStates, pipeline.Compare)
 	coarseTF, hourSecs := CoarseTimeframe(f.Calendar(), newStates[0].TFSecs)
-	maxTfSecs := newStates[len(newStates)-1].TFSecs
-	if maxTfSecs > hourSecs {
+	needCoarse, needCoarseLoad := false, false
+	for _, sta := range newStates {
+		if builtFromCoarse(sta.TFSecs, hourSecs) {
+			needCoarse = true
+			needCoarseLoad = needCoarseLoad || sta.TFSecs > hourSecs
+		}
+	}
+	if needCoarseLoad {
 		// 1h及以上k线，不应从小周期k线归集，否则会有差异，应直接使用数据库从交易所获取的。
 		if _, ok := stateMap[coarseTF]; !ok {
 			// 当需要1h以上级别数据，但未订阅1h时，需插入1h，以便后续从1h归集
@@ -250,7 +256,7 @@ func (f *Feeder) SubTfs(timeFrames []string, delOther bool) []string {
 			newStates = append([]*pipeline.BarAssembler{{TFSecs: minSecs, TimeFrame: minTf}}, newStates...)
 		}
 	}
-	if maxTfSecs >= hourSecs {
+	if needCoarse {
 		consumerTf := PhysicalConsumerTimeframe(newStates, coarseTF)
 		// 使用1h及以上周期数据，额外添加1h的loader
 		// 当使用DBSeriesFeeder时，如果最小周期是1h，应将f.hour置为nil
@@ -278,6 +284,12 @@ func CoarseTimeframe(cal *calendar.Calendar, minTFSecs int) (string, int) {
 	return "1h", 3600
 }
 
+// builtFromCoarse reports whether a timeframe is assembled from the bars of the coarse loader: only whole
+// multiples of its length can be. Others (90m over 1h) are assembled from the finest bars.
+func builtFromCoarse(tfSecs, coarseSecs int) bool {
+	return tfSecs >= coarseSecs && tfSecs%coarseSecs == 0
+}
+
 func (f *Feeder) CoarseTF() (string, int) {
 	if f.Hour != nil && f.Hour.Timeframe != "" {
 		return f.Hour.Timeframe, int(f.Hour.TFMSecs / 1000)
@@ -301,7 +313,7 @@ func PhysicalConsumerTimeframe(states []*pipeline.BarAssembler, coarse ...string
 		if state.TimeFrame == coarseTF && state.PhysicalOnly {
 			physical = true
 		}
-		if state.TFSecs > hourSecs && (consumer == nil || state.TFSecs > consumer.TFSecs) {
+		if state.TFSecs > hourSecs && builtFromCoarse(state.TFSecs, hourSecs) && (consumer == nil || state.TFSecs > consumer.TFSecs) {
 			consumer = state
 		}
 	}
@@ -854,7 +866,7 @@ func (f *SeriesFeeder) ingest(barTfMSecs int64, rows []*orm.DataSeries) ([]*orm.
 				state := f.States[i]
 				curRows := ohlcvs
 				srcMSecs := staMSecs
-				if useHour && state.TFMS() >= hourMSecs {
+				if useHour && builtFromCoarse(state.TFSecs, int(hourMSecs/1000)) {
 					if len(hourBars) == 0 {
 						continue
 					}
@@ -879,7 +891,7 @@ func (f *SeriesFeeder) ingest(barTfMSecs int64, rows []*orm.DataSeries) ([]*orm.
 		}
 	}
 	isWarmUp := false
-	if useHour && minState.TFMS() >= hourMSecs {
+	if useHour && builtFromCoarse(minState.TFSecs, int(hourMSecs/1000)) {
 		if len(hourBars) == 0 {
 			return nil, nil
 		}
@@ -967,7 +979,7 @@ func (f *SeriesFeeder) OnCoarseData(endMS int64) *errs.Error {
 	// coarsest first, as ingest does
 	for i := len(f.States) - 1; i >= 1; i-- {
 		state := f.States[i]
-		if state.TFMS() < hourMSecs {
+		if !builtFromCoarse(state.TFSecs, int(hourMSecs/1000)) {
 			continue
 		}
 		if err := f.feedDerivedState(state, hourBars, hourMSecs); err != nil {
