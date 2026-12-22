@@ -9,11 +9,13 @@ import (
 	"github.com/banbox/banbot/web/workspace/artifact"
 	"github.com/banbox/banbot/web/workspace/devapi"
 	"github.com/banbox/banbot/web/workspace/editor"
+	"github.com/banbox/banbot/web/workspace/fail"
 	"github.com/banbox/banbot/web/workspace/report"
 	"github.com/banbox/banbot/web/workspace/setup"
 	"io"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/banbox/banbot/opt/repro"
 	"github.com/banbox/banbot/orm/ormu"
@@ -107,12 +109,15 @@ type (
 	htmlIn struct {
 		TaskID int64  `json:"task_id" query:"task_id" validate:"required,gt=0"`
 		Type   string `json:"type" query:"type" validate:"required,oneof=assets enters"`
+		// Timezone converts the chart's time labels for display; empty keeps the stored page.
+		Timezone string `json:"timezone,omitempty" query:"timezone" validate:"max=64"`
 	}
 	downloadIn struct {
 		Path string `json:"path" query:"path" validate:"required"`
 	}
 	compareAssetsIn struct {
-		IDs string `json:"ids" query:"ids"`
+		IDs      string `json:"ids" query:"ids"`
+		Timezone string `json:"timezone,omitempty" query:"timezone" validate:"max=64"`
 	}
 )
 
@@ -338,6 +343,17 @@ func (h Host) FileOps() []op.Op {
 	return []op.Op{
 		devapi.Pure(r("get_bt_html", "/bt_html", "Serve the assets or enters page of a backtest report"),
 			func(ctx context.Context, in htmlIn) (op.Reply, error) {
+				if in.Timezone != "" {
+					zone, err := chartZone(in.Timezone)
+					if err != nil {
+						return nil, err
+					}
+					content, err := h.Service().HTMLInZone(ctx, in.TaskID, in.Type, zone)
+					if err != nil {
+						return nil, devapi.ReportErr(err)
+					}
+					return op.Document{ContentType: fiber.MIMETextHTML, Body: content}, nil
+				}
 				file, err := h.Service().OpenHTML(ctx, in.TaskID, in.Type)
 				if err != nil {
 					return nil, devapi.ReportErr(err)
@@ -355,9 +371,24 @@ func (h Host) FileOps() []op.Op {
 				if err != nil {
 					return nil, devapi.ReportErr(err)
 				}
+				if in.Timezone != "" {
+					zone, err := chartZone(in.Timezone)
+					if err != nil {
+						return nil, err
+					}
+					content = report.RelabelTimes(content, time.UTC, zone)
+				}
 				return op.Document{ContentType: fiber.MIMETextHTML, Body: content}, nil
 			}),
 	}
+}
+
+func chartZone(name string) (*time.Location, error) {
+	zone, err := time.LoadLocation(name)
+	if err != nil {
+		return nil, devapi.WorkspaceError(fail.New(400, "unknown timezone"))
+	}
+	return zone, nil
 }
 
 func (h Host) download(_ context.Context, in downloadIn) (op.Reply, error) {

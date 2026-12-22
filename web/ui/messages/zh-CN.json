@@ -3321,5 +3321,6 @@
 	"fa_incomplete_window": "受影响的决策区间",
 	"fa_incomplete_example": "首个不可用行",
 	"fa_incomplete_found": "结束于 {found}，应为 {want}",
-	"fa_no_returns": "无法计算任何前向收益，因此 IC 与分层收益为空：每次决策后 decision.expiry_ms 内都没有价格到达。请使用 tick 或 1m 价格流，或将 decision.expiry_ms 提高到至少一个决策周期。"
+	"fa_no_returns": "无法计算任何前向收益，因此 IC 与分层收益为空：每次决策后 decision.expiry_ms 内都没有价格到达。请使用 tick 或 1m 价格流，或将 decision.expiry_ms 提高到至少一个决策周期。",
+	"bt_date_groups_zone": "按日期分组使用回测运行时区 {zone} 划分。"
 }

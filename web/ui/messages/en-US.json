@@ -3321,5 +3321,6 @@
 	"fa_incomplete_window": "Decisions affected",
 	"fa_incomplete_example": "First unusable row",
 	"fa_incomplete_found": "ends {found}, expected {want}",
-	"fa_no_returns": "No forward return could be measured, so IC and layer returns are empty: no price arrived within decision.expiry_ms after any decision. Use a tick or 1m price stream, or raise decision.expiry_ms to at least one decision interval."
+	"fa_no_returns": "No forward return could be measured, so IC and layer returns are empty: no price arrived within decision.expiry_ms after any decision. Use a tick or 1m price stream, or raise decision.expiry_ms to at least one decision interval.",
+	"bt_date_groups_zone": "Date groups are bucketed in the run timezone {zone}."
 }
