@@ -19,6 +19,9 @@ import (
 	"go.uber.org/zap"
 )
 
+// maxIncomeFetch is the largest income request: the page limit and the venue request cap.
+const maxIncomeFetch = 1000
+
 // orderReadOps are the order, position and income reads of an account (dashboard routes and MCP tools).
 func (h *Orders) OrderReadOps() []op.Op {
 	return []op.Op{
@@ -32,7 +35,7 @@ func (h *Orders) OrderReadOps() []op.Op {
 			Summary: "Read the open positions held on the exchange account itself, which can differ from bot orders. Use it to reconcile exposure or find positions the bot did not open"},
 			h.exchangePositions),
 		common.AccountOp(h.Core, op.Meta{Name: "list_incomes", Path: "/incomes", Level: op.Read, Idempotent: true,
-			Paging:  &op.Paging{Max: 1000, Default: 30},
+			Paging:  &op.Paging{Max: maxIncomeFetch, Default: 30},
 			Summary: "Read the exchange income history (realized profit, fees, funding and rebates) of the account, oldest first from start_ms. Use it to reconcile profit or review commission rebates; it asks the exchange, so keep the limit small"},
 			h.listIncomes),
 		common.AccountOp(h.Core, op.Meta{Name: "get_close_preview", Path: "/close_preview", Level: op.Read, Idempotent: true,
@@ -197,10 +200,6 @@ func (in *listIncomesIn) Validate() error {
 
 func (h *Orders) listIncomes(_ context.Context, account string, in listIncomesIn) (op.Page[*banexg.Income], error) {
 	var none op.Page[*banexg.Income]
-	from, err := op.ParseIntCursor(in.Cursor)
-	if err != nil {
-		return none, err
-	}
 	exchange, err := h.exchangeAccount(account)
 	if err != nil {
 		return none, err
@@ -209,20 +208,11 @@ func (h *Orders) listIncomes(_ context.Context, account string, in listIncomesIn
 	if fetchErr != nil {
 		return none, fetchErr
 	}
-	items, fetchErr := fetcher.FetchIncomeHistory(in.Type, in.Symbol, max(in.StartMS, from), in.Limit, map[string]interface{}{
-		banexg.ParamAccount: account,
+	return incomePage(in.Cursor, in.StartMS, in.Limit, maxIncomeFetch, func(since int64, limit int) ([]*banexg.Income, *errs.Error) {
+		return fetcher.FetchIncomeHistory(in.Type, in.Symbol, since, limit, map[string]interface{}{
+			banexg.ParamAccount: account,
+		})
 	})
-	if fetchErr != nil {
-		return none, fetchErr
-	}
-	page := op.Page[*banexg.Income]{Items: items}
-	if page.Items == nil {
-		page.Items = []*banexg.Income{}
-	}
-	if n := len(items); n > 0 && n >= in.Limit {
-		page.NextCursor = op.IntCursor(items[n-1].Time + 1)
-	}
-	return page, nil
 }
 
 type tradeDiagnosticsIn struct {
