@@ -89,6 +89,8 @@ dnum ← ledger ← store ← account ← {hub, venue}        sim、testkit（�
 
 风控冻结的原因与解除（`store/risk_freeze.go`、`account/risk_unfreeze.go`）：账户从未冻结转为冻结时，同一事务把 `{since_ms, source, reason}` 写入 `account-risk` 检查点 `risk-freeze-v1`（首个原因生效；`source` 是冻结事件 id，`reason` 是单行、去堆栈与 URL 查询串的错误文本；记录只在快照 `RiskFrozen` 时有意义）。冻结会停掉私有报告 worker。解除只有一条路径 `SharedAccountBorrow.Unfreeze`（Hub 账户经 `/v1/unfreeze-risk`、`HubClient.UnfreezeRisk`，拒绝原因随应答返回）：依次恢复持久订单、补取资金费、按场所快照对账，对账成功才清除冻结并重启报告 worker；现金或持仓不符、无法识别的挂单、未归属仓位、场所不可读时保持冻结并返回原因。重启进程时的启动对账遵循同一判据。
 
+启动期限频（`account/startup_retry.go`）：加载市场表、账户注册、账户深度首帧、订单恢复、资金补取、杠杆设置与启动对账遇到 banexg 的 `CodeRateLimit`/`CodeTemporarilyBanned` 时按 `StartupRetry` 重试（最多 6 次调用，等待取 `Retry-After` 与从 5 秒翻倍的退避中较大者，累计不超过 5 分钟）；超过上限返回带阶段名的错误并结束启动，其他错误立即返回。
+
 两腿开平标志：账本 `OffsetLegs`（先 `BoundInstrument` 绑定规则：pending 定义里还原出的品种没有规则集）按 `rule.SplitClose` 切分今/昨，`OrderIntent.Offset` 经 `banexg.ParamOffset` 下发；双向持仓品种另带 `banexg.ParamPositionSide`（`hedgedPositionSide`：开仓买多卖空，平仓卖多买空）；账户的生效持仓模式决定品种是否双向（`accounts.<名>.position_mode`，见 05 章「持仓模式」），会话证明 `BanexgExecutionProof.TwoSidedPositions`（由 banexg `ExecutionProof` 经 `banexgTransport.Verify` 带出，场所账户为双向模式时为真）与品种形状必须一致：双向品种要求证明，净仓永续配双向证明在构造适配器时以 `ledger.ErrUnsupported` 拒绝；`BanexgAdapter` 同时实现 `account.PositionModeController`（读取与切换场所账户持仓模式），供 `SharedAccountBorrow.SwitchPositionMode` 使用，banexg 的 `github.com/banbox/banexg/order_opts.go`（`Exchange.ParseOrderOpts`）保留场所有字段的那一个（`dropRedundantHedgeOpt`）。时序退出命令带 `SignalSID`，owner 只匹配该连续品种信号开出的 lot。
 
 ## 核心类型与接口

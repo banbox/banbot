@@ -318,13 +318,7 @@ func (a *factorLiveAssembly) bringUp(ctx context.Context, rt *runtimepkg.Runtime
 			return err
 		}
 	}
-	if err := account.RecoverStartupOrders(ctx, journal); err != nil {
-		return err
-	}
-	if err := a.adapter.RecoverCash(ctx, account); err != nil {
-		return err
-	}
-	if err := account.ReconcileStartup("factor-live-startup", rt.Clock.TimeMS(), journal); err != nil {
+	if err := startupAccountChecks(ctx, account, a.adapter.RecoverCash, "factor-live-startup", rt.Clock.TimeMS, journal); err != nil {
 		return err
 	}
 	return account.StartObservedReports(ctx, journal)

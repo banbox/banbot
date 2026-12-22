@@ -183,7 +183,11 @@ func (r *marketRun) readQuote(symbol string) (ledger.VisibleQuote, error) {
 // the borrow and cancels on error.
 func (r *marketRun) start(instruments []ledger.Instrument, validate, activate func(*accountpkg.SharedAccountBorrow) error) (*AccountMarketStream, error) {
 	for _, unit := range r.units {
-		q, err := r.readQuote(unit.Symbol)
+		var q ledger.VisibleQuote
+		err := accountpkg.StartupRetry.Do(r.ctx, "account depth "+unit.Symbol, func() (err error) {
+			q, err = r.readQuote(unit.Symbol)
+			return err
+		})
 		if err != nil {
 			return nil, err
 		}
