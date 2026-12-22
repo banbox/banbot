@@ -486,7 +486,7 @@ lifecycle policy 下的 PIT：被剔标的若已有标记/持仓/policy 状态�
 - 运行配置：`runner/runner.go` 的 `Config`（含 `Chunks`、`HistoricalInput`、`ComputationGroup`、`Execution`、`Manifest`、`DecisionInterval`、`LatencyMS`、`ExpiryMS`、`MaxRecords`、`Snapshot.VisibilityPolicy` 等）。`Execution` 中含 `StorePath`、`SenderLeaseDir`、`HistoryPath`、`MarginRate` 等。
 - 研究默认值：动量因子窗口 24、1h、winsor 0.01（`factor/research/combine.go`）；优化迭代默认 500、上限 10000（`pkg/stats/risk/optimize.go`）；滚动窗口上限 100000（`factor/research/model.go`）；Kalman 拟合 4000 次评估（`lab/chan/kalman_fit.go`）。
 - 旁路输入：`runner.Config.Fin`/`FinLoader`/`Membership` 为运行时对象（`json:"-"`），由装配方注入；生产实现为 `runner.NewOrmFin(*storage.Queries)` / `runner.NewStorageFin(*storage.Storage)`（每次读取各取一个池化连接，可与运行同寿）与 `runner.LoadStorageMembership`（经 `refdata.LoadMembershipIndex` 载入完整成分历史）。存储回放入口 `entry/factor_storage.go:assembleFactorStorageInputs` 在配置未给 `Fin`/`FinLoader`/`Membership` 时用后两者注入，所以经 YAML 启动的存储回放可直接读取基本面与成分。宇宙配置键 `group`、`exclude_groups` 与 `mode: members` 见 `universe_rolling.go`。
-- 节点版本串：普通节点 `"builtin-1/banta-0.4.1"`、截面/分组节点 `"builtin-2/banta-0.4.1"`（`factor/core/dag.go:node`）与技术指标 `"indicators-1/banta-0.4.1"`（`factor/core/indicators_registry.go:technicalNode`）进入节点身份哈希；它们是固定的语义基线标签，不随 `go.mod` 的 banta 版本（现为 v0.5.1）自动变化，改动算子语义时才升级（见「扩展与修改指南」）；窗口上限 `MaxIndicatorPeriod = MaxExprWindow = 10000`（`factor/core/indicators_registry.go`、`opdef_expr.go`）。
+- 节点版本串：普通节点 `"builtin-1/banta-0.4.1"`、截面/分组节点 `"builtin-2/banta-0.4.1"`（`factor/core/dag.go:node`）与技术指标 `"indicators-1/banta-0.4.1"`（`factor/core/indicators_registry.go:technicalNode`）进入节点身份哈希；它们是固定的语义基线标签，不随 `go.mod` 的 banta 版本（现为 v0.5.2）自动变化，改动算子语义时才升级（见「扩展与修改指南」）；窗口上限 `MaxIndicatorPeriod = MaxExprWindow = 10000`（`factor/core/indicators_registry.go`、`opdef_expr.go`）。
 
 ### 外部依赖
 
