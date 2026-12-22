@@ -1014,6 +1014,14 @@ func (m *TSOrderMgr) viewLocked(lot *HubProjectedLot, latest bool) (*ormo.InOutO
 	}
 	m.drainStratInfoLocked(lot, r.OrderID, payload.SourceInfo)
 	overlayStratInfo(od, lot)
+	// reports need the settlement currency of the profit and fees; the other ledger terms stay unset here
+	if terms := od.Ledger(); terms == nil || terms.Currency == "" {
+		if terms == nil {
+			terms = &ormo.OrderLedger{}
+		}
+		terms.Currency = instrument.SettlementCurrency
+		od.SetLedger(terms)
+	}
 	od.SetInfoHook(m.infoHook(r.OrderID))
 	od.Info["shared_lot"], od.Info["shared_checkpoint"] = string(lot.Record.Lot), m.Journal.Cursor
 	od.InitPrice, od.EnterAt, od.Stop = r.InitPrice.InexactFloat64(), r.CreatedMS, req.Stop

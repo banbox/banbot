@@ -370,6 +370,7 @@
 	"order_drawdown_trough": "谷值时间",
 	"order_drawdown_depth": "回撤金额",
 	"order_drawdown_currency_unavailable": "金额回撤需要统一的报价币种。",
+	"order_drawdown_fx_unavailable": "缺少 {currencies} 的汇率，无法计算回撤。",
 	"order_recovery_duration": "谷值至恢复",
 	"order_holding_distribution": "持仓时长分布",
 	"wp16_event": "事件",

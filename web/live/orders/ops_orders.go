@@ -264,5 +264,7 @@ func (h *Orders) tradeDiagnostics(ctx context.Context, account string, in tradeD
 	if len(orders) > common.MaxSummaryOrders {
 		return ormo.TradeSummary{}, op.Invalid("range", "narrow the date range to at most "+strconv.Itoa(common.MaxSummaryOrders)+" closed orders")
 	}
-	return ormo.SummarizeTrades(orders), nil
+	// drawdowns are in the base currency, as the profit statistics are; orders without a recorded settlement
+	// currency count as base currency
+	return ormo.SummarizeTradesIn(orders, h.Deps.BaseConv(account, orders)), nil
 }

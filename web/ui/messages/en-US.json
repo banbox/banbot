@@ -317,6 +317,7 @@
 	"order_drawdown_trough": "Trough",
 	"order_drawdown_depth": "Loss from peak",
 	"order_drawdown_currency_unavailable": "Drawdown requires a common quote currency.",
+	"order_drawdown_fx_unavailable": "Drawdown is withheld: no FX rate for {currencies}.",
 	"order_recovery_duration": "Time from trough",
 	"order_holding_distribution": "Holding duration",
 	"wp16_event": "Event",
