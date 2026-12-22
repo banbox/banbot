@@ -38,6 +38,10 @@ func TestInverseInstrumentUnits(t *testing.T) {
 	if got := i.OpenPnL(false, 10, avg, price); !got.Equal(dec("-0.0025")) {
 		t.Fatal("short pnl", got)
 	}
+	// margin at 10%: 0.02 BTC x 0.1 = 0.002 BTC
+	if got := i.Collateral(10, price, dec("0.1")); !got.Equal(dec("0.002")) {
+		t.Fatal("margin", got)
+	}
 	// exceeds: 10 contracts at 50000 are 0.02 BTC
 	if !i.NotionalExceeds(10, price, dec("0.0199")) || i.NotionalExceeds(10, price, dec("0.02")) {
 		t.Fatal("limit comparison")
