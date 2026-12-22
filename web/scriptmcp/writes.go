@@ -391,6 +391,7 @@ func (t toolset) change(ctx context.Context, e *Env, tool, kind string, v Versio
 		case e.Approver != nil:
 			out, err := e.Approver.Request(ctx, ApprovalRequest{Kind: kind, Name: v.Name, Version: v.Version, Hash: v.Hash,
 				Fingerprint: fp, Reasons: dec.Reasons, Hints: dec.PreviewHints, Principal: who, Idempotency: key,
+				Symbols: act.Symbols, Timeframes: act.Timeframes, Cron: act.Cron, Capabilities: caps,
 				Account: act.Account, Apply: func(c context.Context) error { return apply(act) },
 				Recheck: func(context.Context) (string, error) {
 					return Fingerprint(e.Kind, kind, v, bind()), nil

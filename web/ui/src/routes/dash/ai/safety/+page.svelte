@@ -207,6 +207,16 @@
 		rollback: m.ais_kind_rollback,
 		disable: m.ais_kind_disable
 	};
+	const capabilityLabels: Record<string, () => string> = {
+		trade: m.sm_tag_trade,
+		net: m.sm_tag_net,
+		notify: m.sm_tag_notify,
+		'data.read': m.sm_tag_data_read,
+		query: m.sm_tag_query,
+		ui: m.sm_tag_ui,
+		kv: m.sm_tag_kv
+	};
+	const capabilityName = (cap: string) => capabilityLabels[cap]?.() ?? cap;
 	const scriptKindHelp: Record<string, () => string> = {
 		activate: m.ais_kind_activate_help,
 		rollback: m.ais_kind_rollback_help,
@@ -859,6 +869,20 @@
 										<p class="font-medium">{scriptKindHelp[item.kind]()}</p>
 									{/if}
 									{#if item.note}<p class="bb-muted">{item.note}</p>{/if}
+									{#if item.symbols?.length || item.timeframes?.length || item.cron}
+										<p class="wrap-anywhere">
+											<span class="bb-subtle">{m.ais_triggers()}</span>
+											{[item.symbols?.join(', '), item.timeframes?.join(', '), item.cron]
+												.filter(Boolean)
+												.join(' · ')}
+										</p>
+									{/if}
+									{#if item.capabilities?.length}
+										<p>
+											<span class="bb-subtle">{m.ais_capabilities()}</span>
+											{item.capabilities.map(capabilityName).join(', ')}
+										</p>
+									{/if}
 									{#if item.reasons?.length}
 										<div>
 											<p class="mb-1 text-xs bb-subtle">{m.ais_why()}</p>

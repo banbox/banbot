@@ -2539,6 +2539,8 @@
 	"ais_kind_rollback_help": "批准后，脚本会换回旧版本运行。",
 	"ais_kind_disable_help": "批准后，这个脚本会停止运行。",
 	"ais_why": "为什么需要你批准",
+	"ais_triggers": "触发条件",
+	"ais_capabilities": "能力",
 	"ais_hints": "请留意",
 	"ais_self_approve": "这是你自己提出的申请，不能批准自己的申请。请换另一位管理员来批准，或等它过期。",
 	"ais_unit_d": "{n} 天",

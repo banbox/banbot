@@ -2539,6 +2539,8 @@
 	"ais_kind_rollback_help": "Once approved, the script switches back to an older version.",
 	"ais_kind_disable_help": "Once approved, this script stops running.",
 	"ais_why": "Why it needs you",
+	"ais_triggers": "Runs on",
+	"ais_capabilities": "Can do",
 	"ais_hints": "Worth a look",
 	"ais_self_approve": "You made this request yourself, and nobody can approve their own request. Ask another administrator, or let it expire.",
 	"ais_unit_d": "{n}d",

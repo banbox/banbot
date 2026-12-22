@@ -1466,7 +1466,7 @@ binance,BTC/USDT:USDT,2022-01-01,5,0.001,0.0004
 | `script_run` | run | 校验加试跑一步完成，恒为 dry run（通知、意图、UI 命令只捕获）。入参为 `source` 或 `name`+`version`，加 `slot`、`params`、`input`、`asof_ms`、`hash`（钉住版本哈希）、`async`、`idempotency_key`。同步预算 8 秒（`SyncBudget`），结果 JSON 上限 1 MiB（`MaxResultBytes`）；非 research/ui 槽位按槽位自身预算试跑。research/ui 槽位超时或 `limit` 类失败、或任何槽位的结果超过上限时，转任务档并返回 `limit` 与 `task_id`；`async:true` 直接走任务档。任务档经 `scriptmcp.Env.TaskSubmitter` 提交，未给 `idempotency_key` 时由请求内容派生；没有提交器返回 `unavailable` |
 | `put_script` | edit | 校验后追加版本，返回 `version` 与 `hash`；名称须匹配 `^[a-z][a-z0-9_-]{0,63}$`，`note` 至多 500 字节，源码至多 256 KiB（`MaxSourceBytes`）；源码相同于最新版本时不新增 |
 | `get_script`、`list_scripts`、`get_script_history`、`get_script_runs` | read | 读取版本源码、列表（含 `active`）、历史和最近运行记录（游标分页，`source.next_cursor`） |
-| `activate_script`、`rollback_script`、`disable_script` | edit | 经确认策略（见下）判定后生效、等待确认或拒绝。实盘节点上 `slot:signal` 脚本的启用与停用经信号执行器（`entry/script_signal_registry.go`）：`symbols`/`timeframes`/`cron` 与调用者账户随启用落盘并开始触发 |
+| `activate_script`、`rollback_script`、`disable_script` | edit | 经确认策略（见下）判定后生效、等待确认或拒绝。实盘节点上 `slot:signal` 脚本的启用与停用经信号执行器（`entry/script_signal_registry.go`）：`symbols`/`timeframes`/`cron` 与调用者账户随启用落盘并开始触发。待批准项带 `symbols`/`timeframes`/`cron`/`capabilities`，AI 安全页展示给批准人 |
 | `propose_script_preauth` | edit | 实盘端专有：提出预授权规则提案（脚本、哈希、品种、carrier、`max_cost`、每日名义与次数、`valid_hours`≤168、`reduce_only`），只生成待批准项，返回 `approval_id` 与限额摘要；Agent 无法创建或批准规则 |
 | `list_script_preauth`、`revoke_script_preauth` | read / operate | 列出规则（含当日用量、待批准提案）；撤销规则（降权，允许 Agent） |
 

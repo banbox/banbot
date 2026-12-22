@@ -113,8 +113,13 @@ type ApprovalRequest struct {
 	Fingerprint string
 	Reasons     []string
 	Hints       []string
-	Principal   string
-	Idempotency string
+	// Trigger and capabilities of the version under review, so the approver sees what it will run on.
+	Symbols      []string
+	Timeframes   []string
+	Cron         string
+	Capabilities []script.Capability
+	Principal    string
+	Idempotency  string
 	// Account is the real account the operation concerns.
 	Account string
 	// Apply performs the change once a human approved it (the same closure the

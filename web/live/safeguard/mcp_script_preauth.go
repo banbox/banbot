@@ -14,6 +14,7 @@ import (
 
 	"github.com/banbox/banbot/biz/control"
 
+	"github.com/banbox/banbot/script"
 	"github.com/banbox/banbot/web/live/access"
 	"github.com/banbox/banbot/web/live/common"
 	"github.com/banbox/banbot/web/mcp"
@@ -51,6 +52,11 @@ type ScriptPending struct {
 	Reasons     []string `json:"reasons,omitempty"`
 	Hints       []string `json:"hints,omitempty"`
 	Note        string   `json:"note,omitempty"`
+	// Trigger and capabilities of an activate/rollback/disable change.
+	Symbols      []string            `json:"symbols,omitempty"`
+	Timeframes   []string            `json:"timeframes,omitempty"`
+	Cron         string              `json:"cron,omitempty"`
+	Capabilities []script.Capability `json:"capabilities,omitempty"`
 	// Rule is the proposed rule of a preauth proposal (window is set at approval).
 	Rule       *control.ScriptPreAuth `json:"rule,omitempty"`
 	ValidHours float64                `json:"valid_hours,omitempty"`
@@ -218,7 +224,8 @@ func (a liveScriptApprover) Request(ctx context.Context, req scriptmcp.ApprovalR
 	it := &ScriptPending{
 		Kind: req.Kind, Account: identity.Account, Applicant: identity.User, Actor: identity.Actor,
 		Script: req.Name, Version: req.Version, Hash: req.Hash, Fingerprint: req.Fingerprint,
-		Reasons: req.Reasons, Hints: req.Hints, idem: req.Idempotency, apply: req.Apply, recheck: req.Recheck,
+		Reasons: req.Reasons, Hints: req.Hints, Symbols: req.Symbols, Timeframes: req.Timeframes, Cron: req.Cron,
+		Capabilities: req.Capabilities, idem: req.Idempotency, apply: req.Apply, recheck: req.Recheck,
 	}
 	got, err := a.h.scriptProposals().add(it, scriptProposalTTL)
 	if err != nil {

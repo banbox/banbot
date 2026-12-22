@@ -132,6 +132,10 @@ export type ScriptProposal = ScriptProposalLite & {
 	reasons?: string[];
 	hints?: string[];
 	note?: string;
+	symbols?: string[];
+	timeframes?: string[];
+	cron?: string;
+	capabilities?: string[];
 	valid_hours?: number;
 	created_at_ms?: number;
 	rule?: {
