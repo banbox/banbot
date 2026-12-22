@@ -56,6 +56,9 @@ type Options struct {
 	// OnRollback runs (in its own goroutine) after the failure reporter rolled
 	// a script back, so the owner can re-read the enabled set and call Sync.
 	OnRollback func()
+	// OnRun, when set, receives the report of every executed trigger (not of jobs dropped by a full queue or
+	// cancelled with their script). It runs on the script's worker and must not block.
+	OnRun func(RunReport)
 
 	MaxConcurrent    int           // scripts running at the same time (4)
 	RunTimeout       time.Duration // budget of one script call (5s)
@@ -563,10 +566,14 @@ func (r *Runner) exec(e *entry, j job) {
 	}
 	spec := e.spec.Load()
 	start := time.Now()
-	err := r.run(e, spec, j)
+	res, err := r.run(e, spec, j)
 	dur := time.Since(start)
+	at := r.opt.Clock()
+	if r.opt.OnRun != nil && (err == nil || e.ctx.Err() == nil) {
+		r.opt.OnRun(RunReport{Name: spec.ID, Hash: spec.Hash, TimeMS: at, Duration: dur, Result: res, Err: err})
+	}
 	e.statMu.Lock()
-	e.lastRunMS, e.lastDur = r.opt.Clock(), dur
+	e.lastRunMS, e.lastDur = at, dur
 	e.lastOK, e.lastErr = err == nil, ""
 	if err != nil {
 		e.lastErr = err.Error()
@@ -582,7 +589,7 @@ func (r *Runner) exec(e *entry, j job) {
 	}
 }
 
-func (r *Runner) run(e *entry, spec *Spec, j job) (err error) {
+func (r *Runner) run(e *entry, spec *Spec, j job) (res *script.Result, err error) {
 	defer func() {
 		if p := recover(); p != nil {
 			err = &script.ScriptError{Kind: "runtime", Message: fmt.Sprintf("runner panic: %v", p)}
@@ -604,9 +611,9 @@ func (r *Runner) run(e *entry, spec *Spec, j job) (err error) {
 				// a reader/storage failure is infrastructure, not the script's fault
 				log.Warn("script signal: read closed bars fail", zap.String("script", spec.ID),
 					zap.String("pair", j.pair), zap.String("tf", j.tf), zap.Error(rerr))
-				return &script.ScriptError{Kind: "data_missing", Message: rerr.Error(), Retry: true}
+				return nil, &script.ScriptError{Kind: "data_missing", Message: rerr.Error(), Retry: true}
 			}
-			return rerr
+			return nil, rerr
 		}
 		bars := make([]any, len(rows))
 		for i, row := range rows {
@@ -636,7 +643,7 @@ func (r *Runner) run(e *entry, spec *Spec, j job) (err error) {
 	select {
 	case r.sem <- struct{}{}:
 	case <-ctx.Done():
-		return ctx.Err()
+		return nil, ctx.Err()
 	}
 	defer func() { <-r.sem }()
 	h := fnv.New64a()
@@ -654,7 +661,7 @@ func (r *Runner) run(e *entry, spec *Spec, j job) (err error) {
 	defer cancel()
 	res, cerr := spec.Prog.Call(callCtx, in, true)
 	if cerr != nil {
-		return cerr
+		return nil, cerr
 	}
 	if after := marshalState(state); after != before {
 		if serr := r.opt.State.Save(spec.ID, stateKey, spec.Hash, spec.Meta.StateVersion, state); serr != nil {
@@ -662,7 +669,7 @@ func (r *Runner) run(e *entry, spec *Spec, j job) (err error) {
 		}
 	}
 	r.applyEffects(e, spec, j, res)
-	return nil
+	return res, nil
 }
 
 func (r *Runner) loadBars(ctx context.Context, j job, n int) ([]map[string]any, error) {

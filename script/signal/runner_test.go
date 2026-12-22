@@ -767,3 +767,33 @@ func TestReaderInfrastructureErrorIsNotAScriptFailure(t *testing.T) {
 		t.Fatal("storage errors must not roll a script back")
 	}
 }
+
+// Every executed trigger reports, successful or not, so the host can keep a run record.
+func TestOnRunReportsEveryExecutedTrigger(t *testing.T) {
+	var mu sync.Mutex
+	var got []RunReport
+	r, clk := newRunner(t, func(o *Options) { o.OnRun = func(rep RunReport) { mu.Lock(); got = append(got, rep); mu.Unlock() } })
+	var calls atomic.Int32
+	prog := callFn(func(context.Context, script.CallInput) (*script.Result, error) {
+		if calls.Add(1) == 2 {
+			return nil, &script.ScriptError{Kind: "runtime", Message: "boom"}
+		}
+		return &script.Result{Logs: []script.LogLine{{Level: "info", Text: "hi"}}}, nil
+	})
+	if err := r.Apply(sigSpec("a", "h1", prog, nil)); err != nil {
+		t.Fatal(err)
+	}
+	reports := func() int { mu.Lock(); defer mu.Unlock(); return len(got) }
+	for i := 1; i <= 2; i++ {
+		advance(r, clk, 1)
+		waitFor(t, "report", func() bool { return reports() == i })
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if got[0].Name != "a" || got[0].Hash != "h1" || got[0].Err != nil || got[0].Result == nil || got[0].TimeMS != 101*hour+3500 {
+		t.Fatalf("first = %+v", got[0])
+	}
+	if got[1].Err == nil || got[1].Result != nil {
+		t.Fatalf("second = %+v", got[1])
+	}
+}

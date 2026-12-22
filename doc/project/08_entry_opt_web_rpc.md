@@ -1505,7 +1505,7 @@ binance,BTC/USDT:USDT,2022-01-01,5,0.001,0.0004
 
 - 研究端（`web/dev/editor/script_task.go` 的 `ScriptOps()`，沿用开发鉴权，前缀 `/api/dev`）是 `scriptmcp.ReadOps` 与 `scriptmcp.WriteOps`：`GET /script/{list,history?name=,get?name=&version=}`；`POST /script/run`（`{name,version?|source,slot,params}`，用户可修复的失败以顶层 `error` 返回）、`/script/confirm_preview`（`{kind,name,version}`，返回 `ConfirmDecision`）、`/script/{activate,rollback,disable}`（`{name,version,confirmed}`，登录用户即确认人；需要确认而 `confirmed` 为 false 返回 409，`Blocked` 返回 403）。写操作为仅 REST（`NoMCP`）。
 - 实盘端（`web/live/safeguard/script_api.go` 的 `ScriptReadOps()`，前缀 `/api/bot`，沿用账户状态鉴权）只有读路由 `GET /script/{list,history,get}`；节点未安装脚本环境时 `list`/`runs` 返回空数组，其余返回 404。
-- 两端另有 `GET /script/runs?name=&limit=&before=`：`limit` 默认 50、最大 200，`before` 为运行 ID 游标，复用 `get_script_runs` 的运行记录，返回 `{data: RunRecord[]}`。
+- 两端另有 `GET /script/runs?name=&limit=&before=`：`limit` 默认 50、最大 200，`before` 为运行 ID 游标，复用 `get_script_runs` 的运行记录，返回 `{data: RunRecord[]}`。实盘端的运行记录是进程内 500 条环形缓冲（`entry/script_host.go`）：除 `script_run` 外，signal 槽的每次 bar/cron 触发（`scriptsignal.Options.OnRun`，`origin: runtime`，含失败）也写入，重启后清空。
 - `list` 项含 `auto_rolled_back`（当前状态是否为最近一次自动回滚的结果，真时带 `auto_rolled_back_at_ms`、`auto_rolled_back_from`）；`active.activated_ms` 与 `history` 项的 `activated_ms`（仅生效版本）取自 `index.json` 的 `activatedMS`，`history` 项含 `author`。自动回滚事件由 `script.Shared` 的 `RecordAutoRollbacks` 写入 `<name>/events.json`（最多 50 条，原子写）。
 - `confirm_preview` 的 `ConfirmDecision` 含 `reason_codes`、`hint_codes` 与 `blocked_code`。
 
