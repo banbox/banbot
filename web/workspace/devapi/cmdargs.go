@@ -1,6 +1,8 @@
 package devapi
 
 import (
+	"context"
+
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/pkg/sysx"
 	"github.com/spf13/cobra"
@@ -25,6 +27,8 @@ type CmdArgs struct {
 	NoEnvExpand    bool // reject ${VAR} in the server's own --config files / --config-data instead of expanding them
 	EnvExpand      bool // expand ${VAR} of request-supplied configuration from the server environment
 	OpenBrowser    bool // open the Web UI in the default browser once the listener is up
+	// Context is the command context; the server stops when it is cancelled (SIGINT/SIGTERM).
+	Context context.Context
 }
 
 // WebCommand is the `web` command: it binds the flags to a CmdArgs and hands it to run.
@@ -41,6 +45,7 @@ func WebCommand(run func(*CmdArgs) error) *cobra.Command {
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			// MCP is on by default; a busy default port only warns, an explicit choice still fails.
 			ag.MCPOptional = ag.MCP && !cmd.Flags().Changed("mcp") && !cmd.Flags().Changed("mcp-port")
+			ag.Context = cmd.Context()
 			return run(ag)
 		},
 	}
