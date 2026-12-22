@@ -109,6 +109,7 @@
 			quantity: number | null;
 			notional: number | null;
 			pnl: number | null;
+			currency?: string;
 		}[];
 		error?: string;
 	}>();
@@ -1584,8 +1585,14 @@
 									</th>
 									<td><SideTag compact side={row.side === 'short' ? 'short' : 'long'} /></td>
 									<td class="num">{fmtAmount(row.quantity)}</td>
-									<td class="num">{fmtAmount(row.notional, 2, 2)}</td>
-									<td class="num {trend(row.pnl)}">{fmtAmount(row.pnl, 4, 2)}</td>
+									<td class="num">
+										{fmtAmount(row.notional, moneyDigits(row.currency), 2)}
+										{#if row.currency}<span class="bb-subtle">{row.currency}</span>{/if}
+									</td>
+									<td class="num {trend(row.pnl)}">
+										{fmtAmount(row.pnl, Math.max(4, moneyDigits(row.currency)), 2)}
+										{#if row.currency}<span class="bb-subtle">{row.currency}</span>{/if}
+									</td>
 								</tr>
 							{/each}
 						</tbody>

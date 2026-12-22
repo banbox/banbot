@@ -32,6 +32,9 @@ type CloseImpact struct {
 	Quantity *float64 `json:"quantity"`
 	Notional *float64 `json:"notional"`
 	PnL      *float64 `json:"pnl"`
+	// Currency is the settlement coin that Notional and PnL of an inverse contract are in; empty for linear and
+	// spot rows, whose amounts are in the quote currency.
+	Currency string `json:"currency,omitempty"`
 }
 
 type closePreviewOut struct {
@@ -72,6 +75,9 @@ type closeOrderSnapshot struct {
 	impact       CloseImpact
 	entryAverage float64
 	projected    bool
+	// face is the quote value of one contract of an inverse order, 0 for linear and spot.
+	face     float64
+	currency string
 }
 
 func SnapshotCloseOrder(od *ormo.InOutOrder, id int64) (closeOrderSnapshot, bool) {
@@ -90,6 +96,9 @@ func SnapshotCloseOrder(od *ormo.InOutOrder, id int64) (closeOrderSnapshot, bool
 			snapshot.impact.Quantity = finiteImpact(held)
 		}
 		snapshot.entryAverage = od.Enter.Average
+	}
+	if l := od.Ledger(); l != nil && l.Inverse {
+		snapshot.face, snapshot.currency = od.Notional(1, 1), l.Currency
 	}
 	return snapshot, true
 }
@@ -123,8 +132,8 @@ func (h *Orders) botCloseImpact(account string, id int64) ([]CloseImpact, error)
 				ins = found
 			}
 		}
-		// linear forms (spot, linear perp / future) are sized in base units; inverse and option contracts have
-		// no linear notional here
+		// linear forms (spot, linear perp / future) are sized in base units, inverse ones in contracts of a fixed
+		// quote value; option contracts have no notional here
 		if ins != nil && !ins.Inverse && (ins.Kind == orm.KindSpot || ins.IsContract() && ins.Kind != orm.KindOption) {
 			multiplier = 1
 			if snapshot.projected && ins.IsContract() {
@@ -134,6 +143,18 @@ func (h *Orders) botCloseImpact(account string, id int64) ([]CloseImpact, error)
 						multiplier = market.ContractSize
 					}
 				}
+			}
+		}
+		if ins != nil && ins.Inverse && ins.IsContract() && ins.Kind != orm.KindOption {
+			if snapshot.face == 0 {
+				if venue := h.SymbolMarket(snapshot.impact.Symbol); venue != nil {
+					if market, err := venue.PaperExchange().GetMarket(snapshot.impact.Symbol); err == nil && market != nil {
+						snapshot.face = market.ContractSize
+					}
+				}
+			}
+			if snapshot.currency == "" {
+				snapshot.currency = ins.Settle
 			}
 		}
 		rows = append(rows, snapshot.AtMark(price, multiplier))
@@ -152,8 +173,22 @@ func (snapshot closeOrderSnapshot) AtMark(price, multiplier float64) CloseImpact
 	if row.Quantity == nil {
 		return row
 	}
+	if snapshot.face > 0 {
+		row.Currency = snapshot.currency
+	}
 	if *row.Quantity == 0 {
 		row.Notional, row.PnL = finiteImpact(0), finiteImpact(0)
+	} else if price > 0 && snapshot.face > 0 {
+		value := *row.Quantity * snapshot.face / price
+		row.Notional = finiteImpact(value)
+		if snapshot.entryAverage > 0 {
+			// a long inverse position gains the coins its quote value no longer costs: face/entry - face/price
+			pnl := *row.Quantity*snapshot.face/snapshot.entryAverage - value
+			if row.Side == banexg.PosSideShort {
+				pnl = -pnl
+			}
+			row.PnL = finiteImpact(pnl)
+		}
 	} else if price > 0 && multiplier > 0 {
 		size := *row.Quantity * multiplier
 		row.Notional = finiteImpact(size * price)
@@ -202,18 +237,28 @@ func (h *Orders) positionCloseImpact(account string, args closePreviewArgs) ([]C
 			continue
 		}
 		if all {
-			rows = append(rows, projectClosePosition(pos, pos.Contracts))
+			rows = append(rows, h.inSettleCoin(projectClosePosition(pos, pos.Contracts)))
 		} else if pos.Symbol == args.Symbol && pos.Side == args.Side {
 			if args.Amount > pos.Contracts {
 				return nil, fiber.NewError(fiber.StatusConflict, "requested quantity exceeds current position")
 			}
-			return []CloseImpact{projectClosePosition(pos, args.Amount)}, nil
+			return []CloseImpact{h.inSettleCoin(projectClosePosition(pos, args.Amount))}, nil
 		}
 	}
 	if !all {
 		return nil, fiber.ErrNotFound
 	}
 	return rows, nil
+}
+
+// inSettleCoin names the currency of the venue's notional and profit of an inverse position (its settlement coin).
+func (h *Orders) inSettleCoin(row CloseImpact) CloseImpact {
+	if h.Deps.Symbols != nil {
+		if ins, err := h.Deps.Symbols.Resolve(row.Symbol); err == nil && ins.Inverse {
+			row.Currency = ins.Settle
+		}
+	}
+	return row
 }
 
 func projectClosePosition(pos *banexg.Position, quantity float64) CloseImpact {
