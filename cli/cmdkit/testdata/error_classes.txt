@@ -132,6 +132,7 @@ var execution/ledger.ErrUnknownInstrument internal
 var execution/ledger.ErrUnsupported not_supported
 var execution/ledger.ErrValueUnavailable internal
 var execution/ledger.ErrVenueMinimum internal
+var execution/store.ErrContractSizeUnits internal
 var execution/store.ErrLeaseHeld internal
 var execution/store.ErrPolicyCancellationRecoveryRequired internal
 var execution/store.ErrReconciliationCashMismatch internal

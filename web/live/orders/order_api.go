@@ -7,6 +7,7 @@ import (
 	"strconv"
 
 	"github.com/banbox/banbot/core"
+	"github.com/banbox/banbot/exg/rulemap"
 	exgvenue "github.com/banbox/banbot/exg/venue"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/ormo"
@@ -132,15 +133,15 @@ func (h *Orders) botCloseImpact(account string, id int64) ([]CloseImpact, error)
 				ins = found
 			}
 		}
-		// linear forms (spot, linear perp / future) are sized in base units, inverse ones in contracts of a fixed
-		// quote value; option contracts have no notional here
+		// linear forms (spot, linear perp / future) are sized in base units (lot-quoted ones in lots), inverse ones in
+		// contracts of a fixed quote value; option contracts have no notional here
 		if ins != nil && !ins.Inverse && (ins.Kind == orm.KindSpot || ins.IsContract() && ins.Kind != orm.KindOption) {
 			multiplier = 1
 			if snapshot.projected && ins.IsContract() {
 				multiplier = 0
 				if venue := h.SymbolMarket(snapshot.impact.Symbol); venue != nil {
 					if market, err := venue.PaperExchange().GetMarket(snapshot.impact.Symbol); err == nil && market != nil {
-						multiplier = market.ContractSize
+						multiplier = rulemap.QtyMultiplier(market.Asset, market.Inverse, market.ContractSize)
 					}
 				}
 			}

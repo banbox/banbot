@@ -169,6 +169,11 @@ func NewSharedAccount(owner *AccountHandle, opts SharedExecutionOptions) (*Share
 		}
 	}
 	ctx, cancel := context.WithCancel(context.Background())
+	if err := store.CheckUnitMultipliers(ctx, opts.Instruments); err != nil {
+		cancel()
+		_ = store.Close()
+		return nil, err
+	}
 	guard := NewSubmitGuard(opts.SubmitGuard)
 	guard.Clock = opts.Timing.Clock
 	account := &SharedAccount{Ctx: ctx, cancel: cancel, Owner: owner, AccountStore: store, env: env, Guard: guard, Executor: &OwnerExecutor{Handle: owner, Token: owner.Token(), Store: store, Adapter: opts.Adapter, Guard: guard, Gate: &gateCache{}}, Opts: opts}

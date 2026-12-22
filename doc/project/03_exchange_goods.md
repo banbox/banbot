@@ -232,7 +232,7 @@ banexg 日历到 `calendar.Calendar` 的转换、持久化接口与同步/装载
 | `Exercise`/`Underlying`（期权） | `Market.Exercise`（映射为 rule 的行权方式写法）、`Market.Underlying` |
 | `QtyUnit`/`Accrued`（债券） | `Market.Bond`：`QtyUnit` 为 face/bonds（未给 `Multiplier` 时按每 100 面值报价换算）、`QuoteMode` 决定净价/全价（`Accrued`） |
 | `Base/Quote/Settle/Inverse` | 同名字段，原样取 banexg 上报的真实币种（合约总是同时带 `Quote` 与 `Settle`） |
-| `Multiplier` | `ContractSize` |
+| `Multiplier` | `rulemap.QtyMultiplier(Asset, Inverse, ContractSize)`：一个数量单位的价值。加密市场（`Asset` 空或 `crypto`）非反向合约的 banexg 数量是基础币（适配器用 `ContractSize` 与交易所的张互换，见 `banexg.Order`），乘数为 1；反向合约（数量为张）与按手计价市场（其它 `Asset`）取 `ContractSize`。`orm.Instrument.Normalize` 用同一函数读取已存行，所以旧行里的场所张面值不再生效 |
 | `Lot`/`Fractional` | `Market.Stock.LotSize`（整手）/`Fractional` |
 | `QtyStep` | `Precision.Amount` 换成步长（tick size 取原值，小数位数 n 取 10^-n，有效数字与未设置视为未知）。股票在这里上报的是股数步长（1 或零股步长），不是整手；买入的最小量与递增量是下面的 `MinBuyQty/BuyQtyStep` |
 | `Tick`/`Ticks` | `Precision.Price` 换成步长；`Market.Ticks` 分段表 |
