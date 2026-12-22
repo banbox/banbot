@@ -66,6 +66,10 @@ test('script state prefers a failing last run, then rollback, then on/off', () =
 		'error'
 	);
 	assert.equal(scriptState({ ...base, active: { version: 3 }, last_run: { ok: true } }), 'active');
+	assert.equal(
+		scriptState({ ...base, active: { version: 1 }, last_run: { ok: false, version: 3 } }),
+		'active'
+	);
 	assert.equal(hasNewerVersion({ ...base, active: { version: 2 } }), true);
 	assert.equal(hasNewerVersion({ ...base, active: { version: 3 } }), false);
 	assert.equal(hasNewerVersion({ ...base }), false);

@@ -65,7 +65,10 @@ export type ScriptState = 'error' | 'rolled_back' | 'active' | 'inactive';
 
 /** The one state dot of a list row. A failing last run wins, then a self-rollback, then on/off. */
 export function scriptState(row: RowLite): ScriptState {
-	if (row.last_run && row.last_run.ok === false) return 'error';
+	// A failed trial of a version that is not the running one says nothing about the script.
+	const last = row.last_run;
+	const other = !!row.active && !!last?.version && last.version !== row.active.version;
+	if (last && last.ok === false && !other) return 'error';
 	if (row.auto_rolled_back) return 'rolled_back';
 	return row.active ? 'active' : 'inactive';
 }

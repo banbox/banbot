@@ -1514,6 +1514,7 @@ binance,BTC/USDT:USDT,2022-01-01,5,0.001,0.0004
 - 两端另有 `GET /script/runs?name=&limit=&before=`：`limit` 默认 50、最大 200，`before` 为运行 ID 游标，复用 `get_script_runs` 的运行记录，返回 `{data: RunRecord[]}`。
 - `list` 项含 `auto_rolled_back`（当前状态是否为最近一次自动回滚的结果，真时带 `auto_rolled_back_at_ms`、`auto_rolled_back_from`）；`active.activated_ms` 与 `history` 项的 `activated_ms`（仅生效版本）取自 `index.json` 的 `activatedMS`，`history` 项含 `author`。自动回滚事件由 `script.Shared` 的 `RecordAutoRollbacks` 写入 `<name>/events.json`（最多 50 条，原子写）。
 - `confirm_preview` 的 `ConfirmDecision` 含 `reason_codes`、`hint_codes` 与 `blocked_code`。
+- 页面（`ScriptManager.svelte`）：刷新时重读所选脚本的版本列表（在看最新版本且未编辑时跟到新版本）；启用/回滚后停在该版本；状态只依据运行中版本的最近一次运行判定失败，试跑其他版本不影响。
 
 **`script_run` 的 Providers** 与任务档一致（`scriptrun.DefaultProviders`）：有数据运行时时提供数据读取，另加一个无依赖的 `Querier`，`ctx.orders`、持仓与余额读取返回 `unavailable in this environment` 错误；research 槽的 `query` 能力因此在试跑中不可用。
 
