@@ -76,12 +76,11 @@ func (s *RemoteCommandService) remoteJobs(account string) map[strat.EnvKey]map[s
 func (s *RemoteCommandService) remoteJob(account string, id RemoteJobID) *strat.StratJob {
 	sid := id.Sid
 	if sid == 0 {
-		var market string
-		name := id.Pair
-		if s.Deps.Symbols != nil {
-			market, name = s.Deps.Symbols.SplitPairName(name)
+		if s.Deps.Symbols == nil {
+			return nil
 		}
-		ins, err := s.Deps.Symbols.Lookup(name, market)
+		// Lookup splits a `label@symbol` pair name itself; passing an empty market would filter everything out
+		ins, err := s.Deps.Symbols.Lookup(id.Pair)
 		if err != nil || ins == nil {
 			return nil
 		}
