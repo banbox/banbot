@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { fmtTime } from '$lib/dateutil';
+	import { fmtNum } from '$lib/format';
 	import { getContext, onMount, tick } from 'svelte';
 	import { agentContext, type SetAgentContext } from '$lib/agent/api';
 	import { pageSelection, pageDraft } from '$lib/agent/context';
@@ -15,7 +16,7 @@
 	import { getApi, withData } from '$lib/netio';
 	import { displayTimezone } from '$lib/stores/timezone';
 	import * as m from '$lib/paraglide/messages.js';
-	import { getLocale, localizeHref } from '$lib/paraglide/runtime.js';
+	import { localizeHref } from '$lib/paraglide/runtime.js';
 	import {
 		researchEvidence,
 		researchTaskID,
@@ -208,9 +209,7 @@
 	};
 	const metrics: Metric[] = ['return', 'drawdown', 'orders', 'steady', 'sharpe'];
 	const number = (value: number | null | undefined, digits = 2) =>
-		value == null
-			? '-'
-			: new Intl.NumberFormat(getLocale(), { maximumFractionDigits: digits }).format(value);
+		value == null ? '-' : fmtNum(value, { digits });
 	const date = (ms: number) => fmtTime(ms, $displayTimezone);
 	const params = (entries: Record<string, number>) =>
 		Object.entries(entries)
@@ -496,7 +495,7 @@
 		{#if score !== undefined}
 			<div>
 				<dt class="bb-subtle text-xs">{m.opt_score()}</dt>
-				<dd class="font-semibold">{number(score)}</dd>
+				<dd class="font-semibold">{number(score, 3)}</dd>
 			</div>
 		{/if}
 		{#each metrics as key (key)}
@@ -507,7 +506,7 @@
 					class:up={key === 'return' && (summary[key] ?? 0) > 0}
 					class:down={key === 'return' && (summary[key] ?? 0) < 0}
 				>
-					{number(summary[key])}
+					{number(summary[key], key === 'steady' ? 3 : 2)}
 				</dd>
 			</div>
 		{/each}
@@ -1209,13 +1208,13 @@
 											class:bb-muted={trial.status === 'insufficient'}
 											>{trialStatus(trial.status)}</td
 										>
-										<td class="num">{number(trial.score)}</td>
+										<td class="num">{number(trial.score, 3)}</td>
 										{#each metrics as key (key)}
 											<td
 												class="num"
 												class:up={key === 'return' && (trial.metrics?.return ?? 0) > 0}
 												class:down={key === 'return' && (trial.metrics?.return ?? 0) < 0}
-												>{number(trial.metrics?.[key])}</td
+												>{number(trial.metrics?.[key], key === 'steady' ? 3 : 2)}</td
 											>
 										{/each}
 									</tr>
