@@ -3311,5 +3311,15 @@
 	"bt_show_all_fields": "显示全部字段 ({count})",
 	"bt_inputs_identical": "输入完全一致",
 	"bt_select_all_short": "全选",
-	"sm_params_invalid": "参数不是合法的 JSON"
+	"sm_params_invalid": "参数不是合法的 JSON",
+	"risk_frozen_title": "账户已被风控冻结",
+	"risk_frozen_hint": "冻结期间拒绝新的开单。解除前会重新向交易所核对账户，核对不通过则保持冻结。",
+	"risk_frozen_since": "触发时间",
+	"risk_frozen_source": "来源",
+	"risk_frozen_reason": "原因",
+	"risk_frozen_unknown": "未记录原因（请查看进程日志）",
+	"risk_unfreeze": "核对并解除冻结",
+	"risk_unfreeze_admin": "需要管理员解除冻结。",
+	"risk_unfreeze_failed": "解除失败，账户保持冻结：{reason}",
+	"audit_act_unfreeze_risk": "解除风控冻结"
 }

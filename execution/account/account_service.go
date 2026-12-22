@@ -15,6 +15,7 @@ import (
 	"github.com/banbox/banbot/execution/dnum"
 	"github.com/banbox/banbot/execution/ledger"
 	storepkg "github.com/banbox/banbot/execution/store"
+	"github.com/banbox/banbot/internal/lifecycle"
 	"github.com/banbox/banexg/log"
 	"go.uber.org/zap"
 )
@@ -115,6 +116,7 @@ type SharedAccount struct {
 	reportCancel         context.CancelFunc
 	ReportDone           chan struct{} `json:"-"`
 	reportErrors         chan error
+	reportJournal        *lifecycle.Journal
 	ReportShutdownErr    error `json:"-"`
 	failureFreezeMu      sync.Mutex
 	listeners            map[uint64]func()

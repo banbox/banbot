@@ -35,7 +35,7 @@ func (p *freezePolicy) fail(id string, cause error, now int64) {
 	}
 	// The cause otherwise only reaches reportErrors, which nobody may read.
 	log.Error("account frozen by the private report worker", zap.String("reason", id), zap.Error(cause))
-	freezeErr := p.borrow.FreezeFailure(id, now)
+	freezeErr := p.borrow.freezeFailure(id, cause, now)
 	select {
 	case p.service.reportErrors <- errors.Join(cause, freezeErr):
 	default:

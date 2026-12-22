@@ -6,10 +6,19 @@
 	import { fmtTime } from '$lib/dateutil';
 	import { fmtAmount, toFinite } from '$lib/common';
 	import { getRiskSummary, watchDashboard, type RiskSummary } from '$lib/dash/events';
+	import { getAccApi } from '$lib/netio';
+	import type { LiveGetRiskFreezeOutput } from '$lib/api.gen';
+	import RiskFreeze from '$lib/dash/RiskFreeze.svelte';
 	import { PageHeader, Panel, EmptyState, Kpi, SideTag, Skeleton } from '$lib/ui';
 
 	let risk = $state<RiskSummary | null>(null);
 	let loaded = $state(false);
+	let freeze = $state<LiveGetRiskFreezeOutput | null>(null);
+	// 404: no execution account is bound, so there is nothing to freeze
+	const readFreeze = async () => {
+		const r = await getAccApi('/risk_freeze');
+		return r.code === 200 ? (r as unknown as LiveGetRiskFreezeOutput) : null;
+	};
 	const percent = (value: number | null) =>
 		value === null ? '-' : `${fmtAmount(value * 100, 2)}%`;
 	// 名义金额未知的持仓排在前面，其余按名义金额倒序
@@ -33,8 +42,9 @@
 	onMount(() =>
 		watchDashboard(['balance'], async (_, isCurrent) => {
 			if (!isCurrent()) return;
-			const next = await getRiskSummary();
+			const [next, frozen] = await Promise.all([getRiskSummary(), readFreeze()]);
 			if (isCurrent()) {
+				freeze = frozen;
 				risk = next;
 				loaded = true;
 			}
@@ -69,6 +79,10 @@
 			<a class="btn btn-sm btn-ghost" href={localizeHref('/dash/audit')}>{m.live_audit()}</a>
 		{/snippet}
 	</PageHeader>
+
+	{#if freeze}
+		<RiskFreeze {freeze} onchange={async () => (freeze = await readFreeze())} />
+	{/if}
 
 	{#if risk}
 		<div class="bb-kpis">

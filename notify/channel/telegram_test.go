@@ -33,6 +33,7 @@ func (s *telegramOrderManagerStub) DisableTrading(string, int) (int64, error) {
 	return s.disabledUntil, nil
 }
 func (s *telegramOrderManagerStub) EnableTrading(string) error { return nil }
+func (s *telegramOrderManagerStub) UnfreezeRisk(string) error  { return nil }
 
 func TestTelegramDisableTradingUsesSessionLocation(t *testing.T) {
 	snapshot := config.NewSpecWithDirs(&config.Config{}, t.TempDir(), "", time.FixedZone("test", -8*60*60))

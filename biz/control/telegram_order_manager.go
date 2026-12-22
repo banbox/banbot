@@ -114,6 +114,20 @@ func (m *TelegramOrderManager) DisableTrading(account string, hours int) (int64,
 	return res.UntilMS, nil
 }
 
+// UnfreezeRisk lifts the account's risk freeze after re-verifying it against the venue.
+func (m *TelegramOrderManager) UnfreezeRisk(account string) error {
+	_, err := m.commands.Run(RemoteCommand{
+		Source:  RemoteSourceTelegram,
+		Actor:   "telegram",
+		Account: account,
+		Action:  RemoteActionUnfreezeRisk,
+	})
+	if err != nil {
+		return err
+	}
+	return nil
+}
+
 func (m *TelegramOrderManager) EnableTrading(account string) error {
 	_, err := m.commands.Run(RemoteCommand{
 		Source:  RemoteSourceTelegram,

@@ -3311,5 +3311,15 @@
 	"bt_show_all_fields": "Show all fields ({count})",
 	"bt_inputs_identical": "Inputs identical",
 	"bt_select_all_short": "Select all",
-	"sm_params_invalid": "Parameters are not valid JSON"
+	"sm_params_invalid": "Parameters are not valid JSON",
+	"risk_frozen_title": "The account is frozen by risk control",
+	"risk_frozen_hint": "New entries are refused while frozen. Lifting the freeze re-checks the account against the exchange; if the check fails it stays frozen.",
+	"risk_frozen_since": "Since",
+	"risk_frozen_source": "Source",
+	"risk_frozen_reason": "Reason",
+	"risk_frozen_unknown": "No cause recorded (see the process log)",
+	"risk_unfreeze": "Re-check and lift freeze",
+	"risk_unfreeze_admin": "An administrator must lift the freeze.",
+	"risk_unfreeze_failed": "Not lifted, the account stays frozen: {reason}",
+	"audit_act_unfreeze_risk": "Lift risk freeze"
 }
