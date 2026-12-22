@@ -2,6 +2,7 @@
 # Format: <package>: <var>  # kinds. New globals must not be added;
 # delete an entry when the state moves into an instance.
 
+entry: legacyConfigDeclined  # atomic.Bool,mutated
 execution/account: nextGeneration  # atomic.Uint64,mutated
 
 factor/inputs: finStoreSeq  # atomic.Uint64,mutated

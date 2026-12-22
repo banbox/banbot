@@ -87,3 +87,5 @@ web/workspace/scriptrun/fromscript.go 2  # as-of fallback of an ad hoc script ru
 web/workspace/task/build.go 1  # CreateAt of a build task row (real creation time)
 web/workspace/task/sched/backtest.go 2  # progress write throttle and last-write stamp of a backtest task (UI cadence, not simulated time)
 web/wshub/hub.go 3  # slow-client detection stamp of websocket queues (backpressure timing)
+entry/legacy_upgrade.go 1  # timestamp in the name of the config backup file written before an upgrade: real time
+orm/storage/legacy_ops.go 1  # timestamp in the name of the database dump file: real time
