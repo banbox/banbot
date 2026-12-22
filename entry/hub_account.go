@@ -19,6 +19,7 @@ import (
 	"github.com/banbox/banbot/execution/dnum"
 	"github.com/banbox/banbot/execution/hub"
 	"github.com/banbox/banbot/execution/ledger"
+	storepkg "github.com/banbox/banbot/execution/store"
 	"github.com/banbox/banbot/execution/venue"
 	exgmarket "github.com/banbox/banbot/exg/market"
 
@@ -214,6 +215,9 @@ func newHubAccountFactoryWith(root, leaseDir string, netDisabled, noLifecycle bo
 		}()
 		ruleBound, err := verifyHubInstruments(ctx, exchange, request, &c)
 		if err != nil {
+			if errors.Is(err, storepkg.ErrContractSizeUnits) {
+				err = fmt.Errorf("%w (account directory %s)", err, hubAccountDirectory(root, request.Account))
+			}
 			return binding, err
 		}
 		adapter, err := s.openHubAccount(ctx, root, leaseDir, request, c, exchange, ruleBound)
@@ -356,6 +360,10 @@ func verifyHubInstruments(ctx context.Context, exchange banexg.Venue, request hu
 				return nil, err
 			}
 			return nil, errors.New("hub: declared instrument disagrees with normalized exchange metadata")
+		}
+		if storepkg.OldContractUnits(expected, unit.Instrument) {
+			// registered (or declared by a robot not upgraded with the Hub) before amounts were valued as base units
+			return nil, fmt.Errorf("hub: instrument %s declares contract size %s: %w", unit.Instrument.ID, unit.Instrument.ContractSize, storepkg.ErrContractSizeUnits)
 		}
 		if !hubInstrumentMatches(unit.Instrument, expected) {
 			return nil, errors.New("hub: declared instrument disagrees with normalized exchange metadata")

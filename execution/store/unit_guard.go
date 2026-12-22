@@ -15,7 +15,22 @@ import (
 // ErrContractSizeUnits refuses a store written with a contract size that base-unit quantities do not carry. Of
 // its booked orders the quantity steps are right but every cost, cash and fee is that factor off; of its targets
 // and pending entries not sent yet the steps themselves were sized that factor off.
-var ErrContractSizeUnits = errors.New("execution: the account store was written with the venue contract size applied on top of base-unit quantities; cancel the open orders and close the positions at the venue, then remove the store and restart")
+var ErrContractSizeUnits = errors.New("execution: the account store was written with the venue contract size applied on top of base-unit quantities; cancel the open orders and close the positions at the venue, then remove the store (a Hub account: its whole directory under <data dir>/execution) and restart")
+
+// baseUnits reports a rule-bound crypto linear instrument, whose quantity unit is one base asset.
+func baseUnits(inst ledger.Instrument) bool {
+	if inst.Rules == nil || inst.IsInverse() || !inst.ContractSize.Equal(dnum.NewFromInt(1)) {
+		return false
+	}
+	asset := inst.Rules.Spec().Asset
+	return asset == "" || asset == banexg.AssetCrypto
+}
+
+// OldContractUnits reports that written, a descriptor of the instrument current describes now, carries the venue
+// contract size on top of base-unit quantities.
+func OldContractUnits(current, written ledger.Instrument) bool {
+	return baseUnits(current) && !written.ContractSize.Equal(current.ContractSize)
+}
 
 // CheckUnitMultipliers refuses (ErrContractSizeUnits) a store opened for instruments of another unit convention.
 // Hosts call it after opening a durable store and before an instrument gets a quote. It looks for a crypto linear
@@ -23,21 +38,17 @@ var ErrContractSizeUnits = errors.New("execution: the account store was written 
 // every instrument that ever traded), the active orders, the latest plan's targets (kept after a refused or
 // canceled order, and merged by ID into the next rebalance: they would be sent that factor off) and the pending book.
 func (s *Store) CheckUnitMultipliers(ctx context.Context, instruments []ledger.Instrument) error {
-	one := dnum.NewFromInt(1)
-	units := make(map[string]bool)
+	units := make(map[string]ledger.Instrument)
 	for _, inst := range instruments {
-		if inst.Rules == nil || inst.IsInverse() || !inst.ContractSize.Equal(one) {
-			continue
-		}
-		if asset := inst.Rules.Spec().Asset; asset == "" || asset == banexg.AssetCrypto {
-			units[inst.ID] = true
+		if baseUnits(inst) {
+			units[inst.ID] = inst
 		}
 	}
 	if len(units) == 0 {
 		return nil
 	}
 	check := func(i ledger.Instrument) error {
-		if units[i.ID] && !i.ContractSize.Equal(one) {
+		if current, ok := units[i.ID]; ok && OldContractUnits(current, i) {
 			return fmt.Errorf("%w (instrument %s, stored contract size %s)", ErrContractSizeUnits, i.ID, i.ContractSize)
 		}
 		return nil
