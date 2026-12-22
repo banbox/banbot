@@ -70,6 +70,14 @@ func (r *Runtime) BindFactorTSJobs(jobs []*strat.StratJob, subs []*series.DataSu
 			}
 		}
 		job.DataHub.Configure(jobSubs)
+		// Without OnDataSubs a job reads its own instrument only, and of its K-lines the job timeframe,
+		// as in a backtest; the other subscriptions of the binding belong to the other jobs.
+		if job.Strat.OnDataSubs == nil {
+			jobSubs = slices.DeleteFunc(slices.Clone(subs), func(sub *series.DataSub) bool {
+				return sub.Ins.ID != job.Ins.ID ||
+					orm.NormalizeSeriesSource(sub.Source) == orm.SeriesSourceKline && sub.TimeFrame != job.TimeFrame
+			})
+		}
 		if err := registerTSJobSubs(infos, job, jobSubs, subs); err != nil {
 			return err
 		}

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { fmtMoney, fmtNum, fmtPct, fmtPnl } from './format.ts';
+import { fmtMoney, fmtNum, fmtOrderDrawdown, fmtPct, fmtPnl } from './format.ts';
 
 test('fmtNum groups thousands, trims zeros and is safe for NaN/Infinity/empty', () => {
 	assert.equal(fmtNum(1234567.891), '1,234,567.89');
@@ -41,4 +41,11 @@ test('fmtPnl returns a rise/fall class only for non-zero values', () => {
 	assert.deepEqual(fmtPnl(0), { text: '0.00', cls: '' });
 	assert.deepEqual(fmtPnl(-0.001), { text: '0.00', cls: '' });
 	assert.deepEqual(fmtPnl(NaN), { text: '-', cls: '' });
+});
+
+test('fmtOrderDrawdown shows an amount when negative and a ratio otherwise', () => {
+	assert.equal(fmtOrderDrawdown(-2.3947134), '-2.39');
+	assert.equal(fmtOrderDrawdown(0.25), '25%');
+	assert.equal(fmtOrderDrawdown(0), '0%');
+	assert.equal(fmtOrderDrawdown(undefined), '-');
 });

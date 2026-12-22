@@ -99,6 +99,7 @@ test('run summaries pick the newest run per script and compact the text', () => 
 test('relative time picks the largest sensible unit', () => {
 	const now = 1_000_000_000;
 	assert.deepEqual(relativeTime(now - 30_000, now), { value: -30, unit: 'second' });
+	assert.deepEqual(relativeTime(now + 5_000, now), { value: 0, unit: 'second' });
 	assert.deepEqual(relativeTime(now - 5 * 60_000, now), { value: -5, unit: 'minute' });
 	assert.deepEqual(relativeTime(now - 3 * 3_600_000, now), { value: -3, unit: 'hour' });
 	assert.deepEqual(relativeTime(now - 2 * 86_400_000, now), { value: -2, unit: 'day' });

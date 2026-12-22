@@ -116,3 +116,13 @@ export function fmtPnl(value: unknown, digits = 2): { text: string; cls: string 
 		cls: num > 0 && /[1-9]/.test(text) ? 'up' : num < 0 && /[1-9]/.test(text) ? 'down' : ''
 	};
 }
+
+/**
+ * 订单的 max_draw_down：默认口径是结算货币金额（≤0），bt_compat 旧口径是相对最大浮盈的回撤比例（≥0）。
+ * 按符号区分，金额不能按百分比显示。
+ */
+export function fmtOrderDrawdown(value: unknown, digits = 2): string {
+	const num = toFinite(value);
+	if (num !== null && num < 0) return fmtNum(num, { digits });
+	return fmtPct(value, digits);
+}

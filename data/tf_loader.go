@@ -6,6 +6,7 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/banbox/banbot/btime"
 	ormCatalog "github.com/banbox/banbot/orm/catalog"
 	"github.com/banbox/banbot/orm/download"
 
@@ -180,8 +181,18 @@ func (f *TfSeriesLoader) DownIfNeed(sess *ormStorage.Queries, exchange banexg.Ve
 		defer conn.Release()
 	}
 	_, err = download.On(sess).DownOHLCV2DBForRequestedTFWithOptions(exchange, f.Instrument, downTf, f.Timeframe,
-		f.Deps.TimeMS(), f.EndMS, pBar, f.Deps.KlineOptions())
+		f.Deps.TimeMS(), f.EndMS, pBar, f.downloadOptions())
 	return err
+}
+
+// downloadOptions are the K-line options of a replay download. Its window runs past the replay clock to the end of
+// the replay, so the bars the venue has closed are bounded by the wall clock, not by the replay clock: with the
+// latter the download window would be empty.
+func (f *TfSeriesLoader) downloadOptions() ormStorage.KlineRuntimeOptions {
+	options := f.Deps.KlineOptions()
+	options.NowMS = max(options.NowMS, btime.UTCStamp())
+	options.ClockValid = true
+	return options
 }
 
 // dropUnfinishedTail removes trailing rows whose EndMS is later than nowMS.
