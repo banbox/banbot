@@ -308,6 +308,10 @@ func (d *tsExecutionDecl) resolveCapital(u *config.Config, account string, add f
 		return
 	}
 	d.Settlement = settle
+	if u.BaseCurrency != "" && !strings.EqualFold(u.BaseCurrency, settle) && d.holdsInverse() {
+		add(CodeExecutionSettlementAmbiguous, "base_currency", "%s", inverseBaseError(d.Account, settle, u.BaseCurrency).Error())
+		return
+	}
 	nav, own := u.AccountCapital(account, settle)
 	d.CapitalOwn = own
 	if nav <= 0 || math.IsNaN(nav) || math.IsInf(nav, 0) {
@@ -530,6 +534,25 @@ func (d *tsExecutionDecl) holdsFunding() bool {
 	for _, unit := range d.Instruments {
 		declared := d.Execution.Instruments[unit.SID]
 		if derivedUnit(declared) && perpetualSymbol(unit.ID) || !derivedUnit(declared) && declared.HasPerpetualFunding() {
+			return true
+		}
+	}
+	return false
+}
+
+// holdsInverse reports a coin-margined contract as far as the declaration tells: an explicit unit by its
+// descriptor, a derived one by its unified symbol (settled in the base coin). completeTimeSeriesAccount decides
+// from the venue's instruments at bind time.
+func (d *tsExecutionDecl) holdsInverse() bool {
+	for _, unit := range d.Instruments {
+		declared := d.Execution.Instruments[unit.SID]
+		if !derivedUnit(declared) {
+			if declared.IsInverse() {
+				return true
+			}
+			continue
+		}
+		if base, quote, settle, _ := core.SplitSymbol(unit.ID); settle != "" && settle == base && quote != settle {
 			return true
 		}
 	}
