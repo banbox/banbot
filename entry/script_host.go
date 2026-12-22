@@ -161,13 +161,14 @@ func (r *Root) startScriptHost(trader *runtimepkg.LiveShell) error {
 	if err := installScriptPreAuth(r.kill, sh, deps, sh.host); err != nil {
 		return err
 	}
-	scriptmcp.BindLiveEnv(deps.Trading, &scriptmcp.Env{
-		Kind: "live", Store: sh.backend, Registry: sh.backend,
-		Providers: func(context.Context) script.Providers { return sh.readProviders(deps, 0) },
-	})
-	if _, sErr := runtimepkg.StartScriptSignal(trader, runtimepkg.ScriptSignalOptions{Registry: sh.reg, Store: sh.store}); sErr != nil {
+	signal, sErr := runtimepkg.StartScriptSignal(trader, runtimepkg.ScriptSignalOptions{Registry: sh.reg, Store: sh.store})
+	if sErr != nil {
 		return sErr
 	}
+	scriptmcp.BindLiveEnv(deps.Trading, &scriptmcp.Env{
+		Kind: "live", Store: sh.backend, Registry: &signalRegistry{Registry: sh.backend, signal: signal},
+		Providers: func(context.Context) script.Providers { return sh.readProviders(deps, 0) },
+	})
 	return nil
 }
 
