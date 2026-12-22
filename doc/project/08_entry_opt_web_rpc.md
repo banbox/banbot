@@ -256,6 +256,8 @@ banbot tool compare-backtests /path/to/left-run /path/to/right-run
 5. `RegOptimizeAPI`（不挂路由，仅启动优化调度）、助手 `regAgentAPI`、脚本操作 `ScriptOps`、`RegTaskCenterAPI`（仅 `task_artifact`）、托管模拟盘 `RegDeployAPI`、部署包 `RegPackageAPI`；
 6. 高级数据诊断 `DiagnosticOps`（`httpguard.Guard` + `LimitBody`）与审计报告 `AuditOps`（`httpguard.MountStrict`）。
 
+**停止**。SIGINT/SIGTERM 取消 `web` 命令的 context，服务随之关闭；仅配置向导的 setup 模式没有运行时，同样由该 context 停止。
+
 **访问控制**。无密码开发 Web 仅允许回环监听及回环请求主机名，不提供跨域访问；有密码时全部请求走 Basic Auth，使用非回环主机名监听须配置密码（`devapi.ValidateWebAuth`）。写请求（非 GET/HEAD/OPTIONS）和 WebSocket 升级由全局中间件强制同源检查（`Origin`/`Referer`/`Sec-Fetch-Site` 须与 `Host` 一致），不依赖各路由自行调用。额外守卫由 `devapi.MountOps` 按操作名分组：`cancel_task`、`cancel_backtest`、`cancel_optimize` 只接受 `application/json`（`SameOriginGuard` + `JSONOnly`）；`rerun_backtest_ui`、`bt_data_draft`、`get_opt_trial_draft` 加 `SameOriginGuard`（浏览器调用 `rerun_backtest` 时执行同源校验）。设置、引导状态、高级数据诊断、回测交接草稿和任务取消对请求中提供的 `Origin` 与 `Referer` 核对连接协议、主机和有效端口，并拒绝跨来源的 `Sec-Fetch-Site`；来源判断使用实际连接与 HTTP Host，不使用转发标头；CLI 可省略浏览器标头。
 
 **列表上限**。分页上限由操作元数据 `op.Paging{Max, Default}` 声明，`Operation.Call` 统一校验：`limit` 为负或超过 `Max` 返回 400，为 0 取默认值。主要上限：`symbol_data`（≤ 5000）、`symbol_gaps`（≤ 1000）、`bt_tasks`（≤ 500）、`symbols`（≤ 5000）、`logs`（字节，≤ 1 MiB）、`tasks`（≤ 100，默认 30）、`opt_trials`（≤ 500，默认 100）、实盘 `orders`（≤ 200，默认 50）、`incomes` 与 `exchange_orders`（≤ 1000）、实盘 `log`（字节，≤ 1 MiB）。其余分页接口（`series`、`bt_orders` 等）沿用各自文档中的夹取或 400 规则。守卫测试：`web/dev/limits_test.go` 的 `TestDevListEndpointsRejectExcessiveLimit`、`web/live/wrap_account_test.go` 的 `TestLiveListEndpointsRejectExcessiveLimit`。
