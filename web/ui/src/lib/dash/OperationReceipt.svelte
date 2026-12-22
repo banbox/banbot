@@ -17,7 +17,7 @@
 
 <div class="text-[0.8125rem] wrap-anywhere" role="status">
 	{#if receipt}
-		{@const { status, counts, replayed } = receipt}
+		{@const { status, counts, replayed, reason } = receipt}
 		<p class="flex flex-wrap items-center gap-x-2 gap-y-1">
 			<span
 				class="badge badge-soft badge-sm whitespace-nowrap"
@@ -41,6 +41,7 @@
 								? m.wp16_close_submitted(counts)
 								: (success ?? m.lifecycle_ok())}
 			</span>
+			{#if reason}<span class="bb-muted">{reason}</span>{/if}
 			{#if counts && status !== 'success'}<span>{m.wp16_close_submitted(counts)}</span>{/if}
 			{#if counts?.filled}<span>{m.filled_orders({ num: counts.filled })}</span>{/if}
 			{#if replayed}<span class="bb-muted">{m.u6_receipt_replayed()}</span>{/if}

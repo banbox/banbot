@@ -19,6 +19,7 @@ import (
 	"github.com/banbox/banbot/pkg/textx"
 	"github.com/banbox/banbot/web/live/common"
 	"github.com/banbox/banbot/web/live/portfolio"
+	"github.com/banbox/banbot/web/mcp"
 	"github.com/banbox/banbot/web/op"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
@@ -171,12 +172,21 @@ func (h *Orders) exitOrder(ctx context.Context, acc string, in exitOrderIn) (clo
 	})
 	out := closeOutcome{}
 	if err != nil {
-		out.ErrMsg = err.Short()
+		out.ErrMsg = userReason(err)
 	}
 	if res != nil {
 		out.CloseNum, out.FailNum, out.Idempotent = res.CloseNum, res.FailNum, res.Idempotent
 	}
 	return out, nil
+}
+
+// userReason is the text of a failure the dashboard may show (web/mcp's classification): the message of a
+// refusal, nothing of an internal failure.
+func userReason(err *errs.Error) string {
+	if mcp.CodeOfErrs(err) == mcp.CodeInternal {
+		return "operation failed"
+	}
+	return err.Message()
 }
 
 type closePositionIn struct {
