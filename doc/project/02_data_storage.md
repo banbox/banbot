@@ -999,7 +999,7 @@ K 线只存原始价；复权全部由因子线在读取后计算。
 - **strat / DataHub**：策略通过 `DataSub` 声明订阅（`series.DataSub` = `orm.Subscription`；`strat.DataSub` 是其面向策略作者的同一别名）；`DataHub`（strat/datahub.go）按 `(tf, source, sid)` 缓存 `DataFields`。data 只负责把 `DataSeries` 投递给 `OnDataSeries` / 回调，不持有 DataHub。
 - 回测 feeder 将附加市场 K 线交给参考订阅处理，主市场的模拟时钟由交易行情驱动。多市场一起预热时按收盘时间归并分发回调。
 - **biz / live / opt**：`Trader.FeedDataSeries`、`BackTest` 消费 `DataSeries`。这些模块不应直接读写 sranges 或 QuestDB 表。
-- **entry / runtime / goods**：启动时的 `OpenStorage` + `EnsureSchema`（`entry/runtime_entry.go`）、品种装载与同步（`LoadVenue`，`Runtime.SyncMarkets`（`runtime/markets.go`）→ `Catalog.SyncMarkets`）由上层调用；上市日探测 `EnsureListDatesWithStateAndOptions` 由 `goods` 的品种过滤调用，`SetListMS` 在 `orm/download` 内写回。data/ 内部只有实时采集 miner 启动时调用 `Catalog.SyncMarkets`（见 spider 流程）。
+- **entry / runtime / goods**：启动时的 `OpenStorage` + `EnsureSchema`（`entry/runtime_entry.go`）、品种装载与同步（`LoadVenue`，`Runtime.SyncMarkets`（`runtime/markets.go`）→ `Catalog.SyncMarkets`）由上层调用；上市日探测 `EnsureListDatesWithStateAndOptions` 由 `goods` 的品种过滤调用，`SetListMS` 在 `orm/download` 内写回。探测先取首根日线，再从该日起取首根 1m；1m 只保留近期数据的场所（首根 1m 晚于首个日线两天以上或为空）以日线时间为上市日，避免把保留期起点当作上市日，也避免从历史起点逐页扫描 1m。data/ 内部只有实时采集 miner 启动时调用 `Catalog.SyncMarkets`（见 spider 流程）。
 - **web / dev、api**：序列与覆盖的查看接口为只读（`web/workspace/symbols` 经 `series.On(q).FindSRanges` 读取 sranges，`web/live` 的 `/api/bot/kline/series` 经 `data.QuerySeries`）。写入、补齐、删除必须经 `SeriesStore` / 数据源运行时。
 - **banbot 与 banexg**：交易所差异只在 banexg 内解决。banbot 的 data/ 不得出现 `if exchange == ...` 类分支。
 - **进程边界**：LiveSpider 可作为独立进程运行（`SpiderAddr`），通过 BanIO 线协议（带类型二进制帧，Values 的 int/float/NULL 精确保留，见 [doc/banio.md](../banio.md)）与 Runtime 通信；握手校验协议版本，spider 与机器人必须同版本升级。
