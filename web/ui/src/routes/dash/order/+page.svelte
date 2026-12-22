@@ -224,7 +224,12 @@
 		if (Number.isNaN(startMs) || Number.isNaN(stopMs))
 			return { code: 400, msg: m.invalid_input_time() };
 		return getAccApi('/trade_summary', {
-			symbols: search.symbols || undefined,
+			symbols: search.symbols
+				? search.symbols
+						.split(',')
+						.map((symbol) => symbol.trim())
+						.filter(Boolean)
+				: undefined,
 			strategy: search.strategy || undefined,
 			side: search.dirt || undefined,
 			start_ms: startMs || undefined,
@@ -290,7 +295,11 @@
 			botOrderState = rsp.code === 200 ? 'ready' : 'error';
 			orderFailure = rsp.code === 200 ? undefined : diagnosticFailure(rsp.code, rsp.msg);
 		}
-		if (rsp.code !== 200) return;
+		if (rsp.code !== 200) {
+			// an empty exchange table must not read as "no positions" when the request failed
+			if (tab !== 'bot') alerts.error(rsp.msg || m.load_orders_failed());
+			return;
+		}
 		let res = rsp.items ?? [];
 		exFilter = '';
 
@@ -620,6 +629,8 @@
 			closeReview = undefined;
 		});
 		const stop = watchDashboard(['orders', 'jobs'], async (changed, isCurrent) => {
+			// the first run only records the account: resetting there would drop the deep link's filtered request
+			if (dashboardAccount === undefined) dashboardAccount = $acc;
 			if (dashboardAccount !== $acc) {
 				dashboardAccount = $acc;
 				orderRequest++;
