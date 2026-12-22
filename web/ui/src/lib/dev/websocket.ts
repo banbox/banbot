@@ -9,6 +9,8 @@ const callbacks: Record<string, (res: Record<string, any>) => void> = {};
 const listeners: Record<string, ((res: Record<string, any>) => void)[]> = {};
 const btPrgs: Record<number, number> = {};
 let msgId = 0;
+let retryMs = 1000;
+let retryTimer: ReturnType<typeof setTimeout> | undefined;
 
 /**
  * 添加消息监听器
@@ -28,7 +30,8 @@ export function addListener(key: string, callback: (res: Record<string, any>) =>
  * @param cb 连接成功后的回调函数
  */
 export function initWsConn(cb?: () => void) {
-	if (ws?.readyState === WebSocket.OPEN) return;
+	if (ws?.readyState === WebSocket.OPEN || ws?.readyState === WebSocket.CONNECTING) return;
+	clearTimeout(retryTimer);
 
 	const protocol = window.location.protocol === 'https:' ? 'wss' : 'ws';
 	let host = get(site).apiHost;
@@ -43,6 +46,7 @@ export function initWsConn(cb?: () => void) {
 	ws = new WebSocket(wsUrl);
 
 	ws.onopen = () => {
+		retryMs = 1000;
 		console.log(`WebSocket ${path} connected`);
 		cb?.();
 		sendWsMsg({ action: 'status' });
@@ -116,8 +120,18 @@ export function initWsConn(cb?: () => void) {
 		console.error(`WebSocket ${path} error:`, error);
 	};
 
+	// A restarted service keeps the page: reconnect with backoff and drop the progress of the old process.
 	ws.onclose = () => {
 		console.log(`WebSocket ${path} disconnected`);
+		site.update((s) => {
+			s.heavyName = '';
+			s.heavyProgress = 0;
+			s.building = false;
+			return s;
+		});
+		for (const taskId of Object.keys(btPrgs)) delete btPrgs[Number(taskId)];
+		retryTimer = setTimeout(() => initWsConn(), retryMs);
+		retryMs = Math.min(retryMs * 2, 15000);
 	};
 }
 

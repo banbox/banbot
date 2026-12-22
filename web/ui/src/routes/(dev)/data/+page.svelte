@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { offsetCursor } from '$lib/cursor';
 	import { displayTimezone } from '$lib/stores/timezone';
-	import { getContext, onMount } from 'svelte';
+	import { getContext, onMount, untrack } from 'svelte';
 	import { agentContext, type SetAgentContext } from '$lib/agent/api';
 	import { pageSelection } from '$lib/agent/context';
 	import { browser } from '$app/env';
@@ -44,6 +44,31 @@
 	let isDrawerOpen = $state(false);
 	let toolsTab = $state<'download' | undefined>();
 	let maintenanceTaskID = $state<number>();
+
+	// Follow the task started from the drawer and re-read the listings once it ends (pending 1, running 2).
+	$effect(() => {
+		const id = maintenanceTaskID;
+		if (!id) return;
+		let active = true;
+		let timer: ReturnType<typeof setTimeout>;
+		async function follow() {
+			const task = await getApi('/dev/download_task', { id });
+			if (!active) return;
+			if (task.code === 200 && (task.status === 1 || task.status === 2)) {
+				timer = setTimeout(follow, 2000);
+				return;
+			}
+			untrack(() => {
+				void fetchSeriesRanges();
+				void fetchSymbols();
+			});
+		}
+		void follow();
+		return () => {
+			active = false;
+			clearTimeout(timer);
+		};
+	});
 
 	// 筛选条件
 	let selectedMarket = $state('');
