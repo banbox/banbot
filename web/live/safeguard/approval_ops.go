@@ -18,10 +18,18 @@ import (
 // approvalPageMax bounds one page of approvals and operations.
 const approvalPageMax = approval.MaxListLimit
 
-// checkPassword re-verifies the logged-in user's password against a still-valid token.
-func (h *Safeguard) checkPassword(expires time.Time, user, password string) error {
-	if !time.Now().Before(expires) {
+// checkPassword re-verifies the logged-in user's password against a still-valid token. Failures are
+// counted per user and client IP with the login_guard lockout rules.
+func (h *Safeguard) checkPassword(p op.Principal, password string) error {
+	if !time.Now().Before(p.TokenExpiry) {
 		return &mcp.ToolError{Code: mcp.CodeUnauthorized, Stage: "authentication", Field: "password", Reason: "login expired"}
+	}
+	// The limiter keeps its keys, so they must not share the request buffer.
+	ip, user := strings.Clone(p.IP), strings.Clone(p.User)
+	guard, guardCfg := h.RecheckLimiter()
+	if wait, _ := guard.Allow(guardCfg, ip, user); wait > 0 {
+		return &mcp.ToolError{Code: mcp.CodeRateLimited, Stage: "rate_limit", Field: "password", Reason: "too many password attempts",
+			Retryable: true, RetryAfterMS: int64(wait) * 1000}
 	}
 	slots := killPasswordSlots
 	if a := h.Approvals; a != nil {
@@ -36,11 +44,13 @@ func (h *Safeguard) checkPassword(expires time.Time, user, password string) erro
 	for _, candidate := range h.ApiUsers() {
 		if candidate != nil && candidate.Username == user {
 			if access.VerifyAPIPassword(candidate, password) {
+				guard.Success(ip, user)
 				return nil
 			}
 			break
 		}
 	}
+	guard.Fail(guardCfg, ip, user)
 	return &mcp.ToolError{Code: mcp.CodeUnauthorized, Stage: "authentication", Field: "password", Reason: "password is not correct"}
 }
 
@@ -97,7 +107,7 @@ func (h *Safeguard) ApprovalOps() []op.Op {
 				}
 				a := h.Approvals
 				record, err := a.Decide(p.Account, p.User, in.ID, admin, approve, func() error {
-					return h.checkPassword(p.TokenExpiry, p.User, in.Password)
+					return h.checkPassword(p, in.Password)
 				})
 				if err != nil {
 					return approval.View{}, err
@@ -171,7 +181,7 @@ func (h *Safeguard) ApprovalOps() []op.Op {
 				}
 				a := h.Approvals
 				record, err := a.Verify(p.Account, p.User, in.ID, admin, func() error {
-					return h.checkPassword(p.TokenExpiry, p.User, in.Password)
+					return h.checkPassword(p, in.Password)
 				})
 				if err != nil {
 					return approval.View{}, err

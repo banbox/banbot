@@ -232,6 +232,19 @@ func (h *Access) stratLimiter() *loginGuard {
 	return h.stratGuard
 }
 
+// RecheckLimiter is the failure limiter of password re-checks by logged-in users, with its configuration.
+// It is separate from the login limiter so anonymous login failures cannot block an administrator's
+// decisions, nor the other way round.
+func (h *Access) RecheckLimiter() (*loginGuard, config.LoginGuardConfig) {
+	cfg := h.guardConfig()
+	h.guardMu.Lock()
+	defer h.guardMu.Unlock()
+	if h.recheck == nil {
+		h.recheck = NewLoginGuard()
+	}
+	return h.recheck, cfg
+}
+
 func (h *Access) guardConfig() config.LoginGuardConfig {
 	if cfg := h.ConfigView(); cfg != nil && cfg.APIServer != nil {
 		return cfg.APIServer.LoginGuard

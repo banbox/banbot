@@ -153,7 +153,7 @@ func (h *Safeguard) KillSwitchOps() []op.Op {
 					if in.Password == "" {
 						return killSwitchStatus{}, op.Invalid("password", "password is required to reset the kill switch")
 					}
-					if err := h.checkPassword(p.TokenExpiry, p.User, in.Password); err != nil {
+					if err := h.checkPassword(p, in.Password); err != nil {
 						return killSwitchStatus{}, err
 					}
 					if a := h.Approvals; a != nil && a.Real && a.MarkerBlocked() {
