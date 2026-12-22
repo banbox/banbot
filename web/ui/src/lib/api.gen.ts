@@ -1366,7 +1366,7 @@ export type LiveSetPositionModeOutput = { account: string; before?: string; caps
 export interface LiveCalcProfitsInput {
 }
 
-export type LiveCalcProfitsOutput = { ok: boolean; };
+export type LiveCalcProfitsOutput = { num: number; ok: boolean; };
 
 export interface LiveExitOrderInput {
 	order_id: string;

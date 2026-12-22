@@ -51,8 +51,9 @@ func (h *Orders) DashboardOnlyOps() []op.Op {
 	return append(h.PositionModeOps(), []op.Op{
 		common.AccountWriteOp(h.Core, "trade", op.Meta{Name: "calc_profits", Path: "/calc_profits", Method: "POST", Level: op.Trade,
 			Summary: "Reprice the open bot orders at the latest exchange prices"},
-			func(ctx context.Context, account string, _ struct{}) (op.Ack, error) {
-				return op.Ack{OK: true}, h.calcProfits(account)
+			func(ctx context.Context, account string, _ struct{}) (calcProfitsOut, error) {
+				num, err := h.calcProfits(account)
+				return calcProfitsOut{OK: true, Num: num}, err
 			}),
 		common.AccountWriteOp(h.Core, "trade", op.Meta{Name: "exit_order", Path: "/exit_order", Method: "POST", Level: op.Trade,
 			Summary: "Close one bot order, or all of them, at the market"}, h.exitOrder),
@@ -63,13 +64,13 @@ func (h *Orders) DashboardOnlyOps() []op.Op {
 	}...)
 }
 
-func (h *Orders) calcProfits(acc string) error {
+func (h *Orders) calcProfits(acc string) (int, error) {
 	openOds, lock := h.OpenOrders(acc)
 	if lock == nil {
-		return errs.NewMsg(core.ErrBadConfig, "runtime orders are required")
+		return 0, errs.NewMsg(core.ErrBadConfig, "runtime orders are required")
 	}
 	if len(openOds) == 0 {
-		return nil
+		return 0, nil
 	}
 	lock.Lock()
 	defer lock.Unlock()
@@ -87,7 +88,7 @@ func (h *Orders) calcProfits(acc string) error {
 			banexg.ParamAccount: acc,
 		}))
 		if err != nil {
-			return err
+			return 0, err
 		}
 		for _, it := range items {
 			// the symbols of one venue belong to that venue's market
@@ -98,16 +99,18 @@ func (h *Orders) calcProfits(acc string) error {
 		}
 	}
 	if h.Deps.Market == nil || h.Deps.Market.Prices == nil {
-		return errs.NewMsg(core.ErrBadConfig, "runtime prices are required")
+		return 0, errs.NewMsg(core.ErrBadConfig, "runtime prices are required")
 	}
 	h.Deps.Market.Prices.SetPricesAt(h.NowMS(), points, "")
+	updated := 0
 	fails := make(map[string]bool)
 	for _, od := range openOds {
 		if price, ok := prices[int32(od.Sid)]; ok {
 			od.UpdateProfits(price)
 			if err := od.UpdateTrailing(price); err != nil {
-				return err
+				return updated, err
 			}
+			updated++
 		} else {
 			fails[od.Symbol] = true
 		}
@@ -115,7 +118,13 @@ func (h *Orders) calcProfits(acc string) error {
 	if len(fails) > 0 {
 		log.Warn("fetch latest prices fail", zap.String("for", textx.MapToStr(fails, false, 0)))
 	}
-	return nil
+	return updated, nil
+}
+
+// calcProfitsOut reports how many open orders were repriced.
+type calcProfitsOut struct {
+	OK  bool `json:"ok"`
+	Num int  `json:"num"`
 }
 
 type exitOrderIn struct {
