@@ -308,24 +308,24 @@
 	<div class="flex flex-col gap-4">
 		{#if access || taskId}
 			{#if access}
-			<section class="flex flex-col gap-3" aria-labelledby="{uid}-access-title">
-				<h4 id="{uid}-access-title" class="text-sm font-semibold">{m.lb_access_title()}</h4>
-				<div class="alert alert-soft alert-warning py-2 text-[0.8125rem]" role="alert">
-					<Icon name="alert" class="size-4" /><span>{m.lb_access_once()}</span>
-				</div>
-				<div class="grid gap-x-4 gap-y-3 sm:grid-cols-2">
-					{@render copyRow('user', m.user_name(), access.username, false)}
-					{#if access.address_hint}{@render copyRow(
-							'addr',
-							m.lb_url_label(),
-							access.address_hint,
-							false
-						)}{/if}
-				</div>
-				{@render copyRow('key', m.lb_access_key(), access.key, true)}
-				{@render copyRow('code', m.lb_access_code(), access.connection_code, true)}
-				{#if copyError}<p class="text-error text-xs" role="alert">{copyError}</p>{/if}
-			</section>
+				<section class="flex flex-col gap-3" aria-labelledby="{uid}-access-title">
+					<h4 id="{uid}-access-title" class="text-sm font-semibold">{m.lb_access_title()}</h4>
+					<div class="alert alert-soft alert-warning py-2 text-[0.8125rem]" role="alert">
+						<Icon name="alert" class="size-4" /><span>{m.lb_access_once()}</span>
+					</div>
+					<div class="grid gap-x-4 gap-y-3 sm:grid-cols-2">
+						{@render copyRow('user', m.user_name(), access.username, false)}
+						{#if access.address_hint}{@render copyRow(
+								'addr',
+								m.lb_url_label(),
+								access.address_hint,
+								false
+							)}{/if}
+					</div>
+					{@render copyRow('key', m.lb_access_key(), access.key, true)}
+					{@render copyRow('code', m.lb_access_code(), access.connection_code, true)}
+					{#if copyError}<p class="text-error text-xs" role="alert">{copyError}</p>{/if}
+				</section>
 			{/if}
 
 			<section
