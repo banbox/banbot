@@ -285,7 +285,7 @@ banbot tool compare-backtests /path/to/left-run /path/to/right-run
 **回测**。
 
 - 任务列表排序：`bt_tasks` 的 `sort` 取 `steady`、`sharpe` 或 `profit` 时按该指标从优到劣（`ormu.FindTasksParams.Sort`，Steady 读 `info` JSON 的 `steadyScore`；未完成、失败或没有该指标的行排在最后并按 id 倒序），此时游标是已读行数（`Offset`）而不是上一页末行 id；缺省仍按 id 倒序。未知取值返回 400。回归 `TestFindTasksSortsByMetric`。
-- 路由：`bt_tasks`、`bt_options`、`factor_params_draft`、`backtest_preflight`、`run_backtest`、`bt_detail`、`bt_orders`、`bt_order_summary`、`bt_order_lifecycle`、`bt_signals`、`bt_config`、`bt_logs`、`bt_html`、`bt_strat_tree`、`bt_strat_text`、`del_bt_reports`、`update_note`、`compare_assets`。
+- 路由：`bt_tasks`、`bt_options`、`factor_params_draft`、`backtest_preflight`、`run_backtest`、`bt_detail`、`bt_orders`、`bt_order_summary`、`bt_order_lifecycle`、`bt_signals`、`bt_config`、`bt_logs`、`bt_html`、`bt_strat_tree`、`bt_strat_text`、`del_bt_reports`、`update_note`、`compare_assets`。删除报告时拒绝运行中的任务（计入 `fail`），须先取消。
 - 回测任务操作（`web/dev/backtest/ops_bt.go`；提交、取消与网格排队在 `web/dev/backtest`，网格展开、重跑参数与对比在 `workspace/report`）：`GET backtest_snapshot`、`GET backtest_batch`、`GET compare_metrics`、`POST cancel_backtest`、`POST rerun_backtest`、`POST run_backtest_grid`。
 - 因子回测：`GET /api/dev/bt_factor_timeline?task_id=&result=&line=&cursor=&limit=` 按运行结果索引读取因子目标持仓时间线。按决策分页，`limit` ≤ 50（默认 50），回复的 `next_cursor` 为不透明游标（内部为决策偏移）。可用 `line` 查看指定事件行的目标、接受事件和因子快照。
 - 预检与日志：回测预检和 Web/MCP 提交前校验当前二进制是否注册配置中的时序策略。`js:` 策略由执行时的工作区脚本库解析。失败回测的任务详情和 `bt_logs` 原始视图优先展示脱敏后的子进程输出 `command-error.log`，缺失时读取 `out.log`。按回放时间筛选的 `bt_logs` 读取报告日志 `out.log`。
@@ -1169,7 +1169,7 @@ binance,BTC/USDT:USDT,2022-01-01,5,0.001,0.0004
 | 分级 | 路由 | 等级 / 账户检查 | 断言 |
 | --- | --- | --- | --- |
 | public | `GET /ping`、`/auth_options`、`/captcha_challenge`；`POST /login`、`/strat_call`、`/connect/exchange` | 无登录；路由自己验凭据（用户名密码加登录锁定与验证码、API 密码加 `strat_call` 限流与写角色、一次性配对码） | 不得返回 401 |
-| user | `/kline/*`（`all_inds`、`calc_ind`、`csv/list`、`csv/data`、`data_sources`、`hist`、`order_excursion`、`series`、`symbols`）、`/ws/ohlcv`、`/bot/version`、`/bot/connect/tokens`、`/bot/connect/revoke` | 需要登录，不绑定账户（行情数据；令牌只列出/撤销当前用户自己创建的）。`api_server.allow_unauthenticated_chart_api` 打开时仅 `/kline/*` 与 `/ws/ohlcv` 免登录 | 无令牌或未知用户 401 |
+| user | `/kline/*`（`all_inds`、`calc_ind`、`csv/list`、`csv/data`、`data_sources`、`hist`、`order_excursion`、`series`、`symbols`）、`/ws/ohlcv`、`/bot/version`、`/bot/connect/tokens`、`/bot/connect/revoke` | 需要登录，不绑定账户（行情数据；令牌只列出/撤销当前用户自己创建的）。`api_server.allow_unauthenticated_chart_api` 打开时仅 `/kline/*` 与 `/ws/ohlcv` 免登录 | 无令牌或未知用户 401 | `csv/data` 要求 `tf_secs` 为正且不超过 366 天、`end_ms` 大于 `start_ms`，单次最多 500000 个周期。
 | user-write | `POST /kline/csv/upload` | 登录且需要任一账户的 `operate`/`trade`/`admin` 角色（`requireAnyWriteRole`）；即使图表读取免登录，上传仍需登录 | 只读角色 403（`TestLiveCSVUploadNeedsWriteRole`） |
 | account | 全部 `GET /bot/*`（余额、订单、统计、收益、日志、配置、审批/脚本只读、`ws` 等）、`GET /inspect_result?account=`、`POST /bot/agent/model_test` | 登录且 `X-Account`（`inspect_result` 用查询 `account`）在 `acc_roles` 内、属于本机器人；读类操作 `Level: Read`，仪表盘主体等级为最高 | 无令牌 401、无授权账户 403、缺 `X-Account` 为 4xx |
 | account-write | `calc_profits`、`close_exg_pos`、`delay_entry`、`exit_order`（`trade`）；`refresh_wallet`、`start_trade_download`（`operate`）；`set_position_mode`（`admin`，`POST /position_mode`，另有只读 `get_position_mode`，仅看板路由不是 MCP 工具）；`open_gate`（`operate` 或 `trade`）；`force_enter`、`set_entry_pause`、`set_job_enabled`、`set_job_params`（仅 `admin`） | 前三组经 `AccountWriteOp`/`AccountWriteOpAny`：要求该角色或 `admin`；最后一组经 `adminOnly`。都在解码输入之前检查 | 只读角色 403（含无授权账户 403） |
@@ -1775,7 +1775,7 @@ binance,BTC/USDT:USDT,2022-01-01,5,0.001,0.0004
 读结果的 `source` 包含版本、时区及适用的任务 ID、时间边界和下一页游标。列表统一用 `{cursor, limit}` → `{items, next_cursor}`（`op.PageIn`/`op.Page`，上限由 `Meta.Paging` 声明，超出为 `invalid_argument`；`source.next_cursor` 与回包同值）：
 - `list_orders`（`web/live/portfolio.BotOrder`，同样用于 `order_detail` 与 Agent 订单读取）的每项除订单字段与 `curPrice` 外带 `enter_intent` 与（有出场腿时）`exit_intent`（`ormo.LegIntent`：`is_exit`、`position_side`，引擎在创建腿时的角色，不由站点推断），游标是上一页最后订单 ID（按 ID 倒序）。
 - `query_series` 的游标是上一页最后一行时间（保留原始 `Values`）。
-- `tail_log` 的 `limit` 是字节数，游标是向文件头方向的偏移（回包另有 `start`），内容是机器人的进程日志。
+- `tail_log` 的 `limit` 是字节数，游标是向文件头方向的偏移（回包另有 `start`），内容是机器人的进程日志。 超过文件末尾的游标按文件末尾处理。
 - 诊断类（`get_order_lifecycle`、`get_factor_state`、`query_audit`）的游标是偏移，传 `offset` 与 `limit` 分页，单页最多 200 条（`liveDiagnosticPageLimit`）。诊断读取当前授权账户的订单、成交统计、因子状态、停机快照和远程命令审计；审计覆盖最近 200 条匹配记录并省略调用者字段。
 - 配置工具只公开运行概要及所选账户的禁交易标记。
 
