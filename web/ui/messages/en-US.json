@@ -3324,7 +3324,7 @@
 	"risk_frozen_unknown": "No cause recorded (see the process log)",
 	"risk_unfreeze": "Re-check and lift freeze",
 	"risk_unfreeze_admin": "An administrator must lift the freeze.",
-	"risk_unfreeze_failed": "Not lifted, the account stays frozen: {reason}",
+	"risk_unfreeze_failed": "Not lifted: {reason}",
 	"audit_act_unfreeze_risk": "Lift risk freeze",
 	"fa_incomplete_summary": "{strategy}: {incomplete} of {total} decisions had no complete input snapshot and were not evaluated.",
 	"fa_incomplete_hint": "Check the streams below: a missing row is a gap in the data; an unusable row does not end at the decision time (a bar event time is its close).",

@@ -3324,7 +3324,7 @@
 	"risk_frozen_unknown": "未记录原因（请查看进程日志）",
 	"risk_unfreeze": "核对并解除冻结",
 	"risk_unfreeze_admin": "需要管理员解除冻结。",
-	"risk_unfreeze_failed": "解除失败，账户保持冻结：{reason}",
+	"risk_unfreeze_failed": "解除失败：{reason}",
 	"audit_act_unfreeze_risk": "解除风控冻结",
 	"fa_incomplete_summary": "{strategy}：{total} 次决策中有 {incomplete} 次没有完整的输入快照，未参与评估。",
 	"fa_incomplete_hint": "请检查下列数据流：缺失表示数据有缺口；不可用表示该行不是在决策时刻结束（K 线事件时间应为收盘时间）。",
