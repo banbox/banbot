@@ -14,7 +14,8 @@ func Value(od *ormo.InOutOrder, price, qty, linear float64) float64 {
 }
 
 // AveragePrice is the price at which qty is worth value (a sum of Notional values): value / qty, or
-// qty x multiplier / value for an inverse order. It is 0 when qty (or, inverse, value) is not positive.
+// qty x multiplier / value for an inverse order. A linear value/qty does not divide by the contract multiplier (the
+// callers' behaviour for linear orders is unchanged). It is 0 when qty (or, inverse, value) is not positive.
 func AveragePrice(od *ormo.InOutOrder, value, qty float64) float64 {
 	if qty <= 0 {
 		return 0

@@ -1,6 +1,7 @@
 package ledger
 
 import (
+	"math/rand"
 	"testing"
 
 	"github.com/banbox/banbot/execution/dnum"
@@ -92,5 +93,38 @@ func TestInverseProtectionUsesHarmonicEntry(t *testing.T) {
 	}
 	if got := o.ProtectionLevels[string(StopLossProtection)].Round(4).String(); got != "40000" {
 		t.Fatal("stop level", got)
+	}
+}
+
+// The single-entry helpers must give, for every linear and spot instrument, exactly the decimal results of the
+// expressions the call sites used before (units = steps x quantity step x contract size).
+func TestLinearHelpersMatchPreviousExpressions(t *testing.T) {
+	rng := rand.New(rand.NewSource(1))
+	random := func() dnum.Dec { return dnum.New(1+rng.Int63n(1_000_000), int32(-rng.Intn(7))) }
+	for n := range 5000 {
+		i := Instrument{Valuation: []string{ValuationLinearPerpetual, ValuationLinearFuture, ValuationSpot}[n%3],
+			QuantityStep: random(), ContractSize: random(), MinNotional: random(), MoneyScale: 8}
+		steps, price, value, mark := 1+rng.Int63n(1_000_000), random(), random(), random()
+		step := i.QuantityStep.Mul(i.ContractSize)
+		units := dnum.NewFromInt(steps).Mul(i.QuantityStep).Mul(i.ContractSize)
+		unitNotional := step.Mul(price)
+		if got := i.AveragePrice(steps, value); got != value.Div(units) {
+			t.Fatal("average", got, value.Div(units))
+		}
+		quotient, _ := value.QuoRem(unitNotional, 0)
+		want, wantErr := QuantitySteps(quotient, dnum.NewFromInt(1))
+		if got, err := i.StepsForValue(value, price); got != want || (err == nil) != (wantErr == nil) {
+			t.Fatal("steps", got, want, err, wantErr)
+		}
+		if i.NotionalExceeds(steps, price, value) != unitNotional.Mul(dnum.NewFromInt(steps)).GreaterThan(value) {
+			t.Fatal("limit", steps, price, value)
+		}
+		if i.BelowMinNotional(steps, price) != units.Mul(price).LessThan(i.MinNotional) {
+			t.Fatal("minimum", steps, price)
+		}
+		pnl := units.Mul(mark.Sub(price))
+		if !i.OpenPnL(true, steps, price, mark).Equal(pnl) || !i.OpenPnL(false, steps, price, mark).Equal(pnl.Neg()) {
+			t.Fatal("pnl", steps, price, mark)
+		}
 	}
 }
