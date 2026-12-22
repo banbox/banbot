@@ -209,8 +209,15 @@ func (r *marketRun) start(instruments []ledger.Instrument, validate, activate fu
 			return nil, err
 		}
 	}
-	updates, watchErr := watchAccountDepth(r.exchange, r.symbols, r.ctx)
-	if watchErr != nil || updates == nil {
+	var updates chan *banexg.OrderBook
+	watchErr := accountpkg.StartupRetry.DoVenue(r.ctx, "account depth subscription", func() (err *errs.Error) {
+		updates, err = watchAccountDepth(r.exchange, r.symbols, r.ctx)
+		return err
+	})
+	if watchErr != nil {
+		return nil, fmt.Errorf("execution: account depth subscription unavailable: %w", watchErr)
+	}
+	if updates == nil {
 		return nil, errors.New("execution: account depth subscription unavailable")
 	}
 	if activate != nil {

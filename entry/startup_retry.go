@@ -2,7 +2,6 @@ package entry
 
 import (
 	"context"
-	"errors"
 
 	exacct "github.com/banbox/banbot/execution/account"
 	"github.com/banbox/banbot/internal/lifecycle"
@@ -12,21 +11,10 @@ import (
 
 // loadMarketsAtStart loads an exchange's market table, waiting out a venue rate limit (account.StartupRetry).
 func loadMarketsAtStart(ctx context.Context, exchange banexg.Venue) *errs.Error {
-	err := exacct.StartupRetry.Do(ctx, "market table", func() error {
-		if _, err := exchange.LoadMarkets(false, map[string]any{banexg.ParamContext: ctx}); err != nil {
-			return err
-		}
-		return nil
+	return exacct.StartupRetry.DoVenue(ctx, "market table", func() *errs.Error {
+		_, err := exchange.LoadMarkets(false, map[string]any{banexg.ParamContext: ctx})
+		return err
 	})
-	if err == nil {
-		return nil
-	}
-	code := errs.CodeRunTime
-	var typed *errs.Error
-	if errors.As(err, &typed) {
-		code = typed.Code
-	}
-	return errs.New(code, err)
 }
 
 // startupAccountChecks is the venue part of an embedded account's start: recover the durable orders, fetch the

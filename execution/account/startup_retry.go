@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/banbox/banexg/errs"
 	"github.com/banbox/banexg/log"
 	"go.uber.org/zap"
 )
@@ -51,6 +52,29 @@ func (r RateLimitRetry) Do(ctx context.Context, stage string, op func() error) e
 		waited += pause
 		backoff *= 2
 	}
+}
+
+// DoVenue is Do for an operation returning a venue error: the result keeps the venue's code, so callers that
+// classify it still can.
+func (r RateLimitRetry) DoVenue(ctx context.Context, stage string, op func() *errs.Error) *errs.Error {
+	var last *errs.Error
+	err := r.Do(ctx, stage, func() error {
+		if last = op(); last != nil {
+			return last
+		}
+		return nil
+	})
+	switch {
+	case err == nil:
+		return nil
+	case last != nil && err == error(last):
+		return last
+	}
+	code := errs.CodeRunTime
+	if last != nil {
+		code = last.Code
+	}
+	return errs.New(code, err)
 }
 
 func sleepContext(ctx context.Context, d time.Duration) error {
