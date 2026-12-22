@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { fmtMoney, fmtNum, fmtOrderDrawdown, fmtPct, fmtPnl } from './format.ts';
+import { fmtMoney, fmtNum, fmtOrderDrawdown, fmtPct, fmtPnl, moneyDigits } from './format.ts';
 
 test('fmtNum groups thousands, trims zeros and is safe for NaN/Infinity/empty', () => {
 	assert.equal(fmtNum(1234567.891), '1,234,567.89');
@@ -48,4 +48,12 @@ test('fmtOrderDrawdown shows an amount when negative and a ratio otherwise', () 
 	assert.equal(fmtOrderDrawdown(0.25), '25%');
 	assert.equal(fmtOrderDrawdown(0), '0%');
 	assert.equal(fmtOrderDrawdown(undefined), '-');
+});
+
+test('moneyDigits keeps cents for fiat and stablecoins, and coin precision for coin-margined settlement', () => {
+	assert.equal(moneyDigits('USDT'), 2);
+	assert.equal(moneyDigits('usd'), 2);
+	assert.equal(moneyDigits(''), 2);
+	assert.equal(moneyDigits(undefined), 2);
+	assert.equal(moneyDigits('BTC'), 8);
 });

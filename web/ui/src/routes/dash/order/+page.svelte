@@ -16,7 +16,7 @@
 	import type { InOutOrder, BanExgOrder, Position } from '$lib/order';
 	import TradeSummary from '$lib/order/TradeSummary.svelte';
 	import type { OrderEvent } from '$lib/order/lifecycle';
-	import { fmtAmount, getFirstValid } from '$lib/common';
+	import { fmtAmount, getFirstValid, moneyDigits } from '$lib/common';
 	import { fmtPct } from '$lib/format';
 	import Icon from '$lib/Icon.svelte';
 	import {
@@ -714,7 +714,9 @@
 {/snippet}
 
 {#snippet pnlCell(order: InOutOrder)}
-	<div class={trend(order.profit)}>{fmtAmount(order.profit, 4, 2)}</div>
+	<div class={trend(order.profit)}>
+		{fmtAmount(order.profit, Math.max(4, moneyDigits(order.info?.Ledger?.currency)), 2)}
+	</div>
 	<div class="text-xs {trend(order.profit_rate)}">
 		{fmtPct(order.profit_rate, 2, { sign: true })}
 	</div>

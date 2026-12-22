@@ -13,7 +13,7 @@
 
 <script lang="ts">
 	import * as m from '$lib/paraglide/messages.js';
-	import { fmtAmount } from '$lib/common';
+	import { fmtAmount, moneyDigits } from '$lib/common';
 	import { fmtDateStr } from '$lib/dateutil';
 	import { axisTemplate, equityChange, equityScale, type EquityKind } from '$lib/dash/pnl-curve';
 
@@ -31,7 +31,8 @@
 	let width = $state(640);
 	let hover = $state<number | null>(null);
 
-	const signed = (v: number) => (v > 0 ? '+' : '') + fmtAmount(v, 2, 2);
+	const moneyMax = $derived(moneyDigits(currency));
+	const signed = (v: number) => (v > 0 ? '+' : '') + fmtAmount(v, moneyMax, 2);
 	const tone = (v: number) => (v > 0 ? 'up' : v < 0 ? 'down' : '');
 	const minuteText = (t: number) => fmtDateStr(t, 'YYYY-MM-DD HH:mm', zone);
 
@@ -100,7 +101,7 @@
 			<div><dt>{minuteText(current.t)}</dt></div>
 			<div>
 				<dt>{m.eq_equity()}</dt>
-				<dd>{fmtAmount(current.v, 2, 2)}{currency ? ' ' + currency : ''}</dd>
+				<dd>{fmtAmount(current.v, moneyMax, 2)}{currency ? ' ' + currency : ''}</dd>
 			</div>
 			<div>
 				<dt>{m.eq_change()}</dt>
@@ -129,7 +130,7 @@
 			? m.eq_aria({
 					start: minuteText(t0),
 					end: minuteText(t1),
-					value: fmtAmount(last.v, 2, 2),
+					value: fmtAmount(last.v, moneyMax, 2),
 					change: changeText
 				})
 			: m.eq_title()}

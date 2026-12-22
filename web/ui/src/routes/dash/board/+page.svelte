@@ -24,7 +24,7 @@
 		type AccountSnapshot
 	} from '$lib/dash/account-snapshot';
 	import { fmtTime, getUTCStamp } from '$lib/dateutil';
-	import { fmtAmount } from '$lib/common';
+	import { fmtAmount, moneyDigits } from '$lib/common';
 	import Icon from '$lib/Icon.svelte';
 	import ConnectHint from '$lib/ai/ConnectHint.svelte';
 	import { EmptyState, Kpi, PageHeader, Panel, PnlCurve, Skeleton } from '$lib/ui';
@@ -141,6 +141,8 @@
 	const progress = $derived(progressView(execution, executionFailed));
 	const alerts = $derived(liveAlerts(execution));
 	const snapshotTotal = $derived(snapshot ? baseTotal(snapshot) : null);
+	// account money: coin-settled accounts need more than cents
+	const moneyMax = $derived(moneyDigits(execution?.currency ?? snapshot?.base));
 	const alertTitles = {
 		settlement: m.mm_alert_settlement,
 		order_halt: m.mm_alert_order_halt,
@@ -265,8 +267,8 @@
 		return markets.map((item) => `${item.trade_venue || item.data_venue}.${item.label}`).join(', ');
 	}
 
-	function signed(value: number, digits: number) {
-		return (value > 0 ? '+' : '') + fmtAmount(value, digits, digits);
+	function signed(value: number, digits: number, max: number = digits) {
+		return (value > 0 ? '+' : '') + fmtAmount(value, max, digits);
 	}
 	const signedPct = (value: number) => signed(value, 1) + '%';
 	/** CPU/RAM usage colouring: warn above 80%, error above 95% */
@@ -506,9 +508,9 @@
 		{#if execution?.equity != null}
 			<Kpi
 				label={m.exec_equity()}
-				value={fmtAmount(execution.equity, 2, 2)}
+				value={fmtAmount(execution.equity, moneyMax, 2)}
 				sub={execution.available != null
-					? `${m.exec_available()} ${fmtAmount(execution.available, 2, 2)} ${execution.currency ?? ''}`
+					? `${m.exec_available()} ${fmtAmount(execution.available, moneyMax, 2)} ${execution.currency ?? ''}`
 					: execution.currency}
 			/>
 		{:else}
@@ -516,10 +518,10 @@
 				label={snapshot ? m.mm_base_total({ base: snapshot.base }) : m.wallet_total()}
 				value={snapshotTotal
 					? snapshotTotal.value != null
-						? fmtAmount(snapshotTotal.value, 2, 2)
+						? fmtAmount(snapshotTotal.value, moneyMax, 2)
 						: '-'
 					: balanceState === 'ready'
-						? fmtAmount(data.balanceTotal, 2, 2)
+						? fmtAmount(data.balanceTotal, moneyMax, 2)
 						: '-'}
 				sub={snapshotTotal?.missing.length
 					? m.mm_total_unavailable({ currencies: snapshotTotal.missing.join(', ') })
@@ -532,13 +534,13 @@
 		{/if}
 		<Kpi
 			label={m.dashm_kpi_total_pnl()}
-			value={statsLoaded ? signed(data.allProfitSum, 2) : null}
+			value={statsLoaded ? signed(data.allProfitSum, 2, moneyMax) : null}
 			trend={statsLoaded ? data.allProfitSum : null}
 			sub={statsLoaded ? `${m.total_profit_rate()} ${signedPct(data.allProfitPctSum)}` : undefined}
 		/>
 		<Kpi
 			label={m.dashm_kpi_closed_pnl()}
-			value={statsLoaded ? signed(data.doneProfitSum, 2) : null}
+			value={statsLoaded ? signed(data.doneProfitSum, 2, moneyMax) : null}
 			trend={statsLoaded ? data.doneProfitSum : null}
 			sub={statsLoaded ? `${m.total_profit_rate()} ${signedPct(data.doneProfitPctSum)}` : undefined}
 		/>
@@ -547,12 +549,12 @@
 			hint={m.board_max_dd_tip()}
 			value={statsLoaded ? `${fmtAmount(data.maxDrawdownPct, 1, 1)}%` : null}
 			tone={statsLoaded && data.maxDrawdownPct > 0 ? 'danger' : 'neutral'}
-			sub={statsLoaded ? fmtAmount(data.maxDrawdownVal, 2, 2) : undefined}
+			sub={statsLoaded ? fmtAmount(data.maxDrawdownVal, moneyMax, 2) : undefined}
 		/>
 		<Kpi
 			label={m.board_kpi_expectancy()}
 			hint={m.board_expectancy_tip()}
-			value={statsLoaded ? signed(data.expectancy, 2) : null}
+			value={statsLoaded ? signed(data.expectancy, 2, moneyMax) : null}
 			trend={statsLoaded ? data.expectancy : null}
 			sub={statsLoaded
 				? m.board_expectancy_ratio({ v: fmtAmount(data.expectancyRatio, 2, 2) })
@@ -872,7 +874,7 @@
 									>{statsLoaded ? signedPct(row.pct) : '-'}</td
 								>
 								<td class="num" class:up={row.val > 0} class:down={row.val < 0}
-									>{statsLoaded ? signed(row.val, 2) : '-'}</td
+									>{statsLoaded ? signed(row.val, 2, moneyMax) : '-'}</td
 								>
 							</tr>
 						{/each}
