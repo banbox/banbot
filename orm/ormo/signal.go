@@ -1,5 +1,7 @@
 package ormo
 
+import "math"
+
 // An order always lives on an actual instrument (Sid, Symbol): the contract in effect when a strategy running on
 // a continuous instrument signalled. The continuous instrument is recorded as the order's signal source, which
 // is what the strategy job of that instrument owns the order by. Orders of ordinary jobs have no signal source
@@ -20,7 +22,7 @@ func (i *InOutOrder) SignalSid() int32 {
 	if i == nil || i.IOrder == nil {
 		return 0
 	}
-	if sid := i.GetInfoInt64(OdInfoSignalSid); sid > 0 {
+	if sid := i.GetInfoInt64(OdInfoSignalSid); sid > 0 && sid <= math.MaxInt32 {
 		return int32(sid)
 	}
 	return int32(i.Sid)

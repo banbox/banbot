@@ -240,13 +240,13 @@ func (h *Safeguard) ScriptPreAuthOps() []op.Op {
 						pending++
 					}
 				}
-				offset, err := op.ParseIntCursor(in.Cursor)
+				offset, err := op.ParseOffsetCursor(in.Cursor)
 				if err != nil {
 					return scriptApprovalList{}, err
 				}
 				out := scriptApprovalList{Items: []ScriptPending{}, PendingCount: pending, CanApprove: admin, TTLSeconds: int(scriptProposalTTL.Seconds())}
-				if int(offset) < len(items) {
-					end := min(int(offset)+in.Limit, len(items))
+				if offset < len(items) {
+					end := min(offset+in.Limit, len(items))
 					out.Items = items[offset:end]
 					if end < len(items) {
 						out.NextCursor = op.IntCursor(int64(end))

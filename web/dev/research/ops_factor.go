@@ -58,11 +58,11 @@ func (s *Handlers) factorAuthOps() []op.Op {
 			Paging:  &op.Paging{Max: wresearch.FactorArtifactPageRows, Default: wresearch.FactorArtifactPageRows},
 			Summary: "Read one page of a finished factor research result (summary, evaluation, portfolio or panel)"},
 			func(_ context.Context, in factorArtifactIn) (op.Page[json.RawMessage], error) {
-				offset, err := op.ParseIntCursor(in.Cursor)
+				offset, err := op.ParseOffsetCursor(in.Cursor)
 				if err != nil {
 					return op.Page[json.RawMessage]{}, err
 				}
-				return fwb(s.factorJobs().Page(in.ID, in.Kind, int(offset)))
+				return fwb(s.factorJobs().Page(in.ID, in.Kind, offset))
 			}),
 	}
 }

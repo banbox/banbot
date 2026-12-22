@@ -306,7 +306,7 @@ func (a *PaperAdapter) applyBookEventLocked(ev ledger.BookEvent) error {
 		return err
 	}
 	// copy on write: the journal's undo keeps the previous map
-	next := make(map[string]string, len(a.events)+1)
+	next := make(map[string]string, len(a.events))
 	for id, old := range a.events {
 		next[id] = old
 	}

@@ -453,7 +453,7 @@ func memSidFilter(sql string) map[int32]bool {
 	}
 	out := map[int32]bool{}
 	for _, f := range strings.Split(m[1], ",") {
-		if n, err := strconv.Atoi(f); err == nil {
+		if n, err := strconv.ParseInt(f, 10, 32); err == nil {
 			out[int32(n)] = true
 		}
 	}

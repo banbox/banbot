@@ -12,6 +12,9 @@ on:
       - 'bandoc/**'
       - 'scripts/check_documentation_links.py'
 
+permissions:
+  contents: read
+
 jobs:
   build:
     runs-on: ubuntu-latest

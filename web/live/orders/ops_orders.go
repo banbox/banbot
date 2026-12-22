@@ -60,7 +60,7 @@ type listOrdersIn struct {
 
 func (h *Orders) listOrders(ctx context.Context, account string, in listOrdersIn) (op.Page[*portfolio.BotOrder], error) {
 	var none op.Page[*portfolio.BotOrder]
-	before, err := op.ParseIntCursor(in.Cursor)
+	before, err := op.ParseOffsetCursor(in.Cursor)
 	if err != nil {
 		return none, err
 	}
@@ -74,7 +74,7 @@ func (h *Orders) listOrders(ctx context.Context, account string, in listOrdersIn
 	orders, err := h.ReadBotOrders(ctx, account, portfolio.BotOrderArgs{
 		Status: status, Symbols: in.Symbol, Strategy: in.Strategy, Dirt: in.Side, TimeFrame: in.Timeframe,
 		EnterTag: in.EnterTag, ExitTag: in.ExitTag, StartMs: in.StartMS, StopMs: in.StopMS,
-		AfterID: -int(before), Limit: in.Limit + 1,
+		AfterID: -before, Limit: in.Limit + 1,
 	}, true)
 	if err != nil {
 		return none, err

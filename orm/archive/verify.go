@@ -45,7 +45,7 @@ func ParseVerifyArgsWithSymbolState(opts VerifyOptions, symbols *catalog.Catalog
 	for _, pair := range opts.Pairs {
 		if strings.HasPrefix(pair, "sid:") {
 			sidStr := pair[4:]
-			sid, err_ := strconv.Atoi(sidStr)
+			sid, err_ := strconv.ParseInt(sidStr, 10, 32)
 			if err_ != nil {
 				return nil, errs.NewMsg(errs.CodeParamInvalid, "invalid sid: %s", sidStr)
 			}

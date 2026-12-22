@@ -64,7 +64,7 @@ type CoverageRanges struct {
 
 // CoveragePage reads the coverage page at the offset cursor. hasData is "all", "" or a boolean text.
 func CoveragePage(ctx context.Context, deps *data.RuntimeDeps, args ormSeries.ListSeriesRangeSummariesArgs, hasData, cursor string) (CoverageRanges, error) {
-	offset, err := op.ParseIntCursor(cursor)
+	offset, err := op.ParseOffsetCursor(cursor)
 	if err != nil {
 		return CoverageRanges{}, err
 	}
@@ -72,7 +72,7 @@ func CoveragePage(ctx context.Context, deps *data.RuntimeDeps, args ormSeries.Li
 		val := hasData == "true" || hasData == "1"
 		args.HasData = &val
 	}
-	args.Offset = int(offset)
+	args.Offset = offset
 	ranges, total, err := Coverage(ctx, deps, args)
 	if err != nil {
 		return CoverageRanges{}, err
@@ -83,7 +83,7 @@ func CoveragePage(ctx context.Context, deps *data.RuntimeDeps, args ormSeries.Li
 			StartMs: item.StartMs, StopMs: item.StopMs, HasData: item.HasData, Segments: item.Segments,
 			Symbol: base.NewSymbolView(deps.Symbols, item.Symbol)}
 	}
-	return CoverageRanges{Page: OffsetPage(rows, offset, total), Total: total}, nil
+	return CoverageRanges{Page: OffsetPage(rows, int64(offset), total), Total: total}, nil
 }
 
 // InfoView is one symbol with its stored data ranges and adjustment factors.
@@ -104,14 +104,14 @@ func ReadInfo(ctx context.Context, deps *data.RuntimeDeps, sid int32) (InfoView,
 
 // GapsPage reads the gap page at the offset cursor.
 func GapsPage(ctx context.Context, deps *data.RuntimeDeps, q GapQuery, cursor string) (op.Page[*orm.SRange], int64, error) {
-	offset, err := op.ParseIntCursor(cursor)
+	offset, err := op.ParseOffsetCursor(cursor)
 	if err != nil {
 		return op.Page[*orm.SRange]{}, 0, err
 	}
-	q.Offset = int(offset)
+	q.Offset = offset
 	ranges, total, err := ReadGaps(ctx, deps, q)
 	if err != nil {
 		return op.Page[*orm.SRange]{}, 0, err
 	}
-	return OffsetPage(ranges, offset, total), total, nil
+	return OffsetPage(ranges, int64(offset), total), total, nil
 }

@@ -2,6 +2,7 @@ package op
 
 import (
 	"encoding/base64"
+	"math"
 	"strconv"
 )
 
@@ -58,6 +59,19 @@ func ParseIntCursor(cursor string) (int64, error) {
 		return 0, Invalid("cursor", "cursor is not valid")
 	}
 	return n, nil
+}
+
+// ParseOffsetCursor is ParseIntCursor for cursors that index in memory or count rows: the value
+// must fit an int, also on 32-bit builds.
+func ParseOffsetCursor(cursor string) (int, error) {
+	n, err := ParseIntCursor(cursor)
+	if err != nil {
+		return 0, err
+	}
+	if n > math.MaxInt {
+		return 0, Invalid("cursor", "cursor is not valid")
+	}
+	return int(n), nil
 }
 
 // Ack is the reply of an operation that only changes state.

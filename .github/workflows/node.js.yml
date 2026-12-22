@@ -15,6 +15,9 @@ on:
       - 'web/ui/**'
       - 'core/data.go'
 
+permissions:
+  contents: read
+
 jobs:
   build:
     runs-on: ubuntu-latest

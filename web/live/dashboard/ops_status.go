@@ -211,7 +211,7 @@ type orderLifecycleIn struct {
 
 func (h *Dashboard) orderLifecycle(ctx context.Context, account string, in orderLifecycleIn) (orderLifecycleOut, error) {
 	var none orderLifecycleOut
-	offset, err := op.ParseIntCursor(in.Cursor)
+	offset, err := op.ParseOffsetCursor(in.Cursor)
 	if err != nil {
 		return none, err
 	}
@@ -244,7 +244,7 @@ func (h *Dashboard) orderLifecycle(ctx context.Context, account string, in order
 	if order.TaskID > 0 {
 		op.AnnotateSource(ctx, func(s *mcp.Source) { s.TaskID = &order.TaskID })
 	}
-	page := slicePage(result.Events, int(offset), in.Limit)
+	page := slicePage(result.Events, offset, in.Limit)
 	result.Events = page.Items
 	return orderLifecycleOut{OrderLifecycle: result, NextCursor: page.NextCursor}, nil
 }
@@ -277,11 +277,11 @@ type factorStateIn struct {
 }
 
 func (h *Dashboard) factorState(ctx context.Context, account string, in factorStateIn) (factorStateOut, error) {
-	offset64, err := op.ParseIntCursor(in.Cursor)
+	offset, err := op.ParseOffsetCursor(in.Cursor)
 	if err != nil {
 		return factorStateOut{}, err
 	}
-	offset, limit := int(offset64), in.Limit
+	limit := in.Limit
 	state, err := h.ReadFactorDetails(ctx, account, in.IncludePairs == nil || *in.IncludePairs)
 	if err != nil {
 		return factorStateOut{}, &mcp.ToolError{Code: mcp.CodeForbidden, Stage: "authorization", Field: "account", Reason: "factor state is unavailable for this account"}

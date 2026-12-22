@@ -215,15 +215,15 @@ func (h Host) ListTasks(ctx context.Context, args report.ListArgs, page op.PageI
 
 // FactorTimelinePage reads one page of the factor decisions of a backtest.
 func (h Host) FactorTimelinePage(ctx context.Context, in FactorTimelineIn) (FactorTimelineOut, error) {
-	offset, err := op.ParseIntCursor(in.Cursor)
+	offset, err := op.ParseOffsetCursor(in.Cursor)
 	if err != nil {
 		return FactorTimelineOut{}, err
 	}
-	tl, err := h.Service().FactorTimeline(ctx, in.TaskID, in.Result, int(offset), in.Line)
+	tl, err := h.Service().FactorTimeline(ctx, in.TaskID, in.Result, offset, in.Line)
 	if err != nil {
 		return FactorTimelineOut{}, devapi.ReportErr(err)
 	}
-	return PageFactorTimeline(tl, int(offset), in.Limit), nil
+	return PageFactorTimeline(tl, offset, in.Limit), nil
 }
 
 // UIOps are the report reads and writes of the web UI, the report pages and the file downloads.
@@ -375,7 +375,7 @@ func (h Host) download(_ context.Context, in downloadIn) (op.Reply, error) {
 
 // orderPage reads one page of the orders; the cursor is the offset of the first row.
 func (h Host) orderPage(ctx context.Context, in ordersIn) (report.OrdersOut, error) {
-	offset, err := op.ParseIntCursor(in.Cursor)
+	offset, err := op.ParseOffsetCursor(in.Cursor)
 	if err != nil {
 		return report.OrdersOut{}, err
 	}
@@ -384,7 +384,7 @@ func (h Host) orderPage(ctx context.Context, in ordersIn) (report.OrdersOut, err
 	if _, err := svc.BacktestTask(ctx, in.TaskID); err != nil {
 		return report.OrdersOut{}, devapi.ReportErr(err)
 	}
-	page, err := svc.Orders(ctx, report.OrdersRequest{TaskID: in.TaskID, Query: in.SortedQuery(), Offset: int(offset), Limit: in.Limit, Indexed: in.IncludeResultIndex})
+	page, err := svc.Orders(ctx, report.OrdersRequest{TaskID: in.TaskID, Query: in.SortedQuery(), Offset: offset, Limit: in.Limit, Indexed: in.IncludeResultIndex})
 	if err != nil {
 		return report.OrdersOut{}, devapi.ReportErr(err)
 	}

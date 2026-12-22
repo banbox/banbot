@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"math"
 	"strconv"
 
 	"github.com/banbox/banbot/orm/ormo"
@@ -104,15 +105,15 @@ func (q *Querier) Orders(ctx context.Context, args map[string]any) ([]map[string
 		oa.Pairs = []string{v}
 	}
 	oa.TaskID = intArg(args["task_id"])
-	oa.Status = int(intArg(args["status"]))
-	oa.Dirt = int(intArg(args["dirt"]))
+	oa.Status = smallArg(args["status"])
+	oa.Dirt = smallArg(args["dirt"])
 	oa.CloseAfter = intArg(args["close_after"])
 	oa.CloseBefore = intArg(args["close_before"])
-	oa.AfterID = int(intArg(args["after_id"]))
+	oa.AfterID = smallArg(args["after_id"])
 	if asof := q.deps.AsOfMS; asof > 0 && (oa.CloseBefore <= 0 || oa.CloseBefore > asof) {
 		oa.CloseBefore = asof
 	}
-	oa.Limit = int(intArg(args["limit"]))
+	oa.Limit = smallArg(args["limit"])
 	if oa.Limit <= 0 {
 		oa.Limit = DefaultOrderLimit
 	}
@@ -144,6 +145,11 @@ func (q *Querier) Orders(ctx context.Context, args map[string]any) ([]map[string
 		res = append(res, m)
 	}
 	return res, nil
+}
+
+// smallArg reads an int argument, saturating at the int32 range instead of wrapping.
+func smallArg(v any) int {
+	return int(min(max(intArg(v), math.MinInt32), math.MaxInt32))
 }
 
 func intArg(v any) int64 {

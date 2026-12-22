@@ -34,7 +34,7 @@
 		"tailwindcss": "^4.3.3",
 		"typescript": "^6.0.3",
 		"typescript-eslint": "^8.71.0",
-		"vite": "^8.3.8"
+		"vite": "^8.4.5"
 	},
 	"dependencies": {
 		"@codemirror/autocomplete": "^6.20.3",
@@ -52,7 +52,7 @@
 		"klinecharts": "10.0.0-alpha5",
 		"lodash": "^4.18.1",
 		"ofetch": "^1.5.1",
-		"papaparse": "^5.7.0",
+		"papaparse": "^5.7.2",
 		"svelte-persisted-store": "^0.12.0"
 	},
 	"overrides": {

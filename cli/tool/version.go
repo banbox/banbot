@@ -39,8 +39,8 @@ type MigrationVersions struct {
 
 // MigrationScript is one backend's migration script: its newest version and every version it defines.
 type MigrationScript struct {
-	Latest   int   `json:"latest"`
-	Versions []int `json:"versions"`
+	Latest   int64   `json:"latest"`
+	Versions []int64 `json:"versions"`
 }
 
 // BuildInfo is the VCS stamp the Go toolchain embedded; empty fields are unknown (for example `go run`).
@@ -53,10 +53,10 @@ type BuildInfo struct {
 
 // scriptVersions lists the versions a backend's embedded migration script defines.
 func scriptVersions(questDB bool) MigrationScript {
-	res := MigrationScript{Versions: []int{}}
+	res := MigrationScript{Versions: []int64{}}
 	for _, v := range storage.MigrationVersions(questDB) {
-		res.Versions = append(res.Versions, int(v))
-		res.Latest = max(res.Latest, int(v))
+		res.Versions = append(res.Versions, v)
+		res.Latest = max(res.Latest, v)
 	}
 	return res
 }

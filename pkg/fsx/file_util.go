@@ -456,7 +456,7 @@ func ReadFileObjRange(file *os.File, size int64, offset int64) ([]byte, int64, e
 		}
 		if dirt < 0 {
 			if int64(bufferSize) > pos {
-				bufferSize = int(pos)
+				bufferSize = int(min(pos, int64(len(buffer))))
 				pos = 0
 			} else {
 				pos -= int64(bufferSize)

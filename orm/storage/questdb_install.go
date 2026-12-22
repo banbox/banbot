@@ -186,6 +186,10 @@ func extractTarGz(r io.Reader, destDir string) *errs.Error {
 		if relPath == "" || relPath == "." {
 			continue
 		}
+		// an entry such as "../x" or an absolute path must not write outside destDir
+		if !filepath.IsLocal(filepath.FromSlash(relPath)) {
+			return errs.NewMsg(core.ErrDbConnFail, "unsafe path in archive: %q", hdr.Name)
+		}
 		target := filepath.Join(destDir, filepath.FromSlash(relPath))
 
 		switch hdr.Typeflag {

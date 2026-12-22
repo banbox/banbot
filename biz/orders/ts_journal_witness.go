@@ -128,7 +128,7 @@ func journalDiffClasses(a, b []byte) []string {
 }
 
 func unionKeys(a, b map[string]json.RawMessage) []string {
-	keys := make([]string, 0, len(a)+len(b))
+	keys := make([]string, 0, len(a))
 	for k := range a {
 		keys = append(keys, k)
 	}

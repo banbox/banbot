@@ -113,8 +113,8 @@ export default class MyDatafeed implements Datafeed {
 				last_bar = result.bars[result.bars.length - 1];
 				callback(result);
 			} else {
-				const cb = this.listens[action];
-				if (cb) {
+				const cb = Object.hasOwn(this.listens, action) ? this.listens[action] : undefined;
+				if (typeof cb === 'function') {
 					cb(frame.data);
 				} else {
 					console.error('unknown msg:', event);

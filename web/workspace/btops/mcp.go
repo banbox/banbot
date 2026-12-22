@@ -127,7 +127,7 @@ func (h Host) MCPOps() []op.Op {
 			}),
 		bindArtifact(WithPaging(read("get_backtest_order_lifecycle", "Read a page of recorded backtest order events"), 500, 128),
 			func(ctx context.Context, in artifactOrderIn) (op.Page[opt.BacktestLifecycleEvent], error) {
-				offset, err := op.ParseIntCursor(in.Cursor)
+				offset, err := op.ParseOffsetCursor(in.Cursor)
 				if err != nil {
 					return op.Page[opt.BacktestLifecycleEvent]{}, err
 				}
@@ -135,10 +135,10 @@ func (h Host) MCPOps() []op.Op {
 				if err != nil {
 					return op.Page[opt.BacktestLifecycleEvent]{}, err
 				}
-				events, more, err := store.OrderEvents(ctx, task, in.Result, in.OrderID, int(offset), in.Limit)
+				events, more, err := store.OrderEvents(ctx, task, in.Result, in.OrderID, offset, in.Limit)
 				page := op.Page[opt.BacktestLifecycleEvent]{Items: events}
 				if more {
-					page.NextCursor = op.IntCursor(offset + int64(len(events)))
+					page.NextCursor = op.IntCursor(int64(offset + len(events)))
 				}
 				return page, err
 			}),
@@ -146,7 +146,7 @@ func (h Host) MCPOps() []op.Op {
 			func(ctx context.Context, in FactorTimelineIn) (FactorTimelineOut, error) {
 				ctx, cancel := context.WithTimeout(ctx, artifactReadTimeout)
 				defer cancel()
-				offset, err := op.ParseIntCursor(in.Cursor)
+				offset, err := op.ParseOffsetCursor(in.Cursor)
 				if err != nil {
 					return FactorTimelineOut{}, err
 				}
@@ -154,11 +154,11 @@ func (h Host) MCPOps() []op.Op {
 				if err != nil {
 					return FactorTimelineOut{}, err
 				}
-				tl, err := store.FactorTimeline(ctx, task, in.Result, int(offset), in.Line)
+				tl, err := store.FactorTimeline(ctx, task, in.Result, offset, in.Line)
 				if err != nil {
 					return FactorTimelineOut{}, err
 				}
-				return PageFactorTimeline(tl, int(offset), in.Limit), nil
+				return PageFactorTimeline(tl, offset, in.Limit), nil
 			}),
 		devapi.Pure(WithPaging(devapi.McpMeta("list_backtests", "List backtest tasks newest first, or best first by a metric with sort", op.Read), 100, 20),
 			func(ctx context.Context, in mcpListIn) (op.Page[TaskRow], error) {

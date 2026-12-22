@@ -22,7 +22,7 @@ func LineDiff(a, b string, limit int) (string, bool) {
 		endX, endY = endX-1, endY-1
 	}
 	x, y = x[start:endX], y[start:endY]
-	if len(x)*len(y) > 4_000_000 {
+	if len(x) > 4_000_000 || len(y) > 4_000_000 || len(x)*len(y) > 4_000_000 {
 		return "changes are too large to diff line by line", true
 	}
 	table := make([][]int, len(x)+1)

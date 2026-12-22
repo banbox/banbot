@@ -167,7 +167,7 @@ func Compile(name, source string, slotHint Slot) (*Program, error) {
 	}
 	if slotHint != "" && slotHint != meta.Slot {
 		return nil, metaErr(source, fmt.Sprintf("meta.slot=%q does not match expected slot %q", meta.Slot, slotHint),
-			fmt.Sprintf("把 meta.slot 改为 '%s'，或改用对应 slot 的入口", slotHint))
+			fmt.Sprintf("把 meta.slot 改为 %q，或改用对应 slot 的入口", slotHint))
 	}
 	var seen capMask
 	for _, c := range meta.Capabilities {
