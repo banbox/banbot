@@ -27,6 +27,9 @@ type StrategyEquityArgs struct {
 	// open orders count with their current Profit, exactly like the bot curve does.
 	NowMS     int64
 	NowBotPnL float64
+	// NowOpen is the live split of the open profit (CollectEquityInputs.OpenAttr). Execution accounts keep open
+	// orders only in memory, so the stored orders cannot value the live point. nil = value it from the orders.
+	NowOpen *ormo.OpenAttr
 }
 
 // ReadStrategyEquity returns the daily per-strategy and per-market contribution to the bot equity curve of one
@@ -111,7 +114,11 @@ func BuildStrategyEquity(rows []*ormo.EquitySnapshot, base float64, currency str
 	}
 	live := false
 	if args.NowMS > 0 && (len(marks) == 0 || args.NowMS > marks[len(marks)-1].EndMS) {
-		marks = append(marks, metrics.DayMark{EndMS: args.NowMS, Equity: base + args.NowBotPnL})
+		m := metrics.DayMark{EndMS: args.NowMS, Equity: base + args.NowBotPnL}
+		if args.NowOpen != nil {
+			m.OpenKnown, m.OpenByStrategy, m.OpenByMarket = true, args.NowOpen.Strategies, args.NowOpen.Markets
+		}
+		marks = append(marks, m)
 		live = true
 	}
 	return metrics.AttributeOrders(attr, marks, base, currency, args.OpenValue, true, live)
