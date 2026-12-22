@@ -29,9 +29,8 @@ export const makeCsvIndicator = (csvName: string): IndicatorTemplate => {
 				dataList.length > 1
 					? Math.round((dataList[1].timestamp - dataList[0].timestamp) / 1000)
 					: 60;
-			// the server needs an end after the start, also with a single bar on the chart
-			const endMs =
-				dataList.length > 1 ? dataList[dataList.length - 1].timestamp : startMs + tfSecs * 1000;
+			// the server returns one row per period in [start, end): end after the last bar, or it gets no value
+			const endMs = dataList[dataList.length - 1].timestamp + tfSecs * 1000;
 
 			const fetchKey = `${csvName}_${startMs}_${endMs}_${tfSecs}`;
 
