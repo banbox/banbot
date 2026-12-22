@@ -116,3 +116,27 @@ func TestCsvOperationsKeepWireFormat(t *testing.T) {
 		t.Fatalf("data = %+v, err %v", data, err)
 	}
 }
+
+// The reply holds one row per period, so an unbounded range or period must be refused before allocating.
+func TestCsvDataRejectsUnboundedRange(t *testing.T) {
+	root := t.TempDir()
+	dir := filepath.Join(root, "csv")
+	if err := os.Mkdir(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "a.csv"), []byte("time,value\n1700000000000,1\n1700000001000,2\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	h := csvHandlers{dataDir: root}
+	for name, args := range map[string]CsvDataArgs{
+		"huge range":      {Name: "a.csv", StartMS: 1, EndMS: 1e16, TFSecs: 1},
+		"negative period": {Name: "a.csv", StartMS: 1, EndMS: 1_700_000_005_000, TFSecs: -1},
+		"overflow period": {Name: "a.csv", StartMS: 1, EndMS: 1_700_000_005_000, TFSecs: 1 << 62},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if _, err := h.csvData(args); err == nil {
+				t.Fatal("request accepted")
+			}
+		})
+	}
+}

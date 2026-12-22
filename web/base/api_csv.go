@@ -3,6 +3,7 @@ package base
 import (
 	"context"
 	"encoding/csv"
+	"fmt"
 	"io"
 	"mime"
 	"os"
@@ -142,6 +143,11 @@ func (h csvHandlers) csvList() (csvListOut, error) {
 	return csvListOut{Code: 200, Data: result}, nil
 }
 
+const (
+	maxCsvBars   = 500_000
+	maxCsvTFSecs = 366 * 24 * 3600
+)
+
 type CsvDataArgs struct {
 	Name      string   `json:"name" validate:"required"`
 	StartMS   int64    `json:"start_ms" validate:"required"`
@@ -279,6 +285,10 @@ func (h csvHandlers) csvData(args CsvDataArgs) (csvDataOut, error) {
 	// 计算CSV数据的时间周期
 	csvTFMS := detectTimeFrame(rows)
 	klineTFMS := int64(args.TFSecs) * 1000
+	// one row is allocated per period of the range, so both ends of the request bound the memory used
+	if args.TFSecs <= 0 || args.TFSecs > maxCsvTFSecs || args.EndMS <= args.StartMS || (args.EndMS-args.StartMS)/klineTFMS > maxCsvBars {
+		return csvDataOut{}, op.Invalid("range", fmt.Sprintf("provide tf_secs and an end after start spanning at most %d periods", maxCsvBars))
+	}
 
 	// 标准化数据到kline周期
 	result := normalizeToKlineTF(rows, klineTFMS, csvTFMS, args.StartMS, args.EndMS, valueCols)
