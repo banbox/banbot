@@ -36,7 +36,7 @@
 	import { acc } from '$lib/dash/store';
 	import { holdsRole } from '$lib/dash/roles';
 	import { closeAmount } from '$lib/dash/close-amount';
-	import { orderPageQuery, type OrderQuery } from '$lib/dash/order-query';
+	import { needsOrderRefresh, orderPageQuery, type OrderQuery } from '$lib/dash/order-query';
 	import { watchDashboard } from '$lib/dash/events';
 	import DiagnosticLinks from '$lib/dash/DiagnosticLinks.svelte';
 	import DiagnosticError from '$lib/dash/DiagnosticError.svelte';
@@ -626,7 +626,8 @@
 		});
 		const stop = watchDashboard(['orders', 'jobs'], async (changed, isCurrent) => {
 			// the first run only records the account: resetting there would drop the deep link's filtered request
-			if (dashboardAccount === undefined) dashboardAccount = $acc;
+			const first = dashboardAccount === undefined;
+			if (first) dashboardAccount = $acc;
 			if (dashboardAccount !== $acc) {
 				dashboardAccount = $acc;
 				orderRequest++;
@@ -651,7 +652,9 @@
 						false;
 			}
 			await Promise.all([
-				changed.has('orders') ? refreshBotOrders(isCurrent) : undefined,
+				changed.has('orders') && needsOrderRefresh(first, !!pendingOrders || !!botQuery)
+					? refreshBotOrders(isCurrent)
+					: undefined,
 				changed.has('jobs')
 					? getOps().then((rsp) => {
 							if (!isCurrent()) return;
@@ -833,9 +836,12 @@
 
 	{#if tabName === 'bot'}
 		<Disclosure variant="panel" open storageKey="order-summary" title={m.order_diagnostics()}>
-			{#key JSON.stringify([$acc.account, $acc.url, summaryRev])}
-				<TradeSummary auto request={loadTradeSummary} />
-			{/key}
+			<!-- the summary follows page 1 loads (summaryRev): mounting it earlier would ask for it again -->
+			{#if summaryRev}
+				{#key JSON.stringify([$acc.account, $acc.url, summaryRev])}
+					<TradeSummary auto request={loadTradeSummary} />
+				{/key}
+			{/if}
 		</Disclosure>
 
 		<Panel title={m.bot_orders()} flush>
