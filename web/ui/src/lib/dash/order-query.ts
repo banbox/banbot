@@ -14,3 +14,11 @@ export function orderPageQuery(
 ): OrderQuery {
 	return { ...(page > 1 && applied ? applied : draft), limit, cursor: cursor || undefined };
 }
+
+/**
+ * Whether a dashboard event run has to query the order list. The first run of a subscription only replaces a load
+ * the page has not issued itself (a deep link or the first page is usually already on the way).
+ */
+export function needsOrderRefresh(firstRun: boolean, loadIssued: boolean): boolean {
+	return !firstRun || !loadIssued;
+}
