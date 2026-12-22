@@ -248,7 +248,7 @@
 
 ### 4. 策略意图进入订单管理器
 
-- 策略入场请求（`strat.EnterReq`）：`ts_order_enter.go` → `BridgeEntryReq`（`biz/orders/intent_bridge.go`）：Amount 优先，否则 LegalCost，再否则 StrategyNAV×StakeNAVFraction×CostRate（CostRate 为 0 视为 1；`StakeNAVFraction` 来自 `stake_pct/100`，为 0 时取 `stake_amount ÷ 该策略资本`，资本 = 账户初始净值 × `capital_weight`，见 `entry/engine_mixed_live.go`）；入场时策略 NAV = 策略合成现金 + 该策略各 lot 的 `VirtualLot.EquityValue(中间价)`，`TSOrderMgr` 在回放与实盘同口径（现金结算品种的 lot 加市值，永续等于未实现盈亏）；超出 MaxNotional 报错（不截断）；`Intent.Evaluate` 校验。出场：`BridgeExitReq`先 `ExitSelection.Select`，再按 Amount（先减持仓再撤挂单）或 ExitRate 计算。
+- 策略入场请求（`strat.EnterReq`）：`ts_order_enter.go` → `BridgeEntryReq`（`biz/orders/intent_bridge.go`）：Amount 优先，否则 LegalCost，再否则 StrategyNAV×StakeNAVFraction×CostRate（CostRate 为 0 视为 1；`StakeNAVFraction` 来自 `stake_pct/100`，为 0 时取 `stake_amount ÷ 该策略资本`，资本 = 账户初始净值 × `capital_weight`；纯时序账户多策略且未声明权重时按策略数均分（`tsPolicyCapital`），`stake_pct` 的比例相应放大以保持相对账户资本，见 `entry/engine_mixed_live.go`）；入场时策略 NAV = 策略合成现金 + 该策略各 lot 的 `VirtualLot.EquityValue(中间价)`，`TSOrderMgr` 在回放与实盘同口径（现金结算品种的 lot 加市值，永续等于未实现盈亏）；超出 MaxNotional 报错（不截断）；`Intent.Evaluate` 校验。出场：`BridgeExitReq`先 `ExitSelection.Select`，再按 Amount（先减持仓再撤挂单）或 ExitRate 计算。
 - 时序命令桥：`ts_order_mgr.go` → `BridgeTimeSeriesEntryCommand`（`time_series_command_bridge.go`）复用 `BridgeEntryReq`，清空 StopBars/CreatedBar（由 owner 按持久化 feed 进度绑定）；出场 `ts_order_mgr.go` → `BridgeTimeSeriesExitCommand`。命令在重试间必须保持稳定的 lot 与 CommandID。 请求未指定 `OrderType` 且配置 `order_type` 为限价类时，`enter` 默认补上限价类型与 `DefaultLimitPrice`；纯触发入场（`Stop > 0 && Limit == 0`）不补，保持触发后市价，避免变成限价贴近现价、触发后永远无法成交的 Stop-Limit。
 
 ### 5. 回测/模拟撮合（SimBroker）
