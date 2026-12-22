@@ -72,7 +72,7 @@ accounts:
 
 `wallet_amounts[结算币种]` 是**分配给这个账户上机器人的额度**，不是账户余额，也不从交易所读取。它决定：
 
-- 策略本金 = 资本 × `capital_weight`（只有一个策略时为全部资本）；`stake_amount` / `stake_pct` 的单笔金额相对策略本金（`StakeNAVFraction`），盈亏百分比以它为基数。
+- 策略本金 = 资本 × `capital_weight`（只有一个策略时为全部资本；纯时序账户有多个策略且都未声明 `capital_weight` 时按策略数均分，`stake_pct` 仍相对账户资本）；`stake_amount` / `stake_pct` 的单笔金额相对策略本金（`StakeNAVFraction`），盈亏百分比以它为基数。
 - 风控上限的默认值：`max_account_margin` = 资本，`max_virtual_gross` = `strategy_gross_limit` = 资本 × 杠杆；账户保证金的上限是 `min(max_account_margin, 账户权益)`。
 - `dry_run`：模拟账户的现金就是这个金额，不涉及交易所余额。
 

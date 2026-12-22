@@ -107,6 +107,33 @@ func mixedPolicyNAV(c runner.Config) float64 {
 	return c.InitialNAV
 }
 
+// tsStrategyCount is the number of distinct time-series strategy identities trading on account.
+func tsStrategyCount(u *config.Config, account string) int {
+	ids := map[string]bool{}
+	for _, p := range u.Policies {
+		if p.Engine != config.EngineTimeSeries || !mixedLivePolicyAccount(u, p, account) {
+			continue
+		}
+		id := p.StrategyID
+		if id == "" {
+			id = p.ID()
+		}
+		ids[id] = true
+	}
+	return len(ids)
+}
+
+// tsPolicyCapital is the capital of one time-series strategy of an account whose capital is nav: nav x
+// capital_weight, or an equal share when no weight is declared (a plain time-series configuration may list
+// several policies without weights; each cannot own the whole account). The share is rounded down so that the
+// sum never exceeds nav.
+func tsPolicyCapital(u *config.Config, policy *config.RunPolicyConfig, account string, nav float64) dnum.Dec {
+	if n := tsStrategyCount(u, account); policy.CapitalWeight == nil && n > 1 {
+		return dnum.NewFromFloat(nav).Div(dnum.NewFromInt(int64(n))).RoundFloor(8)
+	}
+	return dnum.NewFromFloat(nav * policyCapitalWeight(u, policy, account))
+}
+
 // mixedPairList is the sorted symbol set the account's time-series policies trade on the markets of its venue
 // session (config.AccountPairs, the set resolveTSExecution declares); when that is empty the symbols already bound
 // are used.
@@ -193,7 +220,7 @@ func (s *explicitEntrySession) verifyCustomTS(u *config.Config, c runner.Config,
 		if !ok || bound.ID != ledger.StrategyID(id) || !found {
 			return nil, fmt.Errorf("mixed live: custom TS binding omits configured TS policy %s", id)
 		}
-		capital[bound.ID] = dnum.NewFromFloat(mixedPolicyNAV(c) * policyCapitalWeight(u, policy, c.AccountID))
+		capital[bound.ID] = tsPolicyCapital(u, policy, c.AccountID, mixedPolicyNAV(c))
 	}
 	return capital, nil
 }
@@ -251,11 +278,15 @@ func bindMixedStrategies(u, cfg *config.Config, c runner.Config, bridge *biz.Sha
 		if id == "" {
 			id = p.ID()
 		}
-		amount := dnum.NewFromFloat(mixedPolicyNAV(c) * policyCapitalWeight(u, p, c.AccountID))
+		amount := tsPolicyCapital(u, p, c.AccountID, mixedPolicyNAV(c))
 		if !amount.IsPositive() {
 			return fmt.Errorf("mixed live: TS strategy %s requires positive capital", id)
 		}
 		stake := dnum.NewFromFloat(cfg.StakePct / 100)
+		if n := tsStrategyCount(u, c.AccountID); p.CapitalWeight == nil && n > 1 {
+			// stake_pct is a share of the account: keep it when the account is split equally
+			stake = dnum.Min(stake.Mul(dnum.NewFromInt(int64(n))), dnum.NewFromInt(1))
+		}
 		if stake.IsZero() && cfg.StakeAmount > 0 {
 			stake = dnum.NewFromFloat(cfg.StakeAmount).Div(amount)
 		}

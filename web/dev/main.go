@@ -1,6 +1,7 @@
 package dev
 
 import (
+	"context"
 	"fmt"
 	"net"
 	"os"
@@ -71,6 +72,10 @@ func runWebWithFactory(ag *CmdArgs, factory ServerFactory) error {
 			cleanup()
 		}
 	}()
+	if ag.Ctx != nil {
+		// The server context only derives from the runtime's; the setup-only server has no runtime.
+		defer context.AfterFunc(ag.Ctx, server.Cancel)()
+	}
 	server.AgentWrite = ag.MCPWrite
 	server.WebBasic = ag.Password != ""
 	if !server.SetupOnly {

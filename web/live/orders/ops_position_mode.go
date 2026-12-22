@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/banbox/banbot/biz/control"
+	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/entry/preflight"
 	"github.com/banbox/banbot/execution/account"
@@ -80,6 +81,15 @@ func (h *Orders) positionModeState(ctx context.Context, acc string) (positionMod
 	if h.UnboundAccount(acc) {
 		return out, modeError(mcp.CodeConflict, ModeReasonHubRobot, "this robot holds no exchange session for the account; read the position mode from the Hub host")
 	}
+	// a simulated (dry_run) account has no exchange account to ask: it trades one-way unless the policy says hedge
+	if h.Deps.ConfigView().Env == core.RunEnvDryRun {
+		out.Reported = banexg.PosModeOneWay
+		if out.Policy == config.PositionModeHedge {
+			out.Reported = banexg.PosModeHedge
+		}
+		out.Effective = out.Reported
+		return out, nil
+	}
 	exchange, err := h.AccountExchange(acc)
 	if err != nil {
 		return out, err
@@ -88,7 +98,12 @@ func (h *Orders) positionModeState(ctx context.Context, acc string) (positionMod
 	_, out.Switchable = exgvenue.Capability[banexg.PositionModeSetter](exchange)
 	reported, readErr := preflight.ReadPositionMode(ctx, exchange, acc)
 	if readErr != nil {
-		return out, modeError(mcp.CodeUnavailable, ModeReasonUnreadable, "the exchange did not report its position mode: "+readErr.Error())
+		reason := readErr.Error()
+		var typed *errs.Error
+		if errors.As(readErr, &typed) {
+			reason = typed.Short() // the full text carries a stack trace
+		}
+		return out, modeError(mcp.CodeUnavailable, ModeReasonUnreadable, "the exchange did not report its position mode: "+reason)
 	}
 	check := preflight.EvaluatePositionMode(out.Policy, reported, exchange)
 	out.Reported, out.Effective, out.Issue = reported, check.Effective, check.Issue
@@ -102,6 +117,9 @@ func (h *Orders) setPositionMode(ctx context.Context, acc string, in positionMod
 	}
 	if h.UnboundAccount(acc) {
 		return positionModeOut{}, modeError(mcp.CodeConflict, ModeReasonHubRobot, "this robot holds no exchange session for the account; switch the position mode from the Hub host")
+	}
+	if h.Deps.ConfigView().Env == core.RunEnvDryRun {
+		return positionModeOut{}, modeError(mcp.CodeConflict, ModeReasonUnsupported, "a dry_run account has no exchange account to switch; set accounts.<name>.position_mode and restart")
 	}
 	exchange, err := h.AccountExchange(acc)
 	if err != nil {

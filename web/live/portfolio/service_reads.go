@@ -215,6 +215,10 @@ func (h *Portfolio) ReadBotOrders(ctx context.Context, acc string, data BotOrder
 		if err != nil {
 			return nil, err
 		}
+		// projections of an execution account carry no quote_cost: show the filled notional like stored orders do
+		if od.QuoteCost == 0 && od.Enter != nil && od.Enter.Average > 0 && od.Enter.Filled > 0 {
+			od.QuoteCost = od.Notional(od.Enter.Average, od.Enter.Filled)
+		}
 		od.NanInfTo(0)
 		if h.GatewayRead {
 			// Order info is an open-ended strategy metadata map.
@@ -421,7 +425,7 @@ func (h *Portfolio) readStratJobs(ctx context.Context, acc string) (*stratJobs, 
 		arr := strings.SplitN(pairTF, "_", 3)
 		var price float64
 		if len(arr) >= 2 {
-			price = h.Price(arr[0])
+			price = max(h.Price(arr[0]), 0) // -1 is "no fresh price"
 		}
 		for stgName, job := range jobMap {
 			if err := ctx.Err(); err != nil {

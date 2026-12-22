@@ -40,7 +40,7 @@ Use the **Optimize** page for hyperparameter search on time-series strategies, o
 
 ## 7. Paper trading
 
-A finished backtest, optimization trial or chosen strategy can open **Paper deployment preview**. After preflight passes, the developer server starts a managed `dry_run` robot and gives a separate dashboard login link. You can also export a live deployment package (zip) for a server. Paper trading relies on a `dry_run` account registered on the local Hub. See [Live trading](./live_trading.md) and [Shared accounts and Hub](./execution.md).
+A finished backtest, optimization trial or chosen strategy can open **Paper deployment preview**. After preflight passes, the developer server starts a managed `dry_run` robot and gives a separate dashboard login link. You can also export a live deployment package (zip) for a server. By default the paper robot hosts its Hub in-process; with `execution.hub_socket` set it uses that external Hub, where the account must already be registered. See [Live trading](./live_trading.md) and [Shared accounts and Hub](./execution.md).
 
 ## 8. Live trading
 

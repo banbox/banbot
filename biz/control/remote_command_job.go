@@ -76,12 +76,11 @@ func (s *RemoteCommandService) remoteJobs(account string) map[strat.EnvKey]map[s
 func (s *RemoteCommandService) remoteJob(account string, id RemoteJobID) *strat.StratJob {
 	sid := id.Sid
 	if sid == 0 {
-		var market string
-		name := id.Pair
-		if s.Deps.Symbols != nil {
-			market, name = s.Deps.Symbols.SplitPairName(name)
+		if s.Deps.Symbols == nil {
+			return nil
 		}
-		ins, err := s.Deps.Symbols.Lookup(name, market)
+		// Lookup splits a `label@symbol` pair name itself; passing an empty market would filter everything out
+		ins, err := s.Deps.Symbols.Lookup(id.Pair)
 		if err != nil || ins == nil {
 			return nil
 		}
@@ -97,6 +96,10 @@ func (s *RemoteCommandService) remoteJob(account string, id RemoteJobID) *strat.
 func (s *RemoteCommandService) JobControlState(account string, id RemoteJobID, job *strat.StratJob) *remoteJobState {
 	s.jobsMu.Lock()
 	defer s.jobsMu.Unlock()
+	// one state per task, however the caller named it (the dashboard sends no instrument id, listings do)
+	if job.Ins != nil {
+		id.Sid, id.Pair = job.Ins.ID, job.Ins.Symbol
+	}
 	key := remoteJobKey{account, id}
 	state := s.jobs[key]
 	if state == nil || state.job != job {

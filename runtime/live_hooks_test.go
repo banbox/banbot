@@ -316,3 +316,38 @@ func TestExecutionPathLoadsStrategyPerformanceOnlyWhenEnabled(t *testing.T) {
 		x.f.rt.Close()
 	}
 }
+
+// A strategy without OnDataSubs reads its own primary stream only, as in a
+// backtest: binding it next to jobs of other instruments must not make it a
+// side-input consumer of their bars.
+func TestLiveJobWithoutDataSubsIgnoresOtherStreams(t *testing.T) {
+	calls := map[string][]strat.DataRole{}
+	x := newLiveHooksFixture(t, func(stg *strat.TradeStrat) {
+		stg.OnData = func(j *strat.StratJob, evt *strat.DataEvent) {
+			calls[j.Ins.Symbol] = append(calls[j.Ins.Symbol], evt.Role)
+		}
+	})
+	r := x.f.rt
+	eth := &orm.Instrument{ID: 2, Symbol: "ETH", Scope: "observer", Kind: orm.KindPerp}
+	if err := r.Symbols.CacheChecked(eth); err != nil {
+		t.Fatal(err)
+	}
+	ethSub := &series.DataSub{Source: orm.SeriesSourceKline, Ins: eth, TimeFrame: "1m"}
+	env := &ta.BarEnv{Exchange: "observer", MarketType: "linear", Symbol: "ETH", TimeFrame: "1m", TFMSecs: 60000}
+	ethJob := &strat.StratJob{Account: "default", Ins: eth, TimeFrame: "1m", Strat: x.job.Strat, Env: env}
+	if err := r.BindFactorTSJobs([]*strat.StratJob{x.job, ethJob}, []*series.DataSub{x.sub, ethSub}); err != nil {
+		t.Fatal(err)
+	}
+	x.feed(t, x.bar(60_000, true))
+	other := x.bar(60_000, true)
+	other.Sid, other.Ins = eth.ID, eth
+	x.feed(t, other)
+	for symbol, roles := range calls {
+		if len(roles) != 1 || roles[0] != strat.DataRoleMain {
+			t.Fatalf("%s deliveries = %v, want one main event", symbol, roles)
+		}
+	}
+	if len(calls) != 2 {
+		t.Fatalf("deliveries = %v, want one for each job", calls)
+	}
+}

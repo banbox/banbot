@@ -141,7 +141,7 @@ func staticHubDeclaration(spec *config.Spec, d *tsExecutionDecl, registered HubA
 		if id == "" {
 			id = p.ID()
 		}
-		declared.Capital[ledger.StrategyID(id)] = dnum.NewFromFloat(d.Capital * policyCapitalWeight(u, p, account))
+		declared.Capital[ledger.StrategyID(id)] = tsPolicyCapital(u, p, account, d.Capital)
 		declared.Risk.StrategyGrossLimits[ledger.StrategyID(id)] = e.StrategyGrossLimit
 		if u.TakeOverStrat != "" && (u.TakeOverStrat == p.ID() || u.TakeOverStrat == id) {
 			takeover = ledger.StrategyID(id)

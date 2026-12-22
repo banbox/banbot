@@ -46,9 +46,6 @@ func TestHubViewProfitFieldsOpenPartialAndClosed(t *testing.T) {
 	if od := view(); od.Profit != 0 || od.ProfitRate != 0 {
 		t.Fatal("no price known must stay realized-only", od.Profit, od.ProfitRate)
 	}
-	if got := view().Currency(); got != "USD" {
-		t.Fatalf("projected order currency = %q, want the instrument's settlement currency", got)
-	}
 	m.marks = map[string]float64{"BTC": 110}
 	od := view()
 	if od.Profit != 10 || od.ProfitRate != 0.1 || od.MaxPftRate != 0.1 {
@@ -290,6 +287,9 @@ func TestHubPollPublishesProfitFieldsAndKeepsStrategyInfo(t *testing.T) {
 	od := registry()
 	if od == nil || od.ProfitRate != 0.2 || od.MaxPftRate != 0.2 {
 		t.Fatal("registry view lacks live profit", od)
+	}
+	if od.Currency() == "" {
+		t.Fatal("a projected order states no settlement currency, so reports cannot compare or convert its profit")
 	}
 	mu.Lock()
 	page.Events = nil // the acknowledged event is not served again

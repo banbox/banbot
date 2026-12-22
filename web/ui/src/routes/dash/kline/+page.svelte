@@ -5,6 +5,7 @@
 	import { displayTimezone } from '$lib/stores/timezone';
 	import { page } from '$app/state';
 	import Chart from '$lib/kline/Chart.svelte';
+	import { groupOrderFilter } from '$lib/kline/groupFilter';
 	import { getAccApi } from '$lib/netio';
 	import { alerts } from '$lib/stores/alerts';
 	import type { OverlayCreate } from 'klinecharts';
@@ -288,10 +289,9 @@
 		odNums = stat.nums;
 		gpStart = stat.minTime;
 		gpEnd = stat.maxTime;
-		job.strategy = search.strategy;
-		job.symbol = search.symbol;
-		job.enterTag = search.enterTag;
-		job.exitTag = search.exitTag;
+		Object.assign(job, groupOrderFilter(search, search.groupBy, stat.key));
+		// follow the group's first order on the chart
+		clickOrder = null;
 		job.startMS = stat.minTime;
 		job.endMS = stat.maxTime;
 		job.cursor = '';

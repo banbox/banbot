@@ -10,7 +10,7 @@
 	import { fmtTime, formatLogTimes } from '$lib/dateutil';
 	import { displayTimezone } from '$lib/stores/timezone';
 	import { getLocale, localizeHref } from '$lib/paraglide/runtime.js';
-	import { getApi, postApi, type ApiResult } from '$lib/netio';
+	import { getApi, postApi, withData, type ApiResult } from '$lib/netio';
 	import { getTrials, listTasks, type Task, type Trial } from '$lib/optimize/api';
 	import type { BtTask } from '$lib/dev/types';
 	import Icon from '$lib/Icon.svelte';
@@ -299,7 +299,7 @@
 	async function loadOptions() {
 		loadingOptions = true;
 		optionsError = '';
-		const result = await getApi(`${api}/options`);
+		const result = await withData(getApi(`${api}/options`));
 		loadingOptions = false;
 		if (result.code !== 200 || !result.data) {
 			optionsError = errorText(result);
@@ -392,7 +392,7 @@
 		const key = requestKey;
 		clearPaper();
 		workingPaper = true;
-		const result = await postApi(`${api}/preview`, request);
+		const result = await withData(postApi(`${api}/preview`, request));
 		workingPaper = false;
 		if (key !== requestKey) return;
 		if (result.code === 200 && result.data) paperResult = { key, data: result.data };
@@ -410,12 +410,14 @@
 		const id = preview.id;
 		clearLive();
 		workingLive = true;
-		const result = await postApi(`${api}/live-preview`, {
-			id,
-			account: target.account,
-			...(target.accounts ? { accounts: target.accounts } : {}),
-			env
-		});
+		const result = await withData(
+			postApi(`${api}/live-preview`, {
+				id,
+				account: target.account,
+				...(target.accounts ? { accounts: target.accounts } : {}),
+				env
+			})
+		);
 		workingLive = false;
 		if (preview?.id !== id) return;
 		if (result.code === 200 && result.data) liveResult = result.data;
@@ -425,7 +427,7 @@
 	async function loadRuns(selectDefault = false) {
 		loadingRuns = true;
 		runsError = '';
-		const result = await getApi(`${api}/runs`);
+		const result = await withData(getApi(`${api}/runs`), (rsp) => rsp.items);
 		if (!mounted) return;
 		loadingRuns = false;
 		if (result.code !== 200 || !Array.isArray(result.data)) {
@@ -451,7 +453,7 @@
 		if (!id || (refreshing && !force)) return;
 		const pending = ++runRequest;
 		refreshing = true;
-		const result = await getApi(`${api}/run`, { id });
+		const result = await withData(getApi(`${api}/run`, { id }));
 		if (!mounted || pending !== runRequest || runId !== id) return;
 		refreshing = false;
 		if (result.code !== 200 || !result.data) {
@@ -483,7 +485,7 @@
 		actionError = '';
 		++runRequest;
 		refreshing = false;
-		const result = await postApi(`${api}/${kind}`, { id });
+		const result = await withData(postApi(`${api}/${kind}`, { id }));
 		if (!mounted) return;
 		action = undefined;
 		if (result.code !== 200) {

@@ -40,7 +40,7 @@ func (h *Portfolio) ReadStrategyEquity(ctx context.Context, account string, args
 			// The stored history is still readable without a live reading.
 			log.Warn("strategy equity: live reading fail", zap.String("account", account), zap.Error(err))
 		} else {
-			targs.NowMS, targs.NowBotPnL = now, in.BotPnL
+			targs.NowMS, targs.NowBotPnL, targs.NowOpen = now, in.BotPnL, in.OpenAttr
 		}
 	}
 	_, conn, cerr := h.OrderReadConn(ctx)

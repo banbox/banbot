@@ -24,7 +24,7 @@
 4. 冒烟：把 `dist/` 内容复制到某个数据目录的 `uidist/`，写入 `uidist/version.txt`（内容等于 `core.UIVersion`），用 `banbot web --datadir <目录> --open=false --mcp=false --port <端口>` 启动（数据目录的 `config.yml` 要有 `database`、`time_start`、`time_end`，否则只起配置向导的 setup 模式，`GET /api/dev/setup/mode` 返回 `setup_only: true`，没有 `bt_options` 等路由），逐页打开 `/`、`/backtest`、`/backtest/new`、`/backtest/compare`、`/factor`、`/data`、`/optimize`、`/trade`、`/strategy`、`/kline`、`/setting`、`/script`、`/agent`、`/ai`、`/tasks`、`/dash`，浏览器控制台不应有 `[error]`。
 5. 打包与发布（仅发版时做）：先把 `core/data.go` 的 `UIVersion` 改成新版本号，再 `npm run build`，把 `dist/` 压成 `dist.zip`（可含一层 `dist/` 根目录，`run.go` 解压时会去掉它；`index.html` 必须在根或在 `dist/` 下），作为发布附件上传到 `UIVersion` 同名标签的 GitHub Release（`https://github.com/banbox/banbot/releases/download/{tag}/dist.zip`；简体中文环境先取 Gitee 对应地址，404 时回退 GitHub）。`ServeStaticAt` 发现 `<数据目录>/uidist/version.txt` 与 `UIVersion` 不同就下载并解压，成功后写入 `version.txt`。上传 Release 需要对仓库有写权限的 GitHub（及 Gitee）账号凭证（例如 `gh release upload <tag> dist.zip`），仓库内没有自动化脚本；`.github/workflows/node.js.yml` 只在 `web/ui/**` 或 `core/data.go` 变动时执行 `npm ci` 与 `npm run build` 并把 `dist` 作为 7 天构建物上传，不发布 Release。日常改动只重建不改 `UIVersion`；打好的 `dist/` 与 `dist.zip` 都不入库。
 
-前端的后端同步守护（`npm test` 与 `go test ./web/ui`）：`scripts/api-routes.test.mjs` 要求 UI 里每个 `getApi`/`postApi`/`getAccApi`/`postAccApi` 字面路径都是后端路由（`api.gen.ts` 的操作，或 `web/` 下手工登记的路径）；`scripts/sdk-symbols.test.mjs` 校验在线策略编辑器的 `包名.` 补全表 `src/lib/dev/sdk_symbols.gen.ts` 与 `internal/sdkset/sdk_import_set.txt` 一致（重新生成：`node scripts/gen-sdk-symbols.mjs`），`ban_hints.ts` 手写的说明不得指向 SDK 里没有的符号，`web/ui/ta_hints_test.go` 要求 `ta`/`banta` 指标表的每个名字仍是 banta 的导出；`web/ui/config_examples_test.go` 用 `config.LoadSpec` 严格解析 `AllConfig.svelte` 的 `cfgYml` 与 `workbench.ts` 的 `sampleConfig`，出现错误或被忽略键的告警即失败；`web/ui/reject_codes_test.go` 要求 `rejectCodes`（`src/lib/dash/account-snapshot.ts`）覆盖 Hub 与规则的全部拒单原因码。
+前端的后端同步守护（`npm test` 与 `go test ./web/ui`）：`scripts/api-payload.test.mjs` 要求读取 `result.data` 的调用点，其操作输出（`api.gen.ts` 类型）确有 `data` 成员（操作直接返回输出对象，无包装的须经 `withData`）；`scripts/api-routes.test.mjs` 要求 UI 里每个 `getApi`/`postApi`/`getAccApi`/`postAccApi` 字面路径都是后端路由（`api.gen.ts` 的操作，或 `web/` 下手工登记的路径）；`scripts/sdk-symbols.test.mjs` 校验在线策略编辑器的 `包名.` 补全表 `src/lib/dev/sdk_symbols.gen.ts` 与 `internal/sdkset/sdk_import_set.txt` 一致（重新生成：`node scripts/gen-sdk-symbols.mjs`），`ban_hints.ts` 手写的说明不得指向 SDK 里没有的符号，`web/ui/ta_hints_test.go` 要求 `ta`/`banta` 指标表的每个名字仍是 banta 的导出；`web/ui/config_examples_test.go` 用 `config.LoadSpec` 严格解析 `AllConfig.svelte` 的 `cfgYml` 与 `workbench.ts` 的 `sampleConfig`，出现错误或被忽略键的告警即失败；`web/ui/reject_codes_test.go` 要求 `rejectCodes`（`src/lib/dash/account-snapshot.ts`）覆盖 Hub 与规则的全部拒单原因码。
 
 前端 `package.json` 为 `@typescript-eslint/typescript-estree` 单独指定 `minimatch` 11.0.7 或更高的 11.x 版本。
 
@@ -255,6 +255,8 @@ banbot tool compare-backtests /path/to/left-run /path/to/right-run
 4. 回测报告文件操作（`ReportFileOps`：`bt_html`、`download`、`compare_assets`，返回 `op.Stream`，不进 OpenAPI）与 `btOps`（任务中心、回测报告、回测扩展、优化）；
 5. `RegOptimizeAPI`（不挂路由，仅启动优化调度）、助手 `regAgentAPI`、脚本操作 `ScriptOps`、`RegTaskCenterAPI`（仅 `task_artifact`）、托管模拟盘 `RegDeployAPI`、部署包 `RegPackageAPI`；
 6. 高级数据诊断 `DiagnosticOps`（`httpguard.Guard` + `LimitBody`）与审计报告 `AuditOps`（`httpguard.MountStrict`）。
+
+**停止**。SIGINT/SIGTERM 取消 `web` 命令的 context，服务随之关闭；仅配置向导的 setup 模式没有运行时，同样由该 context 停止。
 
 **访问控制**。无密码开发 Web 仅允许回环监听及回环请求主机名，不提供跨域访问；有密码时全部请求走 Basic Auth，使用非回环主机名监听须配置密码（`devapi.ValidateWebAuth`）。写请求（非 GET/HEAD/OPTIONS）和 WebSocket 升级由全局中间件强制同源检查（`Origin`/`Referer`/`Sec-Fetch-Site` 须与 `Host` 一致），不依赖各路由自行调用。额外守卫由 `devapi.MountOps` 按操作名分组：`cancel_task`、`cancel_backtest`、`cancel_optimize` 只接受 `application/json`（`SameOriginGuard` + `JSONOnly`）；`rerun_backtest_ui`、`bt_data_draft`、`get_opt_trial_draft` 加 `SameOriginGuard`（浏览器调用 `rerun_backtest` 时执行同源校验）。设置、引导状态、高级数据诊断、回测交接草稿和任务取消对请求中提供的 `Origin` 与 `Referer` 核对连接协议、主机和有效端口，并拒绝跨来源的 `Sec-Fetch-Site`；来源判断使用实际连接与 HTTP Host，不使用转发标头；CLI 可省略浏览器标头。
 
@@ -777,7 +779,7 @@ binance,BTC/USDT:USDT,2022-01-01,5,0.001,0.0004
 
 **预检与预览。**
 
-- 预检项：配置可加载、dash 端口可监听（端口须在 1024–65535）、时序实盘配置校验（复用 `buildTimeSeriesLiveConfigs`，且必须是 Hub 拓扑）、数据库可达、已加载的公开市场元数据能解析全部品种、所选模拟账户在 Hub 上就绪、一条行情样本有效。多账户时数据库与时序实盘配置校验只出一项，市场品种、Hub 就绪和行情样本按账户各出一项，并带 `account` 字段（`entry/ui_deploy.go` `inspectManagedAccount`）；检查项的 `market`/`account` 字段在整体检查中为空。
+- 预检项：配置可加载、dash 端口可监听（端口须在 1024–65535）、时序实盘配置校验（复用 `buildTimeSeriesLiveConfigs`，且必须是 Hub 拓扑）、数据库可达、已加载的公开市场元数据能解析全部品种；生成配置写了 `hub_socket` 时再查所选模拟账户在该 Hub 上就绪、一条行情样本有效（未写时受管机器人进程内承载 Hub 并自行注册账户，没有可探测的 Hub，不出这两项）。多账户时数据库与时序实盘配置校验只出一项，市场品种、Hub 就绪和行情样本按账户各出一项，并带 `account` 字段（`entry/ui_deploy.go` `inspectManagedAccount`）；检查项的 `market`/`account` 字段在整体检查中为空。
 - 预览 ID 有效 15 分钟，同时是启动的幂等键；内存中最多保留 32 个预览，预检同一时刻只跑一个（其余返回 429）。
 - 二进制摘要：开发服务启动时记录当前二进制的摘要；部署选项、预检和启动都校验它，创建子进程前再校验一次。重新构建二进制后须重启开发服务并重新预览。
 - 启动前重跑数据与账户检查和端口检查，任何变化都拒绝启动（`deploy_preflight_changed`）。
@@ -791,7 +793,7 @@ binance,BTC/USDT:USDT,2022-01-01,5,0.001,0.0004
 - 停止：发送 SIGTERM，机器人阶段通过运行时的 lifecycle journal 展示，Hub 保留账户的执行所有权。请求停止后子进程以退出码 0 结束，或以退出码 1 结束且 journal 记录了完整的正常停机，状态为 `stopped`；其余非零退出为 `failed`。运行时与订阅错误使子进程非零退出并照此上报。守卫：`TestDeployProcessGracefulStopAndReload`。
 - 恢复：运行终态、诊断和 lifecycle 可在开发服务重启后按 ID 查询。开发服务意外退出后，恢复出的记录标明子进程状态未知；文件租约由子进程继承，避免重复启动；恢复端不向未知 PID 发信号。
 
-**转实盘预览（`Paper.ReviewLive`）。** 要求另选目标账户和环境（`account` 为各市场默认的目标账户，`accounts` 按市场标签覆盖），返回账户绑定、Hub 执行和资金费配置的脱敏差异与检查单。目标账户必须是实盘账户、不得是该部署的模拟账户，一个目标账户只对应一个场所（否则 400 `deploy_market_accounts`/403 `deploy_live_account_required`）。结果按市场分节（`markets[]`：标签、场所、类型、目标账户、`ready` 与该市场的检查项）：每个市场各自检查 `deploy_live_execution`（执行声明须含 `funding_policy: required-stream` 及 `store`、`sender_lease_dir`、`instruments`）与 `deploy_target_credentials`（目标账户须有该场所在所选环境的凭据），检查项带 `market` 与 `account`。目标环境 `test` 的 `deploy_live_environment` 检查项为失败（受管转实盘只认 `prod`）。多市场时再加整体项 `deploy_live_markets_ready`：任一市场的前置条件不满足即为失败，整个部署不可转实盘，前端同时点出未就绪的市场。行情、生产权限和审计三项固定为警告，由操作者单独确认。
+**转实盘预览（`Paper.ReviewLive`）。** 要求另选目标账户和环境（`account` 为各市场默认的目标账户，`accounts` 按市场标签覆盖），返回账户绑定、Hub 执行和资金费配置的脱敏差异与检查单。目标账户必须是实盘账户、不得是该部署的模拟账户，一个目标账户只对应一个场所（否则 400 `deploy_market_accounts`/403 `deploy_live_account_required`）。结果按市场分节（`markets[]`：标签、场所、类型、目标账户、`ready` 与该市场的检查项）：每个市场各自检查 `deploy_live_execution`（写了 `funding_policy` 时须为 `required-stream`；`store`、`sender_lease_dir`、`instruments` 由机器人启动时推导，不要求写出）与 `deploy_target_credentials`（目标账户须有该场所在所选环境的凭据），检查项带 `market` 与 `account`。目标环境 `test` 的 `deploy_live_environment` 检查项为失败（受管转实盘只认 `prod`）。多市场时再加整体项 `deploy_live_markets_ready`：任一市场的前置条件不满足即为失败，整个部署不可转实盘，前端同时点出未就绪的市场。行情、生产权限和审计三项固定为警告，由操作者单独确认。
 
 **导出实盘部署包。** 与模拟盘向导独立，不要求回环地址与 Web 密码，沿用开发 Web 自身的鉴权，POST 与下载都经 `base.SameOriginGuard`。构建逻辑在 `web/workspace/pkg`，路由见 §2.3.1「开发 API 路由」。
 
@@ -1585,7 +1587,7 @@ binance,BTC/USDT:USDT,2022-01-01,5,0.001,0.0004
 **交易日**
 
 - `Instrument.Calendar().TradingDay(ts)`：收盘时刻属于当日；两交易日之间取下一交易日，实盘“今日”取上一交易日。`ormo.TradingDate(cal, ts, prev)`（`orm/ormo/dayreport.go`）是封装，日历语义见 [09_calendar.md](09_calendar.md)。
-- 使用方：`groupByDates` 按订单出场时间归组（日粒度 `1d` 下取订单品种的出场交易日；`bt_legacy_date_groups`/`bt_compat: v0.9` 经 `Config.LegacyDateGroups()` 改回入场时间）；`web/live/portfolio` 的 `get_today_stats`（`/today_num`）统计出场落在品种当前交易日的完成订单与持仓盈亏（`web/live/common/tradingday.go` 的 `OnCurrentTradingDay`，回看 10 天）；`get_statistics`（`/statistics`）把完成订单利润按出场交易日（`realisedByDay`，与 `/today_num` 同口径）汇总成日盈亏序列，再算期望值与最大回撤。日口径约定：已实现盈亏归出场日，`groupByDates` 同口径（v0.9.7 夹具 212 单的季度分组：11 行全部不同，20 单换了季度；`bt_compat: v0.9` 下的行数与订单数与 v0.9.7 报告完全一致，测试 `TestLegacyDateGroupsReproduceTheV097Report`）。
+- 使用方：`groupByDates` 按订单出场时间归组（日粒度 `1d` 下取订单品种的出场交易日；`bt_legacy_date_groups`/`bt_compat: v0.9` 经 `Config.LegacyDateGroups()` 改回入场时间）；`web/live/portfolio` 的 `get_today_stats`（`/today_num`）统计出场落在品种当前交易日的完成订单与持仓盈亏（`web/live/common/tradingday.go` 的 `OnCurrentTradingDay`，回看 10 天）；`get_statistics`（`/statistics`）把完成订单利润按出场交易日（`realisedByDay`，与 `/today_num` 同口径）汇总成日盈亏序列，再算期望值与最大回撤（执行账户下先把未落库的未平仓投影并入已落库订单，首末入场时间按订单的实际入场时间取最早与最晚）。日口径约定：已实现盈亏归出场日，`groupByDates` 同口径（v0.9.7 夹具 212 单的季度分组：11 行全部不同，20 单换了季度；`bt_compat: v0.9` 下的行数与订单数与 v0.9.7 报告完全一致，测试 `TestLegacyDateGroupsReproduceTheV097Report`）。
 
 **日收益网格**
 

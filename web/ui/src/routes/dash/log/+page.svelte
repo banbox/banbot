@@ -331,7 +331,8 @@
 			{/if}
 		{:else}
 			<pre
-				class="bb-log px-3 py-2 font-mono text-xs leading-[1.45]">{#each shownLines as line, i (i)}<span
+				class="bb-log px-3 py-2 font-mono text-xs leading-[1.45]"
+				style="--bb-log-max-h: none">{#each shownLines as line, i (i)}<span
 						class="bb-log-line"
 						class:text-error={line.level === 'ERROR'}
 						class:text-warning={line.level === 'WARN'}

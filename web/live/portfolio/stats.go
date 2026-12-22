@@ -230,6 +230,14 @@ func (h *Portfolio) statisticsCore(ctx context.Context, acc string) (*accountSta
 	if err != nil {
 		return nil, err
 	}
+	// an execution-backed runtime stores closed orders only: add its open projections like /orders does
+	if h.OrderReadExecutionBacked(acc) {
+		projected, err := h.projectedOpenOrders(ctx, acc, newBotOrderFilter(BotOrderArgs{}, false), BotOrderArgs{})
+		if err != nil {
+			return nil, err
+		}
+		orders = append(orders, projected...)
+	}
 	_, _, backed, _ := h.ExecutionAccount(acc)
 	var wallets *acct.VenueBalances
 	if !backed {
@@ -299,7 +307,18 @@ func (h *Portfolio) statisticsCore(ctx context.Context, acc string) (*accountSta
 	profitFactor := winValue / max(1e-6, math.Abs(lossValue))
 	winRate := float64(winNum) / float64(max(1, doneNum))
 
-	firstEntMs, lastEntMs := entrySpan(orders)
+	// the database returns orders by ID, not by entry time
+	firstEntMs, lastEntMs := int64(0), int64(0)
+	for _, od := range orders {
+		if od.Status < ormo.InOutStatusPartEnter || od.Status > ormo.InOutStatusFullExit {
+			continue
+		}
+		at := od.RealEnterMS()
+		if firstEntMs == 0 || at < firstEntMs {
+			firstEntMs = at
+		}
+		lastEntMs = max(lastEntMs, at)
+	}
 
 	expProfit, expRatio := stats.CalcExpectancy(dayProfits)
 	var totalLegal float64
@@ -312,7 +331,7 @@ func (h *Portfolio) statisticsCore(ctx context.Context, acc string) (*accountSta
 		totalLegal = wallets.TotalLegal(nil, true)
 	}
 	initBalance := totalLegal - profitSum
-	ddPct, ddVal, _, _, _, _ := stats.CalcMaxDrawDown(dayProfits, initBalance)
+	ddPct, ddVal := accountDrawdown(dayProfits, initBalance)
 
 	jobs := h.Jobs(acc)
 	pairs := make(map[string]bool)
@@ -586,17 +605,9 @@ func (h *Portfolio) groupStaCore(ctx context.Context, acc string, data groupStat
 	return &GroupStaPage{SchemaVersion: common.SchemaGroupStats, Items: staList}, nil
 }
 
-// entrySpan is the earliest and latest entry time of the orders that have entered, in any query order (0, 0 = none).
-func entrySpan(orders []*ormo.InOutOrder) (first, last int64) {
-	for _, od := range orders {
-		if od.Status < ormo.InOutStatusPartEnter || od.Status > ormo.InOutStatusFullExit {
-			continue
-		}
-		ms := od.RealEnterMS()
-		if first == 0 || ms < first {
-			first = ms
-		}
-		last = max(last, ms)
-	}
-	return first, last
+// accountDrawdown is the deepest daily drawdown (ratio, amount) of an account. The starting balance is the
+// first peak: a loss on the first traded day is a drawdown.
+func accountDrawdown(dayProfits []float64, initBalance float64) (float64, float64) {
+	pct, val, _, _, _, _ := stats.CalcMaxDrawDown(append([]float64{0}, dayProfits...), initBalance)
+	return pct, val
 }
