@@ -316,7 +316,7 @@ func (h *Portfolio) statisticsCore(ctx context.Context, acc string) (*accountSta
 		totalLegal = wallets.TotalLegal(nil, true)
 	}
 	initBalance := totalLegal - profitSum
-	ddPct, ddVal, _, _, _, _ := stats.CalcMaxDrawDown(dayProfits, initBalance)
+	ddPct, ddVal := accountDrawdown(dayProfits, initBalance)
 
 	jobs := h.Jobs(acc)
 	pairs := make(map[string]bool)
@@ -588,4 +588,11 @@ func (h *Portfolio) groupStaCore(ctx context.Context, acc string, data groupStat
 		})
 	}
 	return &GroupStaPage{SchemaVersion: common.SchemaGroupStats, Items: staList}, nil
+}
+
+// accountDrawdown is the deepest daily drawdown (ratio, amount) of an account. The starting balance is the
+// first peak: a loss on the first traded day is a drawdown.
+func accountDrawdown(dayProfits []float64, initBalance float64) (float64, float64) {
+	pct, val, _, _, _, _ := stats.CalcMaxDrawDown(append([]float64{0}, dayProfits...), initBalance)
+	return pct, val
 }
