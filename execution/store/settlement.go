@@ -261,7 +261,7 @@ func (s *Store) ApplyFunding(ctx context.Context, event FundingSettlement) (bool
 			if a != b {
 				return errors.New("execution: funding instrument revision mismatch")
 			}
-			amount := event.Instrument.Notional(lot.SignedSteps, event.Mark).Mul(event.Rate).Neg()
+			amount := event.Instrument.FundingCash(lot.SignedSteps, event.Mark, event.Rate)
 			lot.Funding = lot.Funding.Add(amount)
 			if err := s.WriteLot(tx, lot); err != nil {
 				return err
@@ -292,7 +292,7 @@ func (s *Store) ApplyFunding(ctx context.Context, event FundingSettlement) (bool
 				// Like virtual lots, quarantine accrues the modelled funding for
 				// its signed exposure. Only the unexplained remainder is residual;
 				// both postings remain in unassigned cash until explicit adoption.
-				amount := event.Instrument.Notional(external.SignedSteps, event.Mark).Mul(event.Rate).Neg()
+				amount := event.Instrument.FundingCash(external.SignedSteps, event.Mark, event.Rate)
 				external.Funding = external.Funding.Add(amount)
 				externalBody, err = ledger.Payload(external)
 				if err != nil {
@@ -313,8 +313,12 @@ func (s *Store) ApplyFunding(ctx context.Context, event FundingSettlement) (bool
 			return err
 		}
 		if event.Modelled {
-			// no venue amount: the account settles exactly what its positions were charged
-			event.AccountAmount = assigned
+			// no venue amount: the account settles what a venue charges its net holding, per side, as the Book's
+			// funding event (and so the simulated venue) computes it. What the lots' own rounding leaves over is
+			// the residual below.
+			if event.AccountAmount, err = s.modelledFunding(tx, event); err != nil {
+				return err
+			}
 		}
 		residual := event.AccountAmount.Sub(assigned)
 		if !residual.IsZero() {
@@ -332,6 +336,19 @@ func (s *Store) ApplyFunding(ctx context.Context, event FundingSettlement) (bool
 		return nil
 	})
 	return applied, err
+}
+
+func (s *Store) modelledFunding(tx *StoreTxn, event FundingSettlement) (dnum.Dec, error) {
+	b, bi, err := s.txBookFor(tx, event.Instrument)
+	if err != nil {
+		return dnum.Zero, err
+	}
+	p, err := b.PeekPosition(bi.ID)
+	if err != nil {
+		return dnum.Zero, err
+	}
+	i := event.Instrument
+	return i.FundingCash(p.Long.Total(), event.Mark, event.Rate).Add(i.FundingCash(-p.Short.Total(), event.Mark, event.Rate)), nil
 }
 
 type ExternalPositionEvent struct {

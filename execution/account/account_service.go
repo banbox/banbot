@@ -403,6 +403,17 @@ func (b *SharedAccountBorrow) reconcile(id string, nowMS int64, finality *string
 			if err != nil {
 				return err
 			}
+			if !cash.Equal(local.AccountSettledCash) {
+				restated, err := s.restatePaperRounding(ctx, cash, nowMS)
+				if err != nil {
+					return err
+				}
+				if restated {
+					if local, err = s.AccountStore.Snapshot(ctx); err != nil {
+						return err
+					}
+				}
+			}
 			if s.Opts.TakeoverStrategy != "" && takeoverSnapshotMatches(local, cash, venue.Positions) {
 				records, err := s.AccountStore.AutoTakeoverExternal(ctx, s.Opts.TakeoverStrategy, nowMS)
 				if err != nil {
@@ -433,6 +444,15 @@ func (b *SharedAccountBorrow) reconcile(id string, nowMS int64, finality *string
 		b.service.NotifyCommitted()
 	}
 	return err
+}
+
+// restatePaperRounding lets a simulated account that booked funding unrounded reconcile again (see
+// Store.RestatePaperRounding). A real venue's account is never restated.
+func (s *SharedAccount) restatePaperRounding(ctx context.Context, venueCash dnum.Dec, nowMS int64) (bool, error) {
+	if _, simulated := AsSimulated(s.Opts.Adapter); !simulated {
+		return false, nil
+	}
+	return s.AccountStore.RestatePaperRounding(ctx, venueCash, nowMS)
 }
 
 // RecoverPersisted refreshes all transmitted durable orders before startup

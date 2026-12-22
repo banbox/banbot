@@ -331,6 +331,9 @@ func (b *SharedAccountBorrow) AmendRegistration(caller context.Context, a Regist
 			if err != nil {
 				return err
 			}
+			if _, err := s.restatePaperRounding(ctx, venueCash, a.AtMS); err != nil {
+				return err
+			}
 			part := func(ctx context.Context, cash dnum.Dec) error { return s.amendLedger(ctx, a, venue, cash) }
 			if a.Paper != nil {
 				// the simulated venue refuses a cost change while it holds anything, before the ledger is asked: name

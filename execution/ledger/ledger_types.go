@@ -146,6 +146,13 @@ func (i Instrument) Notional(steps int64, price dnum.Dec) dnum.Dec {
 	return units.Mul(price)
 }
 
+// FundingCash is the cash one funding settlement moves for signed steps (positive long): rate x notional rounded
+// to MoneyScale, paid by longs and received by shorts at a positive rate. It is the one rounding rule of funding:
+// the simulated venue (per side) and the account ledger (per lot) both use it, so their cash agrees to the digit.
+func (i Instrument) FundingCash(steps int64, price, rate dnum.Dec) dnum.Dec {
+	return i.Notional(steps, price).Mul(rate).Neg().Round(i.MoneyScale)
+}
+
 // units is the quantity of steps times the contract size: base units of a linear or spot instrument, the face
 // value in the quote currency of an inverse contract.
 func (i Instrument) units(steps int64) dnum.Dec {
