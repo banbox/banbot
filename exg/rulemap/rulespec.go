@@ -20,6 +20,18 @@ func RuleScope(venueID string, market *banexg.Market) string {
 	return venueID
 }
 
+// QtyMultiplier is rule.Spec.Multiplier, the value of one quantity unit per unit of price, of a venue contract size.
+// banexg amounts of crypto markets (asset "" or "crypto") are base-asset units unless the contract is inverse (the
+// adapter converts from and to contracts with the contract size, see banexg.Order), so one unit is worth one base
+// asset and the contract size must not be applied again. Inverse contracts count contracts (their size is the face
+// value) and lot-quoted markets (any other asset) count lots: both keep the contract size. An unknown size stays 0.
+func QtyMultiplier(asset string, inverse bool, contractSize float64) float64 {
+	if contractSize > 0 && !inverse && (asset == "" || asset == banexg.AssetCrypto) {
+		return 1
+	}
+	return contractSize
+}
+
 // RuleSpec builds the neutral instrument facts the rule package resolves a RuleSet from. Every field is copied
 // or derived from what banexg reports about the market; nothing is decided from venue or market names. A fact
 // banexg does not report stays unknown (the zero value), which makes the rule profile supply it.
@@ -28,7 +40,7 @@ func RuleScope(venueID string, market *banexg.Market) string {
 //   - Kind: option, perp (a swap, or any other contract without expiry), future (a dated contract), else spot.
 //   - Product of derivatives: Market.Product, the product root in the listing exchange's spelling (Underlying of a
 //     listed future is the same string); Market.Underlying when the adapter does not fill Product.
-//   - Multiplier: Market.ContractSize. Tick: the price precision as a step; Ticks: Market.Ticks.
+//   - Multiplier: QtyMultiplier of Market.ContractSize. Tick: the price precision as a step; Ticks: Market.Ticks.
 //   - QtyStep: the amount precision as a step. For stocks banexg reports the share step there (1, or the
 //     fractional step), never the board lot. Lot: StockSpec.LotSize, the board lot; the minimum and increment of
 //     buys are MinBuyQty/BuyQtyStep below. MinQty/MaxQty: Limits.Amount; MinNotional: Limits.Cost.Min.
@@ -53,7 +65,7 @@ func RuleSpec(venueID string, market *banexg.Market) (rule.Spec, error) {
 	spec := rule.Spec{
 		Symbol: market.Symbol, Scope: scope, Asset: market.Asset, Kind: rule.KindSpot,
 		Base: market.Base, Quote: market.Quote, Settle: market.Settle, Inverse: market.Inverse,
-		Multiplier: market.ContractSize,
+		Multiplier: QtyMultiplier(market.Asset, market.Inverse, market.ContractSize),
 		MinQty:     market.Limits.Amount.Min, MaxQty: market.Limits.Amount.Max,
 		MinNotional: market.Limits.Cost.Min, MaxLeverage: market.Limits.Leverage.Max,
 		MarginRate: market.MarginRate, Status: market.Status,

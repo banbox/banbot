@@ -1125,7 +1125,7 @@ The tables below are generated from the configuration struct tags (`config/types
 | `instrument` | `bond` | Bond terms (face value, annual coupon rate, coupon frequency, issue and maturity time, day count, quantity unit, quote mode); only valid with valuation spot. |
 | `instrument` | `settlement_currency` | Currency in which this instrument's profit, fees and margin are settled (nonempty, no surrounding spaces). |
 | `instrument` | `quantity_step` | Smallest tradable quantity increment (positive decimal); the ledger counts quantity in whole steps, so notional = steps x quantity_step x contract_size x price. |
-| `instrument` | `contract_size` | Underlying units per contract (positive decimal; 1 for spot), the multiplier in notional and profit calculation. |
+| `instrument` | `contract_size` | Value of one ledger quantity unit (positive decimal), the multiplier in notional and profit calculation. Crypto spot and linear contracts count base units, so it is 1 (not the venue's contract size, also on OKX, Gate and the like); inverse contracts take the quote-currency face value per contract; lot-quoted futures and CFDs the underlying units per lot. |
 | `instrument` | `price_tick` | Minimum price increment (positive decimal) the instrument's prices are quoted in. |
 | `instrument` | `money_scale` | Decimal places (0..18) that money amounts are rounded to; it matters where results are not finite decimals, such as inverse contract notional (rounded half-up). |
 | `instrument` | `min_steps` | Minimum order size in quantity steps (nonnegative integer); smaller orders are rejected. Ignored when dated rule versions are attached, then the rule set of that time applies. |

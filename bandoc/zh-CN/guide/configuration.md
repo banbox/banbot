@@ -1121,7 +1121,7 @@ accounts:
 | `instrument` | `bond` | 债券条款（面值、年票息率、付息频率、发行与到期时间、计息规则、数量单位、报价方式），只能与 spot 估值一起使用。 |
 | `instrument` | `settlement_currency` | 该品种的盈亏、手续费和保证金的结算币种（非空、首尾无空白）。 |
 | `instrument` | `quantity_step` | 最小可交易数量步长（正十进制数）。账本按整数步长记数量，名义金额 = 步数 × quantity_step × contract_size × 价格。 |
-| `instrument` | `contract_size` | 每张合约对应的标的数量（正十进制数，现货为 1），是名义金额和盈亏计算中的乘数。 |
+| `instrument` | `contract_size` | 账本一个数量单位的价值（正十进制数），是名义金额和盈亏计算中的乘数。加密货币现货与线性合约的数量是基础币，填 1（不是场所的张面值，OKX、Gate 等也一样）；反向合约填每张的计价币面值；期货、CFD 等按手计价的品种填每手对应的标的数量。 |
 | `instrument` | `price_tick` | 品种报价的最小价格变动单位（正十进制数）。 |
 | `instrument` | `money_scale` | 金额取整的小数位数（0 到 18），用于结果不是有限小数的场景，例如反向合约名义金额（四舍五入）。 |
 | `instrument` | `min_steps` | 最小下单量，以数量步长数计（非负整数），小于它的订单会被拒绝。绑定了带日期的规则版本时不再使用，改按当时的规则集。 |

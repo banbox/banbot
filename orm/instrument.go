@@ -147,6 +147,8 @@ func (s *Instrument) Normalize() {
 	if s.Asset == "" {
 		s.Asset = banexg.AssetCrypto
 	}
+	// rows stored with the venue's contract size of a base-unit market read as the multiplier they mean
+	s.Multiplier = rulemap.QtyMultiplier(s.Asset, s.Inverse, s.Multiplier)
 	if s.Kind == "" {
 		s.Kind = KindSpot
 	}
