@@ -2,6 +2,8 @@ package config
 
 import (
 	"strings"
+
+	"github.com/banbox/banbot/pkg/textx"
 )
 
 /*
@@ -34,7 +36,7 @@ func (c *Config) Desensitize() *Config {
 		}
 	}
 	if res.Database != nil {
-		res.Database.Url = ""
+		res.Database.Url, res.Database.SIDRegistryURL = "", ""
 	}
 	for name, channel := range res.RPCChannels {
 		redactChannel(channel)
@@ -42,7 +44,7 @@ func (c *Config) Desensitize() *Config {
 	}
 	res.Mail = nil
 	if res.SignalPush != nil {
-		res.SignalPush.Secret = ""
+		res.SignalPush.Secret, res.SignalPush.Addr = "", textx.MaskDBUrl(res.SignalPush.Addr)
 	}
 	if api := res.APIServer; api != nil {
 		api.JWTSecretKey = ""
@@ -57,7 +59,7 @@ func (c *Config) Desensitize() *Config {
 	}
 	for _, model := range res.LLMModels {
 		if model != nil {
-			model.APIKey = ""
+			model.APIKey, model.BaseURL = "", textx.MaskDBUrl(model.BaseURL)
 		}
 	}
 	return res

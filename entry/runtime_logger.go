@@ -49,6 +49,22 @@ func openEntryLogger(opts config.LogOptions, location *time.Location) (*zap.Logg
 	return openLogger(opts, location, true)
 }
 
+// captureGlobalLog sends the process-wide banexg logger (spider, trader, data feeds, order managers) to the
+// outputs of this command while a live robot runs, so the run log file holds the whole run and the dashboard log
+// page is not empty. Only a command line that owns its process takes over the global logger; an embedding host
+// keeps its own. The returned function restores the previous logger.
+func (s *explicitEntrySession) captureGlobalLog() func() {
+	if s == nil || s.root == nil || !s.root.ownsDisplay.Load() || s.logger == nil || s.logOptions.File == "" {
+		return func() {}
+	}
+	previous := log.L()
+	install := func(logger *zap.Logger) {
+		log.ReplaceGlobals(logger, &log.ZapProperties{Core: logger.Core(), Level: zap.NewAtomicLevelAt(logger.Level())})
+	}
+	install(s.logger.WithOptions(zap.AddCallerSkip(1)))
+	return func() { install(previous) }
+}
+
 // openLogger builds the command logger; toStdout=false keeps the output in the log file only (in-process
 // back-tests of a server whose stdout belongs to the server).
 func openLogger(opts config.LogOptions, location *time.Location, toStdout bool) (*zap.Logger, func(), *errs.Error) {

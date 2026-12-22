@@ -34,8 +34,9 @@ func (in *packageCreateIn) Validate() error {
 	return devapi.WorkspaceError((*pkg.Request)(in).Normalize())
 }
 
-// packageOps are the live deployment package operations under /api/dev. Creating or cancelling a package is
-// a Web UI action only (the creation reply carries the one-time access key, which must never reach a model);
+// packageOps are the live deployment package operations under /api/dev. Creating, resuming, releasing and
+// cancelling a package are Web UI actions only (create and resume replies carry the access key, which must
+// never reach a model);
 // the status read is shared with the MCP tool get_deploy_package_status, whose reply has no download link.
 // The zip download (GET /deploy_package_file) streams a file and stays a hand-written route, mounted behind
 // the same base.SameOriginGuard guard as these operations.
@@ -51,6 +52,14 @@ func (s *Handlers) packageOps() []op.Op {
 		devapi.WsBind(s, m("cancel_deploy_package", "/deploy_package_cancel", "Cancel a running deployment package build", op.Edit),
 			func(_ context.Context, s *Handlers, in pkg.IDIn) (pkg.CancelOut, error) {
 				return s.packages.Cancel(in.ID)
+			}),
+		devapi.WsBind(s, m("resume_deploy_package", "/deploy_package_resume", "Find the package build a reloaded Web page continues, with its not yet released access key", op.Edit),
+			func(_ context.Context, s *Handlers, _ struct{}) (pkg.ResumeOut, error) {
+				return s.packages.Resume(), nil
+			}),
+		devapi.WsBind(s, m("release_deploy_package", "/deploy_package_release", "Forget the stored access key of a package build once the browser holds it", op.Edit),
+			func(_ context.Context, s *Handlers, in pkg.ReleaseIn) (pkg.ReleaseOut, error) {
+				return s.packages.Release(in)
 			}),
 		devapi.WsBind(s, m("get_deploy_package_status", "/deploy_package_status", "Read the build state of a server deployment package started in the Web UI. The package and its access key are downloaded in the browser only", op.Read),
 			func(ctx context.Context, s *Handlers, in pkg.IDIn) (pkg.Status, error) {

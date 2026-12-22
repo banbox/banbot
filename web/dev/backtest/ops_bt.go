@@ -42,6 +42,9 @@ func (s *Handlers) BtReportOps() []op.Op {
 			Meta: op.Meta{Name: "backtest_preflight_ui", Method: "POST", Path: "/backtest_preflight", Level: op.Read, NoMCP: true,
 				Summary: "Validate editor YAML and inspect local K-line coverage"},
 			Handle: func(ctx context.Context, s *Handlers, in PreflightArgs) (*common.BacktestInspection, error) {
+				if _, err := s.DraftSecrets.Resolve(op.PrincipalSameOrigin(ctx), in.Configs, in.Paths); err != nil {
+					return nil, HttpFailure(err)
+				}
 				inspection, err := s.BacktestPreflightInspection(ctx, &in)
 				switch {
 				case errors.Is(err, wresearch.ErrPreflightUnavailable):

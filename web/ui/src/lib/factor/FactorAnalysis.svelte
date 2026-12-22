@@ -1,8 +1,10 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
 	import * as m from '$lib/paraglide/messages.js';
+	import RunIssues from './RunIssues.svelte';
 	import { Notice } from '$lib/ui';
 	import SeriesChart from './SeriesChart.svelte';
+	import { analysisProblems } from './problems';
 	import {
 		count,
 		duration,
@@ -67,6 +69,10 @@
 	const redundancy = $derived(strategy?.redundancy ?? null);
 	const returns = $derived(list(strategy?.factor_returns));
 	const noLags = $derived(columns.length > 0 && columns.every((c) => !c.decay));
+	const noReturns = $derived(
+		columns.length > 0 &&
+			columns.every((c) => list(c.labels).every((l) => !l.sections && l.matured_sections))
+	);
 	const noGroups = $derived(
 		columns.length > 0 && columns.every((c) => list(c.labels).every((l) => !list(l.groups).length))
 	);
@@ -122,15 +128,9 @@
 {/snippet}
 
 <div class="space-y-5 py-3">
-	{#if list(analysis.issues).length}
-		<div class="space-y-1 px-4">
-			{#each list(analysis.issues) as issue, i (i)}
-				<Notice tone={issue.severity === 'error' ? 'error' : 'warn'}>
-					<span class="font-mono">{issue.code}</span>
-					{issue.message}
-				</Notice>
-			{/each}
-		</div>
+	<RunIssues problems={analysisProblems(analysis)} />
+	{#if noReturns}
+		<Notice tone="warn">{m.fa_no_returns()}</Notice>
 	{/if}
 
 	{#if !strategy}

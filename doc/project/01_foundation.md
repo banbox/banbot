@@ -80,6 +80,7 @@
 | `config/policy_params.go` | `RunPolicyConfig` 的参数方法（`ID/Key/OdDirt/Param/Def/DefInt/Require/Requiref/HyperParams/MergeDefsFrom/KeepHyperOnly/ToYaml/PairDup`）与 `BadParamError` |
 | `config/accessors.go` | `Config` 的只读访问器（`StaticPairs/Strats/RunTimeFrames/ShowPairs/FreshEquity/RulesBeforeFirst`）、`DumpYaml/HashCode`、`SplitTimeFrames`、`StratPerfConfig.Validate` |
 | `config/redact_text.go` | `RedactConfigText(text)`：配置文本（YAML/JSON）的展示用遮蔽，不要求通过校验（可解析则按 yaml.Node 只掩取值：键名、键序、嵌套、锚点/别名、注释、flow 写法保留，别名指向凭据时掩被指向的节点，注释内的 `key: 值` 行按同一规则掩；不可解析或只有注释时 `redactLines` 按缩进跟踪路径，凭据键/块之下的所有行都掩，失败即关闭、不会原样返回；`TestRedactConfigTextProperties*` 对 21 份升级夹具、示例配置与对抗形态断言：输出可解析、键路径集相等、密值不出现、`${VAR}` 保留、幂等）；规则复用 `secretKeyName`、`channelSecretKey`（`redactChannel` 的键集合）与 `redactedValue`：凭据键名（含未知键）、`mail`/`venues`/`accounts.*.prod|test`/`markets.*.options`/`api_server.mcp.gateway_*` 整块、`database.url`/`sid_registry_url`、含 `dsn`/`webhook` 的键、含 `user:password@` 的值；`${VAR}` 占位符保留（`:-默认值` 被遮蔽） |
+| `config/secret_mask.go` | 配置文档的单值级凭据判定与原地遮蔽/还原（`SecretScalar`、`MaskSecrets`、`MaskConfigFile`、`RestoreConfigFile`），供 Web 编辑器与草稿使用 |
 | `config/clone.go` `config/desensitize.go` | 反射一次性深拷贝（`Config.Clone`、`CloneForRun` 去掉 `api_server/rpc_channels/mail`、`RunPolicyConfig.Clone` 另复制超参定义缓存）；`Config.Desensitize`（去掉凭据与密钥后的副本） |
 | `config/llm_section.go` `config/local_config.go` | `llm_models` 段读取与 `GetLLMModel(Names)`；`UpdateLocal(dataDir, …)`/`MergeConfigPaths`（docker 启动时把额外 YAML 合并写入 `config.local.yml`） |
 | `config/perf_io.go` `config/timerange.go` `config/export_config.go` | `LoadPerfsWithCoreState`；`ParseTimeRange`；`GetExportConfig/ExportConfig.Validate` |
@@ -481,7 +482,7 @@ Runtime 路径不读取下列状态；它们服务于无 Runtime 的命令行维
 
 ### 密钥处理（当前实现）
 
-- 凭据只存在于 `accounts.<name>.prod|test`（`ApiSecretConfig`）；`Config.Desensitize()`（用于结果落盘与展示的配置副本）丢弃账户的整个 `prod/test`、`venues`、市场 `options`、`database.url`、通知渠道的 secret/token、`signal_push.secret`、`api_server.jwt_secret_key`、`api_server.users[*].{pwd,pwd_hash}` 与 `llm_models.*.api_key` 等；`EffectiveYAML(true)` 经 `redactAccountCredentials` 遮蔽除 `uid` 外的凭据字段与 `extra` 的每个值。
+- 凭据只存在于 `accounts.<name>.prod|test`（`ApiSecretConfig`）；`Config.Desensitize()`（用于结果落盘与展示的配置副本）丢弃账户的整个 `prod/test`、`venues`、市场 `options`、`database.url`/`sid_registry_url`、LLM `base_url` 与 `signal_push.addr` 内嵌的账号口令、通知渠道的 secret/token、`signal_push.secret`、`api_server.jwt_secret_key`、`api_server.users[*].{pwd,pwd_hash}` 与 `llm_models.*.api_key` 等；`EffectiveYAML(true)` 经 `redactAccountCredentials` 遮蔽除 `uid` 外的凭据字段与 `extra` 的每个值。
 - 凭据的位置分两级：用户级 YAML 只写 `markets`、`run_policy`、`data`、`execution` 等策略与数据选择；`venues`、`accounts`、`database`、通知渠道等凭据与账户绑定放 worker 本地 `config.local.yml`，或在任一层用 `${VAR}` 引用环境变量。层顺序固定为 `config.yml` → `config.local.yml` → 各 `--config`（按出现顺序）→ `--config-data`，后者覆盖前者。`Desensitize()` 对通知渠道（含账户级 `rpc_channels`）丢弃名含 secret/token/password/key 等的键及 `corp_id/chat_id/agent_id/url/proxy/touser/webhook/key`；回测/优化/组合结果里写出的配置快照都经它。
 - 配置文本展示前经 `config.RedactConfigText`（含无法通过校验的输入）；配置问题与日志经 `config.RedactText`（连接串）与 `Scrub(msg, Spec.SecretValues())` 清洗；Web 设置 YAML（`web/workspace/setup/yaml.go`）遮蔽敏感键名。
 - `scripts/china.py` 的 tushare token 来自环境变量 `TUSHARE_TOKEN`；密钥不得写入代码库。
@@ -636,7 +637,7 @@ Runtime 路径不读取下列状态；它们服务于无 Runtime 的命令行维
 1. 在 `config/types.go` 的 `Config`（或相应嵌套结构、`RunPolicyConfig`）中加字段，带 `yaml` 与 `mapstructure` tag，并在 `schema`/`doc`/`doc_zh` tag 中声明必填、枚举、范围、默认值与说明（见 `config/schema.go` 的语法）。已知键检查、JSON Schema 与 bandoc 键参考表都从这些 tag 派生，不需要另外登记。
 2. 若字段是 map 或 list 且希望整块替换（而不是深合并），加入 `config/types.go` 的 `noExtends`。
 3. 深拷贝是 `config/clone.go` 的反射遍历，新增字段自动覆盖；只有非导出状态需手写（`RunPolicyConfig.defs`）。
-4. 若是密钥、口令，需更新 `(*Config).Desensitize()`（`config/desensitize.go`）与 `redactConfigFields`（`config/spec.go`）。账户凭据已整体覆盖：`Desensitize` 丢弃整个 `prod`/`test`；`EffectiveYAML(true)` 经 `redactAccountCredentials` 遮蔽除 `uid` 外的全部字段及 `extra` 的每个值；Web 设置 YAML（`web/workspace/setup/yaml.go`）遮蔽敏感键名及 `accounts.<name>.(prod|test).extra` 下的每个值。
+4. 若是密钥、口令，需更新 `(*Config).Desensitize()`（`config/desensitize.go`）与 `redactConfigFields`（`config/spec.go`）。账户凭据已整体覆盖：`Desensitize` 丢弃整个 `prod`/`test`；`EffectiveYAML(true)` 经 `redactAccountCredentials` 遮蔽除 `uid` 外的全部字段及 `extra` 的每个值；Web 侧视图另见 `config.SecretScalar`；Web 设置 YAML（`web/workspace/setup/yaml.go`）遮蔽敏感键名及 `accounts.<name>.(prod|test).extra` 下的每个值。
 5. 默认值用 `schema:"default=…"`；需要把 nil 子结构分配出来的用 `init`。接受拼写变体的枚举（如 `markets.<label>.type`）加 `hint`，只作文档与 Schema，由各自的 normalizer 强制。市场、场所、账户绑定相关的跨字段校验写在 `NormalizeMarkets`。
 6. 若是高级覆盖（data/execution/accounts/factor），在 `config/advanced.go` 的 `advancedSections`（允许键）与 `advancedRules`（值规则）中登记，并在 `accountExecutionKeys` / `factorPolicyKeys` 中保持一致，同时在 `config/advanced_docs_*.go` 补 `<区块名>.<键>` 的中英文说明。`config/doc_coverage_test.go` 的 `TestEveryConfigKeyIsDocumented` 与 `TestJSONSchemaDescribesEveryProperty` 要求每个结构体键有 `doc`/`doc_zh`、每个高级键有说明，没有例外；改完运行 `UPDATE_CONFIG_DOCS=1 go test ./config -run TestGeneratedConfig` 重新生成 `doc/config.schema.json` 与 bandoc 键参考表。
 7. 改完运行 `UPDATE_CONFIG_DOCS=1 go test ./config -run TestGeneratedConfig` 重新生成 `doc/config.schema.json` 与 bandoc 配置指南的键参考表（过期测试会在漏掉时失败），并检查 `DumpYaml` / `HashCode` / `EffectiveYAML` 的输出是否仍可回读（`config/shallow_test.go` 有往返测试）。

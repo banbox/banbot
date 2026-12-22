@@ -72,7 +72,7 @@
 | | `instrument_rules.go` | `RunImportRules(ctx, p, ImportRulesRequest, out)`：解析文件或经 `venue.MarketHistoryProvider` 取历史市场表，调用 `ImportRuleVersions` 写入历史规则版本，格式见 §4.1。 |
 | | `series.go`、`refseries_sync.go`、`fin_down.go` | `RunSeriesDown`（`series down`，第三方时序覆盖范围补齐）与 `RegisteredSeriesSources`（`series list`）；`RunRefSync`（`series ref-sync`）：成员关系（指数成分、行业）、汇率、收益率曲线、隔夜融资利率（`--swap`）与债券条款（`--bonds`）的同步；`RunFinDown`（`series fin-down`）：下载配置品种或 `--pairs` 的基本面，`--statements`、`--since`、`--force`，输出按报表汇总（`fundamentals.DownFundamentals`）。 |
 | | `runtime_web.go`、`inprocess_backtest.go` | 开发 Web 与 MCP 的运行时工厂 `NewDevWebServer`/`NewDevMCPServer`。`InProcessBacktests`（`sched.Executor` 的进程内实现）：解析任务 `Args`，按“市场/场所/数据目录/数据库”分组各开一个 session 与共享 `opt.TrialRunner`，每个回测在基础运行时的 fork 上运行，`opt.BacktestOptions.Logger` 提供任务自己的 logger（`openLogger(..., toStdout=false)` 只写任务 `out.log`）；`newBacktestExecutor` 按 `BANBOT_BACKTEST_EXECUTOR` 选择进程内（默认）或子进程（`subprocess`）。 |
-| | `runtime_logger.go`、`buffered_log.go`、`profiles.go` | 日志装配（`openEntryLogger`/`openLogger`）；`config.LogOptions.Buffered`（显式回测会话与进程内回测任务置位）经 `bufferedLogSyncer` 把日志行批量成 ≤4 KiB 的写入，行序与内容不变，满块、100 ms 定时、`Sync`（错误级日志、关闭）时落盘（`TestBufferedLogSyncerKeepsAllLinesInOrder`、`TestBufferedLogSyncerFlushesByTimer`）；`startProfilesFor`（CPU/内存 profile）。 |
+| | `runtime_logger.go`、`buffered_log.go`、`profiles.go` | 日志装配（`openEntryLogger`/`openLogger`）；`config.LogOptions.Buffered`（显式回测会话与进程内回测任务置位）经 `bufferedLogSyncer` 把日志行批量成 ≤4 KiB 的写入，行序与内容不变，满块、100 ms 定时、`Sync`（错误级日志、关闭）时落盘（`TestBufferedLogSyncerKeepsAllLinesInOrder`、`TestBufferedLogSyncerFlushesByTimer`）；`startProfilesFor`（CPU/内存 profile）。实盘/模拟盘命令默认日志文件为 `<数据目录>/logs/<name>-<命令>-<pid>.log`；拥有进程的命令行运行期间把进程级 banexg 日志器（spider、trader、撮合等库日志）也接到同一组输出（`captureGlobalLog`），仪表盘“日志”页读的就是该文件，返回前按配置凭据脱敏（`config.Scrub`）；嵌入宿主保留自己的日志器。 |
 | 会话与运行时 | `runtime_entry.go` | `explicitEntrySession`（持有 Process/存储/场所会话）与 `openExplicitEntrySession*`。`marketsFor` 按配置的 `markets`/`venues`/`accounts`、环境与是否实盘账户调用 `market.NewMarkets`，相同指纹的 Runtime 共享同一组场所会话，会话由 session 关闭。`newRuntime`（`composeRuntime` 后执行 `syncRuntime`：`Runtime.SyncMarkets` 与各场所杠杆档位初始化）与 `newStorageRuntime`（不带场所，仅存储、目录与配置）。时序回测/实盘/下载入口 `runExplicitBackTest*`、`runExplicitTrade*`、`runExplicitDownData`；优化与报告工具入口 `RunOptimization`（optimize、bt-opt、collect-opt、test-pickers）、`RunSimulation`（sim-bt）、`RunReport`（bt-result）、`RunBtFactors`（bt-factor），前两者共用 `trialRunner`（`opt.NewSharedTrialRunner`）。 |
 | | `runtime_markets.go` | 市场辅助：`marketForIdentity`/`identityConfig`/`identityRuntime`/`identityExchange`（把“场所 id + 市场类型”身份映射到 Runtime 的某个市场，否则派生单市场配置的子数据 Runtime）；`runtimeToolQueries`（见下方「按市场作用的命令行工具」）；`instrumentsByDataVenue`（按品种所属市场的行情场所分组）；`ensureVenues`/`accountVenue`/`accountMarkets`（建立场所会话与账户的下单场所市场）。 |
 | | `account_venue.go`、`ledger_host.go` | 执行账户的下单场所与品种：`accountVenue`、`bindAccount`（`config.BindAccount` 的类型化错误）、`resolveAccountVenue`、`accountMarketsView`、`accountUnits`/`bindingUnits`（按品种接受或以类型错误拒绝）、`settlementDomain`、`resolveAccount`、`bindingVenue`；`ledgerHost`（`venue.SettleHost` 的别名）、`ledgerSink`（在账户串行段内经 `SharedAccountBorrow.ApplySettle` 应用账本事件）、`ledgerSource`、`ruleBoundUnits`。详见 `05_biz_orders_live.md` §5a。 |
@@ -271,6 +271,12 @@ banbot tool compare-backtests /path/to/left-run /path/to/right-run
 
 **策略文件与构建**。`strat_tree`、`file_op`、`new_strat`、`text`、`texts`、`save_text`、`strategy_catalog`、`available_strats`；构建 `build_envs`、`build`；`GET task_artifact?id=` 下载构建二进制（原始响应，`dev/editor/task_build.go`）。
 
+**凭据不出服务端。** 开发端与其 MCP 工具返回的配置、任务记录和诊断不含明文凭据。判定规则统一在 `config.SecretScalar`/`MaskSecrets`（`config/secret_mask.go`）与 `RedactConfigText`：凭据键名、`database.url`/`sid_registry_url`、DSN 与 webhook、通知渠道的 token/收件人/代理、账户 `prod|test`（`uid` 除外）、场所与市场 `options`、网关凭据、带 `user:password@` 的任意值，以及注释掉的凭据行；纯 `${VAR}` 引用保留。
+
+- 编辑器读取（`text`、`texts`）把 YAML 文件里的凭据换成 `<secret:…>` 占位符，其余字节不变。`save_text` 与按内联 `configs` 运行/预检的请求从同名磁盘文件还原（`MaskConfigFile`/`RestoreConfigFile`）；占位符未知、被移到会显示该值的键上或服务已重启时返回错误，需重新读取。无法原地遮蔽（YAML 语法错误等）的文件整体脱敏显示，且不能用该视图覆盖原凭据。
+- `backtest_snapshot?config=true` 返回草稿占位符（`DraftSecrets`，同源提交时在 `run_backtest`、`run_backtest_grid`、`backtest_preflight` 还原）；任务行不带 `config` 字段；`bt_config`、预检的 `effective_config`、部署预览与 `download` 下载的 YAML 是只读脱敏副本。
+- 回归测试 `web/dev/secret_audit_test.go` 对含各类凭据的配置遍历全部 `GET` 路由。新增返回配置的出口须复用上述函数。
+
 **数据与品种**。
 
 - 路由：`symbol_info`、`symbol_gaps`、`symbol_data`、`series_ranges`、`symbols`、`data_tools`、`download`（附件下载，`download_file`）、`download_task`（数据下载任务状态）。
@@ -311,7 +317,7 @@ banbot tool compare-backtests /path/to/left-run /path/to/right-run
 
 - 脚本操作 `script/{list,history,runs,get,run,confirm_preview,activate,rollback,disable}`（`ScriptOps`，与实盘 `/api/bot/script/*` 的只读四个共用 `scriptmcp` 定义）。
 - 部署（逻辑在 `web/workspace/deploy.Paper`，路由为 `web/dev/deploy/ops_deploy.go` 的 `op.Operation`，经 `Paper.Guard` 要求本机密码模式与回环同源；`get_deploy_options`、`preview_deploy` 同时是研究 MCP 工具，其余仅 REST）：`GET /api/dev/deploy/options`、`POST /api/dev/deploy/preview` 和 `POST /api/dev/deploy/start` 预检并启动模拟盘。用 `GET /api/dev/deploy/runs` 或 `GET /api/dev/deploy/run?id=…` 观察，`POST /api/dev/deploy/stop` 请求优雅停机，`POST /api/dev/deploy/live-preview` 生成实盘配置差异和检查单。
-- 实盘部署包（构建逻辑在 `web/workspace/pkg.Service`，路由适配在 `web/dev/deploy/ops_package.go`）：`POST /api/dev/deploy_package`（`create_deploy_package`）创建导出任务并立即返回 `task_id` 与一次性访问信息 `access`；`GET /api/dev/deploy_package_status?id=`（`get_deploy_package_status`，同时是 MCP 工具，MCP 结果不含下载地址）查询 `building|ready|failed`、进度与下载地址；`POST /api/dev/deploy_package_cancel`（请求体 `{id}`）取消构建。三者是 `op.Operation`，响应为裸对象，均挂在 `base.SameOriginGuard` 之后。`GET /api/dev/deploy_package_file?id=` 下载 zip，是返回 `op.Stream` 的操作，同样挂 `base.SameOriginGuard`。构建任务写入任务中心由 `pkg.Journal` 接口注入（`dev/common/ops_package.go` 的 `PackageJournal`）。
+- 实盘部署包（构建逻辑在 `web/workspace/pkg.Service`，路由适配在 `web/dev/deploy/ops_package.go`）：`POST /api/dev/deploy_package`（`create_deploy_package`）创建导出任务并立即返回 `task_id` 与一次性访问信息 `access`；`GET /api/dev/deploy_package_status?id=`（`get_deploy_package_status`，同时是 MCP 工具，MCP 结果不含下载地址）查询 `building|ready|failed`、进度与下载地址；`POST /api/dev/deploy_package_cancel`（请求体 `{id}`）取消构建。`POST /api/dev/deploy_package_resume`（`resume_deploy_package`）返回最新的未关闭且处于构建中/已就绪的任务与尚未释放的 `access`；`POST /api/dev/deploy_package_release`（`{id,dismiss}`）清除服务端内存中的明文访问信息，`dismiss=true` 时不再续接。二者仅 Web UI 可用（不注册为 MCP 工具）。这些都是 `op.Operation`，响应为裸对象，均挂在 `base.SameOriginGuard` 之后。`GET /api/dev/deploy_package_file?id=` 下载 zip，是返回 `op.Stream` 的操作，同样挂 `base.SameOriginGuard`。构建任务写入任务中心由 `pkg.Journal` 接口注入（`dev/common/ops_package.go` 的 `PackageJournal`）。
 - 助手：`GET /api/dev/agent/status` 返回配置状态，`POST /api/dev/agent/chat` 以 SSE 返回对话和工具事件（含 `ui_cmd`），`POST /api/dev/agent/ui_result` 回传页面执行结果，均沿用开发 Web 的鉴权（`AgentLocalGuard`）。
 - 命令面板：`GET /api/dev/palette?q=` 沿用开发 Web 的回环与 Basic Auth 策略。搜索工作区 Go 策略源码路径、SQLite 中的回测、下载和优化任务类型与 ID，以及已缓存的品种。查询按字面匹配，每类最多 8 条。工作区扫描有深度及条目上限，数据源不可用或扫描预算不足时通过 `partial` 提示，保留可用结果。
 - 其他：`ws`（开发端状态 WebSocket）、`logs`（见上表 `dev/api_dev.go` 行）。
@@ -877,6 +883,7 @@ binance,BTC/USDT:USDT,2022-01-01,5,0.001,0.0004
 - 开发首页读取 `GET /api/dev/onboarding/status`，显示数据目录、数据库、行情、策略和首次回测的状态，并引导至安装说明、配置、行情缺口、示例策略、构建和回测。运行配置或存储未就绪时，开发服务进入仅设置模式，研究路由、任务调度和 MCP 等待重启后重新初始化；开发布局先读取 `GET /api/dev/setup/mode`，仅在服务开放研究路由时连接开发 WebSocket。
 - 浏览器只保存最近一次经开发端确认的回测或下载任务类型、任务 ID 和工作区标识。首页按当前工作区匹配记录，通过现有详情接口重新确认后生成站内续接链接；无可续接记录时，首页也可验证并打开服务端返回的最近回测。
 - 开发 Web 和实盘面板共用浏览器时区偏好，缺省取浏览器所在设备的时区。K 线和时序页面把本地输入转换成 Unix 毫秒后提交，图表用同一时区格式化时间轴和提示。Web 回测表单生成绝对时间边界，服务端按 UTC 时刻查询。运行命令的日志时间含数值偏移，日志面板可按浏览器偏好换算；CLI 配置加载时也为进程级 Banexg 和 Banta 日志安装相同的展示时区。
+- 回测报告的时区口径：`detail.json` 的 `plots.labels`（即 `assets.html`）是 UTC；`orders.csv`、按日期的分组标题与 `entLabels`（`enters.html`）使用本次运行的 `display_timezone`（未配置时为主机时区）。文件本身不随查看者改变；`bt_html`、`compare_assets` 的可选参数 `timezone` 只在响应里把图表时间换算到该时区，回测详情与对比页传入浏览器时区偏好；日期分组不能换算，运行时区与偏好不同时页面注明运行时区。
 
 #### 任务提交与执行
 
@@ -1271,7 +1278,7 @@ binance,BTC/USDT:USDT,2022-01-01,5,0.001,0.0004
 前端页面结构、主题与外壳、导航分组、数值与时间格式、命令面板、K 线图与各页行为约定见 [web/ui/README.md](../../web/ui/README.md)。与后端契约相关的约束：
 
 - 机器人连接信息保存在 localStorage 的 `dash` 键（`BotTicket`：地址、用户名、token、账户、`needs_login`），不保存密码；token 失效（账户请求返回 401）时标记 `needs_login`，程序不会用保存的凭证后台自动重登。登录前读 `GET /api/auth_options`，按 `captcha`（`none|pow|turnstile`）渲染验证码，登录体带 `pow_token` 或 `turnstile_token`；内置 PoW 在浏览器内求解（`src/lib/dash/pow.ts`），token 在 salt 的 `expires` 前 10 秒作废并重新出题。
-- 部署包导出对话框（`ExportPackage.svelte`）：创建响应里的访问密钥只留在内存，不写 localStorage、URL 或日志；每 1.5 秒轮询 `deploy_package_status`。
+- 部署包导出对话框（`ExportPackage.svelte`）：访问密钥只在页面内存与开发端进程内存中，不写磁盘、localStorage、URL 或日志；打开对话框时经 `deploy_package_resume` 续接进行中或已就绪的包（刷新页面不丢失密钥），复制密钥或连接码后释放服务端明文，关闭对话框或返回表单时释放并不再续接；每 1.5 秒轮询 `deploy_package_status`。
 - `/dash/board`：资金与持仓面板读 `GET /account_snapshot`，快照不可读时退回 `/balance`；运行告警取自 `exec_status` 的 `settlement`/`order_halt`/`roll_failures`；权益曲线读 `GET /equity_curve`（选择按账户存 localStorage `banbot-dash-curve:<账户 id>`，404/405 视为旧版机器人）。
 - 账户切换：Dash 外壳的账户菜单列出该机器人登录返回的全部账户（按名称排序，带角色），选中后整页重载，因此每个页面、WebSocket（`events.ts` 以子协议 `account.<base64url>` 重连）都只读所选账户的数据；账户尚未挂接时请求返回 403（`updateAcc` 把它标为 `starting`，机器人列表显示「启动中」），只影响该账户，其他账户照常。页面内容放在以 `[id, url, account, token]` 为键的 `{#key}` 内，令牌或账户在页内变化时同样重新挂载。
 - 实盘账户的内存订单表会保留已平仓订单直到归档清理；看板「今日开仓数/浮盈」、`/stg_jobs` 的持仓数、`calc_profits` 与持仓模式切换的占用判断只计 `status < FullExit` 的订单。
@@ -1510,6 +1517,7 @@ binance,BTC/USDT:USDT,2022-01-01,5,0.001,0.0004
 - 两端另有 `GET /script/runs?name=&limit=&before=`：`limit` 默认 50、最大 200，`before` 为运行 ID 游标，复用 `get_script_runs` 的运行记录，返回 `{data: RunRecord[]}`。实盘端的运行记录是进程内 500 条环形缓冲（`entry/script_host.go`）：除 `script_run` 外，signal 槽的每次 bar/cron 触发（`scriptsignal.Options.OnRun`，`origin: runtime`，含失败）也写入，重启后清空。
 - `list` 项含 `auto_rolled_back`（当前状态是否为最近一次自动回滚的结果，真时带 `auto_rolled_back_at_ms`、`auto_rolled_back_from`）；`active.activated_ms` 与 `history` 项的 `activated_ms`（仅生效版本）取自 `index.json` 的 `activatedMS`，`history` 项含 `author`。自动回滚事件由 `script.Shared` 的 `RecordAutoRollbacks` 写入 `<name>/events.json`（最多 50 条，原子写）。
 - `confirm_preview` 的 `ConfirmDecision` 含 `reason_codes`、`hint_codes` 与 `blocked_code`。
+- 页面（`ScriptManager.svelte`）：刷新时重读所选脚本的版本列表（在看最新版本且未编辑时跟到新版本）；启用/回滚后停在该版本；状态只依据运行中版本的最近一次运行判定失败，试跑其他版本不影响。
 
 **`script_run` 的 Providers** 与任务档一致（`scriptrun.DefaultProviders`）：有数据运行时时提供数据读取，另加一个无依赖的 `Querier`，`ctx.orders`、持仓与余额读取返回 `unavailable in this environment` 错误；research 槽的 `query` 能力因此在试跑中不可用。
 

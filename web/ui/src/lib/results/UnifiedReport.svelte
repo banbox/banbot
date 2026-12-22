@@ -10,6 +10,8 @@
 		reportBookAvailable
 	} from './report';
 	import FactorTimeline from './FactorTimeline.svelte';
+	import RunIssues from '$lib/factor/RunIssues.svelte';
+	import { reportProblems } from '$lib/factor/problems';
 	import { StatusBadge, Disclosure } from '$lib/ui';
 	import { fmtNum } from '$lib/format';
 
@@ -81,6 +83,7 @@
 							</div>
 						{/each}
 					</dl>
+					<RunIssues problems={reportProblems(result)} />
 				{/if}
 				{#if result.Unresolved > 0}<div
 						role="alert"

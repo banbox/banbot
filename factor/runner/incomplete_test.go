@@ -64,8 +64,9 @@ func TestReplayReportsMissingAndStaleStreamsWithoutAdmittingPartialFrames(t *tes
 		Result struct {
 			IncompleteStreams []struct {
 				fcore.StreamKey
-				Missing, Invalid            int
-				FirstGridTime, LastGridTime int64
+				Missing, Invalid              int
+				FirstGridTime, LastGridTime   int64
+				FoundEventTime, WantEventTime int64
 			}
 		} `json:"result"`
 	}
@@ -78,6 +79,9 @@ func TestReplayReportsMissingAndStaleStreamsWithoutAdmittingPartialFrames(t *tes
 	}
 	if issues[0].SID != 1 || issues[0].Source != "kline" || issues[0].TimeFrame != "1h" || issues[0].Missing != 0 || issues[0].Invalid != 2 || issues[0].FirstGridTime != 2*hour || issues[0].LastGridTime != 3*hour {
 		t.Fatalf("stale stream was not distinguished: %+v", issues[0])
+	}
+	if issues[0].WantEventTime != 2*hour || issues[0].FoundEventTime >= issues[0].WantEventTime || issues[1].WantEventTime != 0 {
+		t.Fatalf("first rejected row not recorded: %+v", issues)
 	}
 	if issues[1].SID != 2 || issues[1].Missing != 1 || issues[1].Invalid != 0 || issues[1].FirstGridTime != hour || issues[1].LastGridTime != hour {
 		t.Fatalf("missing stream was not distinguished: %+v", issues[1])

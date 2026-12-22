@@ -4,12 +4,18 @@ package btops
 
 import (
 	"context"
+	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/web/mcp"
 	"github.com/banbox/banbot/web/workspace/artifact"
 	"github.com/banbox/banbot/web/workspace/devapi"
+	"github.com/banbox/banbot/web/workspace/editor"
+	"github.com/banbox/banbot/web/workspace/fail"
 	"github.com/banbox/banbot/web/workspace/report"
+	"github.com/banbox/banbot/web/workspace/setup"
+	"io"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/banbox/banbot/opt/repro"
 	"github.com/banbox/banbot/orm/ormu"
@@ -30,6 +36,9 @@ type Host struct {
 	// ParsePath resolves a "$", "@" or project relative path; RootDir is the project root.
 	ParsePath func(string) (string, error)
 	RootDir   func() (string, error)
+	// RedactDraft replaces the credentials of a configuration handed to the editor by placeholders that a later
+	// submission of the edited text restores.
+	RedactDraft func(raw []byte) ([]byte, error)
 	// Store reads and queues the artifacts of backtests.
 	Store *artifact.Store
 	// Task loads a backtest task for an MCP tool and stamps the source; View renders its status.
@@ -100,12 +109,15 @@ type (
 	htmlIn struct {
 		TaskID int64  `json:"task_id" query:"task_id" validate:"required,gt=0"`
 		Type   string `json:"type" query:"type" validate:"required,oneof=assets enters"`
+		// Timezone converts the chart's time labels for display; empty keeps the stored page.
+		Timezone string `json:"timezone,omitempty" query:"timezone" validate:"max=64"`
 	}
 	downloadIn struct {
 		Path string `json:"path" query:"path" validate:"required"`
 	}
 	compareAssetsIn struct {
-		IDs string `json:"ids" query:"ids"`
+		IDs      string `json:"ids" query:"ids"`
+		Timezone string `json:"timezone,omitempty" query:"timezone" validate:"max=64"`
 	}
 )
 
@@ -253,7 +265,8 @@ func (h Host) UIOps() []op.Op {
 		devapi.Pure(r("get_bt_config", "/bt_config", "Read the configuration snapshot of a backtest task"),
 			func(ctx context.Context, in report.TaskArgs) (report.TextOut, error) {
 				text, err := h.Service().ConfigText(ctx, in.TaskID)
-				return report.TextOut{Data: text}, devapi.ReportErr(err)
+				// reports stored by an earlier build may still hold credentials
+				return report.TextOut{Data: config.RedactConfigText(text)}, devapi.ReportErr(err)
 			}),
 		devapi.Pure(r("get_bt_strat_tree", "/bt_strat_tree", "List the strategy source files saved with a report"),
 			func(ctx context.Context, in report.TaskArgs) (report.TreeOut, error) {
@@ -291,7 +304,11 @@ func (h Host) UIOps() []op.Op {
 				}
 				data := fiber.Map{"id": task.ID, "status": task.Status, "progress": task.Progress, "separate": report.Separate(task)}
 				if in.Config {
-					data["config"] = snapshot
+					draft, err := h.RedactDraft([]byte(snapshot))
+					if err != nil {
+						return nil, devapi.ReportErr(err)
+					}
+					data["config"] = string(draft)
 				}
 				return data, nil
 			}),
@@ -326,6 +343,17 @@ func (h Host) FileOps() []op.Op {
 	return []op.Op{
 		devapi.Pure(r("get_bt_html", "/bt_html", "Serve the assets or enters page of a backtest report"),
 			func(ctx context.Context, in htmlIn) (op.Reply, error) {
+				if in.Timezone != "" {
+					zone, err := chartZone(in.Timezone)
+					if err != nil {
+						return nil, err
+					}
+					content, err := h.Service().HTMLInZone(ctx, in.TaskID, in.Type, zone)
+					if err != nil {
+						return nil, devapi.ReportErr(err)
+					}
+					return op.Document{ContentType: fiber.MIMETextHTML, Body: content}, nil
+				}
 				file, err := h.Service().OpenHTML(ctx, in.TaskID, in.Type)
 				if err != nil {
 					return nil, devapi.ReportErr(err)
@@ -343,9 +371,24 @@ func (h Host) FileOps() []op.Op {
 				if err != nil {
 					return nil, devapi.ReportErr(err)
 				}
+				if in.Timezone != "" {
+					zone, err := chartZone(in.Timezone)
+					if err != nil {
+						return nil, err
+					}
+					content = report.RelabelTimes(content, time.UTC, zone)
+				}
 				return op.Document{ContentType: fiber.MIMETextHTML, Body: content}, nil
 			}),
 	}
+}
+
+func chartZone(name string) (*time.Location, error) {
+	zone, err := time.LoadLocation(name)
+	if err != nil {
+		return nil, devapi.WorkspaceError(fail.New(400, "unknown timezone"))
+	}
+	return zone, nil
 }
 
 func (h Host) download(_ context.Context, in downloadIn) (op.Reply, error) {
@@ -370,7 +413,17 @@ func (h Host) download(_ context.Context, in downloadIn) (op.Reply, error) {
 	if err != nil {
 		return nil, fiber.ErrNotFound
 	}
-	return op.Stream{ContentType: fiber.MIMEOctetStream, Filename: filepath.Base(rel), Body: file}, nil
+	var body io.ReadCloser = file
+	if editor.IsConfigFile(rel) {
+		// a downloaded configuration is a copy to read or share: its credentials are redacted
+		content, err := io.ReadAll(io.LimitReader(file, setup.FileLimit))
+		_ = file.Close()
+		if err != nil {
+			return nil, err
+		}
+		body = io.NopCloser(strings.NewReader(config.RedactConfigText(string(content))))
+	}
+	return op.Stream{ContentType: fiber.MIMEOctetStream, Filename: filepath.Base(rel), Body: body}, nil
 }
 
 // orderPage reads one page of the orders; the cursor is the offset of the first row.

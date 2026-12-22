@@ -9,6 +9,7 @@ import (
 	"github.com/banbox/banbot/biz/control"
 	"github.com/banbox/banbot/biz/orders"
 
+	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
 	accountpkg "github.com/banbox/banbot/execution/account"
 	"github.com/banbox/banbot/factor/runner"
@@ -398,7 +399,8 @@ func (h *Dashboard) tailLog(_ context.Context, _ string, in tailLogIn) (logPage,
 	if err != nil {
 		return logPage{}, &mcp.ToolError{Code: mcp.CodeUnavailable, Stage: "execution", Field: "log", Reason: "robot log is unavailable"}
 	}
-	page := logPage{Data: string(buf), Start: start}
+	// errors of venue and notification clients may quote a credential of the configuration
+	page := logPage{Data: config.Scrub(string(buf), h.ConfigView().SecretStrings()), Start: start}
 	if start > 0 {
 		page.NextCursor = op.IntCursor(start)
 	}
