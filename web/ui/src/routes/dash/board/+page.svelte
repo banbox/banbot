@@ -13,6 +13,7 @@
 	} from '$lib/dash/operation-receipt';
 	import { localizeHref } from '$lib/paraglide/runtime';
 	import { getExecutionStatus, watchDashboard, type ExecutionStatus } from '$lib/dash/events';
+	import { progressView } from '$lib/dash/progress-view';
 	import Lifecycle from '../../../lib/dash/Lifecycle.svelte';
 	import AccountSnapshotView from '$lib/dash/AccountSnapshot.svelte';
 	import PositionMode from '$lib/dash/PositionMode.svelte';
@@ -136,6 +137,8 @@
 	// Per-currency snapshot with positions; null while the back end has none (legacy per-coin rows then)
 	let snapshot = $state<AccountSnapshot | null>(null);
 	let execution = $state<ExecutionStatus | null>(null);
+	let executionFailed = $state(false);
+	const progress = $derived(progressView(execution, executionFailed));
 	const alerts = $derived(liveAlerts(execution));
 	const snapshotTotal = $derived(snapshot ? baseTotal(snapshot) : null);
 	const alertTitles = {
@@ -184,6 +187,18 @@
 			balanceState = 'ready';
 		}
 		await loadSnapshot();
+	}
+
+	async function loadExecution(isCurrent: () => boolean = () => true) {
+		const status = await getExecutionStatus();
+		if (!isCurrent()) return;
+		execution = status;
+		executionFailed = status === null;
+	}
+
+	function retryExecution() {
+		executionFailed = false;
+		void loadExecution(receiptSession.capture());
 	}
 
 	async function loadSnapshot(isCurrent: () => boolean = () => true) {
@@ -385,11 +400,7 @@
 				if (!isCurrent()) return;
 				const requests: Promise<void>[] = [];
 				if (changed.has('execution')) {
-					requests.push(
-						getExecutionStatus().then((status) => {
-							if (isCurrent()) execution = status;
-						})
-					);
+					requests.push(loadExecution(isCurrent));
 				}
 				if (changed.has('orders') || changed.has('balance')) {
 					requests.push(
@@ -703,7 +714,7 @@
 				count={execution?.strategy_jobs?.length || undefined}
 				flush
 			>
-				{#if execution?.strategy_jobs?.length}
+				{#if progress === 'list' && execution?.strategy_jobs}
 					<div class="bb-scroll-x max-h-[26rem] overflow-auto">
 						<table class="table table-sm table-pin-rows">
 							<thead>
@@ -754,8 +765,12 @@
 							</tbody>
 						</table>
 					</div>
-				{:else if execution == null}
+				{:else if progress === 'loading'}
 					<div class="p-4"><Skeleton lines={3} /></div>
+				{:else if progress === 'error'}
+					<EmptyState tone="error" icon="alert" title={m.ui_load_failed()}>
+						<button type="button" class="btn btn-sm" onclick={retryExecution}>{m.refresh()}</button>
+					</EmptyState>
 				{:else}
 					<EmptyState title={m.no_data()} description={m.dashm_progress_empty()}>
 						<a class="btn btn-sm" href={localizeHref('/dash/strat_job')}>{m.strat_job()}</a>
