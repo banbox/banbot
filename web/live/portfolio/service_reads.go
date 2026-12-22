@@ -421,7 +421,7 @@ func (h *Portfolio) readStratJobs(ctx context.Context, acc string) (*stratJobs, 
 		arr := strings.SplitN(pairTF, "_", 3)
 		var price float64
 		if len(arr) >= 2 {
-			price = h.Price(arr[0])
+			price = max(h.Price(arr[0]), 0) // -1 is "no fresh price"
 		}
 		for stgName, job := range jobMap {
 			if err := ctx.Err(); err != nil {
