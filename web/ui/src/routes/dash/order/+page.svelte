@@ -34,6 +34,7 @@
 		Disclosure
 	} from '$lib/ui';
 	import { acc } from '$lib/dash/store';
+	import { holdsRole } from '$lib/dash/roles';
 	import { watchDashboard } from '$lib/dash/events';
 	import DiagnosticLinks from '$lib/dash/DiagnosticLinks.svelte';
 	import DiagnosticError from '$lib/dash/DiagnosticError.svelte';
@@ -173,6 +174,8 @@
 		stopMs: ''
 	});
 
+	// closing and repricing need the trade role; manual entry also needs the server's remote controls (can_write)
+	const canTrade = $derived(holdsRole($acc.role, 'trade'));
 	let canWrite = $state(false);
 	let entryJobs = $state<JobControl[]>([]);
 	let selectedJob = $state('');
@@ -325,7 +328,7 @@
 	}
 
 	async function previewClose(target: NonNullable<typeof closeReview>['target']) {
-		if (!canWrite || closeSubmitting) return;
+		if (!canTrade || closeSubmitting) return;
 		const account = $acc;
 		const isCurrent = receiptSession.capture();
 		const request = ++closeRequest;
@@ -355,7 +358,7 @@
 
 	async function submitClose() {
 		const review = closeReview;
-		if (!canWrite || closeSubmitting || !review?.items?.length || review.account !== $acc) return;
+		if (!canTrade || closeSubmitting || !review?.items?.length || review.account !== $acc) return;
 		const target = review.target;
 		const source = target.source;
 		const body =
@@ -682,7 +685,7 @@
 			/>
 		</div>
 	{/if}
-	{#if canWrite && order.status < 4}
+	{#if canTrade && order.status < 4}
 		<button
 			type="button"
 			class="btn btn-sm btn-outline btn-error ml-auto"
@@ -719,7 +722,7 @@
 	<PageHeader title={m.order()}>
 		{#snippet actions()}
 			{#if tabName === 'bot' || privateData === 'ready'}
-				{#if tabName === 'bot' && canWrite}
+				{#if tabName === 'bot' && canTrade}
 					<button
 						type="button"
 						class="btn btn-sm btn-outline btn-error mr-3"
@@ -730,12 +733,12 @@
 					<button type="button" class="btn btn-sm" onclick={clickCalcProfits}>
 						{m.update_profits()}
 					</button>
-					{#if entryJobs.length > 0}
+					{#if canWrite && entryJobs.length > 0}
 						<button type="button" class="btn btn-sm btn-primary" onclick={openEntryForm}>
 							<Icon name="plus" class="size-4" />{m.open_order()}
 						</button>
 					{/if}
-				{:else if tabName === 'position' && canWrite}
+				{:else if tabName === 'position' && canTrade}
 					<button
 						type="button"
 						class="btn btn-sm btn-outline btn-error"
@@ -988,7 +991,7 @@
 										<button type="button" class="btn btn-ghost btn-xs" onclick={() => showOrder(i)}>
 											{m.details()}
 										</button>
-										{#if canWrite && order.status < 4}
+										{#if canTrade && order.status < 4}
 											<button
 												type="button"
 												class="btn btn-ghost btn-xs text-error"
@@ -1227,7 +1230,7 @@
 										<button type="button" class="btn btn-ghost btn-xs" onclick={() => showOrder(i)}>
 											{m.details()}
 										</button>
-										{#if canWrite}
+										{#if canTrade}
 											<button
 												type="button"
 												class="btn btn-ghost btn-xs text-error"
@@ -1273,7 +1276,7 @@
 	lifecycleExchange={detailExchange}
 	{loadLifecycle}
 	actions={selectedOrder &&
-	((canWrite && selectedOrder.status < 4) || botCloseReceipt?.id === String(selectedOrder.id))
+	((canTrade && selectedOrder.status < 4) || botCloseReceipt?.id === String(selectedOrder.id))
 		? orderActions
 		: undefined}
 >
@@ -1286,7 +1289,7 @@
 	<ExgPositionDetail
 		bind:show={showExgPosDetail}
 		pos={selectedExgPos}
-		actions={canWrite ? positionActions : undefined}
+		actions={canTrade ? positionActions : undefined}
 	/>
 {/if}
 
@@ -1590,7 +1593,7 @@
 				>
 				<button
 					class="btn btn-sm btn-error"
-					disabled={closeSubmitting || !canWrite || !closeReview.items?.length}
+					disabled={closeSubmitting || !canTrade || !closeReview.items?.length}
 					onclick={submitClose}
 				>
 					{#if closeSubmitting}<span class="loading loading-spinner loading-xs" aria-hidden="true"
