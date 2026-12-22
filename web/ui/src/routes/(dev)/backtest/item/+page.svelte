@@ -9,6 +9,7 @@
 	import { browser } from '$app/env';
 	import { getContext, onMount, untrack } from 'svelte';
 	import { replaceState } from '$app/navigation';
+	import { tabUrl } from '$lib/tab-url';
 	import { getApi } from '$lib/netio';
 	import { alerts } from '$lib/stores/alerts';
 	import CodeMirror from '$lib/dev/CodeMirror.svelte';
@@ -286,10 +287,9 @@
 		const tab = activeTab;
 		if (!tabSynced) return;
 		untrack(() => {
-			const url = new URL(page.url.href);
-			if ((url.searchParams.get('tab') ?? 'overview') === tab) return;
-			if (tab === 'overview') url.searchParams.delete('tab');
-			else url.searchParams.set('tab', tab);
+			// replaceState leaves page.url at the last navigation: read the address bar itself
+			const url = tabUrl(window.location.href, tab, 'overview');
+			if (!url) return;
 			try {
 				replaceState(url, page.state);
 			} catch {
