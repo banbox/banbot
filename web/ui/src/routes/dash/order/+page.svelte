@@ -36,6 +36,7 @@
 	import { acc } from '$lib/dash/store';
 	import { holdsRole } from '$lib/dash/roles';
 	import { closeAmount } from '$lib/dash/close-amount';
+	import { orderPageQuery, type OrderQuery } from '$lib/dash/order-query';
 	import { watchDashboard } from '$lib/dash/events';
 	import DiagnosticLinks from '$lib/dash/DiagnosticLinks.svelte';
 	import DiagnosticError from '$lib/dash/DiagnosticError.svelte';
@@ -139,7 +140,6 @@
 	let pageCursors = $state.raw<string[]>(['']);
 	let orderRequest = 0;
 	let pendingOrders: Promise<unknown> | undefined;
-	type OrderQuery = Record<string, string | number | undefined>;
 	let botQuery: OrderQuery | undefined;
 	let dashboardAccount: typeof $acc | undefined;
 	const linked = $derived(readDiagnostics(page.url.searchParams));
@@ -253,15 +253,14 @@
 		if (tabName === 'bot') {
 			const cursor = pageCursors[page - 1];
 			if (cursor === undefined) return;
-			data = {
+			const draft = {
 				...filter,
 				stop_ms: stopMs || undefined,
 				status: search.status || undefined,
 				symbol: search.symbols || undefined,
-				strategy: search.strategy || undefined,
-				limit: pageSize,
-				cursor: cursor || undefined
+				strategy: search.strategy || undefined
 			};
+			data = orderPageQuery(botQuery, draft, page, pageSize, cursor);
 		} else if (tabName === 'exchange') {
 			// exchange和position必须传symbols
 			if (!search.symbols) {
