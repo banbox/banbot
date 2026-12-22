@@ -55,7 +55,10 @@
 				status = m.save_success();
 			} else {
 				failed = true;
-				status = response.code === 409 ? m.setup_conflict() : m.setup_yaml_save_failed();
+				status =
+					response.code === 409
+						? m.setup_conflict()
+						: [m.setup_yaml_save_failed(), response.msg].filter(Boolean).join(' ');
 			}
 		} finally {
 			busy = false;

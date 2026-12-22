@@ -138,6 +138,40 @@ func (s *Service) LoadDraft() (*Draft, error) {
 	return draft, nil
 }
 
+// loadError is why the layers of d, with base and local replaced, would not load as a runtime configuration.
+func (s *Service) loadError(d *Draft, base, local []byte) error {
+	layers := append([]layer{{name: "config.yml", raw: base}, {name: "config.local.yml", raw: local}}, d.overrides...)
+	raws, names := make([][]byte, 0, len(layers)), make([]string, 0, len(layers))
+	for _, l := range layers {
+		if len(l.raw) != 0 {
+			raws, names = append(raws, l.raw), append(names, l.name)
+		}
+	}
+	raw, err := config.ParseRaw(raws, names, config.EnvExpandAll())
+	if err == nil {
+		var spec *config.Spec
+		if spec, err = raw.Spec(); err == nil {
+			_, err = spec.ForRuntime()
+		}
+	}
+	if err != nil {
+		return errors.New(err.Short())
+	}
+	return nil
+}
+
+// checkLoads refuses an edit that turns a loadable configuration into one the next start rejects; an
+// incomplete configuration (first setup) may be saved step by step.
+func (s *Service) checkLoads(d *Draft, base, local []byte) error {
+	if s.loadError(d, d.base.raw, d.local.raw) != nil {
+		return nil
+	}
+	if err := s.loadError(d, base, local); err != nil {
+		return fail.New(400, "The edited configuration does not load: "+err.Error())
+	}
+	return nil
+}
+
 func (d *Draft) layers() []layer {
 	return append([]layer{d.base, d.local}, d.overrides...)
 }
@@ -586,6 +620,9 @@ func (s *Service) SaveConfig(request ChangeRequest) (*ConfigOut, error) {
 		if err != nil || len(candidate) > FileLimit {
 			return nil, fail.New(400, "Invalid configuration YAML")
 		}
+		if err = s.checkLoads(draft, draft.base.raw, candidate); err != nil {
+			return nil, err
+		}
 		if err = SaveFile(draft.path, draft.local.raw, candidate); err != nil {
 			return nil, writeFail(err)
 		}
@@ -654,6 +691,17 @@ func (s *Service) prepareYAML(file, content, digest string) (*yamlUpdate, error)
 	out, err := yaml.Marshal(candidate)
 	if err != nil || len(out) > FileLimit {
 		return nil, fail.New(400, "Invalid configuration YAML")
+	}
+	draft, err := s.LoadDraft()
+	if err != nil {
+		return nil, fail.New(400, err.Error())
+	}
+	base, local := draft.base.raw, out
+	if file == "base" {
+		base, local = out, draft.local.raw
+	}
+	if err := s.checkLoads(draft, base, local); err != nil {
+		return nil, err
 	}
 	return &yamlUpdate{path: path, raw: layer.raw, out: out}, nil
 }

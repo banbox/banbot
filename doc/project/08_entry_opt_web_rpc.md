@@ -262,7 +262,7 @@ banbot tool compare-backtests /path/to/left-run /path/to/right-run
 
 **设置与连接**。
 
-- `/api/dev/setup/{mode,config,yaml,test}` 与 `/api/dev/onboarding/status` 是 `op.Operation`（`web/dev/deploy/ops_setup.go`，业务在 `web/workspace/setup.Service`），以 `base.SameOriginGuard` 作为 `op.FiberOptions.Before` 挂载，沿用开发 Web 鉴权并拒绝跨来源请求；仅设置模式的服务只挂载这些操作与 `ConnectOps`。失败用统一错误体 `{"error":{code,field,message,details}}`，表单字段错误在 `details`（键为表单字段，值为 `invalid|required|conflict|connection_failed` 等）。
+- `/api/dev/setup/{mode,config,yaml,test}` 与 `/api/dev/onboarding/status` 是 `op.Operation`（`web/dev/deploy/ops_setup.go`，业务在 `web/workspace/setup.Service`），以 `base.SameOriginGuard` 作为 `op.FiberOptions.Before` 挂载，沿用开发 Web 鉴权并拒绝跨来源请求；仅设置模式的服务只挂载这些操作与 `ConnectOps`。失败用统一错误体 `{"error":{code,field,message,details}}`，表单字段错误在 `details`（键为表单字段，值为 `invalid|required|conflict|connection_failed` 等）。表单与 YAML 保存前用同一加载器检查合并后的配置：当前配置可加载、编辑后不可加载时返回 400（错误信息含原因）且不写文件；本就不完整的配置（首次配置）可分步保存。
 - 读操作（`get_onboarding_status`、`get_setup_config`、`get_setup_yaml`）同时是 MCP 工具；`get_setup_mode` 仅 REST。写操作 REST 版（`save_setup_config`、`save_setup_yaml`、`check_setup_connection`，仅 REST）与 MCP 版（`preview_setup_config`、`apply_setup_config`、`test_setup`，仅 MCP，带预览与 `confirm` 门）输入不同，分开定义。
 - 表单原子更新 `config.local.yml` 中指定节点，原样保留未编辑节点的数据。摘要覆盖读取的配置层，启动参数指定的上层文件仍有优先权。高级 YAML 只接受 `base` 和 `local` 两个文件标识，按原位置恢复掩码对应的凭据。预览省略注释，含锚点、别名或合并键的文档由主机侧编辑。连接测试使用有限时的 PGWire 探测或 banexg 公共行情读取，数据库自动创建、账户认证与交易均不属于探测。
 - 研究 API 密钥：`POST /api/dev/connect/code`、`GET /api/dev/connect/tokens`、`POST /api/dev/connect/revoke`（`create_connect_code`、`list_connect_tokens`、`revoke_connect_token`，业务在 `web/workspace/access.Keys`：一次性配对码、密钥列表与吊销，持有 `connect.Service`），只供 Web UI 使用，无对应 MCP 工具；实盘侧同类路由是 `/api/bot/connect/{code,tokens,revoke}`。

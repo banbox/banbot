@@ -190,7 +190,7 @@
 				? m.setup_conflict()
 				: kind === 'invalid_fields'
 					? m.setup_review_fields()
-					: fallback,
+					: [fallback, response.code === 400 && !Object.keys(errors).length ? response.msg : ''].filter(Boolean).join(' '),
 			true
 		);
 	}
