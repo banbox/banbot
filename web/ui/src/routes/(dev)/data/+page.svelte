@@ -15,6 +15,7 @@
 	import DrawerDataTools from '$lib/dev/DrawerDataTools.svelte';
 	import { fmtDateStr, TFToSecs } from '$lib/dateutil';
 	import { pagination } from '$lib/Snippets.svelte';
+	import Pagination from '$lib/ui/Pagination.svelte';
 	import { localizeHref } from '$lib/paraglide/runtime';
 	import { dataSearch } from '$lib/backtest/research';
 
@@ -47,8 +48,9 @@
 	// 筛选条件
 	let selectedMarket = $state('');
 	let symbolFilter = $state('');
-	let cursor = $state('');
-	let nextCursor = $state('');
+	// The symbol list is keyset-paged: pageCursors[n-1] is the cursor that opens page n.
+	let pageCursors = [''];
+	let symbolsSeq = 0;
 	let seriesSource = $state('');
 	let seriesTable = $state('');
 	let seriesTimeframe = $state('');
@@ -106,14 +108,17 @@
 	// 获取数据
 	async function fetchSymbols() {
 		symbolsLoading = true;
+		const seq = ++symbolsSeq;
+		const pageNo = currentPage;
 		const rsp = await getApi(`/dev/symbols`, {
 			market: selectedMarket,
 			symbol: symbolFilter,
 			limit: pageSize,
-			cursor
+			cursor: pageCursors[pageNo - 1]
 		});
+		if (seq !== symbolsSeq) return;
 		symbols = rsp.items ?? [];
-		nextCursor = rsp.next_cursor ?? '';
+		if (rsp.next_cursor) pageCursors[pageNo] = rsp.next_cursor;
 		totalCount = rsp.total;
 		if (Array.isArray(rsp.markets)) marketOptions = rsp.markets;
 		selectedMarket = rsp.market || '';
@@ -214,19 +219,15 @@
 	// 应用筛选
 	function applyFilters() {
 		currentPage = 1;
-		cursor = '';
+		pageCursors = [''];
 		fetchSymbols();
 	}
 
-	// 监听页面变化
-	$effect(() => {
-		if (currentPage > 1) {
-			setTimeout(() => {
-				cursor = nextCursor;
-				fetchSymbols();
-			}, 10);
-		}
-	});
+	function goSymbolPage(index: number) {
+		if (index < 1 || pageCursors[index - 1] === undefined) return;
+		currentPage = index;
+		fetchSymbols();
+	}
 
 	// The assistant sees the data source (or symbol) the person is filtering by.
 	const setAgentContext = getContext<SetAgentContext | undefined>(agentContext);
@@ -591,17 +592,19 @@
 				</table>
 			{/if}
 			{#if symbols?.length || currentPage > 1}
-				{@render pager(
-					totalCount,
-					pageSize,
-					currentPage,
-					(i) => {
-						currentPage = i;
-					},
-					(i) => {
-						pageSize = i;
-					}
-				)}
+				<div class="border-t border-base-300 px-3 py-2 text-[0.8125rem]">
+					<Pagination
+						total={totalCount}
+						{pageSize}
+						page={currentPage}
+						hideLast
+						onpage={goSymbolPage}
+						onsize={(n) => {
+							pageSize = n;
+							applyFilters();
+						}}
+					/>
+				</div>
 			{/if}
 		</Panel>
 	{:else}
