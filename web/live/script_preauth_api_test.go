@@ -118,9 +118,16 @@ func TestScriptPreAuthProposeApproveFlow(t *testing.T) {
 		t.Fatal("a proposal must not create a rule")
 	}
 	// idempotent re-propose returns the same proposal
-	_, _, raw2 := callLiveMCP(t, ctx, session, "propose_script_preauth", proposeArgs("s1", hash))
+	_, failed, raw2 := callLiveMCP(t, ctx, session, "propose_script_preauth", proposeArgs("s1", hash))
 	if scriptApprovalIDRe.FindString(raw2) != id {
 		t.Fatalf("same key must return the same proposal: %s", raw2)
+	}
+	// the same key with other limits must not answer with the old proposal under the new limits
+	changed := proposeArgs("s1", hash)
+	changed["max_cost"] = 7
+	_, failed, raw2 = callLiveMCP(t, ctx, session, "propose_script_preauth", changed)
+	if !failed || !strings.Contains(raw2, "different parameters") {
+		t.Fatalf("same key with other parameters must conflict: %s", raw2)
 	}
 
 	// Agent identities (and non-admin roles) cannot decide or create

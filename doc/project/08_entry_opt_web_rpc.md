@@ -1470,7 +1470,7 @@ binance,BTC/USDT:USDT,2022-01-01,5,0.001,0.0004
 | `propose_script_preauth` | edit | 实盘端专有：提出预授权规则提案（脚本、哈希、品种、carrier、`max_cost`、每日名义与次数、`valid_hours`≤168、`reduce_only`），只生成待批准项，返回 `approval_id` 与限额摘要；Agent 无法创建或批准规则 |
 | `list_script_preauth`、`revoke_script_preauth` | read / operate | 列出规则（含当日用量、待批准提案）；撤销规则（降权，允许 Agent） |
 
-三个预授权工具是 `web/live/safeguard` 的 `scriptPreAuthAgentOps` 中的 MCP 专用操作，返回类型化对象（提案含 `summary`、`tell_user`）；`propose_script_preauth` 可经网关写转发。
+三个预授权工具是 `web/live/safeguard` 的 `scriptPreAuthAgentOps` 中的 MCP 专用操作，返回类型化对象（提案含 `summary`、`tell_user`）；`propose_script_preauth` 可经网关写转发。待批准项（提案与脚本变更确认）按申请人、类别、脚本与 `idempotency_key` 去重：参数相同返回原待批项，参数不同（限额、品种、有效期、脚本哈希/版本、指纹、说明）返回 `conflict`（`key already used with different parameters`）；原项已决定或过期后同键可新建。
 
 **确认策略**。`script.Confirm`（`script/confirm.go`）是 MCP、Telegram 与界面共用的纯函数，返回 `ConfirmDecision`：`Required`、`Blocked`、`BlockedWhy`/`BlockedCode`，以及与 `Reasons`/`PreviewHints` 平行的 `ReasonCodes`/`HintCodes`。规则：
 
