@@ -380,9 +380,11 @@ func TestLiveJobWithoutDataSubsIgnoresStreamsClaimedByOthers(t *testing.T) {
 // feed, and a subscription without an instrument is of the job's own.
 func TestLiveBindingNormalizesDataSubs(t *testing.T) {
 	for name, sub := range map[string]func(*strat.StratJob) *series.DataSub{
-		"push stream":        func(j *strat.StratJob) *series.DataSub { return j.Feeds().Ws(strat.WsDepth, "_cur_") },
-		"point-in-time view": func(j *strat.StratJob) *series.DataSub { return &series.DataSub{Source: "fin_income", Ins: j.Ins, TimeFrame: "1d"} },
-		"own instrument":     func(*strat.StratJob) *series.DataSub { return &series.DataSub{TimeFrame: "1m"} },
+		"push stream": func(j *strat.StratJob) *series.DataSub { return j.Feeds().Ws(strat.WsDepth, "_cur_") },
+		"point-in-time view": func(j *strat.StratJob) *series.DataSub {
+			return &series.DataSub{Source: "fin_income", Ins: j.Ins, TimeFrame: "1d"}
+		},
+		"own instrument": func(*strat.StratJob) *series.DataSub { return &series.DataSub{TimeFrame: "1m"} },
 	} {
 		t.Run(name, func(t *testing.T) {
 			x := newLiveHooksFixture(t, func(stg *strat.TradeStrat) { stg.OnData = func(*strat.StratJob, *strat.DataEvent) {} })
