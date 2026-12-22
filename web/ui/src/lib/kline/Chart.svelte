@@ -230,11 +230,12 @@
 		$ctx.loadingPairs = true;
 		const symbols = await datafeed.getSymbols();
 		$save.allSymbols = symbols;
-		// the built-in default symbol may not exist in this runtime (e.g. no crypto market): start from its first instrument
+		// the built-in default symbol may not exist in this runtime (e.g. no crypto market): start from its first
+		// instrument. A custom-load page keeps any symbol that was chosen; only the untouched default is replaced.
 		const cur = $save.symbol;
 		if (
 			symbols.length &&
-			!customLoad &&
+			(!customLoad || (!cur.sid && !cur.market)) &&
 			!symbols.some((s) =>
 				cur.sid
 					? s.sid === cur.sid
