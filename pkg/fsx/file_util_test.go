@@ -2,6 +2,7 @@ package fsx
 
 import (
 	"bytes"
+	"math"
 	"os"
 	"path/filepath"
 	"testing"
@@ -49,5 +50,17 @@ func TestReadFileRange(t *testing.T) {
 	}
 	if !bytes.Equal(all, content) {
 		t.Fatalf("read content differs from fixture: got %d bytes, want %d", len(all), len(content))
+	}
+}
+
+// A log cursor is client input: an offset far past the end must not be walked back block by block.
+func TestReadFileTailClampsForgedEnd(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "out.log")
+	if err := os.WriteFile(path, []byte("hello\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	data, pos, err := ReadFileTail(path, 10240, math.MaxInt64)
+	if err != nil || string(data) != "hello\n" || pos != 0 {
+		t.Fatalf("data=%q pos=%d err=%v", data, pos, err)
 	}
 }
