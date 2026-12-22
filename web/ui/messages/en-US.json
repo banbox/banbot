@@ -3311,5 +3311,15 @@
 	"bt_show_all_fields": "Show all fields ({count})",
 	"bt_inputs_identical": "Inputs identical",
 	"bt_select_all_short": "Select all",
-	"sm_params_invalid": "Parameters are not valid JSON"
+	"sm_params_invalid": "Parameters are not valid JSON",
+	"fa_incomplete_summary": "{strategy}: {incomplete} of {total} decisions had no complete input snapshot and were not evaluated.",
+	"fa_incomplete_hint": "Check the streams below: a missing row is a gap in the data; an unusable row does not end at the decision time (a bar event time is its close).",
+	"fa_incomplete_streams": "Streams behind the incomplete decisions",
+	"fa_incomplete_stream": "Stream",
+	"fa_incomplete_missing": "Missing",
+	"fa_incomplete_invalid": "Unusable",
+	"fa_incomplete_window": "Decisions affected",
+	"fa_incomplete_example": "First unusable row",
+	"fa_incomplete_found": "ends {found}, expected {want}",
+	"fa_no_returns": "No forward return could be measured, so IC and layer returns are empty: no price arrived within decision.expiry_ms after any decision. Use a tick or 1m price stream, or raise decision.expiry_ms to at least one decision interval."
 }

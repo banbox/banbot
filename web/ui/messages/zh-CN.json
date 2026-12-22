@@ -3311,5 +3311,15 @@
 	"bt_show_all_fields": "显示全部字段 ({count})",
 	"bt_inputs_identical": "输入完全一致",
 	"bt_select_all_short": "全选",
-	"sm_params_invalid": "参数不是合法的 JSON"
+	"sm_params_invalid": "参数不是合法的 JSON",
+	"fa_incomplete_summary": "{strategy}：{total} 次决策中有 {incomplete} 次没有完整的输入快照，未参与评估。",
+	"fa_incomplete_hint": "请检查下列数据流：缺失表示数据有缺口；不可用表示该行不是在决策时刻结束（K 线事件时间应为收盘时间）。",
+	"fa_incomplete_streams": "导致决策不完整的数据流",
+	"fa_incomplete_stream": "数据流",
+	"fa_incomplete_missing": "缺失",
+	"fa_incomplete_invalid": "不可用",
+	"fa_incomplete_window": "受影响的决策区间",
+	"fa_incomplete_example": "首个不可用行",
+	"fa_incomplete_found": "结束于 {found}，应为 {want}",
+	"fa_no_returns": "无法计算任何前向收益，因此 IC 与分层收益为空：每次决策后 decision.expiry_ms 内都没有价格到达。请使用 tick 或 1m 价格流，或将 decision.expiry_ms 提高到至少一个决策周期。"
 }
