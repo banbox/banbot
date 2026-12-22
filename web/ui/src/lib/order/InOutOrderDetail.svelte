@@ -203,14 +203,14 @@
 				<dl class="bb-dl">
 					<dt>{m.enter_price()}</dt>
 					<dd>
-						{fmtAmount(currentOrder.enter?.price)}
+						{fmtAmount(currentOrder.enter?.average || currentOrder.enter?.price)}
 						<span class="bb-subtle"
 							>{currentOrder.enter_at ? fmtTime(currentOrder.enter_at, $displayTimezone) : ''}</span
 						>
 					</dd>
 					<dt>{m.exit_price()}</dt>
 					<dd>
-						{fmtAmount(currentOrder.exit?.price)}
+						{fmtAmount(currentOrder.exit?.average || currentOrder.exit?.price)}
 						<span class="bb-subtle"
 							>{currentOrder.exit_at ? fmtTime(currentOrder.exit_at, $displayTimezone) : ''}</span
 						>
