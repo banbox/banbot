@@ -37,6 +37,7 @@ type execution/ledger.UnsupportedError not_supported
 type execution/ledger.VenueMinimumError internal
 type execution/store.WorkingStateError internal
 type execution/venue.ClockSkewError internal
+type execution/venue.depthReadError =error_code
 type factor/core.ExprError internal
 type factor/core.SnapshotIncompleteError internal
 type factor/expr.Diagnostic internal
@@ -180,6 +181,7 @@ var web/live/access.errTurnstileUnavailable internal
 var web/live/gwlink.errLinkAuth internal
 var web/live/portfolio.ErrNoLogFile internal
 var web/live/safeguard.errScriptPendingConflict internal
+var web/live/safeguard.errScriptPendingKeyReused internal
 var web/live/safeguard.errScriptPendingNotFound internal
 var web/mcp/gateway.errLinkDown internal
 var web/mcp/pairing.ErrExpiredToken internal
