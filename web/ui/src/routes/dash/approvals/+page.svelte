@@ -18,6 +18,7 @@
 	import { isApprovalID } from '$lib/dash/approval-id';
 	import {
 		canVerifyApproval,
+		canRejectApproval,
 		type ApprovalReconciliation
 	} from '$lib/dash/approval-reconciliation';
 	import {
@@ -104,6 +105,9 @@
 			!!user &&
 			currentDetail?.status === 'pending' &&
 			user !== currentDetail.applicant
+	);
+	const canReject = $derived(
+		ready && canRejectApproval(list, currentDetail?.status, user, currentDetail?.applicant)
 	);
 	const canVerify = $derived(
 		ready &&
@@ -244,7 +248,8 @@
 
 	async function decide(decision: ApprovalDecision) {
 		const id = selected;
-		const allowed = decision === 'verify' ? canVerify : canDecide;
+		const allowed =
+			decision === 'verify' ? canVerify : decision === 'reject' ? canReject : canDecide;
 		if (!allowed || busy || refreshing || !password || !isApprovalID(id)) return;
 		const activeSession = session;
 		const request = detailRequest;
@@ -776,7 +781,7 @@
 							</div>
 						{/if}
 
-						{#if canDecide || canVerify || (busy && pendingDecision?.decision === 'verify') || (item.status === 'pending' && list?.enabled && (user === item.applicant || !list.can_approve))}
+						{#if canReject || canVerify || (busy && pendingDecision?.decision === 'verify') || (item.status === 'pending' && list?.enabled && (user === item.applicant || !list.can_approve))}
 							<!-- 小屏不吸附，紧跟详情内容，避免盖住影响预览 -->
 							<div
 								class="rounded-b-md border-t border-base-300 bg-base-100 p-4 md:sticky md:bottom-0 md:z-10"
@@ -787,7 +792,7 @@
 										></span>{m.approvals_verifying()}
 									</p>
 								{/if}
-								{#if canDecide || canVerify}
+								{#if canReject || canVerify}
 									<form
 										class="flex flex-wrap items-end justify-between gap-x-4 gap-y-3"
 										onsubmit={(event) => event.preventDefault()}
@@ -816,13 +821,15 @@
 													onclick={() => decide('verify')}>{m.approvals_verify()}</button
 												>
 											{/if}
-											{#if canDecide}
+											{#if canReject}
 												<button
 													type="button"
 													class="btn btn-sm btn-outline btn-error"
 													disabled={!password || busy || refreshing}
 													onclick={() => decide('reject')}>{m.approvals_reject()}</button
 												>
+											{/if}
+											{#if canDecide}
 												<button
 													type="button"
 													class="btn btn-sm btn-primary"
