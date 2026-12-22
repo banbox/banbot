@@ -18,6 +18,7 @@
 		parseInputTime
 	} from '../dateutil';
 	import type { BarArr, Period, SymbolInfo } from './types';
+	import { barToKLine } from './bar';
 	import DrawBar from './DrawBar.svelte';
 	import { getApi } from '../netio';
 	import { makeCloudInds } from './indicators/cloudInds';
@@ -311,9 +312,8 @@
 							? [last.timestamp, last.open, last.high, last.low, last.close, last.volume ?? 0]
 							: null;
 					const ohlcvArr = build_ohlcvs(result.bars, result.secs * 1000, tf_msecs, lastBar);
-					// eslint-disable-next-line @typescript-eslint/no-explicit-any -- klinecharts overlay/indicator/event payloads are untyped at this boundary
-					const store = (chartObj as any).getChartStore();
-					store.addData(ohlcvArr, 'backward', { forward: true, backward: false });
+					// updateData appends a newer bar and replaces the bar of the same time
+					ohlcvArr.forEach((bar) => chartObj.updateData(barToKLine(bar)));
 				});
 			}
 		}
