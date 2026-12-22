@@ -2,6 +2,7 @@ package common
 
 import (
 	"context"
+	"slices"
 	"strings"
 
 	"github.com/banbox/banbot/web/mcp"
@@ -59,7 +60,10 @@ func (h *Core) requireAccountRole(ctx context.Context, required ...string) error
 			return nil
 		}
 	}
-	return &mcp.ToolError{Code: mcp.CodeForbidden, Stage: "authorization", Field: "role", Reason: strings.Join(required, " or ") + " or admin account role required"}
+	// admin always passes, so it is named once even when it is also the required role
+	names := slices.DeleteFunc(slices.Clone(required), func(r string) bool { return strings.EqualFold(r, "admin") })
+	names = append(names, "admin")
+	return &mcp.ToolError{Code: mcp.CodeForbidden, Stage: "authorization", Field: "role", Reason: strings.Join(names, " or ") + " account role required"}
 }
 
 type marketKey struct{}
