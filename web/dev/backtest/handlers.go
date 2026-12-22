@@ -47,6 +47,10 @@ func New(c *common.Core, preflight func(*config.Spec) error, inspect func(*confi
 			return h.Data.Core.LogFile()
 		},
 		Store: h.artifactStore(),
+		RedactDraft: func(raw []byte) ([]byte, error) {
+			draft, _, err := h.DraftSecrets.Redact(raw)
+			return draft, err
+		},
 		Task: func(ctx context.Context, id int64, source *mcp.Source) (*ormu.Task, error) {
 			return h.McpTask(ctx, id, source, true)
 		},

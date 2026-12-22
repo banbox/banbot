@@ -4,10 +4,14 @@ package btops
 
 import (
 	"context"
+	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/web/mcp"
 	"github.com/banbox/banbot/web/workspace/artifact"
 	"github.com/banbox/banbot/web/workspace/devapi"
+	"github.com/banbox/banbot/web/workspace/editor"
 	"github.com/banbox/banbot/web/workspace/report"
+	"github.com/banbox/banbot/web/workspace/setup"
+	"io"
 	"path/filepath"
 	"strings"
 
@@ -30,6 +34,9 @@ type Host struct {
 	// ParsePath resolves a "$", "@" or project relative path; RootDir is the project root.
 	ParsePath func(string) (string, error)
 	RootDir   func() (string, error)
+	// RedactDraft replaces the credentials of a configuration handed to the editor by placeholders that a later
+	// submission of the edited text restores.
+	RedactDraft func(raw []byte) ([]byte, error)
 	// Store reads and queues the artifacts of backtests.
 	Store *artifact.Store
 	// Task loads a backtest task for an MCP tool and stamps the source; View renders its status.
@@ -253,7 +260,8 @@ func (h Host) UIOps() []op.Op {
 		devapi.Pure(r("get_bt_config", "/bt_config", "Read the configuration snapshot of a backtest task"),
 			func(ctx context.Context, in report.TaskArgs) (report.TextOut, error) {
 				text, err := h.Service().ConfigText(ctx, in.TaskID)
-				return report.TextOut{Data: text}, devapi.ReportErr(err)
+				// reports stored by an earlier build may still hold credentials
+				return report.TextOut{Data: config.RedactConfigText(text)}, devapi.ReportErr(err)
 			}),
 		devapi.Pure(r("get_bt_strat_tree", "/bt_strat_tree", "List the strategy source files saved with a report"),
 			func(ctx context.Context, in report.TaskArgs) (report.TreeOut, error) {
@@ -291,7 +299,11 @@ func (h Host) UIOps() []op.Op {
 				}
 				data := fiber.Map{"id": task.ID, "status": task.Status, "progress": task.Progress, "separate": report.Separate(task)}
 				if in.Config {
-					data["config"] = snapshot
+					draft, err := h.RedactDraft([]byte(snapshot))
+					if err != nil {
+						return nil, devapi.ReportErr(err)
+					}
+					data["config"] = string(draft)
 				}
 				return data, nil
 			}),
@@ -370,7 +382,17 @@ func (h Host) download(_ context.Context, in downloadIn) (op.Reply, error) {
 	if err != nil {
 		return nil, fiber.ErrNotFound
 	}
-	return op.Stream{ContentType: fiber.MIMEOctetStream, Filename: filepath.Base(rel), Body: file}, nil
+	var body io.ReadCloser = file
+	if editor.IsConfigFile(rel) {
+		// a downloaded configuration is a copy to read or share: its credentials are redacted
+		content, err := io.ReadAll(io.LimitReader(file, setup.FileLimit))
+		_ = file.Close()
+		if err != nil {
+			return nil, err
+		}
+		body = io.NopCloser(strings.NewReader(config.RedactConfigText(string(content))))
+	}
+	return op.Stream{ContentType: fiber.MIMEOctetStream, Filename: filepath.Base(rel), Body: body}, nil
 }
 
 // orderPage reads one page of the orders; the cursor is the offset of the first row.
