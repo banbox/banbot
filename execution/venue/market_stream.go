@@ -6,6 +6,7 @@ import (
 	"fmt"
 
 	"sync"
+	"sync/atomic"
 	"time"
 
 	accountpkg "github.com/banbox/banbot/execution/account"
@@ -168,10 +169,12 @@ type marketRun struct {
 	quotes       map[string]ledger.VisibleQuote
 	sourceErrors map[string]error
 
-	clock   venueClock // the venue clock offset of this stream's exchange
-	stream  *AccountMarketStream
-	wake    map[string]chan struct{}
-	workers sync.WaitGroup
+	clock venueClock // the venue clock offset of this stream's exchange
+	// pausedUntil (host unix ms) holds every depth refresh back while the venue rate limits them.
+	pausedUntil atomic.Int64
+	stream      *AccountMarketStream
+	wake        map[string]chan struct{}
+	workers     sync.WaitGroup
 }
 
 func (r *marketRun) readQuote(symbol string) (ledger.VisibleQuote, error) {
@@ -265,6 +268,14 @@ func (r *marketRun) refreshLoop(symbol string) {
 			case <-time.After(wait):
 			}
 		}
+		// the limit is per host IP: the other symbols wait it out too
+		if wait := time.UnixMilli(r.pausedUntil.Load()).Sub(wallNow()); wait > 0 {
+			select {
+			case <-r.ctx.Done():
+				return
+			case <-time.After(wait):
+			}
+		}
 		lastRead = wallNow()
 		if !r.refreshQuote(symbol, unit) {
 			return
@@ -280,6 +291,9 @@ func (r *marketRun) refreshQuote(symbol string, unit ledger.Instrument) bool {
 	if err != nil {
 		if r.ctx.Err() != nil {
 			return false
+		}
+		if pause := accountpkg.RateLimitPause(err); pause > 0 {
+			r.pausedUntil.Store(wallNow().Add(pause).UnixMilli())
 		}
 		r.setFailure(unit.ID, err)
 		return true
