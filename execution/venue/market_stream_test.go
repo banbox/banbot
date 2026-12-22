@@ -416,3 +416,9 @@ func TestAccountMarketStreamBacksOffOnRateLimit(t *testing.T) {
 		t.Fatalf("%d depth reads during a rate limit pause", got)
 	}
 }
+
+func TestDepthReadErrorUnwrapWithoutCauseIsNil(t *testing.T) {
+	if err := (&depthReadError{}).Unwrap(); err != nil {
+		t.Fatalf("a missing cause must unwrap to a nil error, got %#v", err)
+	}
+}

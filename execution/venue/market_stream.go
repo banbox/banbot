@@ -68,7 +68,12 @@ func (e *depthReadError) Error() string {
 	return "execution: account depth snapshot unavailable: " + e.cause.Short()
 }
 
-func (e *depthReadError) Unwrap() error { return e.cause }
+func (e *depthReadError) Unwrap() error {
+	if cause := e.cause; cause != nil {
+		return cause
+	}
+	return nil
+}
 
 // readAccountDepthQuote reads one owned REST depth snapshot as a visible quote.
 // The SDK reuses websocket book pointers and mutates their timestamp without a snapshot lock. Use them
