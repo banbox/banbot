@@ -146,6 +146,10 @@ func backupReport(ctx context.Context, qu *ormu.Queries, root, basePath, hash st
 	name := hash + "_bak"
 	if len(oldTasks) > 0 {
 		old = oldTasks[0]
+		// a queued or running task still writes to basePath (its Args): repointing its row at a copy loses the result
+		if old.Status == ormu.BtStatusInit || old.Status == ormu.BtStatusRunning {
+			return "", false, nil
+		}
 		name = hash + "_" + strconv.FormatInt(old.ID, 10)
 	}
 	if abs, err = config.AllocateOutputDir(filepath.Join(root, name)); err != nil {

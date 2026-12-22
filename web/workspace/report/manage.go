@@ -3,6 +3,7 @@ package report
 import (
 	"context"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 
@@ -40,6 +41,12 @@ func Delete(ctx context.Context, qu *ormu.Queries, layout Layout, ids []int64, h
 			log.Error("query task fail", zap.Int64("id", id), zap.Error(err))
 			continue
 		}
+		if task.Status == ormu.BtStatusRunning {
+			// its process still writes the report and holds a slot: cancel it first
+			fail++
+			log.Warn("skip deleting a running task", zap.Int64("id", id))
+			continue
+		}
 		add(id)
 		if task.Path == "" {
 			continue
@@ -57,20 +64,28 @@ func Delete(ctx context.Context, qu *ormu.Queries, layout Layout, ids []int64, h
 		if err != nil {
 			return DeleteResult{}, &ArgError{Field: "hashes", Message: fmt.Sprintf("invalid backtest path: %v", err)}
 		}
-		files[path] = fsx.Exists(path)
 		rows, findErr := qu.FindTasks(ctx, ormu.FindTasksParams{Path: hash})
 		if findErr != nil {
 			log.Error("FindTasks by hash fail", zap.String("hash", hash), zap.Error(findErr))
+			files[path] = fsx.Exists(path)
 			continue
 		}
+		if slices.ContainsFunc(rows, func(r *ormu.Task) bool { return r.Status == ormu.BtStatusRunning }) {
+			fail++
+			log.Warn("skip deleting a running task", zap.String("hash", hash))
+			continue
+		}
+		files[path] = fsx.Exists(path)
 		for _, r := range rows {
 			add(r.ID)
 		}
 	}
+	fileFails := 0
 	for path, exist := range files {
 		if exist && fsx.RemovePath(path, true) != nil {
 			log.Error("delete fail", zap.String("path", path))
 			fail++
+			fileFails++
 		}
 	}
 	if len(tasks) > 0 {
@@ -78,7 +93,7 @@ func Delete(ctx context.Context, qu *ormu.Queries, layout Layout, ids []int64, h
 			log.Error("delete records fail", zap.Error(err))
 		}
 	}
-	return DeleteResult{Success: len(files) - fail, Fail: fail}, nil
+	return DeleteResult{Success: max(0, len(files)-fileFails), Fail: fail}, nil
 }
 
 // Options is the filter choices the stored tasks offer: strategies by use count, periods by length
