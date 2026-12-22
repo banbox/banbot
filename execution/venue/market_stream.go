@@ -59,6 +59,16 @@ func indexMarketUnits(units []BanexgInstrument) (bySymbol map[string]ledger.Inst
 	return bySymbol, instruments, symbols, nil
 }
 
+// depthReadError keeps the venue's typed error reachable, so a rate limit or network failure stays a
+// transient read (account unready) instead of freezing the account; the text omits the venue error's stack.
+type depthReadError struct{ cause *errs.Error }
+
+func (e *depthReadError) Error() string {
+	return "execution: account depth snapshot unavailable: " + e.cause.Short()
+}
+
+func (e *depthReadError) Unwrap() error { return e.cause }
+
 // readAccountDepthQuote reads one owned REST depth snapshot as a visible quote.
 // The SDK reuses websocket book pointers and mutates their timestamp without a snapshot lock. Use them
 // only as identity wake-ups; REST returns an owned normalized snapshot. Never read mutable websocket
@@ -77,7 +87,7 @@ func readAccountDepthQuote(ctx context.Context, exchange banexg.Venue, clock *ve
 	}
 	if err != nil {
 		// the depth endpoint is public: its failure text carries no credential and is what an operator needs
-		return ledger.VisibleQuote{}, fmt.Errorf("execution: account depth snapshot unavailable: %s", err.Short())
+		return ledger.VisibleQuote{}, &depthReadError{cause: err}
 	}
 	if book == nil || book.Symbol != symbol {
 		return ledger.VisibleQuote{}, errors.New("execution: account depth snapshot identity mismatch")
