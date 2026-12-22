@@ -1017,6 +1017,9 @@ func (m *TSOrderMgr) viewLocked(lot *HubProjectedLot, latest bool) (*ormo.InOutO
 	od.SetInfoHook(m.infoHook(r.OrderID))
 	od.Info["shared_lot"], od.Info["shared_checkpoint"] = string(lot.Record.Lot), m.Journal.Cursor
 	od.InitPrice, od.EnterAt, od.Stop = r.InitPrice.InexactFloat64(), r.CreatedMS, req.Stop
+	// the settlement currency of Profit and the fees: reports convert by it and compare drawdowns on it
+	od.SetLedger(&ormo.OrderLedger{Currency: instrument.SettlementCurrency, Multiplier: instrument.ContractSize.InexactFloat64(),
+		Inverse: instrument.Valuation == ledger.ValuationInversePerpetual || instrument.Valuation == ledger.ValuationInverseFuture})
 	if req.OrderType < 0 || req.OrderType >= len(core.OrderTypeEnums) {
 		return nil, errors.New("biz: invalid projected Hub order style")
 	}

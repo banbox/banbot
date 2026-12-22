@@ -288,6 +288,9 @@ func TestHubPollPublishesProfitFieldsAndKeepsStrategyInfo(t *testing.T) {
 	if od == nil || od.ProfitRate != 0.2 || od.MaxPftRate != 0.2 {
 		t.Fatal("registry view lacks live profit", od)
 	}
+	if od.Currency() == "" {
+		t.Fatal("a projected order states no settlement currency, so reports cannot compare or convert its profit")
+	}
 	mu.Lock()
 	page.Events = nil // the acknowledged event is not served again
 	mu.Unlock()
