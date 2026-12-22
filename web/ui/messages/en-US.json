@@ -3272,6 +3272,8 @@
 	"perf_total_row": "Total",
 	"perf_reason_col": "Reason",
 	"perf_pairs_search": "Search pairs",
+	"perf_pairs_limit": "Check at most {num} pairs, or select all.",
+	"perf_pairs_too_many": "{selected} pairs are checked. A filter takes at most {num}: uncheck some or select all to see results.",
 	"factor_sid": "Instance SID",
 	"factor_deviations": "Off-target",
 	"factor_ledger_ok": "Ledger ready",
