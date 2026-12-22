@@ -278,6 +278,8 @@
 	// ---- limit rules (read-only) -------------------------------------------------------------
 	const ruleList = $derived(limitRules?.data?.rules ?? []);
 	const ruleNow = $derived(ruleList.filter((r) => approvalRuleStatus(r, now) === 'active').length);
+	// Rules bind AI write requests on paper accounts too, so list them whenever they exist.
+	const rulesApply = $derived(!!limitRules?.data?.real_account || ruleList.length > 0);
 	let openRules = $state<Record<string, boolean>>({});
 	const ruleStates = $derived<Record<string, () => string>>({
 		active: m.ais_rule_active,
@@ -585,7 +587,7 @@
 				hint={view.on ? undefined : m.ais_kill_off_desc()}
 			/>
 			<Kpi label={m.ais_todo_title()} value={todoOpen} tone={todoOpen > 0 ? 'warn' : 'neutral'} />
-			<Kpi label={m.ais_rules_title()} value={limitRules?.data?.real_account ? ruleNow : null} />
+			<Kpi label={m.ais_rules_title()} value={rulesApply ? ruleNow : null} />
 			<Kpi label={m.ais_pre_title()} value={pre?.data ? activeRules : null} />
 		</div>
 		{#if view.on}
@@ -940,14 +942,12 @@
 		<section class="bb-panel" aria-labelledby="ais-rules-h">
 			<div class="bb-panel-head">
 				<h2 class="bb-panel-title" id="ais-rules-h">
-					{m.ais_rules_title()}<Tip
-						text={m.ais_rules_desc()}
-					/>{#if limitRules?.data?.real_account}<span
+					{m.ais_rules_title()}<Tip text={m.ais_rules_desc()} />{#if rulesApply}<span
 							class="ml-2 font-normal tabular-nums bb-subtle">{ruleNow}</span
 						>{/if}
 				</h2>
 			</div>
-			{#if limitRules?.data?.real_account && ruleList.length}
+			{#if limitRules?.data && ruleList.length}
 				{#if limitRules.data.kill_switch}
 					<p class="px-4 pb-2 text-[0.8125rem] text-warning" role="status">{m.ais_rules_kill()}</p>
 				{:else if !limitRules.data.approvals_enabled}
@@ -979,7 +979,7 @@
 							>{/if}
 					</EmptyState>
 				</div>
-			{:else if !limitRules.data.real_account}
+			{:else if !limitRules.data.real_account && !ruleList.length}
 				<div class="border-t border-base-300"><EmptyState title={m.ais_rules_paper()} /></div>
 			{:else if ruleList.length === 0}
 				<div class="border-t border-base-300">
