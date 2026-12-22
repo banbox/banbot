@@ -67,7 +67,7 @@
 | `runtime/lifecycle.go` | `lifecycle` 值类型：关闭相位 `closePhase`、停止所有权、调度器停止记录（`OnCloseWait` 钩子存放在 `core.State` 的 `shutdown.Stack` join 阶段）、回调租约计数；`Runtime` 只做状态转移要求的副作用（取消、停调度器、重置状态） |
 | `runtime/shared_account.go` | `Process.BorrowAccount`、共享账户 `acquireSharedAccount`/`closeSharedAccounts` |
 | `runtime/time_series_live.go` | `InstallTimeSeriesLive`：TS 实时订阅安装、`EnvironmentEnded` 回调 |
-| `runtime/ts_jobs.go` | `BindFactorTSJobs`：把 TS Job 绑定到 Runtime 的 StratJob 注册表与 Trader（需 `Exec.bridge()` 非空）；阶段为 `checkTSJob`、`expandTSJobSubs`、`registerTSJobSubs`、`activateTSManager` |
+| `runtime/ts_jobs.go` | `BindFactorTSJobs`：把 TS Job 绑定到 Runtime 的 StratJob 注册表与 Trader（需 `Exec.bridge()` 非空）；阶段为 `checkTSJob`、`expandTSJobSubs`、`registerTSJobSubs`、`activateTSManager`。未声明 `OnDataSubs` 的 Job 只接收自身品种的数据，K 线仅限自身周期（与回测一致），不会收到同一绑定中其他品种或周期的 K 线 |
 | `runtime/live_hooks.go` | execution 路径上原 `LiveShell` 在 `trader.Trader` 周围承担的职责：批量回调触发、策略停机钩子、`strat_perf` 加载、实盘序列观察者 `SetSeriesObserver`；状态存于 `Runtime.svc`（`runtimeServices`，与 perf tracker、`Notifier`、signal pusher 同一把锁），由停止钩子清空 |
 | `runtime/perf_update.go` | execution 路径的 `strat_perf` 逐单得分：`Runtime.observeClosedOrder`（由 `OrderNotifyCallback` 在每次成交回调中调用）把已完全平仓的订单克隆入容量 256 的队列，单 worker 维护每 job（策略+品种+周期）的内存环（容量 `max_od_num`，非正时 1000），按 lot 键去重，再对私有 `OrderState` 调用未改动的 `strat.CalcJobScores`；首次处理某 job 时从订单库已归档行预载（仅 Hub 路径有归档）；实盘模式下每次计算后 `DumpPerfs` 写 `strat_perfs.yml`；该 job 未启用 `strat_perf` 时不创建 tracker/goroutine/环，也不读库；队列满则丢弃并告警；按 `Runtime` 存入注册表，由停止钩子释放 |
 | `runtime/order_notify.go` | `Notifier`：execution 路径通知的异步前端（容量 256 的队列，满则丢弃，单 worker 独占对 `channel.Session` 的调用）、`OrderNotifyCallback`、`ExcNotifyCore`、`NotifyStarted`/`NotifyShutdown` |
