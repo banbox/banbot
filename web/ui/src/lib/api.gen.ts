@@ -1141,7 +1141,7 @@ export type LiveListStratJobsOutput = null | { jobs: null | Array<null | { lastB
 export interface LiveGetTodayStatsInput {
 }
 
-export type LiveGetTodayStatsOutput = null | { dayDoneNum: number; dayDonePft: number; dayOpenNum: number; dayOpenPft: number; fxUnavailable: null | Array<string>; running: boolean; schema_version: number; };
+export type LiveGetTodayStatsOutput = null | { dayDoneNum: number; dayDonePft: number; dayOpenNum: number; dayOpenPft: number; fxUnavailable: null | Array<string>; orderRejects?: Record<string, number>; running: boolean; schema_version: number; };
 
 export interface LiveGetStatisticsInput {
 }
