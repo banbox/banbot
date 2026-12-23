@@ -3,12 +3,15 @@ package strategy
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"fmt"
 	"math"
 	"os"
 	"os/exec"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
@@ -34,8 +37,64 @@ type Info struct {
 
 // Describe inspects a registered strategy or factor definition. engine is "", time_series or factor;
 // "" picks the factor definition for a "factor:" name or an unregistered one. The result is an Info
-// for a time-series strategy and the factor definition metadata otherwise.
-func Describe(name, engine string) (result any, err error) {
+// for a time-series strategy and the factor definition metadata otherwise. After a build replaced the
+// executable, the new program answers: this process still holds the strategies it was compiled with.
+func Describe(ctx context.Context, name, engine string) (any, error) {
+	if !rebuilt() {
+		return DescribeRegistered(name, engine)
+	}
+	ctx, cancel := context.WithTimeout(ctx, time.Minute)
+	defer cancel()
+	return describeChild(ctx, name, engine)
+}
+
+// started is the executable as it was when the process began.
+var started = statExecutable()
+
+var rebuilt = func() bool {
+	now := statExecutable()
+	return started != nil && now != nil && (now.Size() != started.Size() || !now.ModTime().Equal(started.ModTime()))
+}
+
+func statExecutable() os.FileInfo {
+	path, err := os.Executable()
+	if err != nil {
+		return nil
+	}
+	info, err := os.Stat(path)
+	if err != nil {
+		return nil
+	}
+	return info
+}
+
+// describeChild runs `tool list_strats --describe` of the current executable file.
+var describeChild = func(ctx context.Context, name, engine string) (any, error) {
+	exe, err := os.Executable()
+	if err != nil {
+		return nil, err
+	}
+	output, err := exec.CommandContext(ctx, exe, "tool", "list_strats", "--describe="+name, "--engine="+engine).Output()
+	// the last line is the answer; a strategy package may print while it loads
+	lines := strings.Split(strings.TrimSpace(string(output)), "\n")
+	var reply Reply
+	if parseErr := json.Unmarshal([]byte(lines[len(lines)-1]), &reply); parseErr != nil {
+		return nil, fmt.Errorf("describe strategy with the rebuilt program: %w", errors.Join(err, parseErr))
+	}
+	if reply.Error != "" {
+		return nil, fail.Invalid("name", reply.Error)
+	}
+	return reply.Result, nil
+}
+
+// Reply is the one JSON line `tool list_strats --describe` prints.
+type Reply struct {
+	Result json.RawMessage `json:"result,omitempty"`
+	Error  string          `json:"error,omitempty"`
+}
+
+// DescribeRegistered is Describe for the strategies compiled into this process.
+func DescribeRegistered(name, engine string) (result any, err error) {
 	factory, ok := strat.GetStrategyFactory(name)
 	switch engine {
 	case config.EngineFactor, "":

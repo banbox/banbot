@@ -140,7 +140,7 @@ func TestSecretKeyCoversHeaderAndCredentialNames(t *testing.T) {
 func TestSnapshotYAMLRemovesEveryCredential(t *testing.T) {
 	cfg := &Config{
 		StakeAmount: 100,
-		Database: &DatabaseConfig{Url: "postgresql://u:db-pass@h/db", IlpAddr: "http::addr=h:9000;username=u;password=ilp-pass;"},
+		Database:    &DatabaseConfig{Url: "postgresql://u:db-pass@h/db", IlpAddr: "http::addr=h:9000;username=u;password=ilp-pass;"},
 		Policies: []*RunPolicyConfig{{Name: "x", Universe: &UniverseConfig{Args: map[string]any{
 			"api_key": "universe-key-1", "endpoint": "https://user:url-pass@feed.example/v1", "plain": "keep-me",
 			"query": "https://feed.example/v1?token=query-token",

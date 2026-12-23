@@ -1215,6 +1215,8 @@ args=ok,no,no,no
 ## banbot tool list-strats
 use="list-strats" short="list registered strategies" aliases=[list_strats] hidden=false runnable=true
 args=ok,no,no,no
+  --describe short="" type=string default="" hidden=false noopt="" usage="print the parameters of this strategy or factor definition as JSON"
+  --engine short="" type=string default="" hidden=false noopt="" usage="engine of --describe: time_series or factor"
   --json short="" type=bool default="false" hidden=false noopt="true" usage="emit a versioned JSON result on stdout"
   --prefix short="" type=string default="" hidden=false noopt="" usage="strategy name prefix"
 ## banbot tool market-block
