@@ -70,12 +70,21 @@ func queryColumnsByName(rows pgx.Rows, descriptions []pgconn.FieldDescription) (
 		}
 		column.IndexType = strings.TrimSpace(column.IndexType)
 		column.IndexInclude = strings.TrimSpace(column.IndexInclude)
-		columns = append(columns, column)
+		columns = append(columns, dropUnindexedCapacity(column))
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
 	return columns, nil
+}
+
+// dropUnindexedCapacity clears the index block capacity of a column without an index: QuestDB reports its
+// default (256) for columns added by ALTER TABLE, which a rewrite of the table neither needs nor reproduces.
+func dropUnindexedCapacity(column Column) Column {
+	if !column.Indexed {
+		column.IndexBlockCapacity = 0
+	}
+	return column
 }
 
 func queryColumnsPositionally(rows pgx.Rows) ([]Column, error) {
@@ -108,7 +117,7 @@ func queryColumnsPositionally(rows pgx.Rows) ([]Column, error) {
 		}
 		column.IndexType = strings.TrimSpace(column.IndexType)
 		column.IndexInclude = strings.TrimSpace(column.IndexInclude)
-		columns = append(columns, column)
+		columns = append(columns, dropUnindexedCapacity(column))
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
