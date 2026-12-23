@@ -65,6 +65,22 @@ func (s *SharedAccount) reportShutdownFailure(cause error) {
 	}
 }
 
+var errReportHintsQueued = errors.New("private recovery hints remain unsettled after cancellation")
+
+// onlyQueuedHints reports that a stopped report source was joined and nothing but discarded hints went wrong. A
+// hint only names something to look up, so a later successful reconciliation covers it.
+func onlyQueuedHints(err error) bool {
+	if joined, ok := err.(interface{ Unwrap() []error }); ok {
+		for _, part := range joined.Unwrap() {
+			if !onlyQueuedHints(part) {
+				return false
+			}
+		}
+		return true
+	}
+	return errors.Is(err, errReportHintsQueued)
+}
+
 func drainReportSource(stream <-chan BanexgStreamReport, limit time.Duration) error {
 	timer := time.NewTimer(limit)
 	defer timer.Stop()
@@ -74,7 +90,7 @@ func drainReportSource(stream <-chan BanexgStreamReport, limit time.Duration) er
 		case _, ok := <-stream:
 			if !ok {
 				if queued > 0 {
-					return fmt.Errorf("execution: %d private recovery hints remain unsettled after cancellation; durable orders require startup recovery", queued)
+					return fmt.Errorf("execution: %d %w; durable orders require startup recovery", queued, errReportHintsQueued)
 				}
 				return nil
 			}

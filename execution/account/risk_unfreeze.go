@@ -105,10 +105,12 @@ func (b *SharedAccountBorrow) restartReports(ctx context.Context) error {
 		default:
 			return nil
 		}
-		if s.ReportShutdownErr != nil {
+		// The caller has just reconciled with the venue, which is the recovery those hints asked for.
+		if s.ReportShutdownErr != nil && !onlyQueuedHints(s.ReportShutdownErr) {
 			s.Ready = false
 			return s.ReportShutdownErr
 		}
+		s.ReportShutdownErr = nil
 		stream, err := s.openReportStream(b, ctx)
 		if err != nil {
 			return err
