@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 
+	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/orm/ormu"
 	"github.com/banbox/banbot/web/workspace/task/sched"
 )
@@ -22,6 +23,9 @@ func (s *Core) InsertMaintenanceTask(ctx context.Context, tx *sql.Tx, params orm
 func (s *Core) RecoverTaskExecutions() error {
 	if s.SetupOnly || s.DataDir() == "" {
 		return nil
+	}
+	if dir, err := s.GetRootDir(); err == nil {
+		config.RemoveStaleSourceLocks(dir)
 	}
 	return s.Sched.Recover()
 }
