@@ -19,7 +19,8 @@ import (
 const approvalPageMax = approval.MaxListLimit
 
 // checkPassword re-verifies the logged-in user's password against a still-valid token. Failures are
-// counted per user and client IP with the login_guard lockout rules.
+// counted per user and client IP with the login_guard lockout rules; a source that logged in or passed a
+// re-check recently is locked only by its own failures (access.AllowRecheck).
 func (h *Safeguard) checkPassword(p op.Principal, password string) error {
 	if !time.Now().Before(p.TokenExpiry) {
 		return &mcp.ToolError{Code: mcp.CodeUnauthorized, Stage: "authentication", Field: "password", Reason: "login expired"}
@@ -27,7 +28,7 @@ func (h *Safeguard) checkPassword(p op.Principal, password string) error {
 	// The limiter keeps its keys, so they must not share the request buffer.
 	ip, user := strings.Clone(p.IP), strings.Clone(p.User)
 	guard, guardCfg := h.RecheckLimiter()
-	if wait, _ := guard.Allow(guardCfg, ip, user); wait > 0 {
+	if wait := guard.AllowRecheck(guardCfg, ip, user); wait > 0 {
 		return &mcp.ToolError{Code: mcp.CodeRateLimited, Stage: "rate_limit", Field: "password", Reason: "too many password attempts",
 			Retryable: true, RetryAfterMS: int64(wait) * 1000}
 	}
@@ -45,12 +46,13 @@ func (h *Safeguard) checkPassword(p op.Principal, password string) error {
 		if candidate != nil && candidate.Username == user {
 			if access.VerifyAPIPassword(candidate, password) {
 				guard.Success(ip, user)
+				guard.Trust(ip, user)
 				return nil
 			}
 			break
 		}
 	}
-	guard.Fail(guardCfg, ip, user)
+	guard.FailRecheck(guardCfg, ip, user)
 	return &mcp.ToolError{Code: mcp.CodeUnauthorized, Stage: "authentication", Field: "password", Reason: "password is not correct"}
 }
 

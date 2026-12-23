@@ -218,7 +218,7 @@ Scripts with `slot: signal` are triggered by the live signal runner after a bar 
 ### DashBoard UI
 You can configure `api_server` in the yml file. This will start a web service simultaneously when the bot is launched. After the bot is started, you can access the bot's DashBoard using the configured username and password to view the trading overview and manage the bot.
 
-Operations that ask for the password again (approval decisions, kill switch reset, lifting a risk freeze, script pre-authorization) limit failed attempts per client IP and user name (parameters as in `api_server.login_guard`); while locked they answer 429, even with the right password.
+Operations that ask for the password again (approval decisions, kill switch reset, lifting a risk freeze, script pre-authorization) limit failed attempts per client IP and user name (parameters as in `api_server.login_guard`); while locked they answer 429, even with the right password. A source (IP and user name) that signed in or passed such a check on this bot within the last 30 days is limited only by its own failures, so someone holding your login token cannot lock you out by typing wrong passwords; if you are locked and the bot was restarted, sign in again from your own network. Tripping the kill switch needs no password and is never locked.
 ```yaml
 api_server:
   enable: true
