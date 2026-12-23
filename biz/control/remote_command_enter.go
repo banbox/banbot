@@ -10,6 +10,7 @@ import (
 
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/strat"
+	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
 )
 
@@ -18,6 +19,16 @@ type RemoteEntry struct {
 	Cost     float64 `json:"cost"`
 	Limit    float64 `json:"limit"`
 	StopLoss float64 `json:"stop_loss"`
+	// TakeProfit is a price. The Pct fields are price moves in (0,1) from the limit, else the current price; each
+	// excludes its price field. An entry whose stop cannot be set is refused.
+	StopLossPct   float64 `json:"stop_loss_pct,omitempty"`
+	TakeProfit    float64 `json:"take_profit,omitempty"`
+	TakeProfitPct float64 `json:"take_profit_pct,omitempty"`
+}
+
+// remoteExitPct reports whether an entry's percentage exit is unset or usable.
+func remoteExitPct(pct, price float64) bool {
+	return remoteFinite(pct) && pct >= 0 && pct < 1 && (pct == 0 || price == 0)
 }
 
 func (s *RemoteCommandService) runForceEnter(cmd RemoteCommand) (*RemoteCommandResult, *errs.Error) {
@@ -31,6 +42,11 @@ func (s *RemoteCommandService) runForceEnter(cmd RemoteCommand) (*RemoteCommandR
 	if !remoteFinite(entry.Cost) || entry.Cost <= 0 || !remoteFinite(entry.Limit) || entry.Limit < 0 ||
 		!remoteFinite(entry.StopLoss) || entry.StopLoss < 0 {
 		return nil, errs.NewMsg(errs.CodeParamInvalid, "entry cost must be positive; limit and stop loss must be nonnegative")
+	}
+	if !remoteFinite(entry.TakeProfit) || entry.TakeProfit < 0 || !remoteExitPct(entry.StopLossPct, entry.StopLoss) ||
+		!remoteExitPct(entry.TakeProfitPct, entry.TakeProfit) {
+		return nil, errs.NewMsg(errs.CodeParamInvalid,
+			"take profit must be nonnegative; percentages must be in (0,1) and not combined with a price")
 	}
 	if s.Deps.Core == nil || s.Deps.Clock == nil {
 		return nil, errs.NewMsg(core.ErrBadConfig, "runtime core and clock are required")
@@ -53,7 +69,22 @@ func (s *RemoteCommandService) runForceEnter(cmd RemoteCommand) (*RemoteCommandR
 	}
 	req := &strat.EnterReq{
 		Tag: core.EnterTagUserOpen, Short: entry.Side == "short", LegalCost: entry.Cost,
-		Limit: entry.Limit, StopLoss: entry.StopLoss, OrderType: core.OrderTypeMarket,
+		Limit: entry.Limit, StopLoss: entry.StopLoss, TakeProfit: entry.TakeProfit, OrderType: core.OrderTypeMarket,
+	}
+	if entry.StopLossPct > 0 || entry.TakeProfitPct > 0 {
+		price := entry.Limit
+		if price <= 0 {
+			side := banexg.OdSideBuy
+			if req.Short {
+				side = banexg.OdSideSell
+			}
+			price = engine.Of(job).Eng().CurrentPrice(side)
+		}
+		if !remoteFinite(price) || price <= 0 {
+			state.Mu.Unlock()
+			return nil, errs.NewMsg(errs.CodeParamInvalid, "no price to resolve the stop loss or take profit percentage")
+		}
+		req.StopLossVal, req.TakeProfitVal = price*entry.StopLossPct, price*entry.TakeProfitPct
 	}
 	if entry.Limit > 0 {
 		req.OrderType = core.OrderTypeLimit

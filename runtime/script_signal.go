@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 
 	"maps"
 	"path/filepath"
@@ -569,15 +570,12 @@ func (k scriptIntentSink) SubmitIntent(_ context.Context, c scriptsignal.IntentC
 	if c.Intent.Action == "exit" {
 		action = control.RemoteActionScriptExit
 	}
-	cost := c.Act.MaxCost
-	if v, ok := numArg(c.Intent.Args, "cost"); ok && v > 0 {
-		cost = min(v, c.Act.MaxCost)
-	}
-	limit, _ := numArg(c.Intent.Args, "limit")
-	stop, _ := numArg(c.Intent.Args, "stopLoss")
 	sc := &control.RemoteScript{
 		ID: c.Script, Hash: c.Hash, Carrier: c.Act.Carrier, MaxCost: c.Act.MaxCost, Event: c.Event, Seq: c.Seq,
-		Symbol: c.Symbol, Side: c.Intent.Side, Cost: cost, Limit: limit, StopLoss: stop, CommandID: c.CommandID(),
+		Symbol: c.Symbol, Side: c.Intent.Side, Cost: c.Act.MaxCost, CommandID: c.CommandID(),
+	}
+	if err := applyIntentArgs(sc, c.Intent); err != nil {
+		return err
 	}
 	_, err := k.s.svc.Run(control.RemoteCommand{
 		Source: control.RemoteSourceScript, Actor: "script:" + c.Script, Principal: "script:" + c.Script,
@@ -587,16 +585,41 @@ func (k scriptIntentSink) SubmitIntent(_ context.Context, c scriptsignal.IntentC
 	return errToError(err)
 }
 
-func numArg(args map[string]any, key string) (float64, bool) {
-	switch v := args[key].(type) {
-	case float64:
-		return v, true
-	case int:
-		return float64(v), true
-	case int64:
-		return float64(v), true
+// applyIntentArgs copies the arguments of an intent into the command. An argument that the live path cannot honour
+// fails the intent, so an order is never placed without something the script asked for.
+func applyIntentArgs(sc *control.RemoteScript, in script.Intent) error {
+	var fields map[string]*float64
+	cost := 0.0
+	if in.Action == "enter" {
+		fields = map[string]*float64{"cost": &cost, "limit": &sc.Limit, "stopLoss": &sc.StopLoss,
+			"stopLossPct": &sc.StopLossPct, "takeProfit": &sc.TakeProfit, "takeProfitPct": &sc.TakeProfitPct}
 	}
-	return 0, false
+	for _, key := range slices.Sorted(maps.Keys(in.Args)) {
+		if in.Args[key] == nil {
+			continue
+		}
+		dst := fields[key]
+		if dst == nil {
+			return fmt.Errorf("unsupported ctx.%s argument %q in signal scripts", in.Action, key)
+		}
+		var v float64
+		switch n := in.Args[key].(type) {
+		case float64:
+			v = n
+		case int:
+			v = float64(n)
+		case int64:
+			v = float64(n)
+		}
+		if !(v > 0) || math.IsInf(v, 0) {
+			return fmt.Errorf("ctx.%s argument %q must be a positive number", in.Action, key)
+		}
+		*dst = v
+	}
+	if cost > 0 {
+		sc.Cost = min(cost, sc.Cost) // the activation max_cost caps every entry
+	}
+	return nil
 }
 
 // registryFailures maps failures to the live version only; a late report from

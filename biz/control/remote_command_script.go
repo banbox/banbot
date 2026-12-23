@@ -51,14 +51,18 @@ type RemoteScript struct {
 	MaxCost      float64             `json:"max_cost,omitempty"`
 
 	// intents
-	Event     string  `json:"event,omitempty"` // bar open ms or cron fire ms
-	Seq       int     `json:"seq,omitempty"`
-	Symbol    string  `json:"symbol,omitempty"`
-	Side      string  `json:"side,omitempty"`
-	Cost      float64 `json:"cost,omitempty"`
-	Limit     float64 `json:"limit,omitempty"`
-	StopLoss  float64 `json:"stop_loss,omitempty"`
-	CommandID string  `json:"command_id,omitempty"`
+	Event    string  `json:"event,omitempty"` // bar open ms or cron fire ms
+	Seq      int     `json:"seq,omitempty"`
+	Symbol   string  `json:"symbol,omitempty"`
+	Side     string  `json:"side,omitempty"`
+	Cost     float64 `json:"cost,omitempty"`
+	Limit    float64 `json:"limit,omitempty"`
+	StopLoss float64 `json:"stop_loss,omitempty"`
+	// see RemoteEntry
+	StopLossPct   float64 `json:"stop_loss_pct,omitempty"`
+	TakeProfit    float64 `json:"take_profit,omitempty"`
+	TakeProfitPct float64 `json:"take_profit_pct,omitempty"`
+	CommandID     string  `json:"command_id,omitempty"`
 }
 
 // RemoteScriptInfo describes one enabled script for Telegram/Web/MCP.
@@ -436,7 +440,8 @@ func (s *RemoteCommandService) runScriptIntentChecked(cmd RemoteCommand) (*Remot
 	}
 	enter := cmd
 	enter.Job = jobID
-	enter.Entry = RemoteEntry{Side: sc.Side, Cost: sc.Cost, Limit: sc.Limit, StopLoss: sc.StopLoss}
+	enter.Entry = RemoteEntry{Side: sc.Side, Cost: sc.Cost, Limit: sc.Limit, StopLoss: sc.StopLoss,
+		StopLossPct: sc.StopLossPct, TakeProfit: sc.TakeProfit, TakeProfitPct: sc.TakeProfitPct}
 	enter.Confirmed = true // checked above; runForceEnter needs the flag
 	return s.runForceEnter(enter)
 }
