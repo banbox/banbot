@@ -413,7 +413,6 @@
 	"only_strat_need": "Please enter the strategy name directly",
 	"bad_strat_ptn": "Must start with a letter, and can only contain letters, numbers, and underscores",
 	"folder": "Folder",
-	"folder_not_exist": "Folder {folder} does not exist, please create it first",
 	"create_strat_ok": "Strategy created successfully",
 	"create_strat_failed": "Could not create the strategy",
 	"already_building": "Already building, please wait",

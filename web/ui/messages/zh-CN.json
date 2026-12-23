@@ -466,7 +466,6 @@
 	"only_strat_need": "请直接输入策略名",
 	"bad_strat_ptn": "必须以字母开头，只能包含字母、数字和下划线",
 	"folder": "目录",
-	"folder_not_exist": "目录 {folder} 不存在，请先创建",
 	"create_strat_ok": "策略创建成功",
 	"create_strat_failed": "无法创建策略",
 	"already_building": "已开始构建，请等待",

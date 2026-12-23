@@ -15,6 +15,7 @@
 	import { site } from '$lib/stores/site';
 	import { localizeHref } from '$lib/paraglide/runtime';
 	import { safeStrategyPath } from '../../../lib/palette/results';
+	import { findFolder, isUnder } from '../../../lib/dev/strategy_tree';
 
 	interface FileOp {
 		op: string;
@@ -210,22 +211,35 @@
 		if (rsp.code != 200) {
 			alerts.error(rsp.msg || 'operation failed');
 			return;
-		} else {
-			await refreshTree();
 		}
+		// open tabs of a removed or moved entry would save to a path that no longer exists
+		if (['delete', 'rename', 'cut'].includes(data.op)) closeTabsUnder(data.path);
+		await refreshTree();
+	}
+
+	function closeTabsUnder(entry: string) {
+		const current = activePath;
+		const rest = $tabs.filter((tab) => !isUnder(tab.path, entry));
+		if (rest.length === $tabs.length) return;
+		editor?.flushChanges();
+		tabs.set(rest);
+		const index = rest.findIndex((tab) => tab.path === current);
+		$activeTab = index < 0 ? 0 : index;
+		if (index < 0 && rest.length) void openFile(rest[0].path);
 	}
 
 	onMount(async () => {
 		await refreshTree();
 		treeLoaded = true;
-		// 添加 Ctrl+S 保存事件监听
-		window.addEventListener('keydown', async (e) => {
-			if ((e.ctrlKey || e.metaKey) && e.key === 's') {
-				e.preventDefault();
-				alerts.success(m.already_saved());
-			}
-		});
 	});
+
+	// edits save themselves; keep the browser from saving the page
+	function onSaveKey(e: KeyboardEvent) {
+		if ((e.ctrlKey || e.metaKey) && e.key === 's') {
+			e.preventDefault();
+			alerts.success(m.already_saved());
+		}
+	}
 
 	$effect(() => {
 		const path = page.url.searchParams.get('path');
@@ -378,13 +392,7 @@
 			}
 
 			// 在树据中查找目标文件夹
-			const target = Object.keys($treeData).find((key) => key.endsWith(`${folderName}/`));
-
-			if (!target) {
-				alerts.error(m.folder_not_exist({ folder: folderName }));
-				return;
-			}
-			targetFolder = target;
+			targetFolder = findFolder(Object.keys($treeData), folderName) ?? '';
 			strategyName = strategy;
 		}
 
@@ -395,6 +403,16 @@
 
 		creatingStrategy = true;
 		try {
+			// a new project has no folder yet: create the one the input names
+			if (!targetFolder) {
+				const folder = parts[0];
+				const made = await postApi('/dev/file_op', { op: 'newFolder', path: '', target: folder });
+				if (made.code !== 200) {
+					alerts.error(made.msg || m.create_strat_failed());
+					return;
+				}
+				targetFolder = folder + '/';
+			}
 			const rsp = await postApi('/dev/new_strat', {
 				folder: targetFolder,
 				name: strategyName,
@@ -475,6 +493,7 @@
 </script>
 
 <svelte:head><title>{m.strategy()} · Banbot</title></svelte:head>
+<svelte:window onkeydown={onSaveKey} />
 
 <div class="flex h-[calc(100dvh-var(--bb-topbar-h))] min-h-0 min-w-0 flex-col">
 	<!-- 工具条：文件路径、保存状态、编译、去回测 -->
