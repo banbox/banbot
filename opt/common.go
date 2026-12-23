@@ -232,7 +232,7 @@ func (t *rollBtOpt) next(pairPicker string) (string, *errs.Error) {
 }
 
 func (t *rollBtOpt) dumpConfig() *errs.Error {
-	data, err := t.snapshot.View().Desensitize().DumpYaml()
+	data, err := t.snapshot.View().SnapshotYAML()
 	if err != nil {
 		return err
 	}

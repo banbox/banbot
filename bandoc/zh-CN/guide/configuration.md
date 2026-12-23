@@ -79,7 +79,7 @@ bot backtest --datadir /path/to/data --no-default --config experiment.yml
 
 **用户级守卫。** `tool validate-config --user-level` 把所有 `--config` 文件和 `--config-data` 视为用户级（数据目录的 `config.yml`/`config.local.yml` 不算），其中的字面凭据产生警告 `secret_in_user_config`：键名含 secret、password、token、api_key、access_key、private_key 等，`accounts.*.prod/test` 下除 `uid` 外的值，以及内嵌口令的 URL。来自 `${VAR}` 的值、`*_env` 与 `*_file` 键不报。警告不使 `ok` 为 false，字段是配置路径，消息不含值，见 [CLI JSON 契约](./cli_json.md)。
 
-**快照脱敏。** 回测、优化与组合结果目录里的 `config.yml` 是脱敏副本：丢弃账户的 `prod`/`test` 与账户级 `api_server`、`venues`、市场的 `options`、`database.url`、`mail`，以及通知渠道（含账户级渠道）里名含 secret、token、password、key 的键和 `url`、`proxy`、`corp_id`、`chat_id`、`agent_id`、`touser`、`webhook`，`signal_push.secret`，`api_server` 的 `jwt_secret_key`、Turnstile 密钥、MCP 网关条目与用户口令/哈希，`llm_models.*.api_key`。
+**快照脱敏。** 回测、优化与组合结果目录里的 `config.yml` 是脱敏副本：丢弃账户的 `prod`/`test` 与账户级 `api_server`、`venues`、市场的 `options`、`database.url`、`mail`，以及通知渠道（含账户级渠道）里名含 secret、token、password、key 的键和 `url`、`proxy`、`corp_id`、`chat_id`、`agent_id`、`touser`、`webhook`，`signal_push.secret`，`api_server` 的 `jwt_secret_key`、Turnstile 密钥、MCP 网关条目与用户口令/哈希，`llm_models.*.api_key`。任何位置、键名像凭据的项（含 cookie、authorization、credential，以及 `universe.args` 里的 `api_key` 等自由参数），和内嵌口令的值（`user:password@`、连接串里的 `password=`、URL 的 `token=`）也会连键一起删除；重放该文件时这些值由本地配置或环境提供。
 
 ## 展示时区
 

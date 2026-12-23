@@ -111,7 +111,7 @@ func (r *BTResult) dumpConfig() error {
 		r.logger().Error("runtime config is unavailable while dumping backtest config")
 		return errors.New("runtime config is unavailable")
 	}
-	data, err := cfg.Desensitize().DumpYaml()
+	data, err := cfg.SnapshotYAML()
 	if err != nil {
 		r.logger().Error("marshal config as yaml fail", zap.Error(err))
 		return err

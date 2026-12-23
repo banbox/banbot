@@ -134,3 +134,34 @@ func TestSecretKeyCoversHeaderAndCredentialNames(t *testing.T) {
 		t.Fatalf("editor view = %q, %v", masked, err)
 	}
 }
+
+// A result directory keeps no credential, including those Desensitize has no typed field for, and drops their
+// keys so that replaying the file does not override the local value with a placeholder.
+func TestSnapshotYAMLRemovesEveryCredential(t *testing.T) {
+	cfg := &Config{
+		StakeAmount: 100,
+		Database: &DatabaseConfig{Url: "postgresql://u:db-pass@h/db", IlpAddr: "http::addr=h:9000;username=u;password=ilp-pass;"},
+		Policies: []*RunPolicyConfig{{Name: "x", Universe: &UniverseConfig{Args: map[string]any{
+			"api_key": "universe-key-1", "endpoint": "https://user:url-pass@feed.example/v1", "plain": "keep-me",
+			"query": "https://feed.example/v1?token=query-token",
+		}}}},
+	}
+	data, err := cfg.SnapshotYAML()
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := string(data)
+	for _, leak := range []string{"db-pass", "ilp-pass", "universe-key-1", "url-pass", "query-token", "<redacted>"} {
+		if strings.Contains(text, leak) {
+			t.Errorf("%q in snapshot:\n%s", leak, text)
+		}
+	}
+	for _, keep := range []string{"keep-me", "stake_amount: 100", "name: x"} {
+		if !strings.Contains(text, keep) {
+			t.Errorf("%q missing from snapshot:\n%s", keep, text)
+		}
+	}
+	if view := RedactConfigText(text); !strings.Contains(view, "keep-me") {
+		t.Errorf("redaction of a snapshot: %s", view)
+	}
+}

@@ -39,7 +39,7 @@ func SecretScalar(path []string, value string) bool {
 			return true
 		}
 	}
-	return userinfoPattern.MatchString(value)
+	return embedsCredential(value)
 }
 
 // scrubSecret is SecretScalar for scrubbing free text, where every match is replaced wherever it appears: inside
@@ -58,7 +58,7 @@ func scrubSecret(path []string, value string) bool {
 		}
 	}
 	vendorOption := len(path) > 2 && (path[0] == "venues" || path[0] == "markets" && path[2] == "options")
-	return vendorOption && strings.EqualFold(path[len(path)-1], "username") || userinfoPattern.MatchString(value)
+	return vendorOption && strings.EqualFold(path[len(path)-1], "username") || embedsCredential(value)
 }
 
 // vendorBlock reports whether path is a block of free-form venue or market options, which may carry credentials

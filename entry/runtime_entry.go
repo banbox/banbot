@@ -693,7 +693,7 @@ func writeDesensitizedBacktestConfig(outDir string, cfg *config.Config) *errs.Er
 	if cfg == nil || outDir == "" {
 		return errs.NewMsg(core.ErrBadConfig, "backtest output config is not configured")
 	}
-	data, err := cfg.Desensitize().DumpYaml()
+	data, err := cfg.SnapshotYAML()
 	if err != nil {
 		return err
 	}
