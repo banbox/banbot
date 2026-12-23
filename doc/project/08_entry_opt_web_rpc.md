@@ -2007,7 +2007,7 @@ MCP 申请人用 `list_operations` 分页读取同一节点与账户内自己的
   - `/orders`：历史取订单库（Hub 归档行），未平仓订单取内存投影的副本（它们不在订单库中）。
   - `/exit_order` 经 `RemoteCommandService` 走时序订单管理器。
   - `/close_exg_pos` 一律拒绝（`ErrExecutionOwnedPosition`：仓位归 execution 账户，不允许绕过账本直接下单）。
-  - Hub 机器人（含单进程实盘的进程内 Hub）不持有账户凭据：`/exchange_orders`、`/exchange_positions`、`/incomes`、`/start_trade_download`、`/trade_download` 经 `DashboardLedger.ExchangeData` → Hub `/v1/exchange-data` → `BanexgAdapter.ReadExchangeData`（用账户 owner 的场所会话，只读与对账单下载，参数见 `core.ExchangeDataRequest`）；模拟账户或 Hub 不应答时返回错误。内嵌 provider 路径直接用机器人的场所连接，两条路径共用 `exg/venue.ReadAccountData`。持仓模式切换与 `/close_exg_pos` 等写操作仍要求凭据在本进程。
+  - Hub 机器人（含单进程实盘的进程内 Hub）不持有账户凭据：`/exchange_orders`、`/exchange_positions`、`/incomes`、`/start_trade_download`、`/trade_download` 经 `DashboardLedger.ExchangeData` → Hub `/v1/exchange-data` → `BanexgAdapter.ReadExchangeData`（用账户 owner 的场所会话，只读与对账单下载，参数见 `core.ExchangeDataRequest`；每账户同时只读一个请求，相同查询 3 秒内复用结果，避免挤占交易请求额度）；模拟账户或 Hub 不应答时返回错误。内嵌 provider 路径直接用机器人的场所连接，两条路径共用 `exg/venue.ReadAccountData`。持仓模式切换与 `/close_exg_pos` 等写操作仍要求凭据在本进程。
   - `live.RegisterBotAPI` 把上述路由挂到任意 fiber 路由上（鉴权委托给调用方，请求被标记为 delegated 以通过 `WrapAccount`），供嵌入与测试；机器人使用带鉴权的 `StartApi`。
 - Hub 时序订单的 facade ID 为 52 位随机正整数，保证在按 float64 读取数字的 JSON 消费方（浏览器）中精确。
 - 仪表盘配置页的账户入场开关即时生效，控件旁展示操作回执。白名单字段 `display_timezone`、`show_lang_code` 只能保存为重启覆盖（见「仪表盘重启配置」）。任务参数热更依赖策略的明确确认，重启后按启动配置初始化。
