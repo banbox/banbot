@@ -1,6 +1,7 @@
 package download
 
 import (
+	"fmt"
 	"reflect"
 	"testing"
 
@@ -59,6 +60,9 @@ func (s *writeOpsStub) AwaitKlineCoverage(int32, string, int64, int64) *errs.Err
 func (s *writeOpsStub) UpdateKRange(*orm.Instrument, string, int64, int64) *errs.Error {
 	return s.step("update_krange")
 }
+func (s *writeOpsStub) MarkEmpty(_ *orm.Instrument, _ string, start, stop int64) *errs.Error {
+	return s.step(fmt.Sprintf("empty %d-%d", start/60_000, stop/60_000))
+}
 func (s *writeOpsStub) CoverQuietGap(*orm.Instrument, string, int64, int64) *errs.Error {
 	return s.step("cover_gap")
 }
@@ -76,6 +80,7 @@ func TestPublishDownloadedMarkerAndOrder(t *testing.T) {
 	res := pipelineResult{saveNum: 3, realStart: 60_000, realEnd: 180_000,
 		succDown: []orm.MSRange{{Start: 60_000, Stop: 240_000}}}
 	run := &downloadRun{exs: &orm.Instrument{ID: 7}, timeFrame: "1m"}
+	res.runs = []orm.MSRange{{Start: 60_000, Stop: 240_000}}
 	cases := []struct {
 		name      string
 		res       pipelineResult
@@ -89,10 +94,16 @@ func TestPublishDownloadedMarkerAndOrder(t *testing.T) {
 		{"range update fails", res, "update_krange", []string{"await_ts", "update_krange"}, true, true},
 		{"coverage visibility timeout", res, "await_cover", []string{"await_ts", "update_krange", "await_cover"}, true, true},
 		{"big hyper fails", res, "hyper", []string{"await_ts", "update_krange", "await_cover", "hyper"}, true, true},
-		{"quiet head of a range", pipelineResult{saveNum: 1, realStart: 180_000, realEnd: 180_000, succDown: res.succDown}, "",
+		{"quiet head of a range", pipelineResult{saveNum: 1, realStart: 180_000, realEnd: 180_000, succDown: res.succDown,
+			runs: []orm.MSRange{{Start: 180_000, Stop: 240_000}}}, "",
 			[]string{"await_ts", "update_krange", "await_cover", "cover_gap", "hyper"}, false, false},
-		{"quiet gap visibility timeout", pipelineResult{saveNum: 1, realStart: 180_000, realEnd: 180_000, succDown: res.succDown}, "cover_gap",
+		{"quiet gap visibility timeout", pipelineResult{saveNum: 1, realStart: 180_000, realEnd: 180_000, succDown: res.succDown,
+			runs: []orm.MSRange{{Start: 180_000, Stop: 240_000}}}, "cover_gap",
 			[]string{"await_ts", "update_krange", "await_cover", "cover_gap"}, true, true},
+		{"a long hole is left open for the next download", pipelineResult{saveNum: 2, realStart: 60_000, realEnd: 200 * 60_000,
+			succDown: []orm.MSRange{{Start: 60_000, Stop: 201 * 60_000}},
+			runs:     []orm.MSRange{{Start: 60_000, Stop: 2 * 60_000}, {Start: 200 * 60_000, Stop: 201 * 60_000}}}, "",
+			[]string{"await_ts", "update_krange", "await_cover", "hyper", "empty 2-200"}, false, false},
 		{"nothing stored still records fetched ranges", pipelineResult{succDown: res.succDown}, "", []string{"hyper"}, false, false},
 	}
 	for _, c := range cases {
@@ -111,5 +122,20 @@ func TestPublishDownloadedMarkerAndOrder(t *testing.T) {
 		if marker.keep != c.wantKeep {
 			t.Fatalf("%s: marker kept = %v, want %v", c.name, marker.keep, c.wantKeep)
 		}
+	}
+}
+
+// A span never claims what lies between two fetched ranges, and only gaps longer than a quiet market are holes.
+func TestPlanDownloadCoverage(t *testing.T) {
+	const m = int64(60_000)
+	span := func(a, b int64) orm.MSRange { return orm.MSRange{Start: a * m, Stop: b * m} }
+	fetched := []orm.MSRange{span(0, 1000), span(2000, 3000)}
+	runs := []orm.MSRange{span(0, 10), span(40, 100), span(500, 900), span(2000, 2100)}
+	spans, holes := planDownloadCoverage(nil, m, fetched, runs)
+	if want := []orm.MSRange{span(0, 900), span(2000, 2100)}; !reflect.DeepEqual(spans, want) {
+		t.Fatalf("spans = %v, want %v", spans, want)
+	}
+	if want := []orm.MSRange{span(100, 500)}; !reflect.DeepEqual(holes, want) {
+		t.Fatalf("holes = %v, want %v", holes, want)
 	}
 }

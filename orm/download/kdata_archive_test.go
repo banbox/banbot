@@ -10,6 +10,7 @@ import (
 	"github.com/banbox/banbot/orm/ormtest"
 	"github.com/banbox/banbot/orm/storage"
 	"github.com/banbox/banexg"
+	"github.com/banbox/banexg/errs"
 )
 
 func TestMaintenanceDownloadCancellationStopsFurtherAPIRequests(t *testing.T) {
@@ -121,6 +122,40 @@ func TestSendKlineBatchesSplitsArchiveResults(t *testing.T) {
 	for i, kline := range got {
 		if kline != data[i] {
 			t.Fatalf("kline %d = %#v, want %#v", i, kline, data[i])
+		}
+	}
+}
+
+type gappyArchive struct {
+	ormtest.ArchiveTestExchange
+	bars []*banexg.Kline
+}
+
+func (e *gappyArchive) FetchOHLCVArchive(context.Context, string, string, int64, int64) ([]*banexg.Kline, bool, *errs.Error) {
+	return e.bars, true, nil
+}
+
+// Long gaps of the archive, and a window it has no bar of, are asked from the venue API.
+func TestFetchArchiveGapsFallBackToAPI(t *testing.T) {
+	const hour = int64(3600_000)
+	start := int64(1_700_000_000_000) / hour * hour
+	options := storage.KlineRuntimeOptions{ClockValid: true, NowMS: start + 24*30*hour}
+	end := start + 10*hour
+	for _, c := range []struct {
+		name string
+		bars []*banexg.Kline
+		want int64
+	}{
+		{"interior gap", []*banexg.Kline{{Time: start}, {Time: start + 60_000}, {Time: start + 5*hour}}, start + 120_000},
+		{"no bar at all", nil, start},
+	} {
+		exchange := &gappyArchive{ArchiveTestExchange: ormtest.ArchiveTestExchange{InfoX: &banexg.ExgInfo{ID: "test"}}, bars: c.bars}
+		out := make(chan []*banexg.Kline, 100)
+		if err := FetchApiOHLCVWithOptions(context.Background(), exchange, "TEST/USDT", "1m", start, end, out, options); err != nil {
+			t.Fatal(err)
+		}
+		if len(exchange.ApiCalls) == 0 || exchange.ApiCalls[0].StartMS != c.want {
+			t.Fatalf("%s: api calls = %#v, want the first at %d", c.name, exchange.ApiCalls, c.want)
 		}
 	}
 }

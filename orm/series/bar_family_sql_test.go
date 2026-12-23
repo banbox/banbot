@@ -17,8 +17,12 @@ func TestBuildRefreshAggPgSQLPerFamily(t *testing.T) {
 		for _, want := range []string{
 			`FROM "` + fam.Table("1m") + `"`, `DELETE FROM "` + fam.Table("5m") + `" target`,
 			`INSERT INTO "` + fam.Table("5m") + `" (sid, time, ` + strings.Join(QuoteSeriesFields(fam.FieldNames()), ", ") + `)`,
-			`(array_agg("open" ORDER BY time))[1] AS "open"`, `MAX("high") AS "high"`, `MIN("low") AS "low"`,
-			`(array_agg("close" ORDER BY time DESC))[1] AS "close"`, `SUM("volume") AS "volume"`,
+			// prices come from the source bars that traded, all of them when none did
+			`COALESCE((array_agg("open" ORDER BY time) FILTER (WHERE "volume" > 0))[1], (array_agg("open" ORDER BY time))[1]) AS "open"`,
+			`COALESCE(MAX("high") FILTER (WHERE "volume" > 0), MAX("high")) AS "high"`,
+			`COALESCE(MIN("low") FILTER (WHERE "volume" > 0), MIN("low")) AS "low"`,
+			`COALESCE((array_agg("close" ORDER BY time DESC) FILTER (WHERE "volume" > 0))[1], (array_agg("close" ORDER BY time DESC))[1]) AS "close"`,
+			`SUM("volume") AS "volume"`,
 		} {
 			if !strings.Contains(sql, want) {
 				t.Fatalf("%s: aggregation SQL lacks %q:\n%s", fam.Name, want, sql)
