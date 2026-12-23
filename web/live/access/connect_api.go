@@ -143,9 +143,17 @@ func (h *Access) RegConnectBot(app *fiber.App, auth fiber.Handler, cfg config.Li
 	op.Fiber(app.Group("/api/bot", auth), op.FiberOptions{Principal: h.RequestPrincipal}, h.ConnectOps(cfg)[1:]...)
 }
 
+// RegConnectOff mounts only the key list of a robot whose MCP is off, so the dashboard learns that from an answer
+// instead of a 404 it logs as a failed request.
+func (h *Access) RegConnectOff(app *fiber.App, auth fiber.Handler, cfg config.LiveMCPConfig) {
+	op.Fiber(app.Group("/api/bot", auth), op.FiberOptions{Principal: h.RequestPrincipal}, h.ConnectOps(cfg)[2])
+}
+
 type connectTokensOut struct {
 	Tokens  []pairing.View `json:"tokens"`
 	Clients []string       `json:"clients"`
+	// Enabled is false on a robot whose MCP is off: it lists no key and mounts no other pairing route.
+	Enabled bool `json:"enabled"`
 }
 
 type connectRevokeIn struct {
@@ -178,9 +186,12 @@ func (h *Access) ConnectOps(cfg config.LiveMCPConfig) []op.Op {
 			Meta: op.Meta{Name: "list_connect_tokens", Summary: "List the API keys created by the logged-in user", Path: "/connect/tokens",
 				Level: op.Read, NoStore: true, Idempotent: true},
 			Handle: func(ctx context.Context, h *Access, _ struct{}) (connectTokensOut, error) {
+				if !cfg.Enable {
+					return connectTokensOut{Tokens: []pairing.View{}, Clients: []string{}}, nil
+				}
 				p, _ := op.PrincipalFrom(ctx)
 				tokens, err := h.connectService().Tokens(pairing.AudienceLive, p.User)
-				return connectTokensOut{Tokens: tokens, Clients: pairing.Clients}, err
+				return connectTokensOut{Tokens: tokens, Clients: pairing.Clients, Enabled: true}, err
 			},
 		}.Bind(h),
 		op.Operation[*Access, connectRevokeIn, okOut]{

@@ -80,7 +80,7 @@
 	async function loadTokens(quiet = false) {
 		if (!quiet) loading = true;
 		const res = await api.tokens();
-		liveOff = liveMcpOff(live, statusOf(res));
+		liveOff = liveMcpOff(live, res);
 		if (res.code === 200) {
 			rows = parseTokens(res);
 			if (!live) mcpURL = typeof res.mcp_url === 'string' ? res.mcp_url : undefined;

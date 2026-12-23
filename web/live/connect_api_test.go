@@ -174,3 +174,15 @@ func (t apiKeyTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	req.Header.Set("X-Account", t.account)
 	return t.app.Test(req, 120000)
 }
+
+// With MCP off the dashboard gets an answer for its key list, not a 404, and no other pairing route.
+func TestLiveConnectTokensWithMCPOff(t *testing.T) {
+	app, _ := liveMCPTestApp(t, config.LiveMCPConfig{})
+	st, body := connectCall(t, app, http.MethodGet, "/api/bot/connect/tokens", "trading-admin", "acc", nil, nil)
+	if st != 200 || !strings.Contains(string(body), `"enabled":false`) || !strings.Contains(string(body), `"tokens":[]`) {
+		t.Fatalf("list %d %s", st, body)
+	}
+	if st, _ = connectCall(t, app, http.MethodPost, "/api/bot/connect/code", "trading-admin", "acc", map[string]any{}, nil); st != http.StatusNotFound {
+		t.Fatalf("code route mounted: %d", st)
+	}
+}

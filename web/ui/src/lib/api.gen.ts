@@ -1628,7 +1628,7 @@ export type LiveCreateConnectCodeOutput = { client: string; code: string; expire
 export interface LiveListConnectTokensInput {
 }
 
-export type LiveListConnectTokensOutput = { clients: null | Array<string>; tokens: null | Array<{ audience: string; created: string; expired: boolean; expires: string; hint: string; id: string; label: string; last_used?: null | string; level: string; owner?: string; revoked: boolean; scope?: null | Array<string>; }>; };
+export type LiveListConnectTokensOutput = { clients: null | Array<string>; enabled: boolean; tokens: null | Array<{ audience: string; created: string; expired: boolean; expires: string; hint: string; id: string; label: string; last_used?: null | string; level: string; owner?: string; revoked: boolean; scope?: null | Array<string>; }>; };
 
 export interface LiveRevokeConnectTokenInput {
 	id: string;
