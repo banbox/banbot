@@ -2,7 +2,9 @@ package hub
 
 import (
 	"context"
+	"encoding/json"
 
+	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/execution/account"
 	"github.com/banbox/banbot/execution/ledger"
 	"github.com/banbox/banbot/execution/store"
@@ -36,6 +38,7 @@ type HubOperations interface {
 	OrderHaltStatus(ctx context.Context, account ledger.AccountKey) (store.OrderHalt, error)
 	ResetOrderHalt(ctx context.Context, account ledger.AccountKey, by string) error
 	UnfreezeRisk(ctx context.Context, account ledger.AccountKey, by string) error
+	ReadExchangeData(ctx context.Context, account ledger.AccountKey, request core.ExchangeDataRequest) (json.RawMessage, error)
 	AlignExchange(ctx context.Context, account ledger.AccountKey, apply bool, digest, by string) (account.Alignment, error)
 	EntryGateStatus(ctx context.Context, account ledger.AccountKey) (store.EntryGateStatus, error)
 	SetEntryGate(ctx context.Context, account ledger.AccountKey, closed bool, by, note string) (store.EntryGateStatus, error)

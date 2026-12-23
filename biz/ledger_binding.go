@@ -1,6 +1,9 @@
 package biz
 
 import (
+	"encoding/json"
+
+	"github.com/banbox/banbot/core"
 	exacct "github.com/banbox/banbot/execution/account"
 
 	"context"
@@ -189,6 +192,23 @@ func (l DashboardLedger) AlignExchange(ctx context.Context, apply bool, digest, 
 		return out, false, nil
 	}
 	out, err = hub.AlignExchange(ctx, l.Account, apply, digest, by)
+	return out, true, err
+}
+
+// ExchangeData reads what the exchange holds about the account through its owner's venue session: the embedded
+// account directly, a Hub one through the Hub RPC. bound is false when neither can.
+func (l DashboardLedger) ExchangeData(ctx context.Context, request core.ExchangeDataRequest) (out json.RawMessage, bound bool, err error) {
+	if l.owner != nil {
+		out, err = l.owner.ReadExchangeData(ctx, request)
+		return out, true, err
+	}
+	hub, ok := l.Hub.(interface {
+		ReadExchangeData(context.Context, ledger.AccountKey, core.ExchangeDataRequest) (json.RawMessage, error)
+	})
+	if !ok {
+		return nil, false, nil
+	}
+	out, err = hub.ReadExchangeData(ctx, l.Account, request)
 	return out, true, err
 }
 

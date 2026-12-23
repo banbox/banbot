@@ -60,8 +60,8 @@ func (h *Dashboard) statusOps() []op.Op {
 			}),
 		common.AccountOp(h.Core, op.Meta{Name: "get_private_exchange_data", Path: "/private_exchange_data", Level: op.Read, Idempotent: true,
 			Summary: "Say whether private exchange data needs the credentials of the Hub account owner"},
-			func(context.Context, string, struct{}) (*privateDataOut, error) {
-				return &privateDataOut{HubCredentialsRequired: h.HubCredentialsRequired()}, nil
+			func(ctx context.Context, _ string, _ struct{}) (*privateDataOut, error) {
+				return &privateDataOut{HubCredentialsRequired: h.PrivateDataUnavailable(ctx)}, nil
 			}),
 		common.AccountOp(h.Core, op.Meta{Name: "get_equity_curve", Path: "/equity_curve", Level: op.Read, Idempotent: true,
 			Summary: "Read the stored equity curve of the bot (strategy profit) or the exchange account over time. Use it to see how the account value evolved; points are downsampled to max_points"},

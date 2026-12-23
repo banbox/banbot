@@ -7,7 +7,6 @@ import (
 	"strings"
 
 	"github.com/banbox/banbot/core"
-	exgvenue "github.com/banbox/banbot/exg/venue"
 	"github.com/banbox/banbot/orm/ormo"
 	"github.com/banbox/banbot/web/live/common"
 	"github.com/banbox/banbot/web/live/portfolio"
@@ -15,8 +14,6 @@ import (
 	"github.com/banbox/banbot/web/op"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
-	"github.com/banbox/banexg/log"
-	"go.uber.org/zap"
 )
 
 // maxIncomeFetch is the largest income request: the page limit and the venue request cap.
@@ -30,7 +27,7 @@ func (h *Orders) OrderReadOps() []op.Op {
 			Summary: "List bot orders by descending ID for the selected account"}, h.listOrders),
 		common.AccountOp(h.Core, op.Meta{Name: "list_exchange_orders", Path: "/exchange_orders", Level: op.Read, Idempotent: true,
 			Paging:  &op.Paging{Max: 1000, Default: 100},
-			Summary: "List the orders held by the exchange account itself, newest first (a Hub robot without credentials refuses)"}, h.listExchangeOrders),
+			Summary: "List the orders held by the exchange account itself, newest first (a Hub robot reads them through the account owner)"}, h.listExchangeOrders),
 		common.AccountOp(h.Core, op.Meta{Name: "get_exchange_positions", Path: "/exchange_positions", Level: op.Read, Idempotent: true,
 			Summary: "Read the open positions held on the exchange account itself, which can differ from bot orders. Use it to reconcile exposure or find positions the bot did not open"},
 			h.exchangePositions),
@@ -97,42 +94,13 @@ type exchangeOrdersIn struct {
 	Limit   int    `json:"limit,omitempty" query:"limit"`
 }
 
-// exchangeAccount resolves the venue of the account for the reads that ask the exchange itself.
-func (h *Orders) exchangeAccount(account string) (banexg.Venue, error) {
-	if _, _, _, remote := h.ExecutionAccount(account); remote {
-		return nil, errs.NewMsg(core.ErrBadConfig, common.ErrHubPrivateData)
-	}
-	if h.UnboundAccount(account) {
-		return nil, errs.NewMsg(core.ErrBadConfig, common.ErrNoAccountBinding)
-	}
-	exchange, exgErr := h.AccountExchange(account)
-	if exgErr != nil {
-		return nil, exgErr
-	}
-	return exchange, nil
-}
-
-func (h *Orders) listExchangeOrders(_ context.Context, account string, in exchangeOrdersIn) (op.Page[*banexg.Order], error) {
+func (h *Orders) listExchangeOrders(ctx context.Context, account string, in exchangeOrdersIn) (op.Page[*banexg.Order], error) {
 	var none op.Page[*banexg.Order]
-	exchange, err := h.exchangeAccount(account)
+	orders, err := readExchange[[]*banexg.Order](h, ctx, account, core.ExchangeDataRequest{
+		Kind: core.ExchangeDataOrders, Symbol: in.Symbol, SinceMS: in.StartMS, Limit: in.Limit,
+	})
 	if err != nil {
 		return none, err
-	}
-	fetcher, fetchErr := exgvenue.Require[banexg.OrderFetcher](exchange)
-	if fetchErr != nil {
-		return none, fetchErr
-	}
-	orders, fetchErr := fetcher.FetchOrders(in.Symbol, in.StartMS, in.Limit, map[string]interface{}{banexg.ParamAccount: account})
-	if fetchErr != nil {
-		return none, fetchErr
-	}
-	algoOrders, algoErr := fetcher.FetchOrders(in.Symbol, in.StartMS, in.Limit, map[string]interface{}{
-		banexg.ParamAccount: account, banexg.ParamAlgoOrder: true,
-	})
-	if algoErr != nil {
-		log.Error("fetch algo orders fail", zap.Error(algoErr))
-	} else {
-		orders = append(orders, algoOrders...)
 	}
 	if in.Side != "" {
 		kept := make([]*banexg.Order, 0, len(orders))
@@ -160,23 +128,15 @@ func (in *exchangePositionsIn) Validate() error {
 	return nil
 }
 
-func (h *Orders) exchangePositions(_ context.Context, account string, in exchangePositionsIn) (op.Page[*banexg.Position], error) {
+func (h *Orders) exchangePositions(ctx context.Context, account string, in exchangePositionsIn) (op.Page[*banexg.Position], error) {
 	var none op.Page[*banexg.Position]
 	var symbols []string
 	if in.Symbols != "" {
 		symbols = strings.Split(in.Symbols, ",")
 	}
-	exchange, err := h.exchangeAccount(account)
+	positions, err := readExchange[[]*banexg.Position](h, ctx, account, core.ExchangeDataRequest{Kind: core.ExchangeDataPositions, Symbols: symbols})
 	if err != nil {
 		return none, err
-	}
-	fetcher, fetchErr := exgvenue.Require[banexg.PositionFetcher](exchange)
-	if fetchErr != nil {
-		return none, fetchErr
-	}
-	positions, fetchErr := fetcher.FetchPositions(symbols, map[string]interface{}{banexg.ParamAccount: account})
-	if fetchErr != nil {
-		return none, fetchErr
 	}
 	return op.NewPage(positions, 0, nil), nil
 }
@@ -198,19 +158,10 @@ func (in *listIncomesIn) Validate() error {
 	return nil
 }
 
-func (h *Orders) listIncomes(_ context.Context, account string, in listIncomesIn) (op.Page[*banexg.Income], error) {
-	var none op.Page[*banexg.Income]
-	exchange, err := h.exchangeAccount(account)
-	if err != nil {
-		return none, err
-	}
-	fetcher, fetchErr := exgvenue.Require[banexg.IncomeFetcher](exchange)
-	if fetchErr != nil {
-		return none, fetchErr
-	}
+func (h *Orders) listIncomes(ctx context.Context, account string, in listIncomesIn) (op.Page[*banexg.Income], error) {
 	return incomePage(in.Cursor, in.StartMS, in.Limit, maxIncomeFetch, func(since int64, limit int) ([]*banexg.Income, *errs.Error) {
-		return fetcher.FetchIncomeHistory(in.Type, in.Symbol, since, limit, map[string]interface{}{
-			banexg.ParamAccount: account,
+		return readExchange[[]*banexg.Income](h, ctx, account, core.ExchangeDataRequest{
+			Kind: core.ExchangeDataIncomes, IncomeType: in.Type, Symbol: in.Symbol, SinceMS: since, Limit: limit,
 		})
 	})
 }

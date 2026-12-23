@@ -2,7 +2,9 @@ package hub
 
 import (
 	"context"
+	"encoding/json"
 
+	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/execution/account"
 	"github.com/banbox/banbot/execution/ledger"
 	"github.com/banbox/banbot/execution/store"
@@ -74,6 +76,16 @@ type hubAlignReq struct {
 type hubAlignReply struct {
 	Alignment account.Alignment
 	Refused   string `json:"refused,omitempty"`
+}
+
+type hubExchangeDataReq struct {
+	Account ledger.AccountKey
+	Request core.ExchangeDataRequest
+}
+
+type hubExchangeDataReply struct {
+	Data    json.RawMessage `json:"data,omitempty"`
+	Refused string          `json:"refused,omitempty"`
 }
 
 type hubResetHaltReq struct {
@@ -158,6 +170,10 @@ var (
 	routeAlignExchange = NewHubRoute("align-exchange", func(ctx context.Context, h *Hub, r hubAlignReq) (hubAlignReply, error) {
 		out, err := h.AlignExchange(ctx, r.Account, r.Apply, r.Digest, r.By)
 		return hubAlignReply{Alignment: out, Refused: account.FailureText(err)}, nil
+	})
+	routeExchangeData = NewHubRoute("exchange-data", func(ctx context.Context, h *Hub, r hubExchangeDataReq) (hubExchangeDataReply, error) {
+		out, err := h.ReadExchangeData(ctx, r.Account, r.Request)
+		return hubExchangeDataReply{Data: out, Refused: account.FailureText(err)}, nil
 	})
 	routeEntryGate = NewHubRoute("entry-gate", func(ctx context.Context, h *Hub, r hubAccountReq) (store.EntryGateStatus, error) {
 		return h.EntryGateStatus(ctx, r.Account)
@@ -259,7 +275,7 @@ func HubRouteTable() map[string]hubEndpoint {
 	for _, e := range []hubEndpoint{
 		routeWriterLease.endpoint(), routeRegister.endpoint(), routeRegisterContributor.endpoint(), routeSnapshot.endpoint(),
 		routeRecoveryStatus.endpoint(), routeDashboardStatus.endpoint(), routeDashboardTargets.endpoint(), routeLifecycle.endpoint(),
-		routeSetLossStop.endpoint(), routeOrderHalt.endpoint(), routeResetOrderHalt.endpoint(), routeUnfreezeRisk.endpoint(), routeAlignExchange.endpoint(), routeEntryGate.endpoint(), routeSetEntryGate.endpoint(), routeLossStop.endpoint(), routeOrderReopen.endpoint(),
+		routeSetLossStop.endpoint(), routeOrderHalt.endpoint(), routeResetOrderHalt.endpoint(), routeUnfreezeRisk.endpoint(), routeAlignExchange.endpoint(), routeExchangeData.endpoint(), routeEntryGate.endpoint(), routeSetEntryGate.endpoint(), routeLossStop.endpoint(), routeOrderReopen.endpoint(),
 		routeSetAdmission.endpoint(), routeAdmission.endpoint(), routeAccountRisk.endpoint(), routeStrategyTotals.endpoint(),
 		routeVisibleQuote.endpoint(), routeDefaultLimitPrice.endpoint(), routeInstrumentSettled.endpoint(), RouteSettleEvent.endpoint(),
 		RouteSettleState.endpoint(), routeSettleStatus.endpoint(), routeSettleMarket.endpoint(), RouteRebalance.endpoint(), routeTargetResume.endpoint(),

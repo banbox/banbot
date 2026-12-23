@@ -15,6 +15,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/banbox/banbot/core"
 	accountpkg "github.com/banbox/banbot/execution/account"
 	"github.com/banbox/banbot/execution/ledger"
 	"github.com/banbox/banbot/execution/store"
@@ -338,6 +339,15 @@ func (c *HubClient) AlignExchange(ctx context.Context, key ledger.AccountKey, ap
 		err = errors.New(reply.Refused)
 	}
 	return reply.Alignment, err
+}
+
+// ReadExchangeData reads what the exchange holds about the Hub account through the Hub's venue session.
+func (c *HubClient) ReadExchangeData(ctx context.Context, key ledger.AccountKey, request core.ExchangeDataRequest) (json.RawMessage, error) {
+	reply, err := CallHub(ctx, c, routeExchangeData, hubExchangeDataReq{key, request})
+	if err == nil && reply.Refused != "" {
+		err = errors.New(reply.Refused)
+	}
+	return reply.Data, err
 }
 
 // ResetOrderHalt clears the order-rate halt of the Hub account; by names the operator.

@@ -1000,7 +1000,7 @@ binance,BTC/USDT:USDT,2022-01-01,5,0.001,0.0004
 **页面联动**
 
 - 总览的进程、行情、执行连通与对账信号链接到 `/dash/log?topic=process|market|connection|reconciliation`，策略信号跳到同页的任务进度表。日志主题对已加载的文本按关键词筛选，保留实时刷新与向前翻页。连接与对账主题页有执行面板入口。
-- 流水和交易历史工具先查询 `GET /api/bot/private_exchange_data`（`hub_credentials_required`）。Hub 账户显示由 Hub 所有者查询的说明。旧节点缺少该路由时使用执行状态探测，模拟运行显示独立说明。
+- 流水和交易历史工具先查询 `GET /api/bot/private_exchange_data`（`hub_credentials_required`）。Hub 账户的交易所数据由账户 owner 读取（见下），只有 owner 读不了（模拟账户、Hub 不应答）时才显示由 Hub 所有者查询的说明。旧节点缺少该路由时使用执行状态探测，模拟运行显示独立说明。
 - 订单页的开仓、平仓和盈亏更新，策略任务页的参数与启停操作，以及总览的延迟入场和余额刷新在对应控件附近显示双语回执。平仓显示处理与失败计数，交易所仓位平仓还显示已知成交数。重放标记来自接口的 `idempotent` 字段；开仓回执表示请求已提交。回执只保留在当前页面与登录会话中，切换节点、账户或 JWT 会清空回执并丢弃迟到结果。界面用本地化状态表示失败与权限不足；被拒绝的请求（400/404/409/429）另附错误信封的 `message`（`netio.ts` 的 `serverMessage`，截断到 200 字），5xx 与传输失败只显示状态。平仓回复的 `errMsg` 由服务端按 `web/mcp` 分类过滤（内部错误只回 `operation failed`，见 `userReason`），一并展示。
 - 登录配套仪表盘后，图表向选中的机器人发送 JWT。`api_server.allow_unauthenticated_chart_api: true` 让 `/api/kline/*` 与 `/api/ws/ohlcv` 免登录（CSV 上传仍需登录和写角色，见「路由鉴权审计表」），适用于已有外层鉴权的部署或本机兼容迁移。在默认设置下，无登录的独立图表页面不能读取实盘数据。
 - 策略任务、订单、K 线、时序、日志、审计和执行页的关联链接携带节点地址、账户、标的及绝对毫秒时间窗，并在可用时携带周期、策略、SID 和订单 ID。仪表盘仅从已登录的节点和账户解析链接身份。订单详情使用已有生命周期接口。关联审计从当前账户最多 200 条最近记录中匹配订单 ID 或任务身份。关联日志从已载入的进程日志按时间、标的或显式订单 ID 匹配，可向前分页。时序页从节点的标的目录解析 SID，优先打开对应 K 线序列，可切换到已有自定义数据源。
@@ -1038,7 +1038,7 @@ binance,BTC/USDT:USDT,2022-01-01,5,0.001,0.0004
 - 实盘 `statistics` 的 `firstOdTs`/`lastOdTs` 是已入场订单中最早与最晚的入场时刻（秒），与订单查询顺序无关。
 - 页面可见的错误信息不含 Go 调用栈：`op.Failure`（REST 错误体）与 `tasks.SafeText`（任务记录的失败信息）经 `fail.StripStack` 去掉 `errs.Error()` 附带的栈帧行，完整错误仍写日志。
 - 实盘 `statistics` 的 `profitFactor` 是已平仓订单总盈利/总亏损；没有亏损时为 `null`（看板显示 ∞，无盈利单时显示 -），不以极小值代替分母。回测报告没有该指标。
-- 交易所订单和持仓页签通过 `GET /api/bot/private_exchange_data` 检查 Hub 账户凭据范围。Hub 机器人显示凭据说明。
+- 交易所订单和持仓页签通过 `GET /api/bot/private_exchange_data` 检查 Hub 账户凭据范围。Hub 账户仅在 owner 读不了时显示凭据说明。
 - 前端账户金额的小数位由结算币决定（`web/ui/src/lib/format.ts:moneyDigits`：法币与稳定币 2 位，其它币种如币本位的 BTC 8 位），用于 Dashboard 权益/盈亏/权益曲线与订单列表利润。
 - `GET /api/bot/close_preview`（`get_close_preview`，`web/live/orders/order_api.go`）在 JWT 与账户鉴权下返回账户和影响项（`items`：`order_id`、`symbol`、`side`、`quantity`、`notional`、`pnl`）。机器人订单使用 `source=bot&order_id=<ID|all>`，持仓使用 `source=position&symbol=<标的>&side=<long|short>&amount=<数量>` 或 `source=position&symbol=all`。机器人订单按已成交减已退出的数量和可用行情估算名义金额及未实现盈亏。交易所持仓将现有名义金额与未实现盈亏按平仓比例折算；数量超过现有持仓时 409，持仓归 execution 账户所有时拒绝并提示改平策略订单。缺少价格或必要字段时返回 `null`。反向（币本位）合约的名义与盈亏以结算币计（名义 = 张数×面值/价格，多头盈亏 = 张数×面值×(1/开仓均价 − 1/价格)，空头取负；面值取订单账本乘数，缺账本时取市场 `ContractSize`），该行另带 `currency`（结算币）；正向与现货行不带 `currency`，金额为计价币。交易所持仓直接使用场所给出的结算币名义与盈亏。确认后仍由 `exit_order` 或 `close_exg_pos` 按执行时状态提交。
 
@@ -2005,7 +2005,7 @@ MCP 申请人用 `list_operations` 分页读取同一节点与账户内自己的
   - `/orders`：历史取订单库（Hub 归档行），未平仓订单取内存投影的副本（它们不在订单库中）。
   - `/exit_order` 经 `RemoteCommandService` 走时序订单管理器。
   - `/close_exg_pos` 一律拒绝（`ErrExecutionOwnedPosition`：仓位归 execution 账户，不允许绕过账本直接下单）。
-  - Hub 机器人不持有账户凭据，`/exchange_orders`、`/exchange_positions`、`/incomes`、`/start_trade_download`、`/trade_download` 拒绝（`ErrHubPrivateData`）；内嵌 provider 路径仍可用。
+  - Hub 机器人（含单进程实盘的进程内 Hub）不持有账户凭据：`/exchange_orders`、`/exchange_positions`、`/incomes`、`/start_trade_download`、`/trade_download` 经 `DashboardLedger.ExchangeData` → Hub `/v1/exchange-data` → `BanexgAdapter.ReadExchangeData`（用账户 owner 的场所会话，只读与对账单下载，参数见 `core.ExchangeDataRequest`）；模拟账户或 Hub 不应答时返回错误。内嵌 provider 路径直接用机器人的场所连接，两条路径共用 `exg/venue.ReadAccountData`。持仓模式切换与 `/close_exg_pos` 等写操作仍要求凭据在本进程。
   - `live.RegisterBotAPI` 把上述路由挂到任意 fiber 路由上（鉴权委托给调用方，请求被标记为 delegated 以通过 `WrapAccount`），供嵌入与测试；机器人使用带鉴权的 `StartApi`。
 - Hub 时序订单的 facade ID 为 52 位随机正整数，保证在按 float64 读取数字的 JSON 消费方（浏览器）中精确。
 - 仪表盘配置页的账户入场开关即时生效，控件旁展示操作回执。白名单字段 `display_timezone`、`show_lang_code` 只能保存为重启覆盖（见「仪表盘重启配置」）。任务参数热更依赖策略的明确确认，重启后按启动配置初始化。

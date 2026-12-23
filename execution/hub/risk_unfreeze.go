@@ -2,6 +2,9 @@ package hub
 
 import (
 	"context"
+	"encoding/json"
+
+	"github.com/banbox/banbot/core"
 
 	"github.com/banbox/banbot/execution/account"
 	"github.com/banbox/banbot/execution/ledger"
@@ -23,6 +26,15 @@ func (h *Hub) AlignExchange(ctx context.Context, key ledger.AccountKey, apply bo
 		} else {
 			out, err = borrow.PreviewAlignment(ctx)
 		}
+		return err
+	})
+	return out, err
+}
+
+// ReadExchangeData reads what the exchange holds about a registered account (see account.ExchangeDataReader).
+func (h *Hub) ReadExchangeData(ctx context.Context, key ledger.AccountKey, request core.ExchangeDataRequest) (out json.RawMessage, err error) {
+	err = h.Use(ctx, key, func(borrow *account.SharedAccountBorrow) error {
+		out, err = borrow.ReadExchangeData(ctx, request)
 		return err
 	})
 	return out, err

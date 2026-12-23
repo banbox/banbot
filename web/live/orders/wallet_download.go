@@ -6,7 +6,6 @@ import (
 
 	"github.com/banbox/banbot/btime"
 	"github.com/banbox/banbot/core"
-	exgvenue "github.com/banbox/banbot/exg/venue"
 	"github.com/banbox/banbot/web/live/common"
 	"github.com/banbox/banbot/web/live/portfolio"
 	"github.com/banbox/banexg/errs"
@@ -59,42 +58,26 @@ func (h *Orders) downloadWindow(data downloadStartArgs) (startMS, endMS int64, e
 	return startMS, endMS, nil
 }
 
-func (h *Orders) startDownTradeCore(_ context.Context, acc string, data downloadStartArgs) (json.RawMessage, error) {
+func (h *Orders) startDownTradeCore(ctx context.Context, acc string, data downloadStartArgs) (json.RawMessage, error) {
 	startMS, endMS, windowErr := h.downloadWindow(data)
 	if windowErr != nil {
 		return nil, windowErr
 	}
-	if _, _, _, remote := h.ExecutionAccount(acc); remote {
-		return nil, errs.NewMsg(core.ErrBadConfig, common.ErrHubPrivateData)
-	}
-	if h.UnboundAccount(acc) {
-		return nil, errs.NewMsg(core.ErrBadConfig, common.ErrNoAccountBinding)
-	}
-	exchange, exgErr := h.AccountExchange(acc)
-	if exgErr != nil {
-		return nil, exgErr
-	}
-	rsp, err := exgvenue.StartAccountDownload(exchange, data.Source, acc, startMS, endMS, h.NowMS())
+	out, err := readExchange[json.RawMessage](h, ctx, acc, core.ExchangeDataRequest{
+		Kind: core.ExchangeDataDownloadStart, Source: data.Source, SinceMS: startMS, EndMS: endMS,
+	})
 	if err != nil {
 		return nil, err
 	}
-	return json.RawMessage(rsp.Content), nil
+	return out, nil
 }
 
-func (h *Orders) downTradeCore(_ context.Context, acc string, data downloadReadArgs) (json.RawMessage, error) {
-	if _, _, _, remote := h.ExecutionAccount(acc); remote {
-		return nil, errs.NewMsg(core.ErrBadConfig, common.ErrHubPrivateData)
-	}
-	if h.UnboundAccount(acc) {
-		return nil, errs.NewMsg(core.ErrBadConfig, common.ErrNoAccountBinding)
-	}
-	exchange, exgErr := h.AccountExchange(acc)
-	if exgErr != nil {
-		return nil, exgErr
-	}
-	rsp, err := exgvenue.GetAccountDownload(exchange, data.Source, acc, data.ID, h.NowMS())
+func (h *Orders) downTradeCore(ctx context.Context, acc string, data downloadReadArgs) (json.RawMessage, error) {
+	out, err := readExchange[json.RawMessage](h, ctx, acc, core.ExchangeDataRequest{
+		Kind: core.ExchangeDataDownloadStatus, Source: data.Source, DownloadID: data.ID,
+	})
 	if err != nil {
 		return nil, err
 	}
-	return json.RawMessage(rsp.Content), nil
+	return out, nil
 }

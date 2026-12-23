@@ -174,7 +174,7 @@ Hub 配置提供数据库、公共市场及发送租约。账户凭据来自机�
 - **对账与请求权重**：账户全量快照（余额、持仓、全部普通与条件挂单）每 30 秒一次，账户变动推送、订单回报和瞬时故障时会提前；其间每 5 秒只推进挂单。资金费不每 5 秒拉取：对账发现已结算的现金差异时按需拉取并重试一次，否则至多每 5 分钟一次。账户行情的 REST 快照与 websocket 订阅均请求 5 档深度，同一品种的 REST 快照间隔不小于 min(TTL/4, 1 秒)；交易所报告该档位无效时退回 SDK 默认深度。请求权重由同一主机上的所有进程共用，同机还有其他进程时请为交易所限额预留余量。
 - **注册报 `[position_mode_mismatch]`**：交易所账户的持仓模式不被该账户的 `position_mode` 接受。切换账户模式（Dashboard「持仓模式」，或 `bot tool position-mode`；交易所要求没有持仓和挂单），或修改 `position_mode`。
 - **`execution.instruments` 的键必须是品种在数据库中的真实 SID**：键写错时机器人以 `kline ingress emitted foreign source/SID` 停止；请用数据库证券主表中该品种的 `sid`（TimescaleDB 为 `instrument` 表，QuestDB 为 `instrument_q` 表）。
-- **Dashboard**：时序、因子、混合机器人在配置了 `api_server.enable: true` 时启动 Dashboard；多个账户共用一个端口，见 [Dashboard API](./dashboard_api.md#多账户)。访问需带 `X-Authorization: Bearer <token>` 和 `X-Account`。余额取自执行账本，只显示结算币种一行；Hub 机器人没有账户凭据，交易所原始订单/持仓/收入及下载成交记录接口会被拒绝，`/close_exg_pos` 也被拒绝，请用策略订单的平仓。
+- **Dashboard**：时序、因子、混合机器人在配置了 `api_server.enable: true` 时启动 Dashboard；多个账户共用一个端口，见 [Dashboard API](./dashboard_api.md#多账户)。访问需带 `X-Authorization: Bearer <token>` 和 `X-Account`。余额取自执行账本，只显示结算币种一行；Hub 机器人（含单进程实盘）没有账户凭据，交易所原始订单/持仓/收益流水及对账单下载由账户所在的 Hub 代为查询（模拟账户没有交易所数据）；`/close_exg_pos` 仍被拒绝，请用策略订单的平仓。
 - **不生效的配置**：`pairlists`（在旧路径下本会选品时）、`pairmgr.cron`、`min_open_rate`、`charge_on_bomb` 被忽略，启动时各记一条告警；`--out` 被拒绝；品种在启动时固定，策略动态 `UpdatePairs` 及 `pairlists`/`pairmgr` 轮动不可用。详见[配置](./configuration.md)与[实盘能力支持矩阵](./live_trading.md#实盘能力支持矩阵)。
 - **通知**：见[消息通知](./notifications.md)；消息异步排队，依赖旧钱包的维护任务（选币轮动、余额轮询、触发单校验、钱包快照）不运行。
 - **停止**：`hub` 与 `trade` 都响应 SIGINT/SIGTERM（Ctrl-C 或 `kill`）；Hub 退出时会删除自己的 socket。机器人退出原因记录在日志 `time-series robot stopping: ...` 中。

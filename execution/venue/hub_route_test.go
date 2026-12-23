@@ -15,6 +15,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/banbox/banbot/core"
+
 	"github.com/banbox/banbot/execution/account"
 	hubpkg "github.com/banbox/banbot/execution/hub"
 	"github.com/banbox/banbot/execution/ledger"
@@ -88,6 +90,9 @@ func routeCases() []routeCase {
 		}},
 		{"align-exchange", func(ctx context.Context, c *hubpkg.HubClient, k ledger.AccountKey) (any, error) {
 			return c.AlignExchange(ctx, k, false, "", "operator")
+		}},
+		{"exchange-data", func(ctx context.Context, c *hubpkg.HubClient, k ledger.AccountKey) (any, error) {
+			return c.ReadExchangeData(ctx, k, core.ExchangeDataRequest{Kind: core.ExchangeDataProbe})
 		}},
 		{"entry-gate", func(ctx context.Context, c *hubpkg.HubClient, k ledger.AccountKey) (any, error) {
 			return c.EntryGateStatus(ctx, k)
