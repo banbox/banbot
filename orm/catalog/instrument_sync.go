@@ -3,6 +3,7 @@ package catalog
 import (
 	"context"
 	"slices"
+	"strings"
 
 	"github.com/banbox/banbot/btime"
 	"github.com/banbox/banbot/core"
@@ -56,6 +57,15 @@ type SyncReport struct {
 // identity (ID, Ver), AggRules, RuleOverrides, a known list time, and the delist time when the venue reports no
 // expiry (clearing a stale delist time is listingEdits' decision).
 func mergeVenueFacts(cur, want *orm.Instrument) *orm.Instrument {
+	// The market type of a sid never changes: its stored history is of that market. Only a row without facts that
+	// defaulted to spot may become the contract its symbol names.
+	if (cur.Kind != want.Kind || cur.Inverse != want.Inverse) &&
+		!(cur.Factless() && cur.Kind == orm.KindSpot && strings.Contains(cur.Symbol, ":")) {
+		log.Warn("venue reports another market type for a known instrument, stored facts kept",
+			zap.Int32("sid", cur.ID), zap.String("key", cur.Key()), zap.String("kind", cur.Kind),
+			zap.String("venue_kind", want.Kind))
+		return cur.Clone()
+	}
 	next := want.Clone()
 	next.ID, next.Ver = cur.ID, cur.Ver
 	next.AggRules, next.RuleOverrides = cur.AggRules, cur.RuleOverrides

@@ -280,6 +280,9 @@ SELECT id, symbol, CASE WHEN exg_real = '' THEN exchange ELSE exg_real END,
        CASE WHEN market = 'option' THEN 'option' WHEN market IN ('linear', 'inverse') THEN 'perp' ELSE 'spot' END,
        market = 'inverse', list_ms, delist_ms, combined, agg_rules
 FROM public.exsymbol
+-- Instruments are identified by (scope, symbol), without the market. Where a spot and a contract row share one, the
+-- row whose market matches its symbol (contracts carry ':') keeps it, not one written with the wrong market.
+ORDER BY (market = 'spot') <> (position(':' in symbol) = 0), id
 ON CONFLICT DO NOTHING;
 
 INSERT INTO public.instrument_ver
@@ -291,9 +294,10 @@ SELECT e.exchange, e.symbol, 0, e.id, 0
 FROM public.exsymbol e JOIN public.instrument i ON i.sid = e.id
 ON CONFLICT DO NOTHING;
 
+-- also past the rows left out above: their stored series must never come under a new instrument
 SELECT setval(
     'public.instrument_sid_seq'::regclass,
-    COALESCE((SELECT max(sid)::bigint FROM public.instrument), 1),
+    COALESCE((SELECT max(id)::bigint FROM (SELECT sid AS id FROM public.instrument UNION ALL SELECT id FROM public.exsymbol) s), 1),
     (SELECT count(*) > 0 FROM public.instrument)
 );
 
