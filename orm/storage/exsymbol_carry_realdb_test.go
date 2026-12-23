@@ -2,8 +2,12 @@ package storage
 
 import (
 	"context"
+	"fmt"
+	"math/rand"
+	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/banbox/banbot/orm/ormtest"
 )
@@ -52,5 +56,50 @@ VALUES (2000000001, $1, '', 'linear', 'XRP/USDT', false, 0, 0), (2000000002, $1,
 	}
 	if got["XRP/USDT"] != "spot" || got["ETH/USDT:USDT"] != "perp" {
 		t.Fatalf("carried kinds = %v", got)
+	}
+}
+
+// Upgraded databases get the sid sequence past every exsymbol id and can list the series without an instrument.
+func TestRealDBTimescaleExSymbolOrphans(t *testing.T) {
+	st, _ := RealDBOpen(t, ormtest.RealDBPgEnv, "timescale")
+	ctx := context.Background()
+	pool := st.Pool()
+	sid := int32(1_900_000_000 + rand.New(rand.NewSource(time.Now().UnixNano())).Intn(10_000_000))
+	exchange := "orphan" + ormtest.RealDBRunID()
+	ormtest.PgExec(t, pool, `INSERT INTO public.exsymbol (id, exchange, exg_real, market, symbol, combined, list_ms, delist_ms)
+VALUES ($1, $2, '', 'spot', 'XRP/USDT', false, 0, 0)`, sid, exchange)
+	ormtest.PgExec(t, pool, `INSERT INTO public.sranges (sid, tbl, timeframe, start_ms, stop_ms, has_data)
+VALUES ($1, 'bar_crypto_1m', '1m', 60000, 120000, true)`, sid)
+	t.Cleanup(func() {
+		ormtest.PgExec(t, pool, `DELETE FROM public.exsymbol WHERE id = $1`, sid)
+		ormtest.PgExec(t, pool, `DELETE FROM public.sranges WHERE sid = $1`, sid)
+	})
+	orphans, err := orphanExSymbols(ctx, pool)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Contains(orphans, fmt.Sprintf("%d spot XRP/USDT", sid)) {
+		t.Fatalf("orphans = %v", orphans)
+	}
+	_, step, ok := strings.Cut(DdlPgMigrations, "-- version 16\n")
+	if !ok {
+		t.Fatal("step 16 not found")
+	}
+	tx, err := pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	for _, stmt := range splitPgStatements(step) {
+		if _, err = tx.Exec(ctx, stmt); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var next int64
+	if err = tx.QueryRow(ctx, `SELECT nextval('public.instrument_sid_seq')`).Scan(&next); err != nil {
+		t.Fatal(err)
+	}
+	if next <= int64(sid) {
+		t.Fatalf("next sid %d is not past the exsymbol id %d", next, sid)
 	}
 }

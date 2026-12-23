@@ -600,6 +600,44 @@ func runPgMigrationsObserved(ctx context.Context, pool *pgxpool.Pool, observe fu
 	return res
 }
 
+// exSymbolCheckVersion is the migration after which the rows the exsymbol carry-over left out are reported.
+const exSymbolCheckVersion = 16
+
+// orphanExSymbols lists the former exsymbol ids that have no instrument row but still have recorded series: their
+// (scope, symbol) was taken by another row, so nothing reads that history until it is moved or downloaded again.
+func orphanExSymbols(ctx context.Context, pool *pgxpool.Pool) ([]string, error) {
+	rows, err := pool.Query(ctx, `SELECT e.id, e.market, e.symbol FROM public.exsymbol e
+WHERE NOT EXISTS (SELECT 1 FROM public.instrument i WHERE i.sid = e.id)
+  AND EXISTS (SELECT 1 FROM public.sranges s WHERE s.sid = e.id) ORDER BY e.id`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		var sid int32
+		var market, symbol string
+		if err := rows.Scan(&sid, &market, &symbol); err != nil {
+			return nil, err
+		}
+		out = append(out, fmt.Sprintf("%d %s %s", sid, market, symbol))
+	}
+	return out, rows.Err()
+}
+
+// warnOrphanExSymbols only reports: whose history it is can only be told from the stored prices.
+func warnOrphanExSymbols(ctx context.Context, pool *pgxpool.Pool) {
+	orphans, err := orphanExSymbols(ctx, pool)
+	if err != nil {
+		log.Warn("check for series without an instrument failed", zap.Error(err))
+		return
+	}
+	if len(orphans) > 0 {
+		log.Warn("stored series have no instrument row (sid market symbol of the former exsymbol catalog)",
+			zap.Int("num", len(orphans)), zap.Strings("rows", orphans))
+	}
+}
+
 // runPgMigrationsLocked is the schema setup itself; the caller holds the schema lock.
 func runPgMigrationsLocked(ctx context.Context, pool *pgxpool.Pool, steps []RefSchemaStep, observe func(migrationUnit)) *errs.Error {
 	log.Info("running database migrations (timescaledb) ...")
@@ -638,6 +676,9 @@ func runPgMigrationsLocked(ctx context.Context, pool *pgxpool.Pool, steps []RefS
 	}
 	if initVersion < currentVersion {
 		log.Info("pg migration completed", zap.Int64("from", initVersion), zap.Int64("to", currentVersion))
+	}
+	if initVersion < exSymbolCheckVersion && currentVersion >= exSymbolCheckVersion {
+		warnOrphanExSymbols(ctx, pool)
 	}
 	// The bar tables of every family are generated from the family registry and ensured at every setup, after
 	// the migrations (version 13 renames the former kline tables into the default family first).

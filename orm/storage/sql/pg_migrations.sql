@@ -341,3 +341,15 @@ CREATE TABLE IF NOT EXISTS public.corp_action
 ALTER TABLE public.exsymbol ALTER COLUMN id DROP DEFAULT;
 
 DROP SEQUENCE IF EXISTS public.exsymbol_sid_seq;
+
+-- version 16
+-- Step 11 was corrected after it shipped, so databases that ran the earlier text are brought up to it: the
+-- instrument sid sequence moves past every exsymbol id, so that the stored series of a row the carry-over left out
+-- never comes under a new instrument. Such rows are reported by the runner after the step (see base.go).
+SELECT setval(
+    'public.instrument_sid_seq'::regclass,
+    GREATEST((SELECT last_value FROM public.instrument_sid_seq),
+             COALESCE((SELECT max(id)::bigint FROM public.exsymbol), 1),
+             COALESCE((SELECT max(sid)::bigint FROM public.instrument), 1)),
+    (SELECT count(*) > 0 FROM public.instrument) OR (SELECT count(*) > 0 FROM public.exsymbol)
+);
