@@ -62,6 +62,16 @@ type Options struct {
 	// OnRollback runs (in its own goroutine) after the failure reporter rolled
 	// a script back, so the owner can re-read the enabled set and call Sync.
 	OnRollback func()
+	// Market serves ctx.data.ticker/funding and the stop guard's breach check.
+	Market script.MarketReader
+	// Journal, when set, records every firing, intent outcome and state change.
+	Journal EventJournal
+	// Ledger persists de-duplication keys, firing limits and pending stop guards (default in memory).
+	Ledger LedgerStore
+	// AccountLimits, when set, caps the entries of all scripts of this runner per account and day.
+	AccountLimits *AccountLimits
+	// Managed runs site-managed rules: testnet counts as no real money and entries carry max_leverage.
+	Managed bool
 
 	MaxConcurrent    int           // scripts running at the same time (4)
 	RunTimeout       time.Duration // budget of one script call (5s)
@@ -108,6 +118,9 @@ func (o *Options) defaults() {
 	if o.KV == nil {
 		o.KV = NewFileKVStore("")
 	}
+	if o.Ledger == nil {
+		o.Ledger = &MemLedger{}
+	}
 }
 
 type triggerKind = TriggerKind
@@ -121,6 +134,7 @@ type job struct {
 	kind      triggerKind
 	pair, tf  string
 	open, end int64
+	order     *OrderEvent // order trigger only
 }
 
 type entry struct {
@@ -134,6 +148,11 @@ type entry struct {
 	mu       sync.Mutex // tfs, pairs, lastEnd, cron
 	tfs      []string
 	pairs    []string
+	nextTick int64
+	queued   map[string]bool // symbols with a tick job waiting: ticks never pile up
+	seen     map[string]bool // order events already queued
+	expired  bool            // the expiry was recorded
+	barRows  map[string]barCache
 	lastEnd  map[string]int64
 	cronSpec string
 	cronID   cron.EntryID
@@ -165,6 +184,18 @@ type Runner struct {
 	mu      sync.Mutex
 	entries map[string]*entry
 	closed  bool
+
+	onWould func(script.Intent) // replay: sees every dry-run intent
+
+	lmu       sync.Mutex       // account ledger, stop guards, limits and recent event keys
+	recent    map[string]int64 // event de-duplication
+	guardBusy atomic.Bool
+	nextGuard atomic.Int64
+}
+
+type barCache struct {
+	open int64
+	rows []map[string]any
 }
 
 // New creates a Runner and starts its trigger driver.
@@ -176,7 +207,7 @@ func New(opt Options) (*Runner, error) {
 	ctx, cancel := context.WithCancel(context.Background())
 	r := &Runner{
 		opt: opt, ctx: ctx, cancel: cancel, sem: make(chan struct{}, opt.MaxConcurrent),
-		thr: newThrottle(opt.NotifyInterval.Milliseconds()), entries: map[string]*entry{},
+		thr: newThrottle(opt.NotifyInterval.Milliseconds()), entries: map[string]*entry{}, recent: map[string]int64{},
 	}
 	if opt.TickInterval > 0 {
 		r.wg.Add(1)
@@ -235,18 +266,30 @@ func (r *Runner) spawn(fn func()) {
 	})
 }
 
-// resolveTriggers derives the bar timeframes and pairs of a spec.
+type entryProgram interface{ HasEntry(name string) bool }
+
+// hasEntry reports whether the program defines name; unknown programs (test fakes) define all of them.
+func hasEntry(spec Spec, name string) (defined, known bool) {
+	if p, ok := spec.Prog.(entryProgram); ok {
+		return p.HasEntry(name), true
+	}
+	return true, false
+}
+
+// resolveTriggers derives the bar timeframes and pairs of a spec and refuses every activation value the runner
+// could not honour.
 func resolveTriggers(spec Spec) (tfs, pairs []string, err error) {
-	tfs = slices.Clone(spec.Act.TimeFrames)
-	pairs = slices.Clone(spec.Act.Pairs)
+	act := spec.Act
+	tfs = slices.Clone(act.TimeFrames)
+	pairs = slices.Clone(act.Pairs)
 	if len(tfs) == 0 {
 		tfs = slices.Clone(spec.Meta.TimeFrames)
 	}
 	for _, sub := range spec.Meta.Subs {
-		if len(spec.Act.TimeFrames) == 0 && len(spec.Meta.TimeFrames) == 0 && sub.TimeFrame != "" {
+		if len(act.TimeFrames) == 0 && len(spec.Meta.TimeFrames) == 0 && sub.TimeFrame != "" {
 			tfs = append(tfs, sub.TimeFrame)
 		}
-		if len(spec.Act.Pairs) == 0 && sub.Pair != "" {
+		if len(act.Pairs) == 0 && sub.Pair != "" {
 			pairs = append(pairs, sub.Pair)
 		}
 	}
@@ -257,10 +300,62 @@ func resolveTriggers(spec Spec) (tfs, pairs []string, err error) {
 			return nil, nil, err
 		}
 	}
-	if spec.Act.Cron == "" && (len(tfs) == 0 || len(pairs) == 0) {
+	if err := checkActivation(spec, pairs); err != nil {
+		return nil, nil, err
+	}
+	onBar, known := hasEntry(spec, script.EntryOnBar)
+	bar := onBar && len(tfs) > 0 && len(pairs) > 0
+	if known {
+		onTick, _ := hasEntry(spec, script.EntryOnTick)
+		onOrder, _ := hasEntry(spec, script.EntryOnOrder)
+		switch {
+		case onBar && !bar && act.Cron == "":
+			return nil, nil, errors.New("script has no trigger for onBar: set pairs and timeframes (or a cron schedule)")
+		case !onBar && act.Cron != "":
+			return nil, nil, errors.New("a cron schedule needs onBar")
+		case onTick != (act.TickMS > 0):
+			return nil, nil, errors.New("onTick and tick_ms go together")
+		case onOrder != (len(act.OrderEvents) > 0):
+			return nil, nil, errors.New("onOrder and order_events go together")
+		}
+	}
+	if !bar && act.Cron == "" && act.TickMS == 0 && len(act.OrderEvents) == 0 {
 		return nil, nil, errors.New("script has no trigger: set pairs and timeframes (or a cron schedule)")
 	}
 	return tfs, pairs, nil
+}
+
+// minTickMS is the fastest onTick interval.
+const minTickMS = 1000
+
+func checkActivation(spec Spec, pairs []string) error {
+	act, lim := spec.Act, spec.Act.Limits
+	if contains(pairs, PairsPositions) && len(pairs) != 1 {
+		return errors.New(PairsPositions + " cannot be combined with other symbols")
+	}
+	if act.TickMS != 0 && (act.TickMS < minTickMS || len(pairs) == 0) {
+		return fmt.Errorf("tick_ms needs symbols and an interval of at least %d", minTickMS)
+	}
+	for _, ev := range act.OrderEvents {
+		if ev != OrderEnterFill && ev != OrderExitFill {
+			return fmt.Errorf("unknown order event %q (enter_fill, exit_fill)", ev)
+		}
+	}
+	if f := act.OrderFilter; f != nil && f.Side != "" && f.Side != "long" && f.Side != "short" {
+		return fmt.Errorf("order_filter.side must be long or short, got %q", f.Side)
+	}
+	if lim.MaxLeverage < 0 || lim.MaxFires < 0 || lim.FireWindowSec < 0 || lim.CooldownSec < 0 || act.ExpiresMS < 0 || act.MaxCost < 0 {
+		return errors.New("limits, max_cost and expires_ms cannot be negative")
+	}
+	if lim.MaxFires > 0 && lim.FireWindowSec <= 0 {
+		return errors.New("max_fires needs fire_window_sec")
+	}
+	for name := range act.Params {
+		if _, ok := spec.Meta.Params[name]; !ok {
+			return fmt.Errorf("unknown param %q: not declared in meta.params", name)
+		}
+	}
+	return nil
 }
 
 // TFMillis converts a timeframe to milliseconds; utils.TFToSecs panics on
@@ -314,8 +409,11 @@ func (r *Runner) Apply(spec Spec) error {
 	if spec.ID == "" || spec.Prog == nil {
 		return errors.New("scriptsignal: spec needs an id and a program")
 	}
-	if err := spec.Act.Unsupported(); err != nil {
-		return err
+	if spec.Act.TickMS > 0 && r.opt.TickInterval > 0 && time.Duration(spec.Act.TickMS)*time.Millisecond < r.opt.TickInterval {
+		return fmt.Errorf("scriptsignal: tick_ms %d is below the runner resolution %s", spec.Act.TickMS, r.opt.TickInterval)
+	}
+	if len(spec.Act.OrderEvents) > 0 && r.querier(spec.Act) == nil {
+		return errors.Join(ErrNotSupported, errors.New("order events need an account"))
 	}
 	tfs, pairs, err := resolveTriggers(spec)
 	if err != nil {
@@ -329,7 +427,8 @@ func (r *Runner) Apply(spec Spec) error {
 	e := r.entries[spec.ID]
 	isNew := e == nil
 	if isNew {
-		e = &entry{id: spec.ID, jobs: make(chan job, r.opt.QueueSize), done: make(chan struct{}), lastEnd: map[string]int64{}}
+		e = &entry{id: spec.ID, jobs: make(chan job, r.opt.QueueSize), done: make(chan struct{}), lastEnd: map[string]int64{},
+			queued: map[string]bool{}, seen: map[string]bool{}, barRows: map[string]barCache{}}
 		e.ctx, e.cancel = context.WithCancel(r.ctx)
 		r.entries[spec.ID] = e
 	}
@@ -339,6 +438,7 @@ func (r *Runner) Apply(spec Spec) error {
 	cronErr := func() error {
 		e.mu.Lock()
 		defer e.mu.Unlock()
+		e.expired = false
 		return r.reconfigure(e, tfs, pairs, spec, now)
 	}()
 	cp := spec
@@ -489,17 +589,21 @@ func (r *Runner) statusOf(e *entry) Status {
 	}
 }
 
-// tick enqueues the jobs of every bar that closed (plus the grace delay) since
-// the previous tick. It is called by the driver and directly by tests.
+// tick enqueues the jobs of every bar that closed (plus the grace delay) since the previous tick and of every
+// interval trigger that is due, and checks the stop guards. It is called by the driver and directly by tests.
 func (r *Runner) tick(nowMS int64) {
-	r.mu.Lock()
-	list := make([]*entry, 0, len(r.entries))
-	for _, e := range r.entries {
-		list = append(list, e)
-	}
-	r.mu.Unlock()
-	for _, e := range list {
-		var jobs []job
+	for _, e := range r.list() {
+		spec := e.spec.Load()
+		if spec == nil || r.expire(e, spec, nowMS) {
+			continue
+		}
+		type barFire struct {
+			tf       string
+			open, to int64
+		}
+		var bars []barFire
+		due := false
+		onBar, _ := hasEntry(*spec, script.EntryOnBar)
 		e.mu.Lock()
 		for _, tf := range e.tfs {
 			tfMS := int64(utils.TFToSecs(tf)) * 1000
@@ -508,13 +612,119 @@ func (r *Runner) tick(nowMS int64) {
 				continue
 			}
 			e.lastEnd[tf] = end
-			for _, pair := range e.pairs {
-				jobs = append(jobs, job{kind: triggerBar, pair: pair, tf: tf, open: end - tfMS, end: end})
+			if onBar {
+				bars = append(bars, barFire{tf, end - tfMS, end})
 			}
 		}
+		if spec.Act.TickMS > 0 && nowMS >= e.nextTick {
+			e.nextTick, due = nowMS+spec.Act.TickMS, true
+		}
+		pairs, tfs := slices.Clone(e.pairs), slices.Clone(e.tfs)
 		e.mu.Unlock()
-		for _, j := range jobs {
-			r.enqueue(e, j)
+		if len(bars) == 0 && !due {
+			continue
+		}
+		pairs = r.symbols(spec, pairs)
+		for _, b := range bars {
+			for _, pair := range pairs {
+				r.enqueue(e, job{kind: triggerBar, pair: pair, tf: b.tf, open: b.open, end: b.to})
+			}
+		}
+		if !due {
+			continue
+		}
+		tf := ""
+		if len(tfs) > 0 {
+			tf = tfs[0]
+		}
+		for _, pair := range pairs {
+			e.mu.Lock()
+			waiting := e.queued[pair]
+			e.queued[pair] = true
+			e.mu.Unlock()
+			if !waiting && !r.enqueue(e, job{kind: TriggerTick, pair: pair, tf: tf, end: nowMS}) {
+				e.mu.Lock()
+				delete(e.queued, pair)
+				e.mu.Unlock()
+			}
+		}
+	}
+	r.checkGuardsAsync(nowMS)
+}
+
+func (r *Runner) list() []*entry {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	list := make([]*entry, 0, len(r.entries))
+	for _, e := range r.entries {
+		list = append(list, e)
+	}
+	sort.Slice(list, func(i, j int) bool { return list[i].id < list[j].id })
+	return list
+}
+
+func expired(spec *Spec, now int64) bool { return spec.Act.ExpiresMS > 0 && now >= spec.Act.ExpiresMS }
+
+// expire records once that the activation ran out; an expired script is never triggered again.
+func (r *Runner) expire(e *entry, spec *Spec, now int64) bool {
+	if !expired(spec, now) {
+		return false
+	}
+	e.mu.Lock()
+	logged := e.expired
+	e.expired = true
+	e.mu.Unlock()
+	if !logged {
+		r.record(spec, Event{Kind: EventState, Level: "warn", Message: "expired", Detail: map[string]any{"state": "expired"}})
+	}
+	return true
+}
+
+// symbols resolves the $positions scope to the symbols with open orders the script can see.
+func (r *Runner) symbols(spec *Spec, pairs []string) []string {
+	if len(pairs) != 1 || pairs[0] != PairsPositions {
+		return pairs
+	}
+	list, err := r.positions(r.ctx, spec)
+	if err != nil {
+		r.recordOnce("positions|"+spec.ID, spec, Event{Kind: EventFailed, Level: "error", Message: "cannot read positions: " + err.Error()})
+		return nil
+	}
+	out := make([]string, 0, len(list))
+	for _, p := range list {
+		out = append(out, p.Symbol)
+	}
+	out = dedup(out)
+	sort.Strings(out)
+	return out
+}
+
+// OnOrder offers one order change to the scripts triggered by it. It never blocks.
+func (r *Runner) OnOrder(ev OrderEvent) {
+	r.nextGuard.Store(0)
+	now := r.opt.Clock()
+	for _, e := range r.list() {
+		spec := e.spec.Load()
+		if spec == nil || spec.Act.Account != ev.Account || !contains(spec.Act.OrderEvents, ev.Change) ||
+			!spec.Act.OrderFilter.Match(ev.Order.Strategy, ev.Order.Short) || r.expire(e, spec, now) {
+			continue
+		}
+		key := fmt.Sprintf("%s|%d|%g", ev.Change, ev.Order.ID, ev.Order.Amount)
+		e.mu.Lock()
+		skip := e.seen[key] || len(e.pairs) > 0 && e.pairs[0] != PairsPositions && !contains(e.pairs, ev.Order.Symbol)
+		if !skip {
+			if len(e.seen) > 1000 {
+				clear(e.seen)
+			}
+			e.seen[key] = true
+		}
+		tf := ""
+		if len(e.tfs) > 0 {
+			tf = e.tfs[0]
+		}
+		e.mu.Unlock()
+		if !skip {
+			r.enqueue(e, job{kind: TriggerOrder, pair: ev.Order.Symbol, tf: tf, end: now, order: &ev})
 		}
 	}
 }
@@ -531,7 +741,18 @@ func (r *Runner) fireCron(e *entry) {
 		tf = e.tfs[0]
 	}
 	e.mu.Unlock()
+	if spec := e.spec.Load(); spec != nil {
+		if r.expire(e, spec, r.opt.Clock()) {
+			e.cronBusy.Store(false)
+			return
+		}
+		pairs = r.symbols(spec, pairs)
+	}
 	if len(pairs) == 0 {
+		if len(e.pairs) > 0 {
+			e.cronBusy.Store(false) // $positions with nothing open
+			return
+		}
 		pairs = []string{""}
 	}
 	// one gate slot covers the whole fan-out: release when the last job ends
@@ -577,6 +798,14 @@ func (r *Runner) exec(e *entry, j job) {
 		}()
 	}
 	spec := e.spec.Load()
+	if j.kind == TriggerTick {
+		e.mu.Lock()
+		delete(e.queued, j.pair)
+		e.mu.Unlock()
+	}
+	if expired(spec, r.opt.Clock()) {
+		return
+	}
 	start := time.Now()
 	err := r.run(e, spec, j)
 	dur := time.Since(start)
@@ -608,6 +837,14 @@ func (r *Runner) run(e *entry, spec *Spec, j job) (err error) {
 		"trigger": string(j.kind),
 		"symbol":  j.pair, "tf": j.tf, "account": spec.Act.Account,
 	}
+	fn := script.EntryOnBar
+	switch j.kind {
+	case TriggerTick:
+		fn = script.EntryOnTick
+	case TriggerOrder:
+		fn = script.EntryOnOrder
+		input["change"], input["order"] = j.order.Change, j.order.Order.Map()
+	}
 	asOf := j.end
 	if j.kind == triggerBar {
 		n := max(spec.Meta.Warmup, 1)
@@ -623,30 +860,24 @@ func (r *Runner) run(e *entry, spec *Spec, j job) (err error) {
 			}
 			return rerr
 		}
-		bars := make([]any, len(rows))
-		for i, row := range rows {
-			bars[i] = row
-		}
-		input["bars"], input["bar"] = bars, rows[len(rows)-1]
-		r.bindTA(input, j, rows)
+		r.bindBars(input, j, rows)
 		input["barTime"], input["barEnd"] = j.open, j.end
 	} else {
 		if j.tf != "" && r.opt.Reader != nil && j.pair != "" {
-			// best effort preload of the latest closed bar for cron scripts
+			// best effort preload of the latest closed bar
 			tfMS := int64(utils.TFToSecs(j.tf)) * 1000
 			open := alignTf(j.end-r.opt.DelayMS, tfMS) - tfMS
-			if rows, rerr := r.opt.Reader.ClosedBars(ctx, j.pair, j.tf, open, max(spec.Meta.Warmup, 1)); rerr == nil && len(rows) > 0 {
-				bars := make([]any, len(rows))
-				for i, row := range rows {
-					bars[i] = row
-				}
-				input["bars"], input["bar"] = bars, rows[len(rows)-1]
-				r.bindTA(input, j, rows)
+			if rows := r.latestBars(ctx, e, j, open, max(spec.Meta.Warmup, 1)); len(rows) > 0 {
+				r.bindBars(input, j, rows)
 			}
 		}
 		input["fireTime"] = j.end
 	}
-	stateKey := j.pair + "|" + j.tf
+	// rules keep one state per symbol, whatever triggered them; scripts keep the bar state per timeframe
+	stateKey := j.pair
+	if !r.opt.Managed {
+		stateKey += "|" + j.tf
+	}
 	state := cloneMap(r.opt.State.Load(spec.ID, stateKey, spec.Meta.StateVersion))
 	before := marshalState(state)
 
@@ -663,15 +894,19 @@ func (r *Runner) run(e *entry, spec *Spec, j job) (err error) {
 		data = r.opt.NewData()
 	}
 	in := script.CallInput{
-		Slot: script.SlotSignal, Input: input, State: state, AsOfMS: asOf, Seed: int64(h.Sum64() >> 1),
-		Timeout: r.opt.RunTimeout, Granted: spec.Act.Capabilities,
-		Providers: script.Providers{Data: data, Query: r.querier(spec.Act), KV: kvView{r.opt.KV, spec.ID}},
+		Slot: script.SlotSignal, Entry: fn, Input: input, State: state, Params: spec.Act.Params, AsOfMS: asOf,
+		Seed: int64(h.Sum64() >> 1), Timeout: r.opt.RunTimeout, Granted: spec.Act.Capabilities,
+		Providers: script.Providers{Data: data, Query: r.querier(spec.Act), KV: kvView{r.opt.KV, spec.ID}, Market: r.opt.Market},
 	}
 	callCtx, cancel := context.WithTimeout(ctx, r.opt.RunTimeout+time.Second)
 	defer cancel()
 	res, cerr := spec.Prog.Call(callCtx, in, true)
 	if cerr != nil {
 		return cerr
+	}
+	// state and kv are kept only when nothing they may record as done failed
+	if !r.applyEffects(e, spec, j, res) {
+		return nil
 	}
 	if after := marshalState(state); after != before {
 		if serr := r.opt.State.Save(spec.ID, stateKey, spec.Hash, spec.Meta.StateVersion, state); serr != nil {
@@ -683,15 +918,46 @@ func (r *Runner) run(e *entry, spec *Spec, j job) (err error) {
 			return err
 		}
 	}
-	r.applyEffects(e, spec, j, res)
 	return nil
 }
 
-func (r *Runner) querier(act Activation) script.Querier {
-	if r.opt.QueryFor != nil {
-		return r.opt.QueryFor(act)
+func (r *Runner) bindBars(input map[string]any, j job, rows []map[string]any) {
+	bars := make([]any, len(rows))
+	for i, row := range rows {
+		bars[i] = row
 	}
-	return r.opt.Query
+	input["bars"], input["bar"] = bars, rows[len(rows)-1]
+	r.bindTA(input, j, rows)
+}
+
+// latestBars reads the closed bars of a non-bar trigger once per bar.
+func (r *Runner) latestBars(ctx context.Context, e *entry, j job, open int64, n int) []map[string]any {
+	key := j.pair + "|" + j.tf
+	e.mu.Lock()
+	c, ok := e.barRows[key]
+	e.mu.Unlock()
+	if ok && c.open == open {
+		return c.rows
+	}
+	rows, err := r.opt.Reader.ClosedBars(ctx, j.pair, j.tf, open, min(n, 1000))
+	if err != nil || len(rows) == 0 {
+		return nil
+	}
+	e.mu.Lock()
+	e.barRows[key] = barCache{open, rows}
+	e.mu.Unlock()
+	return rows
+}
+
+func (r *Runner) querier(act Activation) script.Querier {
+	q := r.opt.Query
+	if r.opt.QueryFor != nil {
+		q = r.opt.QueryFor(act)
+	}
+	if q == nil || act.OrderFilter == nil {
+		return q
+	}
+	return filteredQuerier{q, act.OrderFilter}
 }
 
 func (r *Runner) bindTA(input map[string]any, j job, rows []map[string]any) {
@@ -728,6 +994,8 @@ func (r *Runner) handleFailure(e *entry, spec *Spec, j job, err error) {
 	var se *script.ScriptError
 	if errors.As(err, &se) && se.Kind == "data_missing" {
 		e.skipped.Add(1) // missing data is not the script's fault
+		r.recordOnce("data|"+spec.ID+"|"+j.pair, spec, Event{Kind: EventFailed, Level: "warn", Symbol: j.pair,
+			Message: "skipped: " + se.Message})
 		return
 	}
 	if e.ctx.Err() != nil {
@@ -740,6 +1008,8 @@ func (r *Runner) handleFailure(e *entry, spec *Spec, j job, err error) {
 	if r.opt.Failures != nil {
 		rolled = r.opt.Failures.ReportFailure(spec.ID, spec.Hash, err)
 	}
+	r.recordOnce("fail|"+spec.ID+"|"+spec.Hash+"|"+err.Error(), spec,
+		Event{Kind: EventFailed, Level: "error", Symbol: j.pair, Message: "script failed: " + err.Error()})
 	text := "script failed: " + err.Error()
 	if rolled {
 		text += " (rolled back to the previous version)"

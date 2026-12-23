@@ -1,0 +1,336 @@
+package signal
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"slices"
+	"sort"
+	"sync"
+
+	"github.com/banbox/banbot/script"
+	"github.com/banbox/banexg/log"
+	"go.uber.org/zap"
+)
+
+// A RuleHost runs the rules a managing site has synced for one account. It has its own Runner and keeps everything
+// under its directory: the desired set, the kill switch and auto-disabled versions (host.json), ctx.state, ctx.kv,
+// limit ledgers and the event journal. Removing a rule never deletes its state.
+
+const (
+	maxRuleSymbols = 20
+	maxRuleTTLMS   = 30 * 86400_000
+	maxFailures    = 5
+	hostFile       = "host.json"
+)
+
+type hostState struct {
+	Account  string            `json:"account"`
+	Desired  DesiredSet        `json:"desired"`
+	Killed   bool              `json:"killed,omitempty"`
+	KilledBy string            `json:"killed_by,omitempty"`
+	Disabled map[string]string `json:"disabled,omitempty"` // rule id -> auto-disabled hash
+}
+
+// RuleHost is safe for concurrent use.
+type RuleHost struct {
+	account string
+	dir     string
+	runner  *Runner
+	journal *FileJournal
+	clock   func() int64
+
+	sync sync.Mutex // serializes Sync and Kill
+
+	mu       sync.Mutex
+	st       hostState
+	errs     map[string]string // rule id -> why it is not running
+	failures map[string]int
+}
+
+// OpenRuleHost restores the host of account in dir. base supplies the environment of the runner (readers, sink,
+// env, notify, ...); its stores, journal, pause hook and limits are replaced by those of the host.
+func OpenRuleHost(account, dir string, base Options) (*RuleHost, error) {
+	if base.Clock == nil {
+		return nil, errors.New("scriptsignal: a rule host needs a clock")
+	}
+	journal, err := OpenFileJournal(dir, base.Clock)
+	if err != nil {
+		return nil, err
+	}
+	h := &RuleHost{account: account, dir: dir, journal: journal, clock: base.Clock, failures: map[string]int{},
+		errs: map[string]string{}, st: hostState{Account: account}}
+	raw, err := os.ReadFile(filepath.Join(dir, hostFile))
+	switch {
+	case errors.Is(err, os.ErrNotExist):
+	case err != nil:
+		return nil, err
+	default:
+		if err = json.Unmarshal(raw, &h.st); err != nil {
+			return nil, fmt.Errorf("rule host %s: %w", account, err)
+		}
+	}
+	opt := base
+	opt.State = NewFileStateStore(filepath.Join(dir, "state"))
+	opt.KV = NewFileKVStore(filepath.Join(dir, "kv"))
+	opt.Ledger = NewFileLedger(filepath.Join(dir, "ledger"))
+	opt.Journal = journal
+	opt.Failures = h
+	opt.Managed = true
+	limits := accountLimits(h.st.Desired.AccountLimits)
+	opt.AccountLimits = &limits
+	opt.Paused = func() string {
+		h.mu.Lock()
+		killed := h.st.Killed
+		h.mu.Unlock()
+		if killed {
+			return "rule kill switch"
+		}
+		if base.Paused != nil {
+			return base.Paused()
+		}
+		return ""
+	}
+	if h.runner, err = New(opt); err != nil {
+		return nil, err
+	}
+	h.sync.Lock()
+	defer h.sync.Unlock()
+	h.apply(h.st.Desired)
+	return h, nil
+}
+
+func accountLimits(l *AccountLimits) AccountLimits {
+	if l == nil {
+		return AccountLimits{}
+	}
+	return *l
+}
+
+func (h *RuleHost) save() error {
+	h.mu.Lock()
+	raw, err := json.Marshal(h.st)
+	h.mu.Unlock()
+	if err != nil {
+		return err
+	}
+	return writeFileAtomic(filepath.Join(h.dir, hostFile), raw)
+}
+
+// Sync makes set the desired rules of the account. Rules that cannot run are reported in the returned state; the
+// others run.
+func (h *RuleHost) Sync(set DesiredSet) (RulesState, error) {
+	h.sync.Lock()
+	defer h.sync.Unlock()
+	h.mu.Lock()
+	if set.Resume {
+		h.st.Killed, h.st.KilledBy = false, ""
+	}
+	set.Resume = false
+	h.st.Desired = set
+	h.mu.Unlock()
+	if err := h.save(); err != nil {
+		return RulesState{}, err
+	}
+	h.runner.setAccountLimits(accountLimits(set.AccountLimits))
+	h.apply(set)
+	return h.State(), nil
+}
+
+func (h *RuleHost) apply(set DesiredSet) {
+	errs, keep, seen := map[string]string{}, map[string]bool{}, map[string]bool{}
+	for _, rule := range set.Rules {
+		if seen[rule.ID] {
+			errs[rule.ID] = "listed twice"
+			continue
+		}
+		seen[rule.ID] = true
+		h.mu.Lock()
+		disabled := h.st.Disabled[rule.ID]
+		if disabled != "" && disabled != rule.Hash {
+			delete(h.st.Disabled, rule.ID) // a new version gets a new chance
+			delete(h.failures, rule.ID)
+			disabled = ""
+		}
+		h.mu.Unlock()
+		if disabled != "" {
+			errs[rule.ID] = autoDisabledText
+			continue
+		}
+		spec, err := CompileRule(h.account, rule)
+		if err == nil {
+			err = h.checkRule(spec)
+		}
+		if err == nil {
+			err = h.runner.Apply(spec)
+		}
+		if err != nil {
+			errs[rule.ID] = err.Error()
+			continue
+		}
+		keep[rule.ID] = true
+	}
+	for _, st := range h.runner.Status() {
+		if !keep[st.ID] {
+			h.runner.Remove(st.ID)
+		}
+	}
+	h.mu.Lock()
+	h.errs = errs
+	h.mu.Unlock()
+}
+
+const autoDisabledText = "auto-disabled after 5 consecutive failures; publish a new version"
+
+// CompileRule turns a synced rule into a runner spec of account, refusing a source that does not match its id and
+// hash.
+func CompileRule(account string, rule RuleSpec) (Spec, error) {
+	prog, err := script.Compile(rule.ID, rule.Source, script.SlotSignal)
+	if err != nil {
+		return Spec{}, err
+	}
+	switch {
+	case prog.Meta.Slot != script.SlotSignal:
+		return Spec{}, fmt.Errorf("a rule must be a signal script, got slot %q", prog.Meta.Slot)
+	case prog.Meta.Name != rule.ID:
+		return Spec{}, fmt.Errorf("meta.name %q differs from the rule id %q", prog.Meta.Name, rule.ID)
+	case prog.Hash != rule.Hash:
+		return Spec{}, fmt.Errorf("source hash %s differs from the declared %s", prog.Hash, rule.Hash)
+	}
+	act := rule.Activation
+	if act.Account != "" && act.Account != account {
+		return Spec{}, fmt.Errorf("activation of account %q sent to account %q", act.Account, account)
+	}
+	act.Account, act.Source = account, RuleSource
+	if len(act.Capabilities) == 0 {
+		act.Capabilities = slices.Clone(prog.Meta.Capabilities)
+	}
+	meta := prog.Meta
+	meta.Version = rule.Version
+	return Spec{ID: rule.ID, Hash: prog.Hash, Meta: meta, Prog: prog, Act: act}, nil
+}
+
+// RuleSource is Activation.Source of the rules of a RuleHost.
+const RuleSource = "rules"
+
+func (h *RuleHost) checkRule(spec Spec) error {
+	act, now := spec.Act, h.clock()
+	if len(act.Pairs) > maxRuleSymbols {
+		return fmt.Errorf("a rule covers at most %d symbols", maxRuleSymbols)
+	}
+	if !act.HasCap(script.CapTrade) {
+		return nil
+	}
+	switch {
+	case act.ExpiresMS <= 0:
+		return errors.New("a trading rule needs expires_ms")
+	case act.ExpiresMS > now+maxRuleTTLMS:
+		return errors.New("expires_ms is more than 30 days ahead")
+	case !act.DryRun && !act.Confirmed:
+		return errors.New("a trading rule that is not a dry run needs confirmed")
+	}
+	return nil
+}
+
+// State reports what the host does with every desired rule.
+func (h *RuleHost) State() RulesState {
+	now := h.clock()
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	res := RulesState{Rules: []RuleStatus{}, Killed: h.st.Killed}
+	for _, rule := range h.st.Desired.Rules {
+		st := RuleStatus{ID: rule.ID, Version: rule.Version, Hash: rule.Hash, SyncState: SyncRunning}
+		switch {
+		case h.st.Disabled[rule.ID] == rule.Hash && rule.Hash != "":
+			st.SyncState, st.Error = SyncError, autoDisabledText
+		case h.errs[rule.ID] != "":
+			st.SyncState, st.Error = SyncError, h.errs[rule.ID]
+		case rule.Activation.ExpiresMS > 0 && now >= rule.Activation.ExpiresMS:
+			st.SyncState, st.Error = SyncError, "expired"
+		}
+		res.Rules = append(res.Rules, st)
+	}
+	sort.SliceStable(res.Rules, func(i, j int) bool { return res.Rules[i].ID < res.Rules[j].ID })
+	return res
+}
+
+// Events returns the journal page after a cursor.
+func (h *RuleHost) Events(after int64, limit int) (EventsPage, error) {
+	events, err := h.journal.After(after, limit)
+	if err != nil {
+		return EventsPage{}, err
+	}
+	page := EventsPage{Events: events, Next: after, Latest: h.journal.Latest()}
+	if len(events) > 0 {
+		page.Next = events[len(events)-1].Seq
+	}
+	return page, nil
+}
+
+// Kill stops every trade action of the account's rules until a sync with resume. Rules keep evaluating and
+// notifying; open positions are left as they are.
+func (h *RuleHost) Kill(by string) (RulesState, error) {
+	h.sync.Lock()
+	defer h.sync.Unlock()
+	h.mu.Lock()
+	h.st.Killed, h.st.KilledBy = true, by
+	h.mu.Unlock()
+	err := h.save()
+	_, jerr := h.journal.Append(Event{TS: h.clock(), Kind: EventState, Account: h.account, Level: "warn",
+		Message: "rule kill switch on", Detail: map[string]any{"state": "killed", "by": by}})
+	return h.State(), errors.Join(err, jerr)
+}
+
+// OnOrder offers an order change of the account to its rules.
+func (h *RuleHost) OnOrder(ev OrderEvent) { h.runner.OnOrder(ev) }
+
+// Status returns the runner's per-rule counters.
+func (h *RuleHost) Status() []Status { return h.runner.Status() }
+
+// Stop waits for running calls to unwind.
+func (h *RuleHost) Stop() { h.runner.Stop() }
+
+// ReportSuccess and ReportFailure count consecutive failures (FailureReporter).
+func (h *RuleHost) ReportSuccess(id, _ string) {
+	h.mu.Lock()
+	delete(h.failures, id)
+	h.mu.Unlock()
+}
+
+func (h *RuleHost) ReportFailure(id, hash string, cause error) bool {
+	h.mu.Lock()
+	h.failures[id]++
+	disable := h.failures[id] == maxFailures
+	if disable {
+		if h.st.Disabled == nil {
+			h.st.Disabled = map[string]string{}
+		}
+		h.st.Disabled[id] = hash
+	}
+	var spec RuleSpec
+	for _, r := range h.st.Desired.Rules {
+		if r.ID == id {
+			spec = r
+		}
+	}
+	h.mu.Unlock()
+	if !disable {
+		return false
+	}
+	if err := h.save(); err != nil {
+		log.Error("script rules: save auto-disable fail", zap.String("rule", id), zap.Error(err))
+	}
+	if _, err := h.journal.Append(Event{TS: h.clock(), Rule: id, Version: spec.Version, Hash: hash, Account: h.account,
+		Kind: EventAutoDisabled, Level: "error", Message: autoDisabledText + ": " + cause.Error()}); err != nil {
+		log.Error("script rules: append event fail", zap.String("rule", id), zap.Error(err))
+	}
+	// Remove waits for the worker this is called from
+	h.runner.spawn(func() { h.runner.Remove(id) })
+	return false
+}
+
+// Tick runs the triggers due now. The host's own driver does this; hosts built with a negative TickInterval are
+// driven by their owner.
+func (h *RuleHost) Tick() { h.runner.tick(h.clock()) }

@@ -1,14 +1,13 @@
 package signal
 
 import (
-	"context"
 	"errors"
 
 	"github.com/banbox/banbot/script"
 )
 
-// Types of rule triggers, limits, events and replay. ErrNotSupported marks what the runner does not do yet: it
-// refuses such a configuration instead of running without it.
+// Types of rule triggers, limits, events and replay. ErrNotSupported marks what a host does not do: it refuses such
+// a configuration instead of running without it.
 var ErrNotSupported = errors.New("scriptsignal: not supported yet")
 
 // TriggerKind is the value of ctx.trigger.
@@ -95,7 +94,8 @@ type IntentResult struct {
 
 // SyntheticPosition is the position a replayed rule sees.
 type SyntheticPosition struct {
-	Side       string  `json:"side"` // long|short
+	Symbol     string  `json:"symbol,omitempty"` // required when the rule is scoped to $positions
+	Side       string  `json:"side"`             // long|short
 	EntryPrice float64 `json:"entry_price"`
 	EntryAt    int64   `json:"entry_at"`
 }
@@ -108,6 +108,8 @@ type ReplayInput struct {
 	FromMS, ToMS   int64
 	Position       *SyntheticPosition
 	MaxEvaluations int
+	// Data, when set, builds ctx.data.series/symbols/rankByVolume (reads are clamped to the replayed time).
+	Data func() script.DataReader
 }
 
 // ReplayResult shows behaviour, not profit.
@@ -120,33 +122,5 @@ type ReplayResult struct {
 	MaxDurationMS int64    `json:"max_duration_ms"`
 	Approximate   bool     `json:"approximate,omitempty"` // tick rules replayed on 1m bars
 	Truncated     bool     `json:"truncated,omitempty"`
-}
-
-// Replay is not implemented yet.
-func Replay(context.Context, ReplayInput) (*ReplayResult, error) { return nil, ErrNotSupported }
-
-// Unsupported rejects the fields of an activation the runner does not enforce yet.
-func (a Activation) Unsupported() error {
-	var field string
-	switch {
-	case len(a.Params) > 0:
-		field = "params"
-	case a.TickMS != 0:
-		field = "tick_ms"
-	case len(a.OrderEvents) > 0:
-		field = "order_events"
-	case a.DryRun:
-		field = "dry_run"
-	case a.ExpiresMS != 0:
-		field = "expires_ms"
-	case a.Limits != (Limits{}):
-		field = "limits"
-	case a.OrderFilter != nil:
-		field = "order_filter"
-	case contains(a.Pairs, PairsPositions):
-		field = PairsPositions
-	default:
-		return nil
-	}
-	return errors.Join(ErrNotSupported, errors.New("activation field "+field))
+	Notes         []string `json:"notes,omitempty"` // what the replay could not reproduce
 }

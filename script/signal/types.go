@@ -27,6 +27,7 @@ type Env struct {
 	Real     bool // real-money env (run_env prod/test): trade needs a valid pre-authorization rule
 	DryRun   bool // paper / dry_run
 	ReadOnly bool // no order manager, no-trade or takeover account: trade is always disabled
+	Testnet  bool // exchange test network: Real is set too, but no real money is at stake
 }
 
 // Activation is the run configuration of one enabled script.
@@ -43,7 +44,7 @@ type Activation struct {
 	Source       string              `json:"source,omitempty"`
 	UpdatedMS    int64               `json:"updated_ms,omitempty"`
 
-	// Rule settings the runner does not enforce yet; see Unsupported.
+	// Rule settings. The runner enforces all of them; Validate refuses values it cannot honour.
 	Params      map[string]any `json:"params,omitempty"`  // overrides of meta.params
 	TickMS      int64          `json:"tick_ms,omitempty"` // onTick interval
 	OrderEvents []string       `json:"order_events,omitempty"`
@@ -117,6 +118,7 @@ type IntentCall struct {
 	Intent    script.Intent
 	Act       Activation
 	Env       Env
+	Managed   bool // from a site-managed rule: testnet needs no pre-authorization, max_leverage applies
 }
 
 // CommandID is the stable identity of the intent: script/version/event/seq.

@@ -89,7 +89,7 @@ func StartScriptSignal(trader *LiveShell, opts ScriptSignalOptions) (*ScriptSign
 	}
 	s, err := newScriptSignal(deps, opts, scriptSignalParts{
 		clock: trader.currentTimeMS, scheduler: trader.schedulerForRun(),
-		reader:  newScriptBarReader(newReader, exchangeRest(deps.Symbols.SymbolExchange, dataDeps.KlineOptions)),
+		reader:  scriptsignal.NewBarReader(newReader, exchangeRest(deps.Symbols.SymbolExchange, dataDeps.KlineOptions)),
 		newData: newReader,
 	})
 	if err != nil {

@@ -1,22 +1,30 @@
 package signal
 
 import (
-	"errors"
 	"testing"
 )
 
-// The runner refuses rule settings it would not enforce.
-func TestActivationUnsupportedSettingsAreRefused(t *testing.T) {
-	if err := (Activation{Pairs: []string{"BTC/USDT"}, Carrier: "s", MaxCost: 1}).Unsupported(); err != nil {
+// Activation values the runner could not honour are refused when the script is applied.
+func TestActivationValuesTheRunnerCannotHonourAreRefused(t *testing.T) {
+	base := func() Spec {
+		return sigSpec("a", "h", okCall(nil), func(s *Spec) { s.Meta.Params = map[string]any{"len": 1} })
+	}
+	if _, _, err := resolveTriggers(base()); err != nil {
 		t.Fatal(err)
 	}
-	for name, a := range map[string]Activation{
-		"params": {Params: map[string]any{"a": 1}}, "tick": {TickMS: 1000}, "order": {OrderEvents: []string{OrderExitFill}},
-		"dry run": {DryRun: true}, "expiry": {ExpiresMS: 1}, "limits": {Limits: Limits{Once: true}},
-		"filter": {OrderFilter: &OrderFilter{}}, "positions": {Pairs: []string{PairsPositions}},
+	for name, mod := range map[string]func(*Activation){
+		"unknown param":            func(a *Activation) { a.Params = map[string]any{"nope": 1} },
+		"tick too fast":            func(a *Activation) { a.TickMS = 500 },
+		"unknown order event":      func(a *Activation) { a.OrderEvents = []string{"cancel"} },
+		"bad filter side":          func(a *Activation) { a.OrderFilter = &OrderFilter{Side: "up"} },
+		"positions with a symbol":  func(a *Activation) { a.Pairs = []string{PairsPositions, "BTC/USDT"} },
+		"max_fires without window": func(a *Activation) { a.Limits.MaxFires = 1 },
+		"negative cooldown":        func(a *Activation) { a.Limits.CooldownSec = -1 },
 	} {
-		if err := a.Unsupported(); !errors.Is(err, ErrNotSupported) {
-			t.Errorf("%s: %v", name, err)
+		spec := base()
+		mod(&spec.Act)
+		if _, _, err := resolveTriggers(spec); err == nil {
+			t.Errorf("%s: accepted", name)
 		}
 	}
 }

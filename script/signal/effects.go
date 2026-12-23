@@ -1,8 +1,12 @@
 package signal
 
 import (
+	"context"
 	"fmt"
+	"math"
+	"slices"
 	"strconv"
+	"strings"
 
 	"github.com/banbox/banbot/script"
 	"github.com/banbox/banexg/log"
@@ -22,6 +26,9 @@ func (r *Runner) env(act Activation) Env {
 	return r.opt.Env
 }
 
+// realMoney reports whether trading in env needs the operator's pre-authorization.
+func (r *Runner) realMoney(env Env) bool { return env.Real && !(r.opt.Managed && env.Testnet) }
+
 func (r *Runner) tradeAllowed(spec Spec) (bool, string) {
 	env := r.env(spec.Act)
 	if !spec.Act.HasCap(script.CapTrade) {
@@ -35,8 +42,9 @@ func (r *Runner) tradeAllowed(spec Spec) (bool, string) {
 			return false, "script trade is paused: " + why
 		}
 	}
+	real := r.realMoney(env)
 	preAuthorized, summary := false, ""
-	if env.Real {
+	if real {
 		if r.opt.PreAuth == nil {
 			return false, "trade on a real account needs a pre-authorization rule (not wired)"
 		}
@@ -55,7 +63,7 @@ func (r *Runner) tradeAllowed(spec Spec) (bool, string) {
 	}
 	d := r.opt.Confirm(script.Operation{
 		Kind: "run_effects", Slot: script.SlotSignal, Capabilities: []script.Capability{script.CapTrade},
-		LiveAccount: env.Real, DryRunEnv: env.DryRun, PreAuthorized: preAuthorized, PreAuthSummary: summary,
+		LiveAccount: real, DryRunEnv: env.DryRun, PreAuthorized: preAuthorized, PreAuthSummary: summary,
 	})
 	if d.Blocked {
 		return false, d.BlockedWhy
@@ -66,86 +74,489 @@ func (r *Runner) tradeAllowed(spec Spec) (bool, string) {
 	return true, ""
 }
 
-func (r *Runner) applyEffects(e *entry, spec *Spec, j job, res *script.Result) {
-	if res == nil {
-		return
+// positions are the open orders spec can see (its account, narrowed by order_filter).
+func (r *Runner) positions(ctx context.Context, spec *Spec) ([]script.Position, error) {
+	q := r.querier(spec.Act)
+	if q == nil {
+		return nil, fmt.Errorf("positions are unavailable")
 	}
-	now := r.opt.Clock()
-	if spec.Act.HasCap(script.CapNotify) {
-		for _, n := range res.Notices {
-			e.notices.Add(1)
-			sym := j.pair
-			if s, ok := n.Fields["symbol"].(string); ok && s != "" {
-				sym = s
-			}
-			ok, sup := r.thr.allow(spec.ID+"|"+sym, now)
-			if !ok {
-				e.suppressed.Add(1)
-				continue
-			}
-			r.deliver(Message{
-				Account: spec.Act.Account, Script: spec.ID, Hash: spec.Hash, Version: spec.Meta.Version, Symbol: sym, TimeFrame: j.tf,
-				Level: n.Level, Text: n.Message, Fields: n.Fields, Suppressed: sup, TimeMS: now,
-			})
-		}
+	rows, err := q.Positions(ctx, spec.Act.Account)
+	if err != nil {
+		return nil, err
 	}
-	if len(res.Intents) == 0 {
-		return
+	out := make([]script.Position, len(rows))
+	for i, row := range rows {
+		out[i] = positionOf(row)
 	}
-	allowed, why := r.tradeAllowed(*spec)
-	event := strconv.FormatInt(j.end, 10)
-	if j.kind == triggerBar {
-		event = strconv.FormatInt(j.open, 10)
+	return out, nil
+}
+
+// evaluation is the state of one call's effects.
+type evaluation struct {
+	r     *Runner
+	e     *entry
+	spec  *Spec
+	j     job
+	now   int64
+	rl    ruleLedger
+	fired bool // a notice or an entry went out
+	ok    bool // nothing failed, so state and kv may be kept
+	seq   int
+	taken int
+	opens map[string]int // entries of this call per symbol and side
+}
+
+// applyEffects delivers the notices and intents of one call. It returns false when an intent did not happen, so
+// that the caller drops what the script recorded in state and kv.
+func (r *Runner) applyEffects(e *entry, spec *Spec, j job, res *script.Result) bool {
+	if res == nil || len(res.Notices) == 0 && len(res.Intents) == 0 {
+		return true
 	}
-	taken := 0
+	v := &evaluation{r: r, e: e, spec: spec, j: j, now: r.opt.Clock(), ok: true}
+	if err := r.opt.Ledger.Load(spec.ID, &v.rl); err != nil {
+		log.Warn("script signal: read ledger fail", zap.String("script", spec.ID), zap.Error(err))
+		r.recordOnce("ledger|"+spec.ID, spec, Event{Kind: EventFailed, Level: "error", Message: "limits unreadable: " + err.Error()})
+		return false // without its limits a script must not act
+	}
+	v.rl.init(spec.Hash + "|" + strconv.FormatBool(spec.Act.DryRun))
+	held := v.rl.held(spec.Act.Limits, j.pair, v.now)
+	v.notices(res.Notices, held)
 	for seq, in := range res.Intents {
-		sym := in.Symbol
-		if sym == "" {
-			sym = j.pair
+		v.seq = seq
+		v.intent(in, held)
+	}
+	if v.fired {
+		v.rl.fired(spec.Act.Limits, j.pair, v.now)
+	}
+	if err := r.opt.Ledger.Save(spec.ID, &v.rl); err != nil {
+		log.Warn("script signal: save ledger fail", zap.String("script", spec.ID), zap.Error(err))
+	}
+	return v.ok
+}
+
+var levelRank = map[string]int{"info": 0, "warn": 1, "error": 2}
+
+func (v *evaluation) notices(list []script.Notice, held string) {
+	r, spec, e := v.r, v.spec, v.e
+	if len(list) == 0 || !spec.Act.HasCap(script.CapNotify) {
+		return
+	}
+	if held != "" {
+		e.suppressed.Add(int64(len(list)))
+		return
+	}
+	symbol := v.j.pair
+	level, texts, fields := "info", []string{}, map[string]any{}
+	for _, n := range list {
+		e.notices.Add(1)
+		sym := v.j.pair
+		if s, ok := n.Fields["symbol"].(string); ok && s != "" {
+			sym = s
 		}
-		reason := why
-		switch {
-		case !allowed:
-		case in.Action != "enter" && in.Action != "exit":
-			reason = "unsupported action " + in.Action
-		case sym == "":
-			reason = "intent has no symbol"
-		case len(spec.Act.Pairs) > 0 && !contains(spec.Act.Pairs, sym):
-			reason = "symbol " + sym + " is outside the activated pairs"
-		case taken >= r.opt.MaxIntentsPerRun:
-			reason = fmt.Sprintf("more than %d intents in one run", r.opt.MaxIntentsPerRun)
-		default:
-			reason = ""
+		if symbol == "" {
+			symbol = sym
 		}
-		if reason != "" {
-			e.blocked.Add(1)
-			r.sendSystem(e, spec, j, "warn", "trade intent blocked: "+reason, "blocked")
+		if levelRank[n.Level] > levelRank[level] {
+			level = n.Level
+		}
+		texts = append(texts, n.Message)
+		for k, x := range n.Fields {
+			fields[k] = x
+		}
+		if r.opt.Notify == nil {
 			continue
 		}
-		taken++
-		in.Symbol = sym
-		call := IntentCall{
-			Script: spec.ID, Hash: spec.Hash, Event: event, Seq: seq, Symbol: sym, TimeFrame: j.tf,
-			Intent: in, Act: spec.Act, Env: r.env(spec.Act),
-		}
-		if _, err := r.opt.Intents.SubmitIntent(e.ctx, call); err != nil {
-			log.Warn("script signal: submit intent fail", zap.String("script", spec.ID), zap.String("id", call.CommandID()), zap.Error(err))
-			e.blocked.Add(1)
-			r.sendSystem(e, spec, j, "warn", "trade intent rejected: "+err.Error(), "blocked")
+		ok, sup := r.thr.allow(spec.ID+"|"+sym, v.now)
+		if !ok {
+			e.suppressed.Add(1)
 			continue
 		}
-		e.intents.Add(1)
+		v.fired = true
+		r.deliver(Message{
+			Account: spec.Act.Account, Script: spec.ID, Hash: spec.Hash, Version: spec.Meta.Version, Symbol: sym,
+			TimeFrame: v.j.tf, Level: n.Level, Text: n.Message, Fields: n.Fields, Suppressed: sup, TimeMS: v.now,
+		})
+	}
+	if r.opt.Journal == nil {
+		return
+	}
+	// without a cooldown the notify interval still keeps a fast trigger from flooding the journal
+	if spec.Act.Limits.CooldownSec == 0 {
+		if ok, _ := r.thr.allow(spec.ID+"|"+symbol+"|event", v.now); !ok {
+			return
+		}
+	}
+	v.fired = true
+	detail := map[string]any{"trigger": string(v.j.kind), "tf": v.j.tf}
+	if len(fields) > 0 {
+		detail["fields"] = fields
+	}
+	r.record(spec, Event{Kind: EventNotice, Level: level, Symbol: symbol, Message: strings.Join(texts, "\n"), Detail: detail})
+}
+
+func (v *evaluation) detail(in script.Intent) map[string]any {
+	d := map[string]any{"action": in.Action, "trigger": string(v.j.kind)}
+	for k, x := range in.Args {
+		d[k] = x
+	}
+	if in.Side != "" {
+		d["side"] = in.Side
+	}
+	if in.Tag != "" {
+		d["tag"] = in.Tag
+	}
+	if in.Price > 0 {
+		d["price"] = in.Price
+	}
+	return d
+}
+
+func (v *evaluation) event(in script.Intent, kind, level, message string) Event {
+	return Event{Kind: kind, Level: level, Symbol: in.Symbol, Message: message, Detail: v.detail(in), OrderID: in.OrderID}
+}
+
+// refuse records an intent that policy did not let through.
+func (v *evaluation) refuse(in script.Intent, reason string) {
+	v.ok = false
+	v.e.blocked.Add(1)
+	v.r.recordOnce(fmt.Sprintf("blk|%s|%s|%s|%d|%s", v.spec.ID, in.Action, in.Symbol, in.OrderID, reason), v.spec,
+		v.event(in, EventBlocked, "warn", reason))
+	v.r.sendSystem(v.e, v.spec, v.j, "warn", "trade intent blocked: "+reason, "blocked")
+}
+
+// eventID identifies the trigger for command ids and entry de-duplication: the bar, else the fire time.
+func (v *evaluation) eventID() string {
+	if v.j.kind == triggerBar {
+		return strconv.FormatInt(v.j.open, 10)
+	}
+	return strconv.FormatInt(v.j.end, 10)
+}
+
+// bucket is the period one entry or symbol exit is de-duplicated in: the current bar of the script's timeframe,
+// else one minute.
+func (v *evaluation) bucket() int64 {
+	if v.j.kind == triggerBar {
+		return v.j.open
+	}
+	size := int64(60_000)
+	if v.j.tf != "" {
+		if ms, err := TFMillis(v.j.tf); err == nil {
+			size = ms
+		}
+	}
+	return alignTf(v.j.end, size)
+}
+
+func (v *evaluation) intent(in script.Intent, held string) {
+	in, pos, ok := v.resolve(in)
+	if !ok {
+		return
+	}
+	counted := in.Action == script.ActionEnter || in.OrderID == 0
+	if why := v.outOfBounds(in, pos, counted); why != "" {
+		v.refuse(in, why)
+		return
+	}
+	key, ttl, ok := v.dedupKey(in, pos)
+	if !ok || v.rl.done(key, v.now, ttl) {
+		return // nothing to change, or already done
+	}
+	cost, release := 0.0, func() {}
+	if in.Action == script.ActionEnter {
+		if held != "" {
+			v.refuse(in, held)
+			return
+		}
+		cost = v.spec.Act.MaxCost
+		if x, ok := number(in.Args["cost"]); ok && x > 0 {
+			cost = math.Min(x, cost)
+		}
+		var why string
+		if release, why = v.r.reserve(v.spec, cost, v.now); why != "" {
+			v.refuse(in, why)
+			return
+		}
+	}
+	if counted {
+		v.taken++
+	}
+	if v.spec.Act.DryRun {
+		v.rehearse(in, key, cost)
+		return
+	}
+	v.submit(in, key, cost, release)
+}
+
+// resolve completes an intent with the order it addresses, which must be visible to the script.
+func (v *evaluation) resolve(in script.Intent) (script.Intent, *script.Position, bool) {
+	if in.OrderID == 0 {
+		if in.Symbol == "" {
+			in.Symbol = v.j.pair
+		}
+		return in, nil, true
+	}
+	list, err := v.r.positions(v.e.ctx, v.spec)
+	if err != nil {
+		v.refuse(in, "cannot read positions: "+err.Error())
+		return in, nil, false
+	}
+	i := slices.IndexFunc(list, func(p script.Position) bool { return p.ID == in.OrderID })
+	if i < 0 {
+		v.refuse(in, "no open order with this id is visible to the script")
+		return in, nil, false
+	}
+	pos := &list[i]
+	if in.Symbol != "" && in.Symbol != pos.Symbol || in.Side != "" && (in.Side == "short") != pos.Short {
+		v.refuse(in, "symbol or side differ from those of the order")
+		return in, nil, false
+	}
+	in.Symbol, in.Side = pos.Symbol, sideOf(pos.Short)
+	return in, pos, true
+}
+
+// outOfBounds is why the activation does not allow the intent; "" when it does.
+func (v *evaluation) outOfBounds(in script.Intent, pos *script.Position, counted bool) string {
+	act := v.spec.Act
+	positionsScope := len(act.Pairs) == 1 && act.Pairs[0] == PairsPositions
+	switch {
+	case in.Action != script.ActionEnter && in.Action != script.ActionExit && in.Action != script.ActionSetStop:
+		return "unsupported action " + in.Action
+	case in.Action == script.ActionSetStop && pos == nil:
+		return "set_stop needs an order id"
+	case in.Symbol == "":
+		return "intent has no symbol"
+	case positionsScope && in.Action == script.ActionEnter:
+		return "a script scoped to $positions cannot open"
+	case !positionsScope && len(act.Pairs) > 0 && !contains(act.Pairs, in.Symbol):
+		return "symbol " + in.Symbol + " is outside the activated pairs"
+	case in.Action == script.ActionExit && pos == nil && act.OrderFilter != nil:
+		return "with an order_filter ctx.exit needs an orderId"
+	case in.Action == script.ActionEnter && v.r.opt.Managed && (act.Carrier == "" || act.MaxCost <= 0):
+		return "an entry needs a carrier strategy and max_cost"
+	case counted && v.taken >= v.r.opt.MaxIntentsPerRun:
+		return fmt.Sprintf("more than %d intents in one run", v.r.opt.MaxIntentsPerRun)
+	}
+	return ""
+}
+
+// dedupKey names what the intent does and how long that stays done (0: for good). ok is false for a stop that
+// would not tighten: it is left as it is.
+func (v *evaluation) dedupKey(in script.Intent, pos *script.Position) (key string, ttl int64, ok bool) {
+	dry := v.spec.Act.DryRun
+	switch {
+	case in.Action == script.ActionSetStop:
+		if !tightens(pos.Short, pos.StopPrice, in.Price) || dry && !tightens(pos.Short, v.rl.Stops[orderKey(in.OrderID)], in.Price) {
+			return "", 0, false
+		}
+		return fmt.Sprintf("stop|%d|%g", in.OrderID, in.Price), exitRetryMS, true
+	case in.Action == script.ActionEnter:
+		if v.opens == nil {
+			v.opens = map[string]int{}
+		}
+		n := v.opens[in.Symbol+"|"+in.Side]
+		v.opens[in.Symbol+"|"+in.Side] = n + 1
+		return fmt.Sprintf("enter|%s|%s|%d|%d", in.Symbol, in.Side, v.bucket(), n), 0, true
+	case pos != nil:
+		if !dry {
+			ttl = exitRetryMS // still open a minute after the exit was submitted: try again
+		}
+		return "exit|" + orderKey(in.OrderID), ttl, true
+	}
+	return fmt.Sprintf("exit|%s|%s|%d", in.Symbol, in.Side, v.bucket()), 0, true
+}
+
+// stopMoved records a stop worth reporting.
+func (v *evaluation) stopMoved(in script.Intent) bool {
+	if !movedEnough(v.rl.Stops[orderKey(in.OrderID)], in.Price) {
+		return false
+	}
+	v.rl.Stops[orderKey(in.OrderID)] = in.Price
+	return true
+}
+
+// rehearse records what a dry run would have done.
+func (v *evaluation) rehearse(in script.Intent, key string, cost float64) {
+	if v.r.onWould != nil {
+		v.r.onWould(in)
+	}
+	v.rl.mark(key, v.now)
+	v.e.intents.Add(1)
+	kind := EventWouldExit
+	switch in.Action {
+	case script.ActionEnter:
+		kind, v.fired = EventWouldEnter, true
+	case script.ActionSetStop:
+		if !v.stopMoved(in) {
+			return
+		}
+		kind = EventWouldSetStop
+	}
+	ev := v.event(in, kind, "info", "dry run: "+in.Action+" "+in.Symbol)
+	if cost > 0 {
+		ev.Detail["cost"] = cost
+	}
+	v.r.record(v.spec, ev)
+}
+
+func (v *evaluation) submit(in script.Intent, key string, cost float64, release func()) {
+	r, spec := v.r, v.spec
+	if allowed, why := r.tradeAllowed(*spec); !allowed {
+		release()
+		v.refuse(in, why)
+		return
+	}
+	call := IntentCall{
+		Script: spec.ID, Hash: spec.Hash, Event: v.eventID(), Seq: v.seq, Symbol: in.Symbol, TimeFrame: v.j.tf,
+		Intent: in, Act: spec.Act, Env: r.env(spec.Act), Managed: r.opt.Managed,
+	}
+	res, err := r.opt.Intents.SubmitIntent(v.e.ctx, call)
+	if err == nil && in.Action == script.ActionEnter && !res.Submitted {
+		err = fmt.Errorf("the entry was not submitted")
+	}
+	if err != nil {
+		release()
+		v.failed(in, call.CommandID(), err)
+		return
+	}
+	v.e.intents.Add(1)
+	v.rl.mark(key, v.now)
+	if in.Action == script.ActionEnter {
+		v.fired = true
+		r.guardEntry(spec, in, v.now)
+	}
+	if in.Action == script.ActionSetStop && !v.stopMoved(in) {
+		return
+	}
+	ev := v.event(in, EventSubmitted, "info", in.Action+" "+in.Symbol)
+	if cost > 0 {
+		ev.Detail["cost"] = cost
+	}
+	if len(res.OrderIDs) > 0 {
+		ev.Detail["order_ids"] = res.OrderIDs
+		if ev.OrderID == 0 {
+			ev.OrderID = res.OrderIDs[0]
+		}
+	}
+	r.record(spec, ev)
+}
+
+func (v *evaluation) failed(in script.Intent, commandID string, err error) {
+	r, spec := v.r, v.spec
+	v.e.blocked.Add(1)
+	log.Warn("script signal: submit intent fail", zap.String("script", spec.ID), zap.String("id", commandID), zap.Error(err))
+	r.recordOnce(fmt.Sprintf("sub|%s|%s|%s|%d|%s", spec.ID, in.Action, in.Symbol, in.OrderID, err.Error()), spec,
+		v.event(in, EventFailed, "error", err.Error()))
+	r.sendSystem(v.e, spec, v.j, "warn", "trade intent rejected: "+err.Error(), "blocked")
+	// A refused stop does not drop the state: the script asks again on the next trigger, and what it tracks
+	// (a high-water mark) must not be lost meanwhile.
+	if in.Action != script.ActionSetStop {
+		v.ok = false
 	}
 }
 
-func contains(list []string, s string) bool {
-	for _, x := range list {
-		if x == s {
-			return true
+func orderKey(id int64) string { return strconv.FormatInt(id, 10) }
+
+func sideOf(short bool) string {
+	if short {
+		return "short"
+	}
+	return "long"
+}
+
+// tightens reports whether moving a stop from cur (0: none) to next reduces the risk.
+func tightens(short bool, cur, next float64) bool {
+	if cur <= 0 {
+		return true
+	}
+	if short {
+		return next < cur
+	}
+	return next > cur
+}
+
+// movedEnough limits stop events to moves of at least 0.1%.
+func movedEnough(last, next float64) bool { return last <= 0 || math.Abs(next-last) >= last*0.001 }
+
+// reserve counts an entry against the per-account daily limits.
+func (r *Runner) reserve(spec *Spec, cost float64, now int64) (release func(), refused string) {
+	release = func() {}
+	r.lmu.Lock()
+	limits := r.opt.AccountLimits
+	r.lmu.Unlock()
+	if limits == nil {
+		return release, ""
+	}
+	lim := *limits
+	maxCost := spec.Act.MaxCost
+	for _, e := range r.list() {
+		if s := e.spec.Load(); s != nil && s.Act.Account == spec.Act.Account {
+			maxCost = math.Max(maxCost, s.Act.MaxCost)
 		}
 	}
-	return false
+	id := accountLedgerID
+	if spec.Act.DryRun {
+		id += ".dry" // rehearsals never use up the quota of real orders
+	}
+	r.lmu.Lock()
+	defer r.lmu.Unlock()
+	var a accountLedger
+	if err := r.opt.Ledger.Load(id, &a); err != nil {
+		return release, "account limits unreadable: " + err.Error()
+	}
+	if why := a.reserve(lim, maxCost, cost, now); why != "" {
+		return release, why
+	}
+	if err := r.opt.Ledger.Save(id, &a); err != nil {
+		return release, "account limits unwritable: " + err.Error()
+	}
+	return func() {
+		r.lmu.Lock()
+		defer r.lmu.Unlock()
+		var cur accountLedger
+		if r.opt.Ledger.Load(id, &cur) == nil {
+			cur.release(cost)
+			_ = r.opt.Ledger.Save(id, &cur)
+		}
+	}, ""
 }
+
+// record appends one event of spec to the journal.
+func (r *Runner) record(spec *Spec, ev Event) {
+	if r.opt.Journal == nil {
+		return
+	}
+	ev.TS, ev.Rule, ev.Version, ev.Hash, ev.Account = r.opt.Clock(), spec.ID, spec.Meta.Version, spec.Hash, spec.Act.Account
+	if _, err := r.opt.Journal.Append(ev); err != nil {
+		log.Error("script signal: append event fail", zap.String("script", spec.ID), zap.String("kind", ev.Kind), zap.Error(err))
+	}
+}
+
+const eventRepeatMS = 600_000
+
+// recordOnce records ev unless the same key was recorded within ten minutes.
+func (r *Runner) recordOnce(key string, spec *Spec, ev Event) {
+	now := r.opt.Clock()
+	r.lmu.Lock()
+	last, ok := r.recent[key]
+	if !ok || now-last >= eventRepeatMS {
+		if len(r.recent) > 1000 {
+			clear(r.recent)
+		}
+		r.recent[key] = now
+	}
+	r.lmu.Unlock()
+	if !ok || now-last >= eventRepeatMS {
+		r.record(spec, ev)
+	}
+}
+
+func (r *Runner) setAccountLimits(lim AccountLimits) {
+	r.lmu.Lock()
+	defer r.lmu.Unlock()
+	r.opt.AccountLimits = &lim
+}
+
+func contains(list []string, s string) bool { return slices.Contains(list, s) }
 
 func (r *Runner) deliver(m Message) {
 	if r.opt.Notify != nil {
