@@ -67,7 +67,14 @@ func (d *RuntimeDeps) SeriesQueries(ctx context.Context, ins *orm.Instrument) (*
 	if err != nil {
 		return nil, nil, err
 	}
-	q = ormCatalog.On(q).WithSeriesCatalog(d.Symbols).WithExchange(d.For(ins).Exchange).WithKlineRuntimeOptions(d.KlineOptions())
+	exchange := d.For(ins).Exchange
+	if exchange == nil {
+		// a runtime with one market carries the venue on the market, not on itself (a live robot)
+		if market := d.ServingMarket(ins); market != nil {
+			exchange = market.DataExchange()
+		}
+	}
+	q = ormCatalog.On(q).WithSeriesCatalog(d.Symbols).WithExchange(exchange).WithKlineRuntimeOptions(d.KlineOptions())
 	return q, conn.Release, nil
 }
 
