@@ -157,3 +157,59 @@ func realDBAggPartialSource(t *testing.T, storage *ormStorage.Storage) {
 	insert("1m", 1, 13, 15, 1, true) // bucket 2 is now complete
 	wantVolumes("completed bucket rebuilt", map[int64]float64{0: 100, 5: 5, 10: 5})
 }
+
+// "correct" rebuilds every aggregated timeframe in one pass, also the ones whose source was just rebuilt
+// (1h is downloaded, not aggregated, on a full calendar).
+func TestRealDBTimescaleCorrectRebuildsChain(t *testing.T) {
+	testutil.RequireIntegration(t)
+	storage, _ := storagetest.RealDBOpen(t, ormtest.RealDBPgEnv, "timescaledb")
+	realDBCorrectChain(t, storage)
+}
+
+func TestRealDBQuestCorrectRebuildsChain(t *testing.T) {
+	testutil.RequireIntegration(t)
+	storage, _ := storagetest.RealDBOpen(t, ormtest.RealDBQuestEnv, "questdb")
+	realDBCorrectChain(t, storage)
+}
+
+func realDBCorrectChain(t *testing.T, storage *ormStorage.Storage) {
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
+	defer cancel()
+	q, conn, connErr := storage.Conn(ctx)
+	if connErr != nil {
+		t.Fatal(connErr)
+	}
+	defer conn.Release()
+	catalog := ormCatalog.NewCatalog()
+	sid := int32(1_200_000_000 + rand.New(rand.NewSource(time.Now().UnixNano())).Intn(800_000_000))
+	ins := &orm.Instrument{ID: sid, Scope: "agg", Kind: orm.KindSpot, Symbol: "FIX" + ormtest.RealDBRunID() + "/USDT",
+		Base: "FIX", Quote: "USDT"}
+	catalog.Cache(ins)
+	const minute, base = int64(60_000), int64(1_699_999_200_000) // aligned to 1h
+	options := ormStorage.NewKlineRuntimeOptions(nil, nil, base+1000*minute, storage)
+	sess := ormCatalog.On(q).WithSeriesCatalog(catalog).WithKlineRuntimeOptions(options).
+		WithExchange(&ormtest.QuestVisibilityExchangeStub{InfoX: &banexg.ExgInfo{ID: "agg"}})
+	rows := make([]*banexg.Kline, 120)
+	for i := range rows {
+		rows[i] = &banexg.Kline{Time: base + int64(i)*minute, Open: 1, High: 1, Low: 1, Close: 1, Volume: 1}
+	}
+	if _, err := On(sess).InsertKLinesAuto(ctx, "1m", ins, rows, false); err != nil {
+		t.Fatal(err)
+	}
+	ormtest.RealDBEventually(t, "1m coverage", func() bool {
+		start, stop := On(sess).GetKlineRange(ctx, sid, "1m")
+		return start == base && stop == base+120*minute
+	})
+	if err := On(sess).syncKlineSid(ctx, sid, map[string]map[int32][2]int64{"1m": {sid: {base, base + 120*minute}}}); err != nil {
+		t.Fatal(err)
+	}
+	for tf, want := range map[string]int{"5m": 24, "15m": 8} {
+		got := -1
+		ormtest.RealDBEventually(t, "rebuilt "+tf, func() bool {
+			if err := q.DB.QueryRow(ctx, "SELECT count(*) FROM bar_crypto_"+tf+" WHERE sid = $1", sid).Scan(&got); err != nil {
+				t.Fatal(err)
+			}
+			return got == want
+		})
+	}
+}

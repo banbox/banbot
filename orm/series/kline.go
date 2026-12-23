@@ -1830,6 +1830,8 @@ func (q Store) syncKlineSid(ctx context.Context, sid int32, calcs map[string]map
 			if err := q.refreshAgg(ctx, agg, sid, subStart, subEnd, "", false); err != nil {
 				return err
 			}
+			// the timeframes aggregated from this one must see what was just built
+			tfRanges[agg.TimeFrame] = subRange
 			continue
 		}
 		tfMSecs := int64(utils2.TFToSecs(agg.TimeFrame) * 1000)
@@ -1849,6 +1851,7 @@ func (q Store) syncKlineSid(ctx context.Context, sid int32, calcs map[string]map
 				return err
 			}
 		}
+		tfRanges[agg.TimeFrame] = [2]int64{min(curStart, subStart), max(curEnd, subEnd)}
 	}
 	return nil
 }
