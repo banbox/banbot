@@ -1281,6 +1281,7 @@ binance,BTC/USDT:USDT,2022-01-01,5,0.001,0.0004
 
 - 机器人连接信息保存在 localStorage 的 `dash` 键（`BotTicket`：地址、用户名、token、账户、`needs_login`），不保存密码；token 失效（账户请求返回 401）时标记 `needs_login`，程序不会用保存的凭证后台自动重登。登录前读 `GET /api/auth_options`，按 `captcha`（`none|pow|turnstile`）渲染验证码，登录体带 `pow_token` 或 `turnstile_token`；内置 PoW 在浏览器内求解（`src/lib/dash/pow.ts`），token 在 salt 的 `expires` 前 10 秒作废并重新出题。
 - 部署包导出对话框（`ExportPackage.svelte`）：访问密钥只在页面内存与开发端进程内存中，不写磁盘、localStorage、URL 或日志；打开对话框时经 `deploy_package_resume` 续接进行中或已就绪的包（刷新页面不丢失密钥），复制密钥或连接码后释放服务端明文，关闭对话框或返回表单时释放并不再续接；每 1.5 秒轮询 `deploy_package_status`。
+- `/dash/kline`（实盘）点分组行按该组时间范围查 `/orders`；`start_ms`/`stop_ms` 对已平仓订单按 `exit_at` 左闭右开筛选，上界取组内末笔出场 +1ms（`groupFilter.ts` 的 `orderStopMS`）。
 - `/dash/board`：资金与持仓面板读 `GET /account_snapshot`，快照不可读时退回 `/balance`；运行告警取自 `exec_status` 的 `risk_frozen`（带风控页链接）/`settlement`/`order_halt`/`roll_failures`；账户被风控冻结、下单速率熔断或开仓闸门关闭时（`accountEntryBlocked`）页头徽标显示「开单已暂停」，不再沿用机器人侧 `delay_entry` 的「允许开单」；权益曲线读 `GET /equity_curve`（选择按账户存 localStorage `banbot-dash-curve:<账户 id>`，404/405 视为旧版机器人）。
 - 账户切换：Dash 外壳的账户菜单列出该机器人登录返回的全部账户（按名称排序，带角色），选中后整页重载，因此每个页面、WebSocket（`events.ts` 以子协议 `account.<base64url>` 重连）都只读所选账户的数据；账户尚未挂接时请求返回 403（`updateAcc` 把它标为 `starting`，机器人列表显示「启动中」），只影响该账户，其他账户照常。页面内容放在以 `[id, url, account, token]` 为键的 `{#key}` 内，令牌或账户在页内变化时同样重新挂载。
 - 实盘账户的内存订单表会保留已平仓订单直到归档清理；看板「今日开仓数/浮盈」、`/stg_jobs` 的持仓数、`calc_profits` 与持仓模式切换的占用判断只计 `status < FullExit` 的订单。
