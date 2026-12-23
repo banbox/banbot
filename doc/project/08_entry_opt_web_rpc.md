@@ -1525,7 +1525,7 @@ binance,BTC/USDT:USDT,2022-01-01,5,0.001,0.0004
 
 **托管部署读取**。`list_deployments` 和 `get_deployment` 读取托管模拟部署最近 50 条记录或指定 `id` 的状态，返回 ID、账户、状态和可用的退出码。仅当开发 Web 在回环地址启用密码保护及部署功能时，直接连接回环 MCP HTTP 的认证客户端可发现和调用（`web/dev/mcp_tools.go` 的 `mcpHTTPHandler`）；转发请求、stdio 和浏览器助手无此入口。
 
-**数据下载与维护任务**。开发 UI 从助手的下载任务引用进入 `/data/download?id=`，经 `GET /api/dev/download_task` 读取 `data_download` 类型的任务。页面展示品种、周期、创建时间、数据时间窗和状态，运行中每三秒刷新，并可打开任务中心的同一任务。确认执行的 `POST /api/dev/data_tools` 下载和导入返回 `task_id`，分别以 `data_download`、`data_import` 写入数据目录的 SQLite；MCP 下载的任务与幂等索引在同一事务提交。
+**数据下载与维护任务**。开发 UI 从助手的下载任务引用进入 `/data/download?id=`，经 `GET /api/dev/download_task` 读取 `data_download` 类型的任务。页面展示品种、周期、创建时间、数据时间窗和状态，运行中每三秒刷新，并可打开任务中心的同一任务。`purge` 只按周期删除：它清除所选周期的全部 K 线（与 `kline purge` 相同），请求带 `startMs`/`endMs` 返回 400，确认文案写明删除全部。确认执行的 `POST /api/dev/data_tools` 下载和导入返回 `task_id`，分别以 `data_download`、`data_import` 写入数据目录的 SQLite；MCP 下载的任务与幂等索引在同一事务提交。
 
 - 阶段：维护任务详情（`web/workspace/task/maintenance.go`）记录阶段、综合进度、最近保存时间、写入记录数和最多八条固定事件代码。下载为 `preparing` → `downloading` → `completed`，导入为 `preparing` → `importing` → `updating_ranges` → `completed`。失败或取消保留最后执行阶段，并追加 `failed` 或 `cancelled` 事件；重启后仍为运行中的任务显示 `interrupted`，不会自动续跑。
 - 记录数：统计存储写入返回的已接收 K 线行，包含覆盖写入，不代表数据库的净增行数或 QuestDB WAL 的即时可见行数；旧任务的计数可能缺失。

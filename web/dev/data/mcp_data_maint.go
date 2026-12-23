@@ -17,7 +17,7 @@ type dataMaintIn struct {
 	Market      string   `json:"market,omitempty" jsonschema:"purge and correct only: market label of this runtime; required when it has several markets"`
 	Pairs       []string `json:"pairs,omitempty" validate:"max=100"`
 	Periods     []string `json:"periods,omitempty" validate:"max=10"`
-	StartMS     int64    `json:"start_ms,omitempty" validate:"gte=0"`
+	StartMS     int64    `json:"start_ms,omitempty" validate:"gte=0" jsonschema:"not used by these actions; purge removes all stored data of the periods and rejects a time range"`
 	EndMS       int64    `json:"end_ms,omitempty" validate:"gte=0"`
 	Concurrency int      `json:"concurrency,omitempty" validate:"gte=0,lte=16"`
 	Confirm     bool     `json:"confirm,omitempty" jsonschema:"False returns the plan only. Set true after the user approved it"`

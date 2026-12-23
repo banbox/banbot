@@ -34,7 +34,14 @@ func CheckTool(action, folder string, periods []string, startMs, endMs int64) st
 		if folder == "" {
 			return "folder is required"
 		}
-	} else if action != "correct" {
+	} else if action == "purge" {
+		// The purge removes every stored bar of the timeframes; a range would suggest otherwise.
+		if startMs != 0 || endMs != 0 {
+			return "purge removes all stored data of the selected periods and takes no time range"
+		} else if len(periods) == 0 {
+			return "periods is required"
+		}
+	} else if action == "download" {
 		if startMs == 0 {
 			return "startTime is required"
 		} else if endMs != 0 && endMs <= startMs {
@@ -67,6 +74,9 @@ func ToolPlan(action, market, venue, folder string, pairs int, periods []string,
 		concurrency = max(concurrency, 1)
 		totalMins := barNum/concurrency/core.DownKNumMin + 1
 		msg += fmt.Sprintf("Cost Time: %d Hours %d Minutes", totalMins/60, totalMins%60)
+	} else if action == "purge" {
+		msg = fmt.Sprintf("\nMarket: %s\nVenue: %s\nPairs: %v\nPeriods: %v\nTime range: all stored data of these periods is deleted",
+			market, venue, pairs, periods)
 	} else if !ToolNeedsMarket(action) {
 		msg = fmt.Sprintf("\nFolder: %s", folder)
 	}

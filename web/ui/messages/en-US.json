@@ -513,6 +513,7 @@
 	"export_": "Export",
 	"import_": "Import",
 	"purge": "Purge",
+	"purge_all_desc": "Purging deletes every stored bar of the selected timeframes; it cannot be limited to a time range.",
 	"correct": "Correct",
 	"export_dir": "Export Dir",
 	"exg_real": "Exg Real",

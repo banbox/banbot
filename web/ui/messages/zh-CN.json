@@ -566,6 +566,7 @@
 	"export_": "导出",
 	"import_": "导入",
 	"purge": "删除",
+	"purge_all_desc": "清除会删除所选周期的全部已存 K 线，不能只清除某个时间段。",
 	"correct": "纠正",
 	"export_dir": "导出目录",
 	"exg_real": "实盘交易所",

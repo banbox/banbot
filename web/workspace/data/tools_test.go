@@ -22,8 +22,9 @@ func TestCheckTool(t *testing.T) {
 		{"download", "", []string{"1m"}, 5, 0, ""},
 		{"correct", "", nil, 0, 0, ""},
 		{"download", "", []string{"1m"}, 10, 5, "endTime must be after startTime"},
-		{"purge", "", []string{"1m"}, 10, 10, "endTime must be after startTime"},
-		{"purge", "", nil, 0, 0, "startTime is required"},
+		{"purge", "", []string{"1m"}, 10, 20, "purge removes all stored data of the selected periods and takes no time range"},
+		{"purge", "", nil, 0, 0, "periods is required"},
+		{"purge", "", []string{"1m"}, 0, 0, ""},
 	} {
 		if got := CheckTool(tc.action, tc.folder, tc.periods, tc.start, tc.end); got != tc.want {
 			t.Errorf("%s: got %q want %q", tc.action, got, tc.want)
@@ -40,6 +41,9 @@ func TestToolPlan(t *testing.T) {
 		if !strings.Contains(plan, want) {
 			t.Errorf("plan lacks %q: %s", want, plan)
 		}
+	}
+	if purge := ToolPlan("purge", "crypto", "binance", "", 1, []string{"15m"}, 0, 0, 0); !strings.Contains(purge, "all stored data") || strings.Contains(purge, "Start:") {
+		t.Errorf("purge plan = %q", purge)
 	}
 	if folder := ToolPlan("export", "", "", "/data/out", 0, nil, 0, 0, 1); folder != "\nFolder: /data/out" {
 		t.Errorf("export plan = %q", folder)

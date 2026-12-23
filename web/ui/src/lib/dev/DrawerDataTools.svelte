@@ -155,7 +155,8 @@
 			alerts.error(m.heavy_task_busy());
 			return;
 		}
-		const usesTimeRange = activeTab === 'download' || activeTab === 'purge';
+		// a purge removes every stored bar of the timeframes, so only downloads take a range
+		const usesTimeRange = activeTab === 'download';
 		const startMs = usesTimeRange ? parseInputTime(form.startTime) : 0;
 		const endMs = usesTimeRange ? parseInputTime(form.endTime) : 0;
 		if (Number.isNaN(startMs) || Number.isNaN(endMs)) {
@@ -366,9 +367,20 @@
 								</label>
 							{/each}
 						</div>
-						<p class="text-xs bb-subtle">{m.timeframe_save_desc()}</p>
+						{#if activeTab === 'download'}
+							<p class="text-xs bb-subtle">{m.timeframe_save_desc()}</p>
+						{/if}
 					</fieldset>
+				{/if}
 
+				{#if activeTab === 'purge'}
+					<p class="flex items-start gap-2 text-[0.8125rem] text-error">
+						<Icon name="info" class="mt-0.5 size-4 shrink-0" />
+						<span>{m.purge_all_desc()}</span>
+					</p>
+				{/if}
+
+				{#if activeTab === 'download'}
 					<fieldset class="flex flex-col gap-1 text-sm">
 						<legend class="bb-muted mb-1">{m.time_range()} ({$displayTimezone})</legend>
 						<div class="grid gap-2 sm:grid-cols-2">
