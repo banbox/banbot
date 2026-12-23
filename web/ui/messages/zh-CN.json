@@ -2972,6 +2972,8 @@
 	"mm_alert_order_halt": "下单保护已触发",
 	"mm_alert_order_halt_hint": "账户下单速率超限，已停止发单，需人工排查后重置。{detail}",
 	"mm_alert_roll_failed": "移仓失败",
+	"mm_alert_exit_lost": "出场单已丢失",
+	"mm_alert_exit_lost_hint": "交易所撤销或拒绝了出场单，仓位仍在，请检查保护是否到位：{detail}",
 	"mm_alert_roll_failed_hint": "旧合约平仓失败，持仓保留在旧合约，不再自动移仓：{detail}",
 	"mm_alerts_label": "运行告警",
 	"mm_reject_title": "委托拒绝统计",

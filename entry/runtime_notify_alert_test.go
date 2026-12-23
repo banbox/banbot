@@ -39,3 +39,15 @@ func TestWatchRiskFreezeNotifiesEachFreezeOnce(t *testing.T) {
 		t.Fatalf("posted %v", posted)
 	}
 }
+
+func TestUnreportedExitsOnlyOnceAndNotOlderThanTheBacklog(t *testing.T) {
+	seen := map[string]bool{}
+	alerts := []account.ExitAlert{{AtMS: 5, OrderID: "old"}, {AtMS: 20, OrderID: "a"}}
+	if got := unreportedExits(alerts, 10, seen); len(got) != 1 || got[0].OrderID != "a" {
+		t.Fatalf("got %+v", got)
+	}
+	alerts = append(alerts, account.ExitAlert{AtMS: 30, OrderID: "a"}) // cancelled again later
+	if got := unreportedExits(alerts, 10, seen); len(got) != 1 || got[0].AtMS != 30 {
+		t.Fatalf("got %+v", got)
+	}
+}

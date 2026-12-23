@@ -162,13 +162,15 @@
 		risk_frozen: m.risk_frozen_title,
 		settlement: m.mm_alert_settlement,
 		order_halt: m.mm_alert_order_halt,
-		roll_failed: m.mm_alert_roll_failed
+		roll_failed: m.mm_alert_roll_failed,
+		exit_lost: m.mm_alert_exit_lost
 	};
 	const alertHints = {
 		risk_frozen: () => m.risk_frozen_hint(),
 		settlement: (detail: string) => m.mm_alert_settlement_hint({ detail }),
 		order_halt: (detail: string) => m.mm_alert_order_halt_hint({ detail }),
-		roll_failed: (detail: string) => m.mm_alert_roll_failed_hint({ detail })
+		roll_failed: (detail: string) => m.mm_alert_roll_failed_hint({ detail }),
+		exit_lost: (detail: string) => m.mm_alert_exit_lost_hint({ detail })
 	};
 	// Date.now() is not reactive: tick so an expired pause stops reading as "no entries"
 	let now = $state(getUTCStamp());
@@ -505,7 +507,7 @@
 
 	{#if alerts.length}
 		<div class="flex flex-col gap-2" role="alert" aria-label={m.mm_alerts_label()}>
-			{#each alerts as alert (alert.kind + alert.detail)}
+			{#each alerts as alert (alert.kind + alert.detail + (alert.sinceMS ?? ''))}
 				<div
 					class="alert alert-soft {alert.kind === 'settlement'
 						? 'alert-warning'

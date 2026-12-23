@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 
 	"github.com/banbox/banbot/execution/ledger"
 	"github.com/banbox/banbot/execution/store"
@@ -75,6 +76,7 @@ func (s *SharedAccount) endRefusedPending(ctx context.Context, refused []refused
 	cfg := s.Guard.Config()
 	var records []store.StrategyCheckpoint
 	var logged []refusalRecord
+	var alerts []store.ExitAlert
 	changed := false
 	for _, refusal := range refused {
 		order, code := refusal.order, refusal.code
@@ -125,6 +127,9 @@ func (s *SharedAccount) endRefusedPending(ctx context.Context, refused []refused
 					if !final {
 						// the strategy was told already; the log names every attempt
 						logged = append(logged, refusalRecord{Code: code, Instrument: order.Intent.Instrument.ID, OrderID: order.Intent.ID, Kind: allocation.Kind, retried: true})
+						if code == RejectVenueCanceled {
+							alerts = append(alerts, store.ExitAlert{AtMS: now, Strategy: allocation.Strategy, Instrument: order.Intent.Instrument.ID, OrderID: order.Intent.ID, Code: code, Retried: true})
+						}
 						continue
 					}
 				}
@@ -140,6 +145,10 @@ func (s *SharedAccount) endRefusedPending(ctx context.Context, refused []refused
 				Events: []store.StrategyAcceptedEvent{{Strategy: allocation.Strategy, Lot: allocation.Lot, Kind: allocation.Kind, CommandID: "refused-" + order.Intent.ID, AtMS: now, Rejected: code}},
 			})
 			logged = append(logged, refusalRecord{Code: code, Instrument: order.Intent.Instrument.ID, OrderID: order.Intent.ID, Kind: allocation.Kind, retried: retried})
+			// the same cases are logged as errors below
+			if allocation.Kind == ledger.ExitIntent && (code == RejectVenueCanceled || !retried) {
+				alerts = append(alerts, store.ExitAlert{AtMS: now, Strategy: allocation.Strategy, Instrument: order.Intent.Instrument.ID, OrderID: order.Intent.ID, Code: code, Retried: retried})
+			}
 		}
 	}
 	// a repeated refusal of a protection adds no record but still moves its retry state
@@ -159,7 +168,7 @@ func (s *SharedAccount) endRefusedPending(ctx context.Context, refused []refused
 				return err
 			}
 		}
-		return nil
+		return s.AccountStore.NoteExitAlerts(ctx, alerts)
 	})
 	if err != nil {
 		return err
@@ -183,4 +192,29 @@ func (s *SharedAccount) endRefusedPending(ctx context.Context, refused []refused
 		}
 	}
 	return nil
+}
+
+// noteNativeExitCanceled reports a venue-native stop-loss/take-profit order that somebody else cancelled while its
+// position is still open. The protection stays armed and a later round places it again.
+func (s *SharedAccount) noteNativeExitCanceled(ctx context.Context, order ledger.StoredOrder) error {
+	snapshot, err := s.AccountStore.Snapshot(ctx)
+	if err != nil {
+		return err
+	}
+	var alerts []store.ExitAlert
+	for _, allocation := range order.Intent.Allocations {
+		open := slices.ContainsFunc(snapshot.Lots, func(lot ledger.VirtualLot) bool {
+			return lot.Strategy == allocation.Strategy && lot.ID == allocation.Lot && lot.Instrument.ID == order.Intent.Instrument.ID && lot.SignedSteps != 0
+		})
+		if allocation.Kind == ledger.ExitIntent && open {
+			alerts = append(alerts, store.ExitAlert{AtMS: s.Opts.Timing.WithDefaults().Clock.NowMS(), Strategy: allocation.Strategy,
+				Instrument: order.Intent.Instrument.ID, OrderID: order.Intent.ID, Code: RejectVenueCanceled, Retried: true})
+		}
+	}
+	if len(alerts) == 0 {
+		return nil
+	}
+	log.Error("execution: a stop-loss/take-profit order of the robot was cancelled on the exchange; the position is still open and the protection is placed again",
+		zap.String("instrument", order.Intent.Instrument.ID), zap.String("order", order.Intent.ID), alertField())
+	return s.AccountStore.NoteExitAlerts(ctx, alerts)
 }

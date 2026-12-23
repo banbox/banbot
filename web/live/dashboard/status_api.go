@@ -89,6 +89,8 @@ type ExecutionStatus struct {
 	// EntryGate is the merged entry gate of the bound execution account: allow_open false lists every reason new
 	// entries are refused (operator, loss_stop, maintenance_margin, order_rate_halt).
 	EntryGate *account.EntryGateStatus `json:"entry_gate,omitempty"`
+	// ExitAlerts are the exit orders cancelled or refused by the venue in the last 24 hours.
+	ExitAlerts []account.ExitAlert `json:"exit_alerts,omitempty"`
 	// RollFailures lists the contract rolls whose old leg could not be closed.
 	RollFailures []rollpkg.RollFailure `json:"roll_failures,omitempty"`
 }
@@ -110,6 +112,8 @@ type riskSummary struct {
 	AccountDrawdown *float64            `json:"account_drawdown"`
 	EntryEnabled    *bool               `json:"entry_enabled"`
 	EntryUntilMS    int64               `json:"entry_until_ms"`
+	// ExitAlerts are the exit orders cancelled or refused by the venue in the last 24 hours.
+	ExitAlerts []account.ExitAlert `json:"exit_alerts,omitempty"`
 }
 
 func RegisterDashboardMarket(app *fiber.App, deps *biz.RuntimeDeps) *common.DashboardMarket {
@@ -265,6 +269,7 @@ func (h *Dashboard) readExecutionStatusWithContext(ctx context.Context, account 
 		}
 	}
 	result.RiskFrozen = &snapshot.RiskFrozen
+	result.ExitAlerts = recentExitAlerts(ctx, ledger, now)
 	result.Lots = make([]dashboardLot, 0, len(snapshot.Lots))
 	result.Orders = make([]dashboardOrder, 0, len(snapshot.Orders))
 	for _, lot := range snapshot.Lots {
@@ -374,6 +379,7 @@ func (h *Dashboard) readRiskSummaryWithContext(ctx context.Context, account stri
 		enabled = false
 		result.EntryEnabled = &enabled
 	}
+	result.ExitAlerts = recentExitAlerts(ctx, ledger, now)
 	if hub, ok := ledger.Hub.(interface {
 		DashboardStatus(context.Context, ledgerpkg.AccountKey, int64) (accountpkg.DashboardAccountStatus, error)
 	}); ok {
@@ -404,6 +410,16 @@ func (h *Dashboard) readRiskSummaryWithContext(ctx context.Context, account stri
 		return h.DashboardLocalMark(instrumentSymbols, inst)
 	})
 	return result
+}
+
+func recentExitAlerts(ctx context.Context, ledger biz.DashboardLedger, now int64) []account.ExitAlert {
+	var recent []account.ExitAlert
+	for _, alert := range ledger.ExitAlerts(ctx) {
+		if now-alert.AtMS <= (24 * time.Hour).Milliseconds() {
+			recent = append(recent, alert)
+		}
+	}
+	return recent
 }
 
 func dashboardExposure(lots []ledger.VirtualLot, mark func(ledger.Instrument) dnum.Dec) ([]dashboardPosition, *dnum.Dec) {

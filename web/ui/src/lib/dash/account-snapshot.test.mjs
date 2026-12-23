@@ -171,3 +171,19 @@ test('an unready or read-only account is reported as blocked, with its reasons',
 	);
 	assert.deepEqual(entryBlockReasons({ account_ready: true }), []);
 });
+
+test('lost exit orders are listed newest first', () => {
+	const alerts = liveAlerts({
+		exit_alerts: [
+			{ instrument: 'A', strategy: 's', code: 'venue_canceled', at_ms: 1 },
+			{ instrument: 'B', strategy: 's', code: 'venue_refused', at_ms: 2 }
+		]
+	});
+	assert.deepEqual(
+		alerts.map((a) => [a.kind, a.sinceMS]),
+		[
+			['exit_lost', 2],
+			['exit_lost', 1]
+		]
+	);
+});

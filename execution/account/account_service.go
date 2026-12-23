@@ -763,6 +763,12 @@ func (s *SharedAccount) executorFor(ctx context.Context) *OwnerExecutor {
 	executor.Context = ctx
 	// the request of a limit order cancelled on the exchange ends with it; planning it again would undo the cancel
 	executor.VenueCanceled = func(ctx context.Context, order ledger.StoredOrder) error {
+		if order.Intent.Conditional != nil {
+			return s.noteNativeExitCanceled(ctx, order)
+		}
+		if !order.Intent.Limit.IsPositive() {
+			return nil
+		}
 		return s.endRefusedPending(ctx, []refusedOrder{{order: order, code: RejectVenueCanceled}}, s.Opts.Timing.WithDefaults().Clock.NowMS())
 	}
 	return &executor

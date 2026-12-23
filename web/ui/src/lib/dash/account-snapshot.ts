@@ -181,7 +181,7 @@ export function leverageText(leverage: number | null | undefined): string {
 		: '';
 }
 
-export type AlertKind = 'risk_frozen' | 'settlement' | 'order_halt' | 'roll_failed';
+export type AlertKind = 'risk_frozen' | 'settlement' | 'order_halt' | 'roll_failed' | 'exit_lost';
 
 export interface LiveAlert {
 	kind: AlertKind;
@@ -207,6 +207,15 @@ interface StatusLike {
 		limit?: number;
 		window_ms?: number;
 	} | null;
+	exit_alerts?:
+		| {
+				instrument: string;
+				strategy: string;
+				code: string;
+				retried?: boolean;
+				at_ms: number;
+		  }[]
+		| null;
 	roll_failures?:
 		{ from: string; to?: string; strategy: string; reason?: string; at_ms?: number }[] | null;
 }
@@ -280,6 +289,14 @@ export function liveAlerts(status: StatusLike | null | undefined): LiveAlert[] {
 			kind: 'roll_failed',
 			detail: `${roll.from}${roll.to ? ' -> ' + roll.to : ''} (${roll.strategy})${roll.reason ? ': ' + roll.reason : ''}`,
 			sinceMS: roll.at_ms || undefined
+		});
+	}
+	// newest first; only the last few, the rest are in the log
+	for (const exit of [...(status.exit_alerts ?? [])].reverse().slice(0, 3)) {
+		alerts.push({
+			kind: 'exit_lost',
+			detail: `${exit.instrument} (${exit.strategy}) · ${exit.code}`,
+			sinceMS: exit.at_ms || undefined
 		});
 	}
 	return alerts;

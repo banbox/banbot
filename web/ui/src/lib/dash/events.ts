@@ -81,6 +81,14 @@ export interface RiskSummary {
 	margin_used: number | null;
 	daily_drawdown: number | null;
 	account_drawdown: number | null;
+	exit_alerts?: {
+		instrument: string;
+		strategy: string;
+		order_id: string;
+		code: string;
+		retried?: boolean;
+		at_ms: number;
+	}[];
 	entry_enabled: boolean | null;
 	entry_until_ms: number;
 }

@@ -2972,6 +2972,8 @@
 	"mm_alert_order_halt": "Order guard halted",
 	"mm_alert_order_halt_hint": "Order rate exceeded: the account stopped sending orders until reset after investigation. {detail}",
 	"mm_alert_roll_failed": "Roll failed",
+	"mm_alert_exit_lost": "Exit order lost",
+	"mm_alert_exit_lost_hint": "The exchange cancelled or refused an exit order while the position is open; check it is still protected: {detail}",
 	"mm_alert_roll_failed_hint": "The old contract could not be closed; the position stays on it and is not rolled automatically: {detail}",
 	"mm_alerts_label": "Live alerts",
 	"mm_reject_title": "Order rejections",
