@@ -90,6 +90,9 @@ func (h *Orders) positionModeState(ctx context.Context, acc string) (positionMod
 		out.Effective = out.Reported
 		return out, nil
 	}
+	if h.HubCredentialsRequired() {
+		return out, modeError(mcp.CodeConflict, ModeReasonHubRobot, common.ErrHubPrivateData)
+	}
 	exchange, err := h.AccountExchange(acc)
 	if err != nil {
 		return out, err
@@ -120,6 +123,9 @@ func (h *Orders) setPositionMode(ctx context.Context, acc string, in positionMod
 	}
 	if h.Deps.ConfigView().Env == core.RunEnvDryRun {
 		return positionModeOut{}, modeError(mcp.CodeConflict, ModeReasonUnsupported, "a dry_run account has no exchange account to switch; set accounts.<name>.position_mode and restart")
+	}
+	if h.HubCredentialsRequired() {
+		return positionModeOut{}, modeError(mcp.CodeConflict, ModeReasonHubRobot, common.ErrHubPrivateData)
 	}
 	exchange, err := h.AccountExchange(acc)
 	if err != nil {
