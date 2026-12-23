@@ -64,6 +64,9 @@ type hubServe struct {
 	// SpiderAddr overrides the public market data listener (spider_addr); port 0 picks a free port.
 	SpiderAddr string
 	Startup    dataspider.SpiderStartupFunc
+	// Accounts, when not nil, are the accounts of the one run this Hub is hosted for: recovery records of other runs
+	// of the data directory are neither logged nor served. nil (`bot hub`) reports the whole manifest.
+	Accounts []string
 	// Ready is called once with the bound socket and spider address when the Hub accepts robots.
 	Ready func(socket, spiderAddr string)
 	// NewVenue replaces the broker registry of the account venues (tests).
@@ -127,12 +130,21 @@ func serveHub(session *explicitEntrySession, original *config.Spec, opts hubServ
 			result = errs.New(core.ErrRunTime, closeErr)
 		}
 	}()
+	if opts.Accounts != nil {
+		private.ScopeRecovery(opts.Accounts)
+	}
 	statuses, statusErr := private.RecoveryStatuses(rt.Context())
 	if statusErr != nil {
 		return errs.New(core.ErrRunTime, statusErr)
 	}
 	for _, status := range statuses {
-		log.Warn("hub account requires reauthentication; local protection is NOT active", zap.Any("account", status.Account), zap.String("environment", status.Env), zap.String("state", status.State))
+		fields := []zap.Field{zap.Any("account", status.Account), zap.String("environment", status.Env), zap.String("state", status.State)}
+		if opts.Accounts != nil {
+			// The hosting run registers its accounts right after: expected on every restart.
+			log.Info("hub account of an earlier run; local protection starts once this run registers it", fields...)
+			continue
+		}
+		log.Warn("hub account requires reauthentication; local protection is NOT active", fields...)
 	}
 	server, listenErr := hub.ListenHubUnix(socket, private)
 	if listenErr != nil {

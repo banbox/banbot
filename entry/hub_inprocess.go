@@ -100,6 +100,7 @@ func (e *LiveEnv) startInProcessHub(ctx context.Context, onExit func(error)) (*i
 		Socket:     filepath.Join(dir, "h.sock"),
 		SpiderAddr: spiderAddr,
 		NewVenue:   seams.Venue,
+		Accounts:   append([]string{}, e.Plan.Accounts...),
 		Ready:      func(socket, bound string) { ready <- [2]string{socket, bound} },
 		OnFailure: func(operation string, cause error) {
 			h.mu.Lock()

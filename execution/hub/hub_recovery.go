@@ -26,6 +26,8 @@ const (
 type hubRecoveryRegistry struct {
 	path    string
 	records map[ledger.AccountKey]HubRecoveryStatus
+	// own, when not nil, names the only accounts whose manifest records are reported (ScopeRecovery).
+	own map[string]bool
 }
 
 // NewHubWithRecovery remembers recovery obligations, not secrets. On restart
@@ -66,6 +68,21 @@ func NewHubWithRecovery(factory HubAccountFactory, path string) (*Hub, error) {
 	}
 	h.recovery = r
 	return h, nil
+}
+
+// ScopeRecovery limits the manifest records RecoveryStatuses reports to the named accounts. A Hub hosted for one
+// run calls it before serving: the manifest is shared by every run of the data directory, and the other records
+// belong to those runs. They stay on disk; accounts registered with this Hub are always reported.
+func (h *Hub) ScopeRecovery(accounts []string) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.recovery == nil {
+		return
+	}
+	h.recovery.own = make(map[string]bool, len(accounts))
+	for _, account := range accounts {
+		h.recovery.own[account] = true
+	}
 }
 
 // readHubRecoveryFile decodes and validates the registry file: every record is waiting for authentication.
@@ -204,7 +221,9 @@ func (h *Hub) RecoveryStatuses(ctx context.Context) ([]HubRecoveryStatus, error)
 	rows := map[ledger.AccountKey]HubRecoveryStatus{}
 	if h.recovery != nil {
 		for key, row := range h.recovery.records {
-			rows[key] = row
+			if h.recovery.own == nil || h.recovery.own[key.Account] {
+				rows[key] = row
+			}
 		}
 	}
 	for key, entry := range h.accounts {

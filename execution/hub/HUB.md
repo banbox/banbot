@@ -57,6 +57,12 @@ nothing is restored while every robot is offline). A subset robot that registers
 host declaration and joins through contributor admission; it cannot become a replacement bootstrap owner. A ledger
 without the declaration fails closed. The Hub does not restart a public feed or protection from the manifest alone.
 
+The manifest is shared by every process of the data directory. A Hub hosted inside one `trade` run calls
+`ScopeRecovery` with that run's accounts: it logs (at info level, since the run registers them next) and serves only
+their records, so no run sees another run's account names; the other records stay on disk. `bot hub` reports the
+whole manifest, to its own log and to every client of its socket. A record is never removed: an account dropped from
+every configuration stays listed by `bot hub`.
+
 ## Client surface
 
 `hub.NewHubClient(socketPath)`, `*Hub` and `*LocalHubPort` all implement `hub.HubAccountAPI`
