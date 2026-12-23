@@ -944,6 +944,11 @@ func (a *BanexgAdapter) Snapshot(ctx context.Context) (ledger.VenueSnapshot, err
 		if err != nil {
 			return ledger.VenueSnapshot{}, err
 		}
+		// Cancelled or expired since the listing: it is no open order, and reconciliation reads it as absent,
+		// which makes the account refresh its working orders and look again instead of freezing.
+		if query.Canceled {
+			continue
+		}
 		result.OpenOrders = append(result.OpenOrders, query)
 	}
 	return result, nil

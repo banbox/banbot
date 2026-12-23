@@ -488,3 +488,31 @@ func (e *fakeBanexgSession) FetchAccountPositions(symbols []string, params map[s
 func (e *fakeBanexgSession) FetchOrders(string, int64, int, map[string]any) ([]*banexg.Order, *errs.Error) {
 	return nil, nil
 }
+
+// An order of the robot cancelled between the open-order listing and its re-query is not an open order.
+func TestBanexgSnapshotDropsOrderCancelledSinceTheListing(t *testing.T) {
+	s, _, exchange, _, config := banexgFixture(t)
+	adapter, err := NewBanexgAdapter(context.Background(), exchange, config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	intent := planOrder(t, s, "cancel-race", 1, ledger.Buy, ledger.EntryIntent, map[string]int64{"strategy": 1})
+	if err := s.PrepareOrder(context.Background(), intent, 10); err != nil {
+		t.Fatal(err)
+	}
+	stored, _ := s.Order(context.Background(), intent.ID)
+	if err := adapter.BindStore(s); err != nil {
+		t.Fatal(err)
+	}
+	raw := &banexg.Order{ID: "raced", ClientOrderID: stored.ClientID, Symbol: "BTC/USDT:USDT", Side: banexg.OdSideBuy, Amount: 0.1, Status: banexg.OdStatusOpen}
+	exchange.orders = []*banexg.Order{raw}
+	exchange.query = func(string, string, map[string]any) (*banexg.Order, *errs.Error) {
+		canceled := *raw
+		canceled.Status = banexg.OdStatusCanceled
+		return &canceled, nil
+	}
+	snapshot, err := adapter.Snapshot(context.Background())
+	if err != nil || len(snapshot.OpenOrders) != 0 {
+		t.Fatal(snapshot.OpenOrders, err)
+	}
+}
