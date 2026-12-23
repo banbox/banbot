@@ -41,6 +41,10 @@ import (
 // (T+N proceeds, declared dividends); the real-account snapshot keeps the venue's single "used" figure under
 // the key "*". UnrealizedPOL is the open profit of margined positions settled in this currency and Withdraw
 // cash taken out of trading.
+//
+// A venue report (Reported) follows banexg's balance identity instead: VenueTotal is the equity, open profit
+// included, Available the venue's free amount and Used the rest (Free+Used = Total), so the open profit is
+// already inside them and must not be added again.
 type ItemWallet struct {
 	Coin          string
 	Available     float64
@@ -49,6 +53,8 @@ type ItemWallet struct {
 	UnrealizedPOL float64
 	UsedUPol      float64
 	Withdraw      float64
+	Reported      bool
+	VenueTotal    float64
 	lock          deadlock.Mutex
 }
 
@@ -248,15 +254,22 @@ func (w *VenueBalances) EnsureLedger() (*AccountLedger, error) {
 	return ledger, nil
 }
 
-// Total: Available+Withdraw+Pendings+Frozens+[UnrealizedPOL]
+// Total is the currency's value, with (equity) or without (cash) the open profit. A venue report states the
+// equity itself; a ledger account adds it up from Available+Withdraw+Pendings+Frozens.
 func (iw *ItemWallet) Total(withUpol bool) float64 {
 	sumVal := iw.Used()
 	iw.lock.Lock()
+	defer iw.lock.Unlock()
+	if iw.Reported {
+		if withUpol {
+			return iw.VenueTotal
+		}
+		return iw.VenueTotal - iw.UnrealizedPOL
+	}
 	sumVal += iw.Available + iw.Withdraw
 	if withUpol {
 		sumVal += iw.UnrealizedPOL
 	}
-	iw.lock.Unlock()
 	return sumVal
 }
 
@@ -335,6 +348,7 @@ func (w *VenueBalances) SetWallets(data map[string]float64) {
 		}
 		item.lock.Lock()
 		item.Available, item.UnrealizedPOL, item.UsedUPol = v, 0, 0
+		item.Reported, item.VenueTotal = false, 0
 		item.Frozens, item.Pendings = make(map[string]float64), make(map[string]float64)
 		item.lock.Unlock()
 		if rate, ok := w.RateOf(k); ok && v > 0 {
@@ -591,8 +605,9 @@ func (w *VenueBalances) TotalLegal(symbols []string, withUPol bool) float64 {
 }
 
 // EquityWithOrders is the account value now in the base currency. A simulated account reads it from the
-// ledger (the orders are not needed: positions are valued at their marks). A real account adds the open
-// profit of the given orders to the venue's balances when it trades contracts.
+// ledger (the orders are not needed: positions are valued at their marks). A real account trading contracts
+// adds the open profit of the given orders (marked more often than the balance report) to the venue's cash,
+// and takes the venue's equity when the report states no open profit to subtract from it.
 func (w *VenueBalances) EquityWithOrders(orders []*ormo.InOutOrder) float64 {
 	if w == nil {
 		return 0
@@ -601,16 +616,33 @@ func (w *VenueBalances) EquityWithOrders(orders []*ormo.InOutOrder) float64 {
 		equity, _ := w.Equity()
 		return equity
 	}
-	equity := w.TotalLegal(nil, false)
-	if !w.ContractMarket() {
-		return equity
+	if !w.ContractMarket() || w.reportedByVenue() && (len(orders) == 0 || w.UnrealizedPOLLegal(nil) == 0) {
+		return w.TotalLegal(nil, true)
 	}
+	equity := w.TotalLegal(nil, false)
 	for _, od := range orders {
 		if od != nil && od.Status < ormo.InOutStatusFullExit {
 			equity += od.Profit
 		}
 	}
 	return equity
+}
+
+// reportedByVenue reports whether any balance comes from a venue report, whose total already holds the open
+// profit.
+func (w *VenueBalances) reportedByVenue() bool {
+	for _, item := range w.Items {
+		if item == nil {
+			continue
+		}
+		item.lock.Lock()
+		reported := item.Reported
+		item.lock.Unlock()
+		if reported {
+			return true
+		}
+	}
+	return false
 }
 
 // contractMarket reports whether the account trades contracts (real accounts: the venue reports their margin
@@ -743,22 +775,21 @@ func UpdateWalletByBalances(wallets *VenueBalances, item *banexg.Balances) {
 	dashboard := wallets.runtimeDash.StreamFor(wallets.Account)
 	changed := false
 	for coin, it := range item.Assets {
-		if it.Total == 0 {
+		record, ok := wallets.Items[coin]
+		// an emptied currency must overwrite what is shown; one never held needs no row
+		if !ok && it.Total == 0 && it.Free == 0 && it.Used == 0 && it.UPol == 0 {
 			continue
 		}
-		record, ok := wallets.Items[coin]
-		if ok {
-			record.lock.Lock()
-			changed = changed || dashboard != nil && (record.Available != it.Free || record.UnrealizedPOL != it.UPol)
-			record.Available = it.Free
-			record.UnrealizedPOL = it.UPol
-			record.lock.Unlock()
-		} else {
+		if !ok {
 			changed = dashboard != nil
 			record = newItemWallet(coin)
-			record.Available, record.UnrealizedPOL = it.Free, it.UPol
 			wallets.Items[coin] = record
 		}
+		record.lock.Lock()
+		changed = changed || dashboard != nil && (record.Available != it.Free || record.UnrealizedPOL != it.UPol || record.VenueTotal != it.Total)
+		record.Available, record.UnrealizedPOL = it.Free, it.UPol
+		record.Reported, record.VenueTotal = true, it.Total
+		record.lock.Unlock()
 		record.lock.Lock()
 		if wallets.ContractMarket() {
 			changed = changed || dashboard != nil && (record.Pendings["*"] != it.Used || record.Frozens["*"] != 0)

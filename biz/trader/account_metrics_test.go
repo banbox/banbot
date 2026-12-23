@@ -353,7 +353,7 @@ func TestStratJobAccountMetricsLiveSpotAndSharedAccount(t *testing.T) {
 
 		account.UpdateWalletByBalancesWithRuntime(wallet, &banexg.Balances{
 			Assets: map[string]*banexg.Asset{
-				"USDT": {Code: "USDT", Free: 7000, Used: 3000, UPol: 500, Total: 10000},
+				"USDT": {Code: "USDT", Free: 7500, Used: 3000, UPol: 500, Total: 10500},
 			},
 		})
 
@@ -364,8 +364,8 @@ func TestStratJobAccountMetricsLiveSpotAndSharedAccount(t *testing.T) {
 		}}
 		engine.Of(job).BindRuntimeState(deps.Strategies, deps.Core, deps.Clock)
 
-		if eq, ava, dd := job.Wallet().Equity(), job.Wallet().Available(), job.Wallet().Drawdown(); math.Abs(eq-10500) > 1e-9 || math.Abs(ava-7000) > 1e-9 || dd != 0 {
-			t.Fatalf("live initial metrics = (%v, %v, %v), want (10500, 7000, 0)", eq, ava, dd)
+		if eq, ava, dd := job.Wallet().Equity(), job.Wallet().Available(), job.Wallet().Drawdown(); math.Abs(eq-10500) > 1e-9 || math.Abs(ava-7500) > 1e-9 || dd != 0 {
+			t.Fatalf("live initial metrics = (%v, %v, %v), want (10500, 7500, 0)", eq, ava, dd)
 		}
 
 		account.UpdateWalletByBalancesWithRuntime(wallet, &banexg.Balances{
@@ -373,9 +373,9 @@ func TestStratJobAccountMetricsLiveSpotAndSharedAccount(t *testing.T) {
 				"USDT": {Code: "USDT", Free: 6500, Used: 3000, UPol: -500, Total: 9500},
 			},
 		})
-		wantDD := (10500.0 - 9000.0) / 10500.0
-		if eq, ava, dd := job.Wallet().Equity(), job.Wallet().Available(), job.Wallet().Drawdown(); math.Abs(eq-9000) > 1e-9 || math.Abs(ava-6500) > 1e-9 || math.Abs(dd-wantDD) > 1e-9 {
-			t.Fatalf("live drawdown metrics = (%v, %v, %v), want (9000, 6500, %v)", eq, ava, dd, wantDD)
+		wantDD := (10500.0 - 9500.0) / 10500.0
+		if eq, ava, dd := job.Wallet().Equity(), job.Wallet().Available(), job.Wallet().Drawdown(); math.Abs(eq-9500) > 1e-9 || math.Abs(ava-6500) > 1e-9 || math.Abs(dd-wantDD) > 1e-9 {
+			t.Fatalf("live drawdown metrics = (%v, %v, %v), want (9500, 6500, %v)", eq, ava, dd, wantDD)
 		}
 	})
 

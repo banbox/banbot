@@ -141,6 +141,9 @@ func (h *Portfolio) walletCashView(wallet *acct.VenueBalances) ledger.AccountVie
 	for coin, item := range wallet.Items {
 		total := item.Total(false)
 		row := ledger.CashView{Currency: coin, Total: total, Free: item.Available, Frozen: item.Used()}
+		if upol := item.Total(true) - total; upol != 0 {
+			row.Unrealized = &upol
+		}
 		if rate, ok := wallet.RateToBase(coin); ok {
 			totalBase, freeBase := total*rate, item.Available*rate
 			row.Rate, row.TotalBase, row.FreeBase = &rate, &totalBase, &freeBase
