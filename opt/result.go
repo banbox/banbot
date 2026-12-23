@@ -65,6 +65,7 @@ type BTResult struct {
 	OutDir                string                 `json:"outDir"`
 	PairGrps              []*report.RowItem      `json:"pairGrps"`
 	DateGrps              []*report.RowItem      `json:"dateGrps"`
+	MonthGrps             []*report.RowItem      `json:"monthGrps,omitempty"` // calendar months, same order time as DateGrps
 	EnterGrps             []*report.RowItem      `json:"enterGrps"`
 	ExitGrps              []*report.RowItem      `json:"exitGrps"`
 	ProfitGrps            []*report.RowItem      `json:"profitGrps"`
@@ -464,7 +465,7 @@ func (r *BTResult) Score() float64 {
 DelBigObjects 删除大对象引用，避免内存泄露
 */
 func (r *BTResult) DelBigObjects() {
-	grpList := [][]*report.RowItem{r.PairGrps, r.DateGrps, r.EnterGrps, r.ExitGrps, r.ProfitGrps, r.MarketGrps, r.AssetGrps, r.SettleGrps, r.PolicyGrps}
+	grpList := [][]*report.RowItem{r.PairGrps, r.DateGrps, r.MonthGrps, r.EnterGrps, r.ExitGrps, r.ProfitGrps, r.MarketGrps, r.AssetGrps, r.SettleGrps, r.PolicyGrps}
 	for _, gp := range grpList {
 		for _, p := range gp {
 			p.Orders = nil
@@ -476,7 +477,7 @@ func (r *BTResult) DelBigObjects() {
 // normalizeDetailShape turns the nil lists and maps of the always-present detail.json fields into empty ones, so
 // the file has a stable shape ([] and {} instead of null or a missing key).
 func (r *BTResult) normalizeDetailShape() {
-	grps := []*[]*report.RowItem{&r.PairGrps, &r.DateGrps, &r.EnterGrps, &r.ExitGrps, &r.ProfitGrps,
+	grps := []*[]*report.RowItem{&r.PairGrps, &r.DateGrps, &r.MonthGrps, &r.EnterGrps, &r.ExitGrps, &r.ProfitGrps,
 		&r.MarketGrps, &r.AssetGrps, &r.SettleGrps, &r.PolicyGrps}
 	for _, list := range grps {
 		if *list == nil {

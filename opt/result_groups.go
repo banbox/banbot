@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/banbox/banbot/btime"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/marketstate"
 	"github.com/banbox/banbot/opt/metrics"
@@ -209,30 +210,49 @@ func (r *BTResult) groupByDates(orders []*ormo.InOutOrder) {
 		bestTFSecs = utils2.TFToSecs(bestTF)
 	}
 	tfUnit := bestTF[1]
+	// Periods are UTC (the legacy switch keeps v0.9.x's display-timezone labels).
+	stamp := func(ms int64, format string) string {
+		if legacy {
+			return r.dateStr(ms, format)
+		}
+		return btime.MSToTime(ms).UTC().Format(format)
+	}
 	groups, _ := groupItemsWithDeps(orders, false, func(od *ormo.InOutOrder, i int) string {
 		entMS := groupMS(od)
 		if tfUnit == 'Y' {
-			return r.dateStr(entMS, "2006")
+			return stamp(entMS, "2006")
+		} else if tfUnit == 'Q' && !legacy {
+			// calendar quarter, labelled by its first month (the fixed 90-day buckets of v0.9 drift off it)
+			at := btime.MSToTime(entMS).UTC()
+			return fmt.Sprintf("%04d-%02d", at.Year(), (int(at.Month())-1)/3*3+1)
 		} else if tfUnit == 'Q' {
 			enterMS := utils2.AlignTfMSecs(entMS, int64(bestTFSecs*1000))
-			return r.dateStr(enterMS, "2006-01")
+			return stamp(enterMS, "2006-01")
 		} else if tfUnit == 'M' {
-			return r.dateStr(entMS, "2006-01")
+			return stamp(entMS, "2006-01")
 		} else if tfUnit == 'd' && bestTFSecs == utils2.TFToSecs("1d") {
 			// the trading day of the order's instrument, not the UTC day
 			date := ormo.TradingDate(r.reportRuntimeDeps().instrumentOf(od).Calendar(), entMS, false)
 			return fmt.Sprintf("%04d-%02d-%02d", date/10000, date/100%100, date%100)
 		} else if tfUnit == 'd' || tfUnit == 'w' {
 			enterMS := utils2.AlignTfMSecs(entMS, int64(bestTFSecs*1000))
-			return r.dateStr(enterMS, "2006-01-02")
+			return stamp(enterMS, "2006-01-02")
 		} else {
-			return r.dateStr(entMS, "2006-01-02 15")
+			return stamp(entMS, "2006-01-02 15")
 		}
 	}, r.reportRuntimeDeps())
 	sort.Slice(groups, func(i, j int) bool {
 		return groups[i].Title < groups[j].Title
 	})
 	r.DateGrps = groups
+	// The month table is grouped order by order: DateGrps rows (weeks, quarters) cannot be re-bucketed into months.
+	months, _ := groupItemsWithDeps(orders, false, func(od *ormo.InOutOrder, i int) string {
+		return stamp(groupMS(od), "2006-01")
+	}, r.reportRuntimeDeps())
+	sort.Slice(months, func(i, j int) bool {
+		return months[i].Title < months[j].Title
+	})
+	r.MonthGrps = months
 }
 
 func textGroupDays(r *BTResult) string {
