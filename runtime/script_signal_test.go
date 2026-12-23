@@ -68,7 +68,9 @@ func (e *sigEnv) start() {
 	sig, err := newScriptSignal(e.deps, ScriptSignalOptions{
 		Registry: e.reg, Store: e.store, Dir: e.dir + "/sig",
 		Send: func(m map[string]interface{}) { e.mu.Lock(); e.msgs = append(e.msgs, m); e.mu.Unlock() },
-		Runner: scriptsignal.Options{TickInterval: 5 * time.Millisecond, NotifyInterval: time.Millisecond,
+		// No notice throttle: the clock moves in one-hour steps, so runs that queued up while the machine was busy
+		// all see the same time and every one after the first would be dropped as a repeat.
+		Runner: scriptsignal.Options{TickInterval: 5 * time.Millisecond, NotifyInterval: -1,
 			DataRetry: time.Millisecond, DataWait: 20 * time.Millisecond},
 	}, scriptSignalParts{clock: e.clock.Load, reader: sigRows{}, newData: func() script.DataReader { return nil }})
 	if err != nil {
