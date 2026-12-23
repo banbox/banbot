@@ -253,6 +253,7 @@ func devMaintenanceRunner(exchangeFor dataspider.SpiderExchangeFactory) dev.Data
 			}
 			return nil
 		case "export":
+			args.ReportMaintenanceStage(dev.MaintenanceExporting)
 			file, fileErr := os.CreateTemp("", "banbot_web_export_*.yml")
 			if fileErr != nil {
 				return errs.New(errs.CodeIOWriteFail, fileErr)

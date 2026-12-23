@@ -133,7 +133,7 @@ func (s *Handlers) centerTaskDetail(ctx context.Context, id int64) (taskCenterDe
 		}
 	case common.BuildTaskMode:
 		view.Build, view.Error, view.Log, view.LogPartial = s.editor.BuildTaskDetails(task)
-	case common.McpDownloadMode, common.DataImportMode:
+	case common.McpDownloadMode, common.DataImportMode, common.DataExportMode:
 		view.Maintenance = s.data.MaintenanceTaskDetails(task)
 		view.CanCancel = s.data.CanCancelMaintenanceTask(task.ID)
 		if view.Maintenance != nil {
@@ -152,7 +152,7 @@ func (s *Handlers) cancelCenterTask(ctx context.Context, id int64) (common.Cance
 	switch task.Mode {
 	case "backtest", common.OptimizeMode:
 		task, err = s.CancelResearchTask(ctx, task.ID, task.Mode)
-	case common.McpDownloadMode, common.DataImportMode:
+	case common.McpDownloadMode, common.DataImportMode, common.DataExportMode:
 		task, err = s.data.CancelMaintenanceTask(ctx, task.ID, task.Mode)
 	case dedit.ScriptRunMode:
 		var view *dedit.ScriptRunView

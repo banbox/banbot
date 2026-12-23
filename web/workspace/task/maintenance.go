@@ -11,15 +11,18 @@ import (
 	"github.com/banbox/banexg/errs"
 )
 
-// Stages of a market data maintenance task (download or import).
+// Stages of a market data maintenance task (download, import or export).
 const (
 	MaintenanceDownloading    = "downloading"
 	MaintenanceImporting      = "importing"
+	MaintenanceExporting      = "exporting"
 	MaintenanceUpdatingRanges = "updating_ranges"
 )
 
-// IsMaintenanceMode reports whether mode is a data download or import task.
-func IsMaintenanceMode(mode string) bool { return mode == ModeDownload || mode == ModeImport }
+// IsMaintenanceMode reports whether mode is a data download, import or export task.
+func IsMaintenanceMode(mode string) bool {
+	return mode == ModeDownload || mode == ModeImport || mode == ModeExport
+}
 
 // Maintenance is stored as the info column of a data download or import task and shown by the task center.
 type Maintenance struct {
@@ -36,9 +39,9 @@ type Maintenance struct {
 
 // MaintenanceSpec selects what a maintenance task covers.
 type MaintenanceSpec struct {
-	Import         bool
+	Import, Export bool
 	Market, Venue  string
-	Folder         string // import archive folder; only its base name is stored
+	Folder         string // import or export archive folder; only its base name is stored
 	Pairs, Periods []string
 	StartMS, EndMS int64
 }
@@ -48,11 +51,13 @@ func NewMaintenance(spec MaintenanceSpec) (ormu.AddTaskParams, *Maintenance) {
 	mode := ModeDownload
 	if spec.Import {
 		mode = ModeImport
+	} else if spec.Export {
+		mode = ModeExport
 	}
 	now := btime.UTCStamp()
 	details := &Maintenance{Stage: "preparing", Records: new(int64), UpdatedAt: now,
 		Market: spec.Market, Venue: spec.Venue, Events: []string{"preparing"}}
-	if spec.Import {
+	if spec.Import || spec.Export {
 		details.Archive = filepath.Base(spec.Folder)
 	}
 	return ormu.AddTaskParams{
@@ -109,6 +114,14 @@ func MaintenanceFailure(mode string, code int) (string, string) {
 			return "archive_read", "Could not read the import archive"
 		case errs.CodeUnmarshalFail, core.ErrBadConfig:
 			return "archive_invalid", "The import archive is invalid or incompatible"
+		}
+	}
+	if mode == ModeExport {
+		switch code {
+		case core.ErrBadConfig:
+			return "export_invalid", "The export configuration or output folder is invalid. See developer logs for details."
+		case errs.CodeIOWriteFail:
+			return "archive_write", "Could not write the export archive"
 		}
 	}
 	switch code {

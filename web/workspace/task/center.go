@@ -66,7 +66,7 @@ func ListCenter(ctx context.Context, db *sql.DB, q ListQuery) ([]Row, error) {
 
 // ListArgs filters the task center list.
 type ListArgs struct {
-	Mode   string `json:"mode,omitempty" query:"mode" jsonschema:"Filter by data_download, data_import, build, backtest, optimize or script_run"`
+	Mode   string `json:"mode,omitempty" query:"mode" jsonschema:"Filter by data_download, data_import, data_export, build, backtest, optimize or script_run"`
 	Status int64  `json:"status,omitempty" query:"status" jsonschema:"Task status code, or zero for all statuses"`
 }
 

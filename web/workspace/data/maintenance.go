@@ -13,6 +13,7 @@ import (
 	exgvenue "github.com/banbox/banbot/exg/venue"
 	"github.com/banbox/banbot/internal/goroutine"
 	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/orm/archive"
 	"github.com/banbox/banbot/orm/ormu"
 	ormSeries "github.com/banbox/banbot/orm/series"
 	"github.com/banbox/banbot/orm/sqlitex"
@@ -63,14 +64,14 @@ func (args *ToolArgs) AddMaintenanceRecords(count int64) {
 // ToolRunner executes the data tools; the entry package owns the implementation.
 type ToolRunner func(context.Context, *bdata.RuntimeDeps, *ToolArgs, *cliui.StagedPrg) *errs.Error
 
-// TaskParams is the task center row of an import or download; other actions have none (nil details).
+// TaskParams is the task center row of an import, export or download; other actions have none (nil details).
 func (args *ToolArgs) TaskParams() (ormu.AddTaskParams, *tasks.Maintenance) {
 	switch args.Action {
-	case "import", "download":
+	case "import", "export", "download":
 	default:
 		return ormu.AddTaskParams{}, nil
 	}
-	return tasks.NewMaintenance(tasks.MaintenanceSpec{Import: args.Action == "import", Market: args.Market,
+	return tasks.NewMaintenance(tasks.MaintenanceSpec{Import: args.Action == "import", Export: args.Action == "export", Market: args.Market,
 		Venue: exgvenue.VenueID(args.Exg), Folder: args.Folder, Pairs: args.Pairs, Periods: args.Periods,
 		StartMS: args.StartMs, EndMS: args.EndMs})
 }
@@ -178,6 +179,9 @@ func StartTool(ctx context.Context, h ToolHost, args *ToolArgs, save SaveTask) (
 
 	if args.Action == "export" {
 		args.Folder = h.ParsePath(args.Folder)
+		if archive.HasExport(args.Folder) {
+			return ToolSubmission{Code: 400, Message: archive.ErrExportExists}, nil
+		}
 	}
 
 	result := ToolSubmission{Code: 200, Message: "task started"}

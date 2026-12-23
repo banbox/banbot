@@ -1071,7 +1071,7 @@ K 线只存原始价；复权全部由因子线在读取后计算。
 
 `EXInfo` 还携带复权数据：`adjFactors`（`AdjFactorBlock{sid, sub_id, start_ms, factor, share}`）、`corpActions`（`CorpActionBlock`）与 `adj_version`（1 = 累计后复权因子）。导入时 `sub_id = 0` 的因子线按只追加合并，换月表只补缺失键，公司行为只补未存键（已存或已删除的不覆盖）；`adj_version` 不为 1 的旧归档因子是相邻段比值，跳过并告警。
 
-输出目录必须是新的归档目录。`exInfo1.dat` 包含品种 Combined/AggRules；`complete` 包含元数据及全部 K 线文件的 SHA256。导入在品种写入前校验文件集合、校验和、帧、行和 SID；空归档及不完整归档返回错误。旧版固定 OHLCV/Info 归档可读，但无法恢复原归档未保存的列；新版归档需要新版导入器。
+输出目录必须是新的归档目录。导出失败时删除本次写出的归档文件（以及本次新建的空目录），同一目录可直接重试。`exInfo1.dat` 包含品种 Combined/AggRules；`complete` 包含元数据及全部 K 线文件的 SHA256。导入在品种写入前校验文件集合、校验和、帧、行和 SID；空归档及不完整归档返回错误。旧版固定 OHLCV/Info 归档可读，但无法恢复原归档未保存的列；新版归档需要新版导入器。
 
 `ImportDataWithDeps` 把归档里的品种块转换为 `(scope, symbol)` 身份（`instrumentFromBlock`：scope 取块的 `Exchange`，旧归档带 `ExgReal` 时取它；块没有 `Kind` 时由 `Market` 映射为 `Kind/Inverse`）映射目标 SID，拒绝已有品种的 Combined/AggRules 冲突。`importKlines` 检查已有字段类型及可空约束，补建缺少的列，以连续时间段、每批最多 1000 行调用通用 `series.Store.Insert`，复用 PostgreSQL 事务 SAVEPOINT/COPY 重试，避免间隙中的目标数据被范围删除。仅成功写入的真实行参与覆盖元数据更新；整体导入并非跨文件原子事务。取消后生产者关闭通道，失败先于覆盖元数据更新返回；导入的 Context 经 `series.Store.Insert` 传递到表锁、Begin、COPY、DELETE 重试、savepoint 和 Commit；取消后不再发起 DELETE 重试。失败的 savepoint 使用脱离调用方取消的 Context 回滚并释放，拥有事务的 writer 回滚整个事务；每个清理阶段最多 5 秒（根事务最坏合计 10 秒），不提交或回滚调用方拥有的外层事务。
 

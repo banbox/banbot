@@ -21,6 +21,7 @@
 	const modeLabels = {
 		data_download: m.wp15_download_task,
 		data_import: m.task_import,
+		data_export: m.task_export,
 		build: m.task_build,
 		backtest: m.backtest,
 		optimize: m.optimize
@@ -48,6 +49,7 @@
 		preparing: m.task_preparing,
 		downloading: m.task_downloading,
 		importing: m.task_importing,
+		exporting: m.task_exporting,
 		updating_ranges: m.task_updating_coverage,
 		cancelling: m.task_cancelling,
 		cancelled: m.opt_cancelled,
@@ -58,6 +60,8 @@
 	const maintenanceErrors: Record<string, () => string> = {
 		archive_read: m.task_archive_read,
 		archive_invalid: m.task_archive_invalid,
+		export_invalid: m.task_export_invalid,
+		archive_write: m.task_archive_write,
 		storage: m.task_storage_failed,
 		exchange: m.task_exchange_failed,
 		selection: m.task_selection_failed,

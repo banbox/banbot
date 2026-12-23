@@ -23,7 +23,7 @@ const (
 )
 
 // Modes lists the task modes shown by the task center, as an SQL IN list.
-const Modes = "('data_download','data_import','build','backtest','optimize','script_run')"
+const Modes = "('data_download','data_import','data_export','build','backtest','optimize','script_run')"
 
 // LogLimit bounds the log text of a task detail.
 const LogLimit = 32 << 10

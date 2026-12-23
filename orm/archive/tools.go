@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"sync"
 	"time"
@@ -104,7 +105,7 @@ func (d KDataTransferDeps) conn() (*storage.Queries, func(), *errs.Error) {
 
 const maxOutFSize = 1024 * 1024 * 1024
 
-func ExportKDataWithDeps(configFile string, outputDir string, numWorkers int, deps KDataTransferDeps, pb *cliui.StagedPrg) *errs.Error {
+func ExportKDataWithDeps(configFile string, outputDir string, numWorkers int, deps KDataTransferDeps, pb *cliui.StagedPrg) (result *errs.Error) {
 	if err := deps.validate(); err != nil {
 		return err
 	}
@@ -112,17 +113,26 @@ func ExportKDataWithDeps(configFile string, outputDir string, numWorkers int, de
 	if err != nil {
 		return err
 	}
-	if _, statErr := os.Stat(filepath.Join(outputDir, "exInfo1.dat")); statErr == nil {
-		return errs.NewMsg(core.ErrBadConfig, "export output already contains an archive; use a fresh directory")
+	if HasExport(outputDir) {
+		return errs.NewMsg(core.ErrBadConfig, ErrExportExists)
 	}
 	task, err := genExportTaskWithDeps(deps, cfg, pb)
 	if err != nil {
 		return err
 	}
 
+	_, statErr := os.Stat(outputDir)
+	created := os.IsNotExist(statErr)
+	before, _ := filepath.Glob(filepath.Join(outputDir, "*.dat"))
 	if err_ := fsx.EnsureDir(outputDir, 0755); err_ != nil {
 		return errs.New(errs.CodeIOWriteFail, err_)
 	}
+	// A failed export leaves no part of an archive behind, so the same folder can be used again.
+	defer func() {
+		if result != nil {
+			removeExport(outputDir, before, created)
+		}
+	}()
 
 	// 先导出辅助数据
 	file, err_ := fsx.CreateNumFile(outputDir, "exInfo", "dat")
@@ -1419,4 +1429,27 @@ func instrumentFromBlock(it *ExSymbolBlock) *orm.Instrument {
 		ListMs: it.ListMs, DelistMs: it.DelistMs, Combined: it.Combined, AggRules: it.AggRules}
 	item.Normalize()
 	return item
+}
+
+// ErrExportExists is the refusal of an export into a folder that already holds an archive.
+const ErrExportExists = "export output already contains an archive; use a fresh directory"
+
+// HasExport reports whether dir already holds an exported archive (or the leftover of one).
+func HasExport(dir string) bool {
+	_, err := os.Stat(filepath.Join(dir, "exInfo1.dat"))
+	return err == nil
+}
+
+// removeExport deletes the archive files a failed export added to dir (those not in before), and dir itself when
+// the export created it and nothing else is left in it.
+func removeExport(dir string, before []string, created bool) {
+	files, _ := filepath.Glob(filepath.Join(dir, "*.dat"))
+	for _, file := range files {
+		if !slices.Contains(before, file) {
+			_ = os.Remove(file)
+		}
+	}
+	if created {
+		_ = os.Remove(dir)
+	}
 }

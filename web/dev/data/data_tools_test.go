@@ -219,3 +219,27 @@ func TestHandleDataToolsReleasesAdmissionAfterExchangeFailure(t *testing.T) {
 		t.Fatal("data tools admission remained claimed after synchronous failure")
 	}
 }
+
+// A failed export must end as a failed task with a reason, and a folder that already holds an archive is refused
+// up front instead of after "task started".
+func TestMaintenanceExportFailureIsATaskStatus(t *testing.T) {
+	dir := t.TempDir()
+	s := newTestDevServer(dir)
+	defer func() { s.Stop(); s.Join() }()
+	s.maintenance = func(_ context.Context, _ *data.RuntimeDeps, args *DataToolsArgs, _ *cliui.StagedPrg) *errs.Error {
+		args.ReportMaintenanceStage(common.MaintenanceExporting)
+		return errs.NewMsg(core.ErrBadConfig, "internal export diagnostic")
+	}
+	args := map[string]any{"action": "export", "force": true, "folder": "out"}
+	result := submitMaintenanceHTTP(t, s, args)
+	if result.Code != 200 || result.TaskID == 0 {
+		t.Fatalf("unexpected submission: %+v", result)
+	}
+	s.Join()
+	task := readMaintenanceTask(t, s, result.TaskID)
+	details := s.MaintenanceTaskDetails(task)
+	if task.Mode != common.DataExportMode || task.Status != ormu.BtStatusFail || details.Archive != "out" ||
+		details.FailureCode != "export_invalid" || !slices.Equal(details.Events, []string{"preparing", "exporting", "failed"}) {
+		t.Fatalf("unexpected failed export: %+v, details: %+v", task, details)
+	}
+}
