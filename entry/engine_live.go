@@ -213,8 +213,15 @@ func (e *LiveEnv) start(ctx context.Context, cancel context.CancelFunc, engine L
 	}
 	for _, account := range e.Plan.Accounts {
 		goroutine.Go(ctx, "entry.LiveEnv.start", func() {
-			results <- engine.Live(ctx, e, account)
-			cancel()
+			// a panic in the robot (a strategy callback) is its result: the join below must always get one, or the
+			// process stays alive with no robot
+			var err error
+			defer func() {
+				results <- err
+				cancel()
+			}()
+			defer goroutine.Capture("entry.LiveEnv.start", &err)
+			err = engine.Live(ctx, e, account)
 		})
 	}
 	for range e.Plan.Accounts {

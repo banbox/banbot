@@ -339,7 +339,7 @@ run_policy:
 - 非测试代码的 goroutine 一律经 `goroutine.Go(ctx, name, fn)`（受所属运行管辖）或 `goroutine.Detached(name, fn)`（尽力而为/无属主：通知、web 辅助、CLI 小工具）启动；裸 `go` 仅限 `xc7_goroutine_allowlist.txt` 中写明原因的存量（只许减少），由 `TestGoroutineLauncher` 守卫。
 - 启动器 recover panic，用 `banexg/log` 记录 goroutine 名称、panic 值与堆栈，再交给 ctx 上绑定的 `Sink`（`WithSink`/`SinkOf`）；没有 Sink 时只记日志，不吞没也不杀进程。稳态只有 goroutine 自带的一次闭包分配（基准 `BenchmarkGo` 1 alloc/op，裸 `go func` 同为 1），不用于逐 bar 派生。
 - `core.NewState` 把 `State.Fail` 绑成其 ctx 的 Sink：panic 记为 `State.Fault()`（首个错误胜出）并取消运行时 ctx。实盘/模拟盘由持有该 ctx 的机器人循环（`entry.hubRobotRuntimeError`）走既有有序停止并返回该错误，状态落盘后进程非零退出（先持久化再发送，重启安全）；回测的 `BackTest.RunContext` 在循环后与收尾前检查 `Fault`，以 `ErrRunTime` 返回。`entry.runLive` 另在 run 级 ctx 上绑定 Sink（`bindRunFault`），覆盖不属于任何 Runtime 的 goroutine（行情、Hub、spider），取消 run 并把 panic 并入结果。
-- 汇合型 fork-join 工作者用 `goroutine.Capture(name, &err)` 把 panic 变成汇合方返回的错误（`colls.ParallelRun`、`factor/runner.RunMany`、`lab/afml.DispatchReduce`）；逐 bar 账户扇出（`biz/trader.fanOut.recoverFail`）同理，保持裸 `go` 以免每 bar 多一次闭包分配。
+- 汇合型 fork-join 工作者用 `goroutine.Capture(name, &err)` 把 panic 变成汇合方返回的错误（`colls.ParallelRun`、`factor/runner.RunMany`、`lab/afml.DispatchReduce`、`entry.LiveEnv.start`）；逐 bar 账户扇出（`biz/trader.fanOut.recoverFail`）同理，保持裸 `go` 以免每 bar 多一次闭包分配。
 - 回调租约里恢复策略 panic 的 recover（策略/脚本回调、通知逐条保护）语义不同，保留。
 
 ### 8. 审计（只读）

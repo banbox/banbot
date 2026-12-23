@@ -45,3 +45,26 @@ func TestRobotRuntimeErrorReportsGoroutinePanic(t *testing.T) {
 		t.Fatalf("robot runtime error = %v, want the goroutine panic", err)
 	}
 }
+
+type panicLiveEngine struct{ LiveEngine }
+
+func (panicLiveEngine) Live(context.Context, *LiveEnv, string) error { panic("strategy died") }
+
+// A panic on the robot goroutine itself (a strategy callback) ends the live run with the panic: the run must not
+// wait forever for that robot's result.
+func TestLiveStartReturnsWhenRobotPanics(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	ctx, joinFault := bindRunFault(ctx, cancel)
+	env := &LiveEnv{Hub: true, Session: &explicitEntrySession{}, Plan: EnginePlan{Accounts: []string{"a"}}}
+	done := make(chan error, 1)
+	go func() { done <- joinFault(env.start(ctx, cancel, panicLiveEngine{})) }()
+	select {
+	case err := <-done:
+		if !goroutine.IsPanic(err) {
+			t.Fatalf("run result = %v, want the robot panic", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("run did not end after the robot panicked")
+	}
+}

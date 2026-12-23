@@ -694,7 +694,7 @@ binance,BTC/USDT:USDT,2022-01-01,5,0.001,0.0004
    1. `LiveEngine.PrepareLive`，不建资源：校验、`planFactorLiveRun`/`buildTimeSeriesLiveConfigs`、解析提供方工厂、`decideHub` 决定拓扑（第一个作出决定的引擎为准，`Composite` 中宿主在前）、`claimAccounts` 以校验后的配置确定账户。
    2. 开会话，`openVenues`（内嵌：`ensureVenues`；Hub：公共快照与公共场所），`StartProfiles`。
    3. 对 `EnginePlan.Accounts` 逐个 `BindLive`（内嵌：提供方绑定 + `prepareMixedLiveBinding`；Hub：公共绑定 + `registerRobotHubAccount`）。全部账户绑定完成后才启动任何机器人。
-   4. 每账户一个 goroutine 执行 `Engine.Live`，首个结束者取消其余，错误汇总返回。运行内不属于任何运行时的 goroutine 发生 panic 时取消整个运行并把 panic 并入返回值（`bindRunFault`）。
+   4. 每账户一个 goroutine 执行 `Engine.Live`，首个结束者取消其余，错误汇总返回。运行内不属于任何运行时的 goroutine 发生 panic 时取消整个运行并把 panic 并入返回值（`bindRunFault`）。`Engine.Live` 自身 panic（如策略回调）由 `LiveEnv.start` 恢复为该账户的结果，run 照常结束并以非零码退出。
    5. `closeSession`：Hub 客户端 → Process → 绑定 `Close` → 会话。
 3. 账户归属：`EnginePlan.Accounts` 是引擎交易的账户。`Composite` 中每个账户属于第一个交易它的部分（宿主因子引擎在前），其余引擎的策略挂入该账户（`prepareMixedLiveBinding`，时序策略经 `TSOrderMgr` 并入因子账户的 SharedAccount）；没有因子策略的时序账户由时序引擎独立运行（内嵌 `runTimeSeriesExecutionAccount`，Hub `runTimeSeriesHubAccount`）。
 4. 因子账户：内嵌为 `runFactorsLiveWithStartup`（`entry/engine_factor_embedded.go`）：`checkFactorLiveBinding` → `planFactorLive` → `assembleFactorLive`（`SharedExecutionOptions`、适配器、Hub 本地桥）→ `Launcher.Open` → `runEmbeddedFactorEngines`（`AccountSink`、`runner.NewLive`）。Hub 为 `runFactorHubAccount`（`entry/engine_factor_hub.go`）。资源无关的规则在 `validateFactorLivePlan`：`config.ValidateLiveRunPlan`（因子 `dry_run` Hub 要求 `funding_policy: explicit-zero`、`dry_run` 禁用内嵌适配器、时序策略必须已注册）加逐账户的 runner 检查。
