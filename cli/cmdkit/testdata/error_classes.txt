@@ -109,6 +109,7 @@ var execution/account.ErrSharedCheckpoint internal
 var execution/account.ErrStaleStrategyWriter internal
 var execution/account.errAlignDryRun internal
 var execution/account.errOrderHaltedTick internal
+var execution/account.errReportHintsQueued internal
 var execution/account.errTickBudget internal
 var execution/account.errUnknownPaperFillModel internal
 var execution/dnum.ErrOverflow internal
