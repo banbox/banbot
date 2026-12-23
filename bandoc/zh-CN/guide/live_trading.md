@@ -212,6 +212,7 @@ Telegram 自建模式配置 `token` 与 `chat_id`；未配置 token 的仪表盘
 
 - 只含 `notify` 的脚本可直接启用；含 `trade` 的脚本只能在 dry_run/paper 账户启用，必须在 Web 或 MCP 确认，且需指定承载策略（`carrier`）与单笔上限（`max_cost`）。**真实账户（prod/test）上交易能力一律被拒绝**，接管、只读和禁止交易的账户同样如此。
 - `ctx.enter/ctx.exit` 只产生意图，由远程命令服务执行（幂等、审计、再次检查账户）；每次调用最多接受 3 个意图。
+- 每次 bar/cron 触发（含失败）都记入脚本的运行记录，在脚本页查看；记录保存在内存里（最多 500 条），重启后清空。
 - 通知类型与 Telegram 命令见[消息通知](./notifications.md)。入口需由机器人启动流程调用 `runtime.StartScriptSignal`。
 
 ### DashBoard UI
@@ -229,6 +230,8 @@ api_server:
       acc_roles: 
         user1: admin  # user1对应accounts中的用户key
 ```
+需要重新输入密码的操作（审批决定、熔断复位、解除风控冻结、脚本预授权）按客户端 IP 与用户名限制失败次数（参数同 `api_server.login_guard`），锁定期间返回 429，密码正确也不放行。
+
 共享账户实盘中，时序、因子、混合机器人的所有账户共用一个 `api_server`（一个端口，按 `X-Account` 分发，见 [Dashboard API](./dashboard_api.md#多账户)）；请求须带 `X-Authorization: Bearer <token>` 和 `X-Account`，详见[共享账户与 Hub](./execution.md#运行与排障)。`/api/bot` 使用 JWT，账户操作还需角色授权；`/api/kline`、`/api/ws` 默认同样要求登录，`/api/kline/csv/upload` 还要求某个账户上有 operate、trade 或 admin 角色；只有 `api_server.allow_unauthenticated_chart_api: true` 才让 `/api/kline` 与 `/api/ws` 免登录（上传仍需登录和写角色）。该开关默认关闭，公网部署应保持关闭并在反向代理处限制这些路径的来源。
 
 概览页（`/dash/board`）按账户账本显示：

@@ -167,7 +167,7 @@ func (h csvHandlers) csvData(args CsvDataArgs) (csvDataOut, error) {
 	}
 	// one row is allocated per period of the range, so both ends of the request bound the memory used
 	klineTFMS := int64(args.TFSecs) * 1000
-	if args.TFSecs <= 0 || args.TFSecs > maxCsvTFSecs || args.EndMS <= args.StartMS || (args.EndMS-args.StartMS)/klineTFMS > maxCsvBars {
+	if args.TFSecs <= 0 || args.TFSecs > maxCsvTFSecs || args.EndMS <= args.StartMS || uint64(args.EndMS-args.StartMS)/uint64(klineTFMS) > maxCsvBars {
 		return csvDataOut{}, op.Invalid("range", fmt.Sprintf("provide tf_secs and an end after start spanning at most %d periods", maxCsvBars))
 	}
 	if _, err := os.Stat(csvPath); os.IsNotExist(err) {

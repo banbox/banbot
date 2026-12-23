@@ -135,6 +135,8 @@ func TestCsvDataRejectsUnboundedRange(t *testing.T) {
 		// an empty or reversed range is an error even when no row falls in it
 		"end before start": {Name: "a.csv", StartMS: 1_700_000_005_000, EndMS: 1_700_000_000_000, TFSecs: 1},
 		"reversed, no row": {Name: "a.csv", StartMS: 500, EndMS: 100, TFSecs: 1},
+		// the width of the range does not fit int64 and wraps to a negative period count
+		"wrapping range": {Name: "a.csv", StartMS: -6e18, EndMS: 6e18, TFSecs: 1},
 	} {
 		t.Run(name, func(t *testing.T) {
 			if _, err := h.csvData(args); err == nil {

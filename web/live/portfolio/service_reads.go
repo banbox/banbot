@@ -375,11 +375,7 @@ func (h *Portfolio) ReadConfig() ([]byte, error) {
 	if cfg == nil {
 		return nil, errs.NewMsg(core.ErrBadConfig, "runtime configuration is required")
 	}
-	data, err := cfg.Desensitize().DumpYaml()
-	if err != nil {
-		return nil, err
-	}
-	return data, nil
+	return cfg.PublicYAML()
 }
 
 // stratJobItem is one strategy task of an account.

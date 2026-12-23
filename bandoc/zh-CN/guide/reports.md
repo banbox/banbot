@@ -210,6 +210,8 @@ pairs: [BTC/USDT, AAPL.US, 600519.SH]
 | `config.yml` | 本次回测使用的脱敏配置 |
 | `out.log` | 运行日志与文本报告 |
 
+时区：`assets.html` 与 `detail.json` 的 `plots.labels` 是 UTC；`orders.csv`、按日期的分组和 `enters.html` 使用本次运行的 `display_timezone`（未配置时为服务器时区）。Web 回测详情与对比页把图表时间换算到浏览器时区偏好（不改动文件），日期分组仍按运行时区，两者不同时页面会注明。
+
 文本报告的指标表在以下情况多出对应行：
 
 | 行 | 出现条件 |
@@ -238,6 +240,7 @@ pairs: [BTC/USDT, AAPL.US, 600519.SH]
 
 - `today_num`：`dayDoneNum`、`dayDonePft` 是在品种当前交易日出场的订单数与基础货币利润；`dayOpenNum`、`dayOpenPft` 是未平仓订单数与按当前汇率折算的浮动利润；有货币缺汇率时出现 `fxUnavailable`。
 - `statistics`：利润合计（`doneProfitSum`、`allProfitSum` 等）为基础货币金额，缺汇率的订单不计入并列在 `fxUnavailable`；`markets` 给出运行中的市场（`label`、`profile`、`data_venue`、`trade_venue`、`type`）。
+- 订单页的回撤金额以基础货币计，按各订单平仓时刻折算；缺汇率时不显示回撤金额并列出缺失币种，持仓时长仍可查看。
 
 ## 限制
 

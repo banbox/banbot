@@ -130,6 +130,6 @@ Telegram 增加 `/scripts`（列出当前账户已启用脚本与最近运行状
 
 企业微信使用 `type: wework`，填写 `corp_id`、`agent_id`、`corp_secret`、`touser`。Telegram 自建机器人使用 `type: telegram`，填写 `token`、`chat_id` 等字段；全部配置形式见配置模板。
 
-Telegram 除通知外还有 `/orders`、`/close`、`/status`、`/disable`、`/enable` 等远程命令，可能影响交易。它的身份授权依赖所选 Telegram 通道，不等同于 Dashboard 的 `api_server.users` 账户角色；部署前确认通道访问范围。
+Telegram 除通知外还有 `/orders`、`/close`、`/status`、`/disable`、`/enable`、`/unfreeze`（复核账户后解除风控冻结，见[共享账户与 Hub](./execution.md)）等远程命令，可能影响交易。它的身份授权依赖所选 Telegram 通道，不等同于 Dashboard 的 `api_server.users` 账户角色；部署前确认通道访问范围。
 
 通知配置变更通常需要重启。先使用可控的测试账户核查发送结果和日志。更多字段见[配置](./configuration.md)，编程接口见 notify/channel API。

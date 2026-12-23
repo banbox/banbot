@@ -174,7 +174,7 @@ banexg 日历到 `calendar.Calendar` 的转换、持久化接口与同步/装载
 
 ### 4. 精度换算
 
-价格与数量精度没有 `exg` 包装，execution 适配器直接调用 `exchange.PrecPrice`/`PrecAmount`。对 `amount`：若 `market.Contract && ContractSize != 1`，先除以合约乘数再 `PrecAmount`，结果再乘回。`source` 不在 cost/price/amount/fee 中会 `panic`。
+价格与数量精度没有 `exg` 包装，调用方直接用 `banexg.Venue` 的 `PrecPrice`/`PrecAmount`（`execution/sim/ohlc_profile.go` 的 `OHLCEntryPrice`/`OHLCEntryAmount`）。数量单位就是 banexg 的数量单位（见下文 `rulemap.QtyMultiplier`），调用方不按合约面值换算。
 
 ### 5. 符号解析
 
@@ -232,7 +232,7 @@ banexg 日历到 `calendar.Calendar` 的转换、持久化接口与同步/装载
 | `Exercise`/`Underlying`（期权） | `Market.Exercise`（映射为 rule 的行权方式写法）、`Market.Underlying` |
 | `QtyUnit`/`Accrued`（债券） | `Market.Bond`：`QtyUnit` 为 face/bonds（未给 `Multiplier` 时按每 100 面值报价换算）、`QuoteMode` 决定净价/全价（`Accrued`） |
 | `Base/Quote/Settle/Inverse` | 同名字段，原样取 banexg 上报的真实币种（合约总是同时带 `Quote` 与 `Settle`） |
-| `Multiplier` | `rulemap.QtyMultiplier(Asset, Inverse, ContractSize)`：一个数量单位的价值。加密市场（`Asset` 空或 `crypto`）非反向合约的 banexg 数量是基础币（适配器用 `ContractSize` 与交易所的张互换，见 `banexg.Order`），乘数为 1；反向合约（数量为张）与按手计价市场（其它 `Asset`）取 `ContractSize`。`orm.Instrument.Normalize` 用同一函数读取已存行，所以旧行里的场所张面值不再生效。规则导入行给加密非反向品种写的 `multiplier` 同样按 1 读取；规则覆盖（`rule_overrides` / `markets.*.override`）里的 `multiplier` 是显式覆盖、原样生效，这类品种不要设置 |
+| `Multiplier` | `rulemap.QtyMultiplier(Asset, Inverse, 是否期权, ContractSize)`：一个数量单位的价值。加密市场（`Asset` 空或 `crypto`）非反向合约的 banexg 数量是基础币（适配器用 `ContractSize` 与交易所的张互换，见 `banexg.Order`），乘数为 1；反向合约（数量为张）、按手计价市场（其它 `Asset`）与期权取 `ContractSize`（期权并非所有适配器都换算成基础币，如 Binance 期权数量为张、一张可代表 1000 个标的）。`orm.Instrument.Normalize` 用同一函数读取已存行，所以旧行里的场所张面值不再生效。规则导入行给加密非反向非期权品种写的 `multiplier` 同样按 1 读取；规则覆盖（`rule_overrides` / `markets.*.override`）里的 `multiplier` 是显式覆盖、原样生效，这类品种不要设置 |
 | `Lot`/`Fractional` | `Market.Stock.LotSize`（整手）/`Fractional` |
 | `QtyStep` | `Precision.Amount` 换成步长（tick size 取原值，小数位数 n 取 10^-n，有效数字与未设置视为未知）。股票在这里上报的是股数步长（1 或零股步长），不是整手；买入的最小量与递增量是下面的 `MinBuyQty/BuyQtyStep` |
 | `Tick`/`Ticks` | `Precision.Price` 换成步长；`Market.Ticks` 分段表 |
