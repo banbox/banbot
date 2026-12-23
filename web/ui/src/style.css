@@ -129,7 +129,7 @@
 	--bb-z-rail: 30;
 	--bb-z-dropdown: 40;
 	--bb-z-modal: 60;
-	--bb-z-toast: 100;
+	--bb-z-toast: 1000;
 	--bb-shadow-float: 0 10px 28px -10px rgb(0 0 0 / 0.3);
 	--bb-shadow-modal: 0 16px 40px -12px rgb(0 0 0 / 0.35);
 	--bb-page-px: 1.5rem;
