@@ -790,6 +790,7 @@ args=ok,no,no,no
   --pairs short="" type=string default="" hidden=false noopt="" usage="comma-separated pairs"
   --tables short="" type=string default="" hidden=false noopt="" usage="comma-separated registered source names"
   --timeend short="" type=string default="" hidden=false noopt="" usage="end time; requires --timestart"
+  --timeframes short="" type=string default="" hidden=false noopt="" usage="comma-separated timeframes"
   --timerange short="" type=string default="" hidden=false noopt="" usage="time range"
   --timestart short="" type=string default="" hidden=false noopt="" usage="start time in a supported time format"
   --tz short="" type=string default="" hidden=false noopt="" usage="IANA display and CLI input timezone; defaults to the host timezone"
