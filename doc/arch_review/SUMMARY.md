@@ -179,7 +179,7 @@ bansite 对接请求与实测反馈推动的改动，逐条状态见 [../integra
 | Web 安全 | `POST /api/kline/csv/upload` 需登录且需 operate/trade/admin 角色；高于 Read 的操作缺 Principal 解析器时启动即失败；写接口始终校验账户角色，`/api/strat_call` 只接受 `trade`/`admin` 账户 | 在 `api_server.users[].acc_roles` 给写操作账户配置足够角色（默认模板 `ban` 为 `admin`），无 `acc_roles` 的用户变为只读 |
 | 日志与通知 | 日志统一经 `banexg/log`，字段名统一；进程级邮件队列删除，未配置 SMTP 时邮件渠道返回 “SMTP not configured” | 依赖旧字段名的检索/告警需调整；使用邮件通知须配置 SMTP |
 | JS 策略 | `ctx.ta` 参数错误改为可捕获的 TypeError | 依赖旧的静默行为的脚本需检查 |
-| 回测/研究 | research 与 dev 回测默认进程内执行；超参 trial 进程内并行，结果写 `trials.jsonl`（格式不变），不再解析文本日志 | 外部脚本如解析旧日志需改读 `trials.jsonl` |
+| 回测/研究 | research 进程内执行，dev 回测默认子进程（`BANBOT_BACKTEST_EXECUTOR=inprocess` 改进程内）；超参 trial 进程内并行，结果写 `trials.jsonl`（格式不变），不再解析文本日志 | 外部脚本如解析旧日志需改读 `trials.jsonl` |
 | 数据与序列 | 无产出方的 `opt_greeks` 序列与 `SyncOptGreeks` 删除（不建表、不做 DROP 迁移）；债券条款随 `series ref-sync --bonds` 同步 | 无需操作 |
 | 包路径 | 顶层目录 52 → 34：`colls fsx textx sysx cliui banio sched stats` → `pkg/<name>`，`quant/risk` → `pkg/stats/risk`，`calendar rule pricing` → `market/<name>`，`control audit tools/dataio` → `biz/<name>`，`preflight` → `entry/preflight`，`derive` → `orm/derive`，`rpc` → `notify/channel`（包名 `channel`），`runtimeplan` → `runtime/plan`（包名 `plan`），`tools` → `cli/tool/offline`（包名 `offline`） | 外部代码改 import；策略源码用 `tool migrate-strategy` |
 | 配置变量 | 字符串值内只展开 `${VAR}` 与 `${VAR:-默认}`，`$${` 为字面量；裸 `$VAR` 不再展开；未设置的变量报 `env_var_missing` | 把 `$VAR` 改成 `${VAR}` |

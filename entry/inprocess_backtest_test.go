@@ -60,16 +60,22 @@ func TestInProcessBacktestRefusesWhatItCannotRun(t *testing.T) {
 
 func TestBacktestExecutorSelection(t *testing.T) {
 	snapshot := config.NewSpecWithDirs(&config.Config{}, t.TempDir(), t.TempDir(), nil)
-	t.Setenv(BacktestExecutorEnv, "subprocess")
-	if executor, closeFn := newBacktestExecutor(nil, snapshot, nil, parseTestBacktest); executor != nil {
+	// default and unknown values: child processes
+	for _, value := range []string{"", "subprocess", "yes"} {
+		t.Setenv(BacktestExecutorEnv, value)
+		executor, closeFn := newBacktestExecutor(nil, snapshot, nil, parseTestBacktest)
 		closeFn()
-		t.Fatal("subprocess must keep the child-process backend")
+		if executor != nil {
+			t.Fatalf("%q must use the child-process backend, got %T", value, executor)
+		}
 	}
-	t.Setenv(BacktestExecutorEnv, "")
-	executor, closeFn := newBacktestExecutor(nil, snapshot, nil, parseTestBacktest)
-	defer closeFn()
-	if _, ok := executor.(*InProcessBacktests); !ok {
-		t.Fatalf("default executor is %T", executor)
+	for _, value := range []string{"inprocess", "in-process", "InProcess"} {
+		t.Setenv(BacktestExecutorEnv, value)
+		executor, closeFn := newBacktestExecutor(nil, snapshot, nil, parseTestBacktest)
+		closeFn()
+		if _, ok := executor.(*InProcessBacktests); !ok {
+			t.Fatalf("%q: executor is %T", value, executor)
+		}
 	}
 }
 

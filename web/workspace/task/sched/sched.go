@@ -57,7 +57,7 @@ type Deps struct {
 	// LocalConfig is the effective local configuration, the source of the credentials stored task configurations
 	// omit (nil: none).
 	LocalConfig func() ([]byte, error)
-	// Executor runs backtests inside the server process (nil: one child process per backtest).
+	// Executor runs backtests inside the server process; nil (the default) runs one child process per backtest.
 	Executor Executor
 }
 
