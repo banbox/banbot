@@ -22,6 +22,7 @@
 | 文件 | 作用 |
 |------|------|
 | `capability.go` | `getExchangeCapability[T]` 泛型解包（按最内层适配器判定，返回带有该能力的最外层对象，使拦截能力的包装层留在调用路径上；包装层只需实现 `UnderlyingVenue() banexg.Venue`）及其导出形式 `Capability[T]`/`Supports[T]`/`Require[T]`、`Underlying`、`NotSupported`/`IsNotSupported`、`VenueID`、`FetchPriceOHLCVArchive`、`FetchFundingRateArchive`、`FetchDerivativesMetrics`（无能力时返回 `(nil, false, nil)`，调用方回退 REST）、`InitLeverageBrackets`（无默认档位的适配器为空操作）、`FetchAccountAccess`（无该能力时只按余额原始信息填充）、`FetchLastPrices`（经包装层解析适配器的 `LastPriceFetcher`，没有则回退 tickers；`banexg.LastPrices` 直接断言传入对象，包装层不可用）。市场与币种目录由 `Venue.AllMarkets()`/`Venue.CurrencyByCode()` 直接给出 |
+| `ticker.go` | 读价格的唯一入口：`FetchTicker`/`FetchTickers`（`FetchLastPrices` 同）都要求声明最大时效 `maxAge`（0 = 当前），小于 `TickerDiskCacheTTL`（30 分钟）时带 `ParamNoCache`。banexg 的磁盘缓存（币安 24h ticker）只适合读 24 小时滚动统计与断网时回放已录响应；它不暴露缓存年龄，不能用于读价格。断网运行时这类请求直接报错，不回退到过期缓存 |
 | `symbol.go` | 适配器拥有的符号校验：`PriceSymbolCapability`、`ResolveRuntimePriceSymbol`、`NewPriceSymbolParserWithError`、`ValidatePriceSymbolParser`（运行时构造边界用它确认配置的符号被适配器接受；币种不从结果读取，币种是 `orm.Instrument` 字段） |
 | `client_order.go` | client order id：`BuildClientOrderID`（优先 adapter 能力，无能力或失败时回落本地通用格式 `namespace_orderID[_rand]_clientID`）；banexg 的 `ClientOrderTraits`（重复 id 行为 `Reuse`/`Scope`、按 client id 查单 `Lookup`/`LookupWindow`，各带证据等级与来源；`LookupWindow`=0 是文档未写保留期，不是无限期）由 banexg 声明，banbot 不读取、不按场所名分支 |
 | `fee.go` | `OrderFee`：经规范化 SDK 接口（`Venue.CalculateFee`）计算已成交订单手续费（先把普通限价类型改写为 maker/taker 形式）；调用方是 `orm/ormo/order_lifecycle.go` 的 `InOutOrder.UpdateFee`（模拟盘经它计费） |

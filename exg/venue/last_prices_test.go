@@ -21,11 +21,11 @@ func (v *lastPriceTickerStub) FetchTickers([]string, map[string]interface{}) ([]
 // prices: from its LastPriceFetcher when it has one, else from its tickers.
 func TestFetchLastPricesThroughWrapper(t *testing.T) {
 	wrapped := &wrapperStub{Venue: &lastPriceTickerStub{bareVenueStub{id: "x"}}}
-	items, err := FetchLastPrices(wrapped, nil, nil)
+	items, err := FetchLastPrices(wrapped, nil, 0, nil)
 	if err != nil || len(items) != 1 || items[0].Symbol != "BTC/USDT" || items[0].Price != 42 {
 		t.Fatalf("last prices %v, err %v", items, err)
 	}
-	if _, err := FetchLastPrices(&wrapperStub{Venue: &bareVenueStub{id: "x"}}, nil, nil); !IsNotSupported(err) {
+	if _, err := FetchLastPrices(&wrapperStub{Venue: &bareVenueStub{id: "x"}}, nil, 0, nil); !IsNotSupported(err) {
 		t.Fatalf("venue without tickers: err %v, want not-supported", err)
 	}
 }

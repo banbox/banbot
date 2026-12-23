@@ -74,12 +74,8 @@ func (r *venueReader) Ticker(ctx context.Context, q script.MarketQuery) (script.
 	if err != nil {
 		return script.Ticker{}, err
 	}
-	fetcher, ok := exgvenue.Capability[banexg.TickerFetcher](ex)
-	if !ok {
-		return script.Ticker{}, marketErr("ticker", q.Symbol, errors.New("the venue serves no tickers"))
-	}
-	// banexg keeps a 24h ticker on disk for 30 minutes: a stop or an alert must see the price of now
-	t, e := fetcher.FetchTicker(q.Symbol, map[string]interface{}{banexg.ParamContext: ctx, banexg.ParamNoCache: true})
+	// a stop or an alert must see the price of now
+	t, e := exgvenue.FetchTicker(ex, q.Symbol, tickerTTL, map[string]interface{}{banexg.ParamContext: ctx})
 	if e != nil {
 		return script.Ticker{}, marketErr("ticker", q.Symbol, e)
 	}

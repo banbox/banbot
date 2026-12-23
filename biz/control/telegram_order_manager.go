@@ -9,6 +9,7 @@ import (
 	"github.com/banbox/banbot/notify"
 	"github.com/banbox/banbot/orm/ormo"
 	"github.com/banbox/banexg/log"
+	"github.com/sasha-s/go-deadlock"
 	"go.uber.org/zap"
 )
 
@@ -28,6 +29,7 @@ func (m *TelegramOrderManager) GetActiveOrders(account string) ([]*notify.OrderI
 		return nil, fmt.Errorf("telegram order manager requires runtime dependencies")
 	}
 	openOrders, lock := m.deps.Orders.GetOpenODs(account)
+	m.refreshPrices(openOrders, lock)
 	lock.Lock()
 	defer lock.Unlock()
 	result := make([]*notify.OrderInfo, 0, len(openOrders))
@@ -36,10 +38,36 @@ func (m *TelegramOrderManager) GetActiveOrders(account string) ([]*notify.OrderI
 		if order.Status >= ormo.InOutStatusFullExit {
 			continue
 		}
-		price := m.deps.Market.Prices.GetPriceSafeExpAt(m.deps.Clock.TimeMS(), int32(order.Sid), "", marketstate.Day10MSecs)
+		price := m.deps.Market.Prices.GetPriceSafeExpAt(m.deps.Clock.TimeMS(), int32(order.Sid), "", marketstate.PriceExpireMS)
 		result = append(result, BuildTelegramOrderInfo(order, account, price))
 	}
 	return result, nil
+}
+
+// refreshPrices loads the current price of the open instruments of a live runtime, so that the profit shown is
+// not computed from an old bar; an instrument that stays without a recent price is shown without a profit.
+func (m *TelegramOrderManager) refreshPrices(openOrders map[int64]*ormo.InOutOrder, lock *deadlock.Mutex) {
+	if m.deps.Core == nil || !m.deps.Core.IsLive() || m.deps.Symbols == nil {
+		return
+	}
+	lock.Lock()
+	sids := make(map[int32]bool, len(openOrders))
+	for _, order := range openOrders {
+		if order.Status < ormo.InOutStatusFullExit {
+			sids[int32(order.Sid)] = true
+		}
+	}
+	lock.Unlock()
+	for sid := range sids {
+		ins := m.deps.Symbols.BySID(sid)
+		market := m.deps.MarketFor(ins)
+		if ins == nil || market == nil || market.DataExchange() == nil {
+			continue
+		}
+		if err := m.deps.Market.Prices.RefreshLatestPriceAt(m.deps.Clock.TimeMS(), market.DataExchange(), m.deps.Symbols, ins); err != nil {
+			log.Warn("refresh latest price fail", zap.String("pair", ins.Symbol), zap.Error(err))
+		}
+	}
 }
 
 func BuildTelegramOrderInfo(order *ormo.InOutOrder, account string, currentPrice float64) *notify.OrderInfo {

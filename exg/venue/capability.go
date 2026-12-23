@@ -3,6 +3,7 @@ package venue
 import (
 	"context"
 	"reflect"
+	"time"
 
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
@@ -134,18 +135,14 @@ func FetchDerivativesMetrics(ctx context.Context, exchange banexg.Venue, symbol,
 	return fetcher.FetchDerivativesMetrics(ctx, symbol, timeframe, startMS, endMS, limit, params)
 }
 
-// FetchLastPrices serves last prices from the adapter's LastPriceFetcher, else from its tickers. The capability is
-// resolved through the wrappers (banexg.LastPrices asserts on the object it is given, which a wrapper carrying
-// only the core methods fails).
-func FetchLastPrices(exchange banexg.Venue, symbols []string, params map[string]interface{}) ([]*banexg.LastPrice, *errs.Error) {
+// FetchLastPrices serves last prices, at most maxAge old (0 = current), from the adapter's LastPriceFetcher, else
+// from its tickers. The capability is resolved through the wrappers (banexg.LastPrices asserts on the object it is
+// given, which a wrapper carrying only the core methods fails).
+func FetchLastPrices(exchange banexg.Venue, symbols []string, maxAge time.Duration, params map[string]interface{}) ([]*banexg.LastPrice, *errs.Error) {
 	if fetcher, ok := getExchangeCapability[banexg.LastPriceFetcher](exchange); ok {
-		return fetcher.FetchLastPrices(symbols, params)
+		return fetcher.FetchLastPrices(symbols, freshParams(params, maxAge))
 	}
-	tickers, err := Require[banexg.TickerFetcher](exchange)
-	if err != nil {
-		return nil, err
-	}
-	rows, err := tickers.FetchTickers(symbols, params)
+	rows, err := FetchTickers(exchange, symbols, maxAge, params)
 	if err != nil {
 		return nil, err
 	}

@@ -22,7 +22,6 @@ const rollMarketableTicks = 5
 
 type rollLimitCacheRecord struct {
 	up, down float64
-	last     float64
 }
 
 // liveRoll is the live executor; the manager supplies its own submission facts.
@@ -168,50 +167,64 @@ func (b *RollBook) QuoteOf(x *LiveRoll, ins *orm.Instrument, atMS int64) ledger.
 			}
 		}
 	}
-	if q.LimitUp <= 0 && q.LimitDown <= 0 || q.Last <= 0 {
-		rec := b.venueSnapshot(ins, day)
-		if q.LimitUp <= 0 && q.LimitDown <= 0 {
-			q.LimitUp, q.LimitDown = rec.up, rec.down
+	needBand, needLast := q.LimitUp <= 0 && q.LimitDown <= 0, q.Last <= 0
+	if needBand || needLast {
+		up, down, last := b.venueQuote(b.dataExchange(ins), ins.Symbol, day, needLast)
+		if needBand {
+			q.LimitUp, q.LimitDown = up, down
 		}
-		if q.Last <= 0 {
-			q.Last = rec.last
+		if needLast {
+			q.Last = last
 		}
 	}
 	return q
 }
 
-// venueSnapshot asks the venue (through banexg's unified capabilities, no venue names) for the day's band and
-// the latest price of a contract, once per symbol and trading day (also when the answer is empty).
-func (b *RollBook) venueSnapshot(ins *orm.Instrument, day int32) rollLimitCacheRecord {
-	key := fmt.Sprintf("%s|%d", ins.Symbol, day)
-	b.rmu.Lock()
-	rec, ok := b.limits[key]
-	b.rmu.Unlock()
-	if ok {
-		return rec
-	}
+func (b *RollBook) dataExchange(ins *orm.Instrument) banexg.Venue {
 	if mc := b.env.Deps.MarketFor(ins); mc != nil && mc.Data != nil {
-		if ex := mc.Data.Exchange(); ex != nil {
-			if f, ok := exgvenue.Capability[banexg.PriceLimitFetcher](ex); ok {
-				if list, err := f.FetchPriceLimits(ins.Symbol, time.Now().Add(-48*time.Hour).UnixMilli(), 3, nil); err == nil && len(list) > 0 {
-					last := list[len(list)-1]
-					rec.up, rec.down = last.Upper, last.Lower
-				}
-			}
-			if f, ok := exgvenue.Capability[banexg.TickerFetcher](ex); ok {
-				if t, err := f.FetchTicker(ins.Symbol, nil); err == nil && t != nil {
-					if rec.up <= 0 && rec.down <= 0 {
-						rec.up, rec.down = t.UpperLimit, t.LowerLimit
-					}
-					rec.last = t.Last
-				}
-			}
+		return mc.Data.Exchange()
+	}
+	return nil
+}
+
+// venueQuote asks the venue (through banexg's unified capabilities, no venue names) for the day's price band of a
+// contract and, with wantLast, its price now (0 = unknown). The band is asked once per symbol and trading day,
+// also when the answer is empty but not when a request failed. The price prices a close order: it is never kept.
+func (b *RollBook) venueQuote(ex banexg.Venue, symbol string, day int32, wantLast bool) (up, down, last float64) {
+	key := fmt.Sprintf("%s|%d", symbol, day)
+	b.rmu.Lock()
+	rec, known := b.limits[key]
+	b.rmu.Unlock()
+	if ex == nil || known && !wantLast {
+		return rec.up, rec.down, 0
+	}
+	answered := true
+	if f, ok := exgvenue.Capability[banexg.PriceLimitFetcher](ex); ok && !known {
+		list, err := f.FetchPriceLimits(symbol, time.Now().Add(-48*time.Hour).UnixMilli(), 3, nil)
+		if err != nil {
+			answered = false
+		} else if len(list) > 0 {
+			rec.up, rec.down = list[len(list)-1].Upper, list[len(list)-1].Lower
 		}
 	}
-	b.rmu.Lock()
-	b.limits[key] = rec
-	b.rmu.Unlock()
-	return rec
+	noBand := rec.up <= 0 && rec.down <= 0
+	if _, ok := exgvenue.Capability[banexg.TickerFetcher](ex); ok && (wantLast || !known && noBand) {
+		t, err := exgvenue.FetchTicker(ex, symbol, 0, nil)
+		if err != nil {
+			answered = false
+		} else if t != nil {
+			if !known && noBand {
+				rec.up, rec.down = t.UpperLimit, t.LowerLimit
+			}
+			last = t.Last
+		}
+	}
+	if !known && answered {
+		b.rmu.Lock()
+		b.limits[key] = rec
+		b.rmu.Unlock()
+	}
+	return rec.up, rec.down, last
 }
 
 func (x *LiveRoll) Working(od *ormo.InOutOrder) bool {

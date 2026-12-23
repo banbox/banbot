@@ -326,7 +326,7 @@ run_policy:
 ### 6. 价格与爬虫进度
 
 - Runtime 持有 `marketstate.MarketState`，调用方经 `deps.Market.Prices` / `deps.Market.PairCopied` 直接调用 `PriceState`、`PairCopiedState` 方法（带时间戳参数，便于测试）；没有包级价格表或进度表。
-- 实盘价格：`(*PriceState).RefreshLatestPriceAt(nowMS, exchange, catalog, ins)` 用传入的交易所调 `FetchTickers`（ticker 符号经 `Catalog.ResolveExchange` 映射为品种），每个 `PriceState` 3 秒节流；刷新后该品种仍无 `PriceExpireMS` 内的有效价格则返回错误。
+- 实盘价格：`(*PriceState).RefreshLatestPriceAt(nowMS, exchange, catalog, ins)` 用传入的交易所调 `FetchTickers`（绕过适配器的行情磁盘缓存；ticker 符号经 `Catalog.ResolveExchange` 映射为品种），每个 `PriceState` 3 秒节流；刷新后该品种仍无 `PriceExpireMS` 内的有效价格则返回错误。
 
 ### 7. 停止与清理
 
