@@ -3,6 +3,7 @@ package safeguard
 import (
 	"errors"
 	"fmt"
+	"github.com/banbox/banbot/biz/control"
 	"os"
 	"path/filepath"
 	"slices"
@@ -188,5 +189,5 @@ func (p approvalPorts) CoreReady() bool { return p.h.Deps.Core != nil }
 func (p approvalPorts) Kill() *core.KillSwitch { return p.h.Deps.Kill }
 
 func (p approvalPorts) TripKillSwitch(reason, by, account string) {
-	p.h.tripKillSwitch(reason, by, account)
+	p.h.tripKillSwitch(control.RemoteSourceSystem, reason, by, account)
 }

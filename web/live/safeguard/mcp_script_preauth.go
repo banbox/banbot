@@ -465,15 +465,15 @@ func (h *Safeguard) revokeScriptPreAuth(ctx context.Context, _ *Safeguard, a scr
 	if rerr != nil {
 		return control.ScriptPreAuth{}, common.LiveToolError("storage", "script_preauth", "cannot revoke rule")
 	}
-	h.recordScriptControl(identity.Account, identity.Actor, "script_preauth_revoked", out.ID)
+	h.recordScriptControl(control.RemoteSourceMCP, identity.Account, identity.Actor, "script_preauth_revoked", out.ID)
 	control.NotifyApproval(h.Deps.Notifications, "script_preauth_revoked", identity.Account, "script_preauth "+out.ID+" revoked by "+identity.Actor,
 		map[string]any{"script": out.Script})
 	return out, nil
 }
 
-func (h *Safeguard) recordScriptControl(account, actor, action, status string) {
+func (h *Safeguard) recordScriptControl(source, account, actor, action, status string) {
 	if h.Remote != nil {
-		h.Remote.RecordControlEvent(account, actor, action, status)
+		h.Remote.RecordControlEvent(source, account, actor, action, status)
 	}
 }
 

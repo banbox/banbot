@@ -71,7 +71,7 @@ func (h *Orders) ControlOps() []op.Op {
 				if err != nil {
 					return op.Ack{}, fiber.NewError(fiber.StatusBadGateway, "order halt reset failed: "+err.Error())
 				}
-				h.Remote.RecordControlEvent(account, by, "order_halt", "reset")
+				h.Remote.RecordControlEvent(ctl.RemoteSourceWeb, account, by, "order_halt", "reset")
 				return op.Ack{OK: true}, nil
 			}),
 		common.AccountOp(h.Core, op.Meta{Name: "get_open_gate", Path: "/open_gate", Level: op.Read, Idempotent: true,
@@ -110,7 +110,7 @@ func (h *Orders) ControlOps() []op.Op {
 				if *in.AllowOpen {
 					state = "open"
 				}
-				h.Remote.RecordControlEvent(account, by, "open_gate", state)
+				h.Remote.RecordControlEvent(ctl.RemoteSourceWeb, account, by, "open_gate", state)
 				return &gate, nil
 			}),
 		common.AccountOp(h.Core, op.Meta{Name: "get_config_yaml", Path: "/config", Level: op.Read, Idempotent: true, NoStore: true,

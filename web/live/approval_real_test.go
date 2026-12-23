@@ -594,6 +594,7 @@ func TestRealKillSwitchLifecycle(t *testing.T) {
 		t.Fatalf("state %+v", h.Deps.Kill.State())
 	}
 	notes.waitFor(t, "kill_switch_tripped")
+	assertKillAudit(t, h, control.RemoteSourceWeb, "desk", "tripped")
 	if _, err := os.Stat(filepath.Join(dir, control.KillSwitchFile)); err != nil {
 		t.Fatalf("trip was not persisted: %v", err)
 	}
@@ -626,6 +627,7 @@ func TestRealKillSwitchLifecycle(t *testing.T) {
 		t.Fatalf("reset returned %d %s", status, body)
 	}
 	notes.waitFor(t, "kill_switch_reset")
+	assertKillAudit(t, h, control.RemoteSourceWeb, "approver", "reset")
 	if h.Deps.Kill.Tripped() {
 		t.Fatal("reset did not clear the switch")
 	}
@@ -732,6 +734,7 @@ func TestMCPKillSwitchTools(t *testing.T) {
 		t.Fatalf("trip failed: %s %+v", raw, h.Deps.Kill.State())
 	}
 	notes.waitFor(t, "kill_switch_tripped")
+	assertKillAudit(t, h, control.RemoteSourceMCP, "operator/test-client", "tripped")
 	reader, readerCtx := liveMCPSession(t, app, "reader", "acc")
 	rl, _ := reader.ListTools(readerCtx, nil)
 	for _, tool := range rl.Tools {
@@ -867,5 +870,14 @@ func TestRealApprovalsDoNotTouchPaperNotifications(t *testing.T) {
 	preview := getLiveApproval(t, app, id)["preview"].(map[string]any)["notional"].(map[string]any)["USDT"].(float64)
 	if preview != 100 {
 		t.Fatalf("paper notional gained a slippage buffer: %v", preview)
+	}
+}
+
+// The audit filter of the page selects by source, so a kill switch event must carry where it was asked for.
+func assertKillAudit(t *testing.T, h *apiHandlers, source, actor, status string) {
+	t.Helper()
+	rows, err := h.Remote.RemoteAudit(control.RemoteAuditFilter{Account: "acc", Source: source, Action: "kill_switch", Limit: 10})
+	if err != nil || len(rows) == 0 || rows[0].Actor != actor || rows[0].Status != status {
+		t.Fatalf("kill switch audit of source %q: %+v (%v)", source, rows, err)
 	}
 }

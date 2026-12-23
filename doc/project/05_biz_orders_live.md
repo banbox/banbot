@@ -75,7 +75,7 @@
 | `biz/control/remote_command_approval.go` | MCP 写入审批的派发：`DispatchApprovedMCP`、`checkMCPBoundary`、审批平仓与审批入场暂停（见「MCP 写入审批」） |
 | `biz/control/remote_command_enter.go` | `force_enter`（`runForceEnter`）与账户入场暂停 `set_entry_pause`（`runEntryPause`、`EntryPauseUntil`） |
 | `biz/control/remote_command_job.go` | 策略任务控制：`RemoteJobID`/`RemoteJobControl`、`set_job_params`、`set_job_enabled`（`runJobControl`、`JobControls`） |
-| `biz/control/remote_audit.go` | 远程命令审计：`RemoteAuditRecord`、异步写入队列与 JSONL 文件、按账户查询 |
+| `biz/control/remote_audit.go` | 远程命令审计：`RemoteAuditRecord`、异步写入队列与 JSONL 文件、按账户查询；`RecordControlEvent` 记控制面事件（急停、订单停机复位、开仓开关、脚本预授权），来源取请求实际出处（网页 `web`、Agent 工具 `mcp`、运行时自行触发 `system`） |
 | `biz/control/script_preauth.go` | 脚本预授权守卫 `ScriptPreAuthGuard`：规则存储、全局闸门、意图预留（`CheckIntent`/`ScriptReservation`）、随熔断闩锁；`ScriptPreAuthOf`/`BindScriptPreAuth` 存取运行时的守卫 |
 | `biz/control/killswitch_guard.go` | 熔断守卫：`CheckKillSwitch(k, source)`、`EnableKillSwitchPersistence(k, dataDir, notifier)`、`NotifyApproval` |
 | `biz/control/remote_notification_test_action.go` | 设置页通知测试动作 |

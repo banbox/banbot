@@ -185,7 +185,7 @@ func (h *Safeguard) ScriptPreAuthOps() []op.Op {
 				if rerr != nil {
 					return control.ScriptPreAuth{}, &mcp.ToolError{Code: mcp.CodeInternal, Stage: "storage", Reason: "cannot revoke rule"}
 				}
-				h.recordScriptControl(p.Account, p.User, "script_preauth_revoked", out.ID)
+				h.recordScriptControl(control.RemoteSourceWeb, p.Account, p.User, "script_preauth_revoked", out.ID)
 				control.NotifyApproval(h.Deps.Notifications, "script_preauth_revoked", p.Account, "script_preauth "+out.ID+" revoked by "+p.User, map[string]any{"script": out.Script})
 				return out, nil
 			},
@@ -211,7 +211,7 @@ func (h *Safeguard) ScriptPreAuthOps() []op.Op {
 				if rerr := g.Resume(p.User); rerr != nil {
 					return scriptPreAuthStatus{}, conflictErr(rerr.Error())
 				}
-				h.recordScriptControl(p.Account, p.User, "script_trading", "resumed")
+				h.recordScriptControl(control.RemoteSourceWeb, p.Account, p.User, "script_trading", "resumed")
 				return h.readScriptPreAuthStatus(g), nil
 			},
 		}.Bind(h),
@@ -338,7 +338,7 @@ func (h *Safeguard) executeScriptApproval(ctx context.Context, store *ScriptProp
 	if err := it.apply(ctx); err != nil {
 		return fail("failed", "apply failed: "+err.Error(), mcp.CodeConflict)
 	}
-	h.recordScriptControl(account, user, "script_"+it.Kind, it.Script)
+	h.recordScriptControl(control.RemoteSourceWeb, account, user, "script_"+it.Kind, it.Script)
 	control.NotifyApproval(h.Deps.Notifications, "script_"+it.Kind+"_approved", account, it.Kind+" of script "+it.Script+" approved by "+user, map[string]any{"approval_id": it.ID})
 	return store.finish(it.ID, "approved", "", nil), nil
 }
@@ -362,7 +362,7 @@ func (h *Safeguard) scriptHashKnown(ctx context.Context, name, hash string) bool
 }
 
 func (h *Safeguard) afterRuleCreated(account, user string, r control.ScriptPreAuth) {
-	h.recordScriptControl(account, user, "script_preauth_created", r.ID)
+	h.recordScriptControl(control.RemoteSourceWeb, account, user, "script_preauth_created", r.ID)
 	control.NotifyApproval(h.Deps.Notifications, "script_preauth_created", account, "script_preauth created: "+r.Summary()+" by "+user,
 		map[string]any{"script": r.Script, "approval_id": r.ID})
 }

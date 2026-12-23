@@ -51,9 +51,9 @@ func (h *Safeguard) StopKillSwitchPersistence() {
 	}
 }
 
-func (h *Safeguard) tripKillSwitch(reason, by, account string) core.KillSwitchState {
+func (h *Safeguard) tripKillSwitch(source, reason, by, account string) core.KillSwitchState {
 	st := h.Deps.Kill.Trip(reason, by)
-	h.Remote.RecordControlEvent(account, by, "kill_switch", "tripped")
+	h.Remote.RecordControlEvent(source, account, by, "kill_switch", "tripped")
 	return st
 }
 
@@ -145,7 +145,7 @@ func (h *Safeguard) KillSwitchOps() []op.Op {
 					if reason == "" {
 						reason = "manual"
 					}
-					h.tripKillSwitch(reason, p.User, p.Account)
+					h.tripKillSwitch(control.RemoteSourceWeb, reason, p.User, p.Account)
 				case "reset":
 					if !admin {
 						return killSwitchStatus{}, forbiddenErr()
@@ -163,7 +163,7 @@ func (h *Safeguard) KillSwitchOps() []op.Op {
 					if a := h.Approvals; a != nil {
 						a.ResetFailures()
 					}
-					h.Remote.RecordControlEvent(p.Account, p.User, "kill_switch", "reset")
+					h.Remote.RecordControlEvent(control.RemoteSourceWeb, p.Account, p.User, "kill_switch", "reset")
 				}
 				return h.killSwitchView(admin, writer), nil
 			},
