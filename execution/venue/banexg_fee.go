@@ -9,6 +9,7 @@ import (
 	"github.com/banbox/banbot/execution/ledger"
 	exgvenue "github.com/banbox/banbot/exg/venue"
 	"github.com/banbox/banexg"
+	"github.com/banbox/banexg/errs"
 )
 
 // settledFee is a fee in the instrument's settlement currency. offCash is the part the venue charged in another
@@ -106,7 +107,9 @@ func (a *BanexgAdapter) settleFee(ctx context.Context, fee *banexg.Fee, instrume
 }
 
 // assetRate is the price of one unit of from in to at atMS: the open of that minute on a market of the pair, direct
-// or inverse. The open of a minute never changes, so a repeated query of one order values its fee the same.
+// or inverse. The open of a minute never changes, so a repeated query of one order values its fee the same. A price
+// that cannot be read now (network, or a minute the venue has not published yet) is a transient error
+// (account.TransientAccountReadError): the account stays unready and retries instead of freezing.
 func (a *BanexgAdapter) assetRate(ctx context.Context, from, to string, atMS int64) (dnum.Dec, error) {
 	const minuteMS int64 = 60000
 	minute := atMS / minuteMS * minuteMS
@@ -119,11 +122,11 @@ func (a *BanexgAdapter) assetRate(ctx context.Context, from, to string, atMS int
 		symbol  string
 		inverse bool
 	}{{from + "/" + to + ":" + to, false}, {from + "/" + to, false}, {to + "/" + from + ":" + from, true}, {to + "/" + from, true}} {
+		if _, e := a.exchange.GetMarket(pair.symbol); e != nil {
+			continue // not a pair of this venue: it must not hide the failure of one that is
+		}
 		var rows []*banexg.Kline
 		err := a.invoke(ctx, func() error {
-			if _, e := a.exchange.GetMarket(pair.symbol); e != nil {
-				return e
-			}
 			fetcher, e := exgvenue.Require[banexg.OHLCVFetcher](a.exchange)
 			if e != nil {
 				return e
@@ -151,5 +154,6 @@ func (a *BanexgAdapter) assetRate(ctx context.Context, from, to string, atMS int
 			return rate, nil
 		}
 	}
-	return dnum.Zero, errors.Join(fmt.Errorf("execution: no %s/%s price at %d for a fee charged in %s", from, to, atMS, from), failure)
+	// the transient code first: it classifies the whole error, whatever the last read failed with
+	return dnum.Zero, errors.Join(errs.NewMsg(errs.CodeSystemBusy, "execution: no %s/%s price at %d for a fee charged in %s", from, to, atMS, from), failure)
 }

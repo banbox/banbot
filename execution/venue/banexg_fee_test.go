@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/banbox/banbot/execution/account"
 	"github.com/banbox/banbot/execution/dnum"
 	"github.com/banbox/banbot/execution/ledger"
 	"github.com/banbox/banbot/execution/store"
@@ -224,5 +225,33 @@ func TestBanexgExternalFeeInAnotherAsset(t *testing.T) {
 	// a buy of a perpetual moves no cash but its fee, and that fee was not paid in USDT
 	if !snapshot.AccountSettledCash.Equal(intentPrice("1000")) || !snapshot.ActualPositions[0].Fees.Equal(intentPrice("1.3")) {
 		t.Fatalf("cash %s fees %s", snapshot.AccountSettledCash, snapshot.ActualPositions[0].Fees)
+	}
+}
+
+type netFailSession struct{ *bnbSession }
+
+func (s netFailSession) FetchOHLCV(string, string, int64, int, map[string]any) ([]*banexg.Kline, *errs.Error) {
+	return nil, errs.NewMsg(errs.CodeNetFail, "connection reset")
+}
+
+// A price that cannot be read now (the network, or a minute candle the venue has not published yet) leaves the
+// account unready and retried, never frozen: the fill is real and its fee can be valued later.
+func TestBanexgFeePriceFailureIsTransient(t *testing.T) {
+	_, _, base, _, config := banexgFixture(t)
+	raw := feeOrder("c", banexg.Fee{Currency: "BNB", Cost: .001}, banexg.Fee{Currency: "BNB", Cost: .001})
+	for name, exchange := range map[string]banexg.Venue{
+		"network":        netFailSession{&bnbSession{fakeBanexgSession: base}},
+		"minute missing": &bnbSession{fakeBanexgSession: base},
+	} {
+		t.Run(name, func(t *testing.T) {
+			adapter, err := NewBanexgAdapter(context.Background(), exchange, config)
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, err = adapter.orderFee(context.Background(), raw, ledgerInstrument())
+			if err == nil || !account.TransientAccountReadError(err) {
+				t.Fatalf("not transient: %v", err)
+			}
+		})
 	}
 }
