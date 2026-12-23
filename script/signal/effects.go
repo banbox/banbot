@@ -128,7 +128,7 @@ func (r *Runner) applyEffects(e *entry, spec *Spec, j job, res *script.Result) {
 			Script: spec.ID, Hash: spec.Hash, Event: event, Seq: seq, Symbol: sym, TimeFrame: j.tf,
 			Intent: in, Act: spec.Act, Env: r.env(spec.Act),
 		}
-		if err := r.opt.Intents.SubmitIntent(e.ctx, call); err != nil {
+		if _, err := r.opt.Intents.SubmitIntent(e.ctx, call); err != nil {
 			log.Warn("script signal: submit intent fail", zap.String("script", spec.ID), zap.String("id", call.CommandID()), zap.Error(err))
 			e.blocked.Add(1)
 			r.sendSystem(e, spec, j, "warn", "trade intent rejected: "+err.Error(), "blocked")

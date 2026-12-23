@@ -107,6 +107,9 @@ type Intent struct {
 	Side   string         `json:"side,omitempty"` // long|short
 	Tag    string         `json:"tag,omitempty"`
 	Args   map[string]any `json:"args,omitempty"` // stopLossPct, takeProfitPct, costRate, leverage, ...
+	// OrderID and Price address one order (exit by id, set_stop). ctx does not fill them yet.
+	OrderID int64   `json:"orderId,omitempty"`
+	Price   float64 `json:"price,omitempty"`
 }
 
 // UICmd is a display command for the UI bus (ui_cmd SSE / WS).
@@ -130,6 +133,7 @@ type Providers struct {
 	Intents IntentSink
 	UI      UISink
 	KV      KVStore
+	Market  MarketReader // ctx.data.ticker/funding; not bound to scripts yet
 }
 
 // DataReader is the read-only data face. Implementations MUST enforce

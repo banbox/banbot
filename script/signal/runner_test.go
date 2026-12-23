@@ -52,11 +52,11 @@ type sinkRec struct {
 	err   error
 }
 
-func (s *sinkRec) SubmitIntent(_ context.Context, c IntentCall) error {
+func (s *sinkRec) SubmitIntent(_ context.Context, c IntentCall) (IntentResult, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.calls = append(s.calls, c)
-	return s.err
+	return IntentResult{Submitted: s.err == nil}, s.err
 }
 func (s *sinkRec) n() int { s.mu.Lock(); defer s.mu.Unlock(); return len(s.calls) }
 

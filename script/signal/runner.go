@@ -110,11 +110,11 @@ func (o *Options) defaults() {
 	}
 }
 
-type triggerKind int
+type triggerKind = TriggerKind
 
 const (
-	triggerBar triggerKind = iota
-	triggerCron
+	triggerBar  = TriggerBar
+	triggerCron = TriggerCron
 )
 
 type job struct {
@@ -313,6 +313,9 @@ func Validate(spec Spec) error {
 func (r *Runner) Apply(spec Spec) error {
 	if spec.ID == "" || spec.Prog == nil {
 		return errors.New("scriptsignal: spec needs an id and a program")
+	}
+	if err := spec.Act.Unsupported(); err != nil {
+		return err
 	}
 	tfs, pairs, err := resolveTriggers(spec)
 	if err != nil {
@@ -602,7 +605,7 @@ func (r *Runner) run(e *entry, spec *Spec, j job) (err error) {
 	}()
 	ctx := e.ctx
 	input := map[string]any{
-		"trigger": map[triggerKind]string{triggerBar: "bar", triggerCron: "cron"}[j.kind],
+		"trigger": string(j.kind),
 		"symbol":  j.pair, "tf": j.tf, "account": spec.Act.Account,
 	}
 	asOf := j.end

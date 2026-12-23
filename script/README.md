@@ -17,7 +17,8 @@
 | `shared.go` | `SharedSet`：同一进程所有者的脚本目录共用一套 Store 与 Registry，激活/回滚对所有宿主生效 |
 | `kb_ref.go` | 把知识库 script 主题中的标记替换为由 `Specs` 生成的 API 参考 |
 | `hosts/` | `script.Providers` 在 Go 侧的实现（读行情/订单/账户；因子 runner 脚本钩子适配 `runner_hooks.go`） |
-| `signal/` | 信号脚本 `Runner`：每个脚本串行、不同脚本并发，互不阻塞 |
+| `rules.go` | 意图动作与 signal 入口名常量、`MarketReader`（行情/资金费率接口，尚未绑定到 ctx） |
+| `signal/` | 信号脚本 `Runner`：每个脚本串行、不同脚本并发，互不阻塞；`rules.go`/`botapi.go` 为规则的类型定义（运行器尚不支持的设置会被拒绝） |
 | `stratjs/` | `js:<name>` 脚本策略，把 `SlotSpec` 策略程序适配为 time_series `TradeStrat`；示例 `examples/ma_cross.js` |
 
 ## 脚本约定

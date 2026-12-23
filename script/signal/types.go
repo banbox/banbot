@@ -42,6 +42,15 @@ type Activation struct {
 	Actor        string              `json:"actor,omitempty"`
 	Source       string              `json:"source,omitempty"`
 	UpdatedMS    int64               `json:"updated_ms,omitempty"`
+
+	// Rule settings the runner does not enforce yet; see Unsupported.
+	Params      map[string]any `json:"params,omitempty"`  // overrides of meta.params
+	TickMS      int64          `json:"tick_ms,omitempty"` // onTick interval
+	OrderEvents []string       `json:"order_events,omitempty"`
+	DryRun      bool           `json:"dry_run,omitempty"` // record would_* events instead of submitting
+	ExpiresMS   int64          `json:"expires_ms,omitempty"`
+	Limits      Limits         `json:"limits,omitzero"`
+	OrderFilter *OrderFilter   `json:"order_filter,omitempty"`
 }
 
 // HasCap reports whether the activation grants c.
@@ -121,7 +130,7 @@ func (c IntentCall) CommandID() string {
 
 // IntentSink executes (or queues) an authorized intent.
 type IntentSink interface {
-	SubmitIntent(ctx context.Context, call IntentCall) error
+	SubmitIntent(ctx context.Context, call IntentCall) (IntentResult, error)
 }
 
 // FailureReporter receives per-script failures (script.Registry.ReportFailure).

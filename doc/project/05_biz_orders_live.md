@@ -175,7 +175,7 @@
 | `runtime/live_shell.go` | `LiveShell`：execution 机器人借用的外壳。`NewShell` 绑定 `trader.Trader` 与 lifecycle；`StartWebAPI(start WebAPIStarter)`/`PublishSeries` 管理仪表盘 API 句柄（`runtime` 不依赖 `web`：服务器由 entry 经 `WebAPIStarter` 启动，`SeriesPublisher` 是它向外暴露的最小接口）；`schedulerForRun`/`currentTimeMS` 供维护任务取用；`runtimeShutdownLifecycle` 把停止/等待钩子接入 `runtime`；关停相位 `runShutdownPhases`（先逆序 stop 再 join）。不下单、不驱动行情 provider |
 | `runtime/live_hooks.go` | execution 路径的运行时钩子 `liveHooks`（`BindFactorTSJobs` 末尾的 `bindLiveHooks`）：加载策略绩效、批量回调触发、策略关停钩子、向仪表盘转发行情行的观察者队列 |
 | `runtime/script_signal.go` / `script_signal_reader.go` | `StartScriptSignal`：把 `script/signal` 信号运行器接入运行时（注册表订阅、远程命令控制器、Telegram 提供者、通知与意图出口、已收盘 K 线读取器） |
-| `script/signal/` | 信号运行器内核（`runner.go` 触发与每脚本串行队列、全局并发上限；`effects.go` 通知与交易意图闸门；`throttle.go` 通知节流；`state.go` ctx.state 文件存储；`activations.go` 启用配置存储；`kv.go` ctx.kv 文件存储）；只依赖 `script` 契约与小接口 |
+| `script/signal/` | 信号运行器内核（`runner.go` 触发与每脚本串行队列、全局并发上限；`effects.go` 通知与交易意图闸门；`throttle.go` 通知节流；`state.go` ctx.state 文件存储；`activations.go` 启用配置存储；`kv.go` ctx.kv 文件存储；`rules.go` 规则的触发/限额/事件/回放类型与 `botapi.go` 机器人规则 API 的 JSON 类型——仅为接口定义：`Replay` 返回 `ErrNotSupported`，`Activation.Unsupported` 列出的字段会使运行器拒绝该启用配置）；只依赖 `script` 契约与小接口 |
 | `runtime/live_crons.go` | 维护任务的唯一注册点：`StartExecutionRobotCrons`/`ExecutionRobotCronOptions`/`registerExecutionRobotCrons`（execution 路径的任务集合，见「execution 路径的维护任务」）与各任务实现，cron 注册（`*WithRuntime` 版本）：小时线补齐 `fetchHourKlinesFromWithRuntime`、市场加载、K 线延迟监控（含 `close_on_stuck`）、10 分钟收数汇总、策略输出落盘；`runtimeRunGate` 防止同一任务重入；`sendRuntimeMessage` |
 
 均为非测试文件；测试见 `runtime/live_*_test.go` 与 `runtime/script_signal_test.go`。

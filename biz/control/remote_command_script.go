@@ -30,6 +30,7 @@ const (
 	RemoteActionScriptRollback = "script_rollback"
 	RemoteActionScriptEnter    = "script_enter"
 	RemoteActionScriptExit     = "script_exit"
+	RemoteActionScriptSetStop  = "script_set_stop" // not served yet
 
 	// RemoteSourceScript marks commands emitted by the signal runner itself.
 	RemoteSourceScript = "script"
@@ -62,7 +63,11 @@ type RemoteScript struct {
 	StopLossPct   float64 `json:"stop_loss_pct,omitempty"`
 	TakeProfit    float64 `json:"take_profit,omitempty"`
 	TakeProfitPct float64 `json:"take_profit_pct,omitempty"`
-	CommandID     string  `json:"command_id,omitempty"`
+	// not served yet: an intent that sets one of these is refused
+	OrderID   int64   `json:"order_id,omitempty,string"`
+	StopPrice float64 `json:"stop_price,omitempty"`
+	Leverage  float64 `json:"leverage,omitempty"`
+	CommandID string  `json:"command_id,omitempty"`
 }
 
 // RemoteScriptInfo describes one enabled script for Telegram/Web/MCP.
@@ -379,6 +384,9 @@ func (s *RemoteCommandService) runScriptIntent(cmd RemoteCommand) (*RemoteComman
 	}
 	if sc.Carrier == "" {
 		return nil, errs.NewMsg(errs.CodeParamRequired, "carrier strategy required")
+	}
+	if sc.OrderID != 0 || sc.StopPrice != 0 || sc.Leverage != 0 {
+		return nil, errs.NewMsg(errs.CodeNotSupport, "script intents do not support order_id, stop_price or leverage yet")
 	}
 	real, _ := s.scriptEnvFlags(cmd.Account)
 	if reason := s.scriptTradeBlock(cmd.Account, sc.ID, sc.Hash); reason != "" {

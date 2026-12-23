@@ -565,24 +565,30 @@ type scriptIntentSink struct{ s *ScriptSignal }
 
 // SubmitIntent turns an authorized intent into a remote command; the command
 // service applies idempotency, audit and the final account checks.
-func (k scriptIntentSink) SubmitIntent(_ context.Context, c scriptsignal.IntentCall) error {
-	action := control.RemoteActionScriptEnter
-	if c.Intent.Action == "exit" {
+func (k scriptIntentSink) SubmitIntent(_ context.Context, c scriptsignal.IntentCall) (scriptsignal.IntentResult, error) {
+	var none scriptsignal.IntentResult
+	var action string
+	switch c.Intent.Action {
+	case script.ActionEnter:
+		action = control.RemoteActionScriptEnter
+	case script.ActionExit:
 		action = control.RemoteActionScriptExit
+	default:
+		return none, fmt.Errorf("unsupported intent %q", c.Intent.Action)
 	}
 	sc := &control.RemoteScript{
 		ID: c.Script, Hash: c.Hash, Carrier: c.Act.Carrier, MaxCost: c.Act.MaxCost, Event: c.Event, Seq: c.Seq,
 		Symbol: c.Symbol, Side: c.Intent.Side, Cost: c.Act.MaxCost, CommandID: c.CommandID(),
 	}
 	if err := applyIntentArgs(sc, c.Intent); err != nil {
-		return err
+		return none, err
 	}
-	_, err := k.s.svc.Run(control.RemoteCommand{
+	res, err := k.s.svc.Run(control.RemoteCommand{
 		Source: control.RemoteSourceScript, Actor: "script:" + c.Script, Principal: "script:" + c.Script,
 		Account: k.s.accountForCommand(c.Act.Account), Action: action, Idempotency: c.CommandID(),
 		Confirmed: c.Act.Confirmed, Script: sc,
 	})
-	return errToError(err)
+	return scriptsignal.IntentResult{Submitted: res != nil && (res.Submitted || res.CloseNum > 0)}, errToError(err)
 }
 
 // applyIntentArgs copies the arguments of an intent into the command. An argument that the live path cannot honour
