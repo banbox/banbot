@@ -943,6 +943,7 @@ type downloadWriteOps interface {
 	AwaitKlineTimestamp(sid int32, timeFrame string, timeMS int64) *errs.Error
 	AwaitKlineCoverage(sid int32, timeFrame string, startMS, endMS int64) *errs.Error
 	UpdateKRange(exs *orm.Instrument, timeFrame string, startMS, endMS int64) *errs.Error
+	CoverQuietGap(exs *orm.Instrument, timeFrame string, from, to int64) *errs.Error
 	UpdateBigHyper(exs *orm.Instrument, timeFrame string, startMS, endMS int64) *errs.Error
 }
 
@@ -962,6 +963,10 @@ func (o seriesWriteOps) AwaitKlineCoverage(sid int32, timeFrame string, startMS,
 
 func (o seriesWriteOps) UpdateKRange(exs *orm.Instrument, timeFrame string, startMS, endMS int64) *errs.Error {
 	return series.On(o.sess).UpdateKRange(o.ctx, exs, timeFrame, startMS, endMS, false, true)
+}
+
+func (o seriesWriteOps) CoverQuietGap(exs *orm.Instrument, timeFrame string, from, to int64) *errs.Error {
+	return series.On(o.sess).CoverQuietGap(o.ctx, exs, timeFrame, from, to)
 }
 
 func (o seriesWriteOps) UpdateBigHyper(exs *orm.Instrument, timeFrame string, startMS, endMS int64) *errs.Error {
@@ -990,6 +995,17 @@ func (r *downloadRun) publishDownloaded(ops downloadWriteOps, marker *insMarker,
 			if waitErr := ops.AwaitKlineCoverage(exs.ID, timeFrame, res.realStart, realStop); waitErr != nil {
 				marker.retain()
 				outErr = waitErr
+			}
+		}
+	}
+	if outErr == nil && res.saveNum > 0 {
+		// minutes without a trade at the head of a fetched range: a later bar proves the venue has passed them
+		for _, item := range res.succDown {
+			if item.Start < res.realStart && res.realStart < item.Stop {
+				if outErr = ops.CoverQuietGap(exs, timeFrame, item.Start, res.realStart); outErr != nil {
+					marker.retain()
+				}
+				break
 			}
 		}
 	}

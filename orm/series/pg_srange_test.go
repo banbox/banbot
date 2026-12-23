@@ -108,29 +108,29 @@ VALUES ($1, $2, 1, 1, 1, 1, 1, 1, 1, 1)`, sid, base+index*60_000); execErr != ni
 		}
 	}
 	agg := orm.NewKlineAgg("5m", "1m", "", "", "", "", "")
-	if _, _, err = On(q).refreshAggPg(ctx, orm.BarFamilyByName(orm.BarFamilyCrypto), agg, sid, base, base+300_000, "", 0); err != nil {
+	if _, _, err = On(q).refreshAggPg(ctx, orm.BarFamilyByName(orm.BarFamilyCrypto), agg, sid, base, base+300_000, ""); err != nil {
 		t.Fatal(err)
 	}
-	var count int
-	if scanErr := q.DB.QueryRow(ctx, `SELECT count(*) FROM bar_crypto_5m WHERE sid = $1 AND time = $2`, sid, base).Scan(&count); scanErr != nil {
+	var volume float64
+	if scanErr := q.DB.QueryRow(ctx, `SELECT volume FROM bar_crypto_5m WHERE sid = $1 AND time = $2`, sid, base).Scan(&volume); scanErr != nil {
 		t.Fatal(scanErr)
 	}
-	if count != 0 {
-		t.Fatal("stale aggregate survived an incomplete source bucket")
+	if volume != 4 {
+		t.Fatalf("bucket with a missing minute has volume %v, want the four stored ones", volume)
 	}
 	if _, execErr := q.DB.Exec(ctx, `
 INSERT INTO bar_crypto_1m (sid, time, open, high, low, close, volume, quote, buy_volume, trade_num)
 VALUES ($1, $2, 1, 1, 1, 1, 1, 1, 1, 1)`, sid, base+240_000); execErr != nil {
 		t.Fatal(execErr)
 	}
-	if _, _, err = On(q).refreshAggPg(ctx, orm.BarFamilyByName(orm.BarFamilyCrypto), agg, sid, base, base+300_000, "", 0); err != nil {
+	if _, _, err = On(q).refreshAggPg(ctx, orm.BarFamilyByName(orm.BarFamilyCrypto), agg, sid, base, base+300_000, ""); err != nil {
 		t.Fatal(err)
 	}
-	if scanErr := q.DB.QueryRow(ctx, `SELECT count(*) FROM bar_crypto_5m WHERE sid = $1 AND time = $2`, sid, base).Scan(&count); scanErr != nil {
+	if scanErr := q.DB.QueryRow(ctx, `SELECT volume FROM bar_crypto_5m WHERE sid = $1 AND time = $2`, sid, base).Scan(&volume); scanErr != nil {
 		t.Fatal(scanErr)
 	}
-	if count != 1 {
-		t.Fatal("complete source bucket was not rebuilt")
+	if volume != 5 {
+		t.Fatalf("complete source bucket was not rebuilt, volume %v", volume)
 	}
 }
 

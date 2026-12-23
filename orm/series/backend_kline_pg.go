@@ -205,7 +205,7 @@ func (pgSeries) AggregateBars(ctx context.Context, q *storage.Queries, job *aggJ
 	}
 	runs = splitAggRuns(runs, incomplete, unknown, job.item.MSecs)
 	for _, run := range runs {
-		saveStart, saveEnd, err := On(q).refreshAggPg(ctx, job.exs.BarFamily(), job.item, job.sid, run[0], run[1], job.aggFrom, job.delistMS)
+		saveStart, saveEnd, err := On(q).refreshAggPg(ctx, job.exs.BarFamily(), job.item, job.sid, run[0], run[1], job.aggFrom)
 		if err != nil {
 			return err
 		}

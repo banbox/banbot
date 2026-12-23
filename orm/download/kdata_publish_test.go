@@ -59,6 +59,9 @@ func (s *writeOpsStub) AwaitKlineCoverage(int32, string, int64, int64) *errs.Err
 func (s *writeOpsStub) UpdateKRange(*orm.Instrument, string, int64, int64) *errs.Error {
 	return s.step("update_krange")
 }
+func (s *writeOpsStub) CoverQuietGap(*orm.Instrument, string, int64, int64) *errs.Error {
+	return s.step("cover_gap")
+}
 func (s *writeOpsStub) UpdateBigHyper(_ *orm.Instrument, _ string, start, _ int64) *errs.Error {
 	if start == 0 {
 		return s.step("hyper0")
@@ -86,6 +89,10 @@ func TestPublishDownloadedMarkerAndOrder(t *testing.T) {
 		{"range update fails", res, "update_krange", []string{"await_ts", "update_krange"}, true, true},
 		{"coverage visibility timeout", res, "await_cover", []string{"await_ts", "update_krange", "await_cover"}, true, true},
 		{"big hyper fails", res, "hyper", []string{"await_ts", "update_krange", "await_cover", "hyper"}, true, true},
+		{"quiet head of a range", pipelineResult{saveNum: 1, realStart: 180_000, realEnd: 180_000, succDown: res.succDown}, "",
+			[]string{"await_ts", "update_krange", "await_cover", "cover_gap", "hyper"}, false, false},
+		{"quiet gap visibility timeout", pipelineResult{saveNum: 1, realStart: 180_000, realEnd: 180_000, succDown: res.succDown}, "cover_gap",
+			[]string{"await_ts", "update_krange", "await_cover", "cover_gap"}, true, true},
 		{"nothing stored still records fetched ranges", pipelineResult{succDown: res.succDown}, "", []string{"hyper"}, false, false},
 	}
 	for _, c := range cases {
