@@ -478,13 +478,13 @@ func (s *Store) feeCorrection(tx *StoreTxn, order ledger.StoredOrder, report led
 // offCashIncrement is what the report adds to the order's fee paid in another asset. Cumulative totals keep a
 // highwater beside the Book records of the order.
 func (s *Store) offCashIncrement(tx *StoreTxn, report ledger.FillReport) (dnum.Dec, error) {
-	if !report.Cumulative {
+	// a cumulative total only grows, so a report without any has nothing to add and costs no read
+	if !report.Cumulative || report.FeeOffCash.IsZero() {
 		return report.FeeOffCash, nil
 	}
 	k := &storeBookBackend{s: s, tx: tx}
 	var seen dnum.Dec
-	found, err := k.read(offCashPrefix+report.OrderID, &seen)
-	if err != nil || !found && report.FeeOffCash.IsZero() {
+	if _, err := k.read(offCashPrefix+report.OrderID, &seen); err != nil {
 		return dnum.Zero, err
 	}
 	return report.FeeOffCash.Sub(seen), k.write(offCashPrefix+report.OrderID, report.FeeOffCash)
