@@ -419,11 +419,13 @@ var pureAllowed = map[string][]string{
 
 // exgMayImport is the dependency order inside exg/: venue (capability access over banexg.Venue) is the base,
 // market (Markets/MarketCtx) builds on it, and calendarsync and rulemap are leaves that import no exg package.
+// venue/venuetest holds test stand-ins of banexg venues and imports none either.
 var exgMayImport = map[string][]string{
-	"exg/venue":        {},
-	"exg/market":       {"exg/venue"},
-	"exg/calendarsync": {},
-	"exg/rulemap":      {},
+	"exg/venue":           {},
+	"exg/venue/venuetest": {},
+	"exg/market":          {"exg/venue"},
+	"exg/calendarsync":    {},
+	"exg/rulemap":         {},
 }
 
 func TestExgLayering(t *testing.T) {
