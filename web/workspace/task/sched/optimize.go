@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"io"
 	"io/fs"
 	"os"
 	"os/exec"
@@ -238,7 +239,29 @@ func (s *Scheduler) runOptimize(task *ormu.Task, lease *Lease) error {
 	if err := s.startOptimizeCommand(task.ID, cmd); err != nil {
 		return err
 	}
-	return cmd.Wait()
+	if err := cmd.Wait(); err != nil {
+		if out, readErr := tailFile(log.Name(), tasks.LogLimit); readErr == nil {
+			return withReason(err, out)
+		}
+		return err
+	}
+	return nil
+}
+
+// tailFile returns up to limit bytes from the end of a file.
+func tailFile(path string, limit int64) (string, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return "", err
+	}
+	defer f.Close()
+	if info, err := f.Stat(); err == nil && info.Size() > limit {
+		if _, err := f.Seek(-limit, io.SeekEnd); err != nil {
+			return "", err
+		}
+	}
+	data, err := io.ReadAll(io.LimitReader(f, limit))
+	return string(data), err
 }
 
 // WorkbenchSpecFile is the file of an optimization task directory that holds its workbench settings.

@@ -196,6 +196,9 @@ func (h Host) MCPOps() []op.Op {
 					return op.Page[string]{}, err
 				}
 				lines, next, err := h.Service().SearchLog(task, in.Query, before, int64(in.Limit))
+				for i, line := range lines {
+					lines[i] = h.scrubLog(line)
+				}
 				return op.Page[string]{Items: lines, NextCursor: CursorPage(next)}, err
 			}),
 		devapi.Pure(devapi.McpMeta("update_bt_note", "Set the free-text note of a backtest task. Use it to record why a run matters; it changes only the note", op.Edit),

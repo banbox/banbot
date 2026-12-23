@@ -881,3 +881,22 @@ func assertKillAudit(t *testing.T, h *apiHandlers, source, actor, status string)
 		t.Fatalf("kill switch audit of source %q: %+v (%v)", source, rows, err)
 	}
 }
+
+// Locked password re-checks never hold back tripping the kill switch.
+func TestKillSwitchTripIsNotLocked(t *testing.T) {
+	app, h, _ := realApprovalApp(t, realApprovalConfig(), realOpts{})
+	const path = "/api/bot/kill_switch"
+	reset := func() int {
+		status, _, _ := jsonRequest(t, app, http.MethodPost, path, "approver", map[string]any{"action": "reset", "password": "wrong"})
+		return status
+	}
+	for range 5 {
+		reset()
+	}
+	if status := reset(); status != http.StatusTooManyRequests {
+		t.Fatalf("reset after 5 wrong passwords returned %d", status)
+	}
+	if status, _, body := jsonRequest(t, app, http.MethodPost, path, "approver", map[string]any{"action": "trip"}); status != http.StatusOK || !h.Deps.Kill.Tripped() {
+		t.Fatalf("trip while locked returned %d %s", status, body)
+	}
+}

@@ -1380,13 +1380,7 @@ ${m.holding()}: ${fmtDuration((td.exit_at - td.enter_at) / 1000)}`;
 						{m.draw_multi_orders()}
 					</label>
 				</div>
-				<Chart
-					class="min-h-0 overflow-hidden"
-					bind:this={kc}
-					ctx={kcCtx}
-					save={kcSave}
-					customLoad={true}
-				/>
+				<Chart class="min-h-0 overflow-hidden" bind:this={kc} ctx={kcCtx} save={kcSave} />
 				<div class="shrink-0 border-t border-base-300 px-3 py-2">
 					<RangeSlider
 						data={odNums}

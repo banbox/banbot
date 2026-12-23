@@ -79,13 +79,15 @@ bot backtest --datadir /path/to/data --no-default --config experiment.yml
 
 **用户级守卫。** `tool validate-config --user-level` 把所有 `--config` 文件和 `--config-data` 视为用户级（数据目录的 `config.yml`/`config.local.yml` 不算），其中的字面凭据产生警告 `secret_in_user_config`：键名含 secret、password、token、api_key、access_key、private_key 等，`accounts.*.prod/test` 下除 `uid` 外的值，以及内嵌口令的 URL。来自 `${VAR}` 的值、`*_env` 与 `*_file` 键不报。警告不使 `ok` 为 false，字段是配置路径，消息不含值，见 [CLI JSON 契约](./cli_json.md)。
 
-**快照脱敏。** 回测、优化与组合结果目录里的 `config.yml` 是脱敏副本：丢弃账户的 `prod`/`test` 与账户级 `api_server`、`venues`、市场的 `options`、`database.url`、`mail`，以及通知渠道（含账户级渠道）里名含 secret、token、password、key 的键和 `url`、`proxy`、`corp_id`、`chat_id`、`agent_id`、`touser`、`webhook`，`signal_push.secret`，`api_server` 的 `jwt_secret_key`、Turnstile 密钥、MCP 网关条目与用户口令/哈希，`llm_models.*.api_key`。
+**快照脱敏。** 回测、优化与组合结果目录里的 `config.yml` 是脱敏副本：丢弃账户的 `prod`/`test` 与账户级 `api_server`、`venues`、市场的 `options`、`database.url`、`mail`，以及通知渠道（含账户级渠道）里名含 secret、token、password、key 的键和 `url`、`proxy`、`corp_id`、`chat_id`、`agent_id`、`touser`、`webhook`，`signal_push.secret`，`api_server` 的 `jwt_secret_key`、Turnstile 密钥、MCP 网关条目与用户口令/哈希，`llm_models.*.api_key`。任何位置、键名像凭据的项（含 cookie、authorization、credential，以及 `universe.args` 里的 `api_key` 等自由参数），和内嵌口令的值（`user:password@`、连接串里的 `password=`、URL 的 `token=`）也会连键一起删除；重放该文件时这些值由本地配置或环境提供。
 
 ## 展示时区
 
 服务端默认用运行机器的本地时区显示日志、报告和通知。可在 YAML 顶层设置 `display_timezone: Asia/Shanghai`，或通过 `--tz America/New_York` 为单次命令指定时区。使用 `UTC` 可固定为 UTC。Banexg 与 Banta 的诊断日志也使用这个时区。
 
 Web 默认使用浏览器所在设备的本地时区，可在设置或 K 线图表中切换。浏览器会把输入的本地时间转成绝对时间再发起查询。命令行的时间范围参数按服务端展示时区解释无偏移时间。YAML 中没有偏移的时间按 UTC 读取，含偏移的 RFC3339 时间可明确指定所需时刻。
+
+K 线页（研究端 `/kline` 与仪表盘 K 线）打开后即加载上次的品种和周期，切换品种、周期或日期后自动刷新，「加载」按钮用于手动刷新。开始日期留空表示最近 500 根，结束日期留空或填当天表示到当前时刻并实时更新；日期未输完整或开始不早于结束时不会请求数据。研究端支持用地址参数直接打开，例如 `/kline?pair=ETH/USDT:USDT&tf=1h`。
 
 ## 完整Yaml配置
 > 您可使用环境变量替换配置中的敏感内容，比如`${bnb_user1_key}`

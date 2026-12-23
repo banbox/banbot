@@ -427,14 +427,20 @@ func redactConfigFields(value any) {
 	case map[string]any:
 		for key, child := range item {
 			lower := strings.ToLower(key)
-			if strings.Contains(lower, "secret") || strings.Contains(lower, "password") || strings.Contains(lower, "token") || lower == "pwd" || lower == "pwd_hash" || lower == "apikey" || lower == "api_key" || lower == "private_key" {
+			if SecretKey(key) || strings.Contains(lower, "secret") || strings.Contains(lower, "password") || strings.Contains(lower, "token") || lower == "pwd" || lower == "pwd_hash" || lower == "apikey" || lower == "api_key" || lower == "private_key" {
+				item[key] = redactedValue
+			} else if text, ok := child.(string); ok && embedsCredential(text) {
 				item[key] = redactedValue
 			} else {
 				redactConfigFields(child)
 			}
 		}
 	case []any:
-		for _, child := range item {
+		for i, child := range item {
+			if text, ok := child.(string); ok && embedsCredential(text) {
+				item[i] = redactedValue
+				continue
+			}
 			redactConfigFields(child)
 		}
 	}

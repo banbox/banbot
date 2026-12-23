@@ -15,6 +15,8 @@ import (
 	"github.com/banbox/banbot/internal/goroutine"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
+	"github.com/banbox/banexg/log"
+	"go.uber.org/zap"
 )
 
 // AccountMarketStream belongs to the account host, not a strategy or socket.
@@ -379,21 +381,34 @@ func (r *marketRun) supervise(updates <-chan *banexg.OrderBook) {
 	}
 }
 
-// resubscribe retries the depth subscription every 250ms and returns the new update channel, or nil when the
-// stream ended first.
+// resubscribe retries the depth subscription and returns the new update channel, or nil when the stream ended
+// first. The wait doubles from resubscribeMinWait to resubscribeMaxWait; a venue rate limit is waited out for its
+// Retry-After, which also pauses the REST quote reads (the limit is per host IP).
 func (r *marketRun) resubscribe() <-chan *banexg.OrderBook {
+	wait := resubscribeMinWait
 	for {
 		select {
 		case <-r.ctx.Done():
 			return nil
-		case <-time.After(250 * time.Millisecond):
+		case <-time.After(wait):
 		}
 		updates, err := watchAccountDepth(r.exchange, r.symbols, r.ctx)
 		if err == nil && updates != nil {
 			return updates
 		}
+		wait = min(2*wait, resubscribeMaxWait)
+		if pause := accountpkg.RateLimitPause(err); pause > 0 {
+			r.pausedUntil.Store(wallNow().Add(pause).UnixMilli())
+			wait = max(wait, pause)
+			log.Warn("venue rate limit on the depth subscription; waiting before retrying", zap.Duration("wait", wait), zap.Error(err))
+		}
 	}
 }
+
+const (
+	resubscribeMinWait = 250 * time.Millisecond
+	resubscribeMaxWait = 30 * time.Second
+)
 
 // accountQuoteDepthLevels is the depth requested for account quotes, both for
 // the REST snapshot and the websocket wake-up subscription. Only the best bid

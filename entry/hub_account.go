@@ -218,10 +218,7 @@ func newHubAccountFactoryWith(root, leaseDir string, netDisabled, noLifecycle bo
 		}()
 		ruleBound, err := verifyHubInstruments(ctx, exchange, request, &c)
 		if err != nil {
-			if errors.Is(err, storepkg.ErrContractSizeUnits) {
-				err = fmt.Errorf("%w (account directory %s)", err, hubAccountDirectory(root, request.Account))
-			}
-			return binding, err
+			return binding, explainContractUnits(err, plan, hubAccountDirectory(root, request.Account))
 		}
 		adapter, err := s.openHubAccount(ctx, root, leaseDir, request, c, exchange, ruleBound)
 		if err != nil {
@@ -336,6 +333,36 @@ func (s *hubSession) shutdown() error {
 	return s.closeErr
 }
 
+// oldContractUnitsError is a declared instrument carrying the venue contract size on top of base-unit quantities.
+type oldContractUnitsError struct {
+	instrument string
+	declared   dnum.Dec
+}
+
+func (e *oldContractUnitsError) Error() string {
+	return fmt.Sprintf("hub: instrument %s declares contract size %s: %v", e.instrument, e.declared, storepkg.ErrContractSizeUnits)
+}
+
+func (e *oldContractUnitsError) Unwrap() error { return storepkg.ErrContractSizeUnits }
+
+// explainContractUnits says what to change for an old-unit declaration. Only an account whose declaration file
+// was written with that size has a store to remove; otherwise (a new account, or a registered one with the right
+// size) the size comes from the configuration.
+func explainContractUnits(err error, plan hubPlan, directory string) error {
+	var old *oldContractUnitsError
+	if !errors.As(err, &old) {
+		return err
+	}
+	if plan.File != nil {
+		for _, unit := range plan.File.Instruments {
+			if unit.Instrument.ID == old.instrument && unit.Instrument.ContractSize.Equal(old.declared) {
+				return fmt.Errorf("%w (account directory %s)", err, directory)
+			}
+		}
+	}
+	return fmt.Errorf("hub: instrument %s declares contract_size %s, but crypto linear quantities are base-asset units (not the venue's contracts): set its contract_size to 1 in the configuration, or remove the explicit instrument declaration so the venue metadata is used; no account data has to be removed", old.instrument, old.declared)
+}
+
 // verifyHubInstruments loads the markets and checks every declared instrument against the broker's metadata,
 // re-binding rule-derived descriptors in c; it returns the re-bound ones.
 func verifyHubInstruments(ctx context.Context, exchange banexg.Venue, request hub.HubAccountRegistration, c *HubAccountConfig) ([]ledger.Instrument, error) {
@@ -366,7 +393,7 @@ func verifyHubInstruments(ctx context.Context, exchange banexg.Venue, request hu
 		}
 		if storepkg.OldContractUnits(expected, unit.Instrument) {
 			// registered (or declared by a robot not upgraded with the Hub) before amounts were valued as base units
-			return nil, fmt.Errorf("hub: instrument %s declares contract size %s: %w", unit.Instrument.ID, unit.Instrument.ContractSize, storepkg.ErrContractSizeUnits)
+			return nil, &oldContractUnitsError{instrument: unit.Instrument.ID, declared: unit.Instrument.ContractSize}
 		}
 		if !hubInstrumentMatches(unit.Instrument, expected) {
 			return nil, errors.New("hub: declared instrument disagrees with normalized exchange metadata")

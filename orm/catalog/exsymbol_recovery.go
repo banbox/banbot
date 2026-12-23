@@ -718,33 +718,44 @@ func replayMissingExSymbolRows(ctx context.Context, q *storage.Queries, marker e
 	return nil
 }
 
-func markPendingExSymbolRowInserted(rs storage.RecoverySync, path string, row ExSymbolRecoveryRow) error {
-	if path == "" {
+// markPendingExSymbolRowsInserted records rows as inserted in the marker at path with one rewrite. Every row
+// must be in the marker with the same metadata, otherwise the marker stays as it is.
+func markPendingExSymbolRowsInserted(rs storage.RecoverySync, path string, rows []ExSymbolRecoveryRow) error {
+	if path == "" || len(rows) == 0 {
 		return nil
 	}
 	marker, err := readPendingExSymbolMarker(path)
 	if err != nil {
 		return err
 	}
-	key := orm.InstrumentKey(row.Scope, row.Symbol)
+	index := make(map[string]int, len(marker.Rows))
 	for i, current := range marker.Rows {
-		if orm.InstrumentKey(current.Scope, current.Symbol) != key {
-			continue
+		index[orm.InstrumentKey(current.Scope, current.Symbol)] = i
+	}
+	changed := false
+	for _, row := range rows {
+		key := orm.InstrumentKey(row.Scope, row.Symbol)
+		i, ok := index[key]
+		if !ok {
+			return fmt.Errorf("exsymbol recovery marker %s does not contain %s", path, key)
 		}
+		current := marker.Rows[i]
 		if !sameExSymbolRecoveryRow(current, row) {
 			return fmt.Errorf("exsymbol recovery marker %s has conflicting metadata for %s", path, key)
 		}
 		if current.Inserted != nil && *current.Inserted {
-			return nil
+			continue
 		}
 		inserted := true
-		current.Inserted = &inserted
-		marker.Rows[i] = current
-		_, err := persistExSymbolRecoveryMarkerWithTempPrefix(rs, filepath.Dir(path), path, marker,
-			fmt.Sprintf("%s%d-", exSymbolRecoveryMarkerPrefix, os.Getpid()))
-		return err
+		marker.Rows[i].Inserted = &inserted
+		changed = true
 	}
-	return fmt.Errorf("exsymbol recovery marker %s does not contain %s", path, key)
+	if !changed {
+		return nil
+	}
+	_, err = persistExSymbolRecoveryMarkerWithTempPrefix(rs, filepath.Dir(path), path, marker,
+		fmt.Sprintf("%s%d-", exSymbolRecoveryMarkerPrefix, os.Getpid()))
+	return err
 }
 
 func exSymbolRecoveryRowNeedsReplay(row ExSymbolRecoveryRow) bool {

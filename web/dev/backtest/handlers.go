@@ -46,6 +46,12 @@ func New(c *common.Core, preflight func(*config.Spec) error, inspect func(*confi
 			}
 			return h.Data.Core.LogFile()
 		},
+		Secrets: func() []string {
+			if h.Data == nil || h.Data.Config == nil {
+				return nil
+			}
+			return h.Data.Config.View().SecretStrings()
+		},
 		Store: h.artifactStore(),
 		RedactDraft: func(raw []byte) ([]byte, error) {
 			draft, _, err := h.DraftSecrets.Redact(raw)

@@ -94,3 +94,74 @@ func TestSecretStringsScrubFreeText(t *testing.T) {
 		t.Fatalf("scrubbed = %q", got)
 	}
 }
+
+// Option values are masked by editors and redaction whatever their key, but only credential keys are replaced
+// in free text: `linear` or `isolated` must stay readable in log lines.
+func TestSecretStringsKeepsOrdinaryVenueOptions(t *testing.T) {
+	cfg := &Config{
+		Venues:      map[string]map[string]interface{}{"binance": {"market_type": "linear", "ApiKey": "venue-api-key-1", "username": "trader-login", "nested": map[string]interface{}{"refresh_token": "venue-refresh-1"}}},
+		Markets:     map[string]*MarketConfig{"crypto": {Options: map[string]interface{}{"margin_mode": "isolated", "SignerKey": "signer-key-value", "proxy": "http://u:proxy-pass@127.0.0.1:1"}}},
+		RPCChannels: map[string]map[string]interface{}{"t": {"chat_id": 123456789}},
+		Accounts:    map[string]*AccountConfig{"a": {Prod: &ApiSecretConfig{APIKey: "account-api-key", UID: "account-uid-1"}}},
+	}
+	got := Scrub("linear isolated account-uid-1 venue-api-key-1 trader-login venue-refresh-1 signer-key-value "+
+		"123456789 account-api-key http://u:proxy-pass@127.0.0.1:1", cfg.SecretStrings())
+	for _, keep := range []string{"linear", "isolated", "account-uid-1"} {
+		if !strings.Contains(got, keep) {
+			t.Errorf("%q was masked: %s", keep, got)
+		}
+	}
+	for _, leak := range []string{"venue-api-key-1", "trader-login", "venue-refresh-1", "signer-key-value", "proxy-pass", "123456789", "account-api-key"} {
+		if strings.Contains(got, leak) {
+			t.Errorf("%q left in: %s", leak, got)
+		}
+	}
+}
+
+func TestSecretKeyCoversHeaderAndCredentialNames(t *testing.T) {
+	for _, key := range []string{"cookie", "Set-Cookie", "Authorization", "credential", "ApiSecret", "app_key", "Creds", "SignerKey", "PassPhrase"} {
+		if !SecretKey(key) {
+			t.Errorf("%s is not treated as a credential", key)
+		}
+	}
+	for _, key := range []string{"site_key", "secret_env", "token_file", "credit_limit", "market_type", "key"} {
+		if SecretKey(key) {
+			t.Errorf("%s is treated as a credential", key)
+		}
+	}
+	masked, err := MaskSecrets("notes:\n  cookie: session-value-1\n", func(string) string { return "X" })
+	if err != nil || strings.Contains(masked, "session-value-1") {
+		t.Fatalf("editor view = %q, %v", masked, err)
+	}
+}
+
+// A result directory keeps no credential, including those Desensitize has no typed field for, and drops their
+// keys so that replaying the file does not override the local value with a placeholder.
+func TestSnapshotYAMLRemovesEveryCredential(t *testing.T) {
+	cfg := &Config{
+		StakeAmount: 100,
+		Database:    &DatabaseConfig{Url: "postgresql://u:db-pass@h/db", IlpAddr: "http::addr=h:9000;username=u;password=ilp-pass;"},
+		Policies: []*RunPolicyConfig{{Name: "x", Universe: &UniverseConfig{Args: map[string]any{
+			"api_key": "universe-key-1", "endpoint": "https://user:url-pass@feed.example/v1", "plain": "keep-me",
+			"query": "https://feed.example/v1?token=query-token",
+		}}}},
+	}
+	data, err := cfg.SnapshotYAML()
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := string(data)
+	for _, leak := range []string{"db-pass", "ilp-pass", "universe-key-1", "url-pass", "query-token", "<redacted>"} {
+		if strings.Contains(text, leak) {
+			t.Errorf("%q in snapshot:\n%s", leak, text)
+		}
+	}
+	for _, keep := range []string{"keep-me", "stake_amount: 100", "name: x"} {
+		if !strings.Contains(text, keep) {
+			t.Errorf("%q missing from snapshot:\n%s", keep, text)
+		}
+	}
+	if view := RedactConfigText(text); !strings.Contains(view, "keep-me") {
+		t.Errorf("redaction of a snapshot: %s", view)
+	}
+}

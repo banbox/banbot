@@ -57,3 +57,40 @@ func TestSaveYAMLAllowsIncompleteConfiguration(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// The first setup saves in steps, but a value the loader rejects is refused then as well.
+func TestSaveYAMLRefusesAnInvalidValueDuringFirstSetup(t *testing.T) {
+	dir := t.TempDir()
+	service := New(Deps{DataDir: func() string { return dir }})
+	save := func(content string) error {
+		current, err := service.YAML("local")
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = service.SaveYAML(SaveYAMLIn{File: "local", Content: content, Digest: current.Digest})
+		return err
+	}
+	// incomplete states, in the order a user might fill them in
+	for _, step := range []string{
+		"stake_amount: 10\n",
+		"stake_amount: 10\ndatabase: {db_type: timescale}\n",
+		"markets:\n    crypto: {venue: binance}\n",
+		"base_currency: USDT\n",
+	} {
+		if err := save(step); err != nil {
+			t.Fatalf("step %q: %v", step, err)
+		}
+	}
+	for content, reason := range map[string]string{
+		"markets:\n    spot: {venue: binance, type: spot}\n":    "profile",
+		"markets:\n    crypto: {venue: nosuch, type: linear}\n": "nosuch",
+		"env: nonsense\n": "env",
+		"leverage: abc\n": "leverage",
+	} {
+		err := save(content)
+		var refused *fail.Error
+		if !errors.As(err, &refused) || !strings.Contains(refused.Fields["reason"], reason) {
+			t.Errorf("%q: %v", content, err)
+		}
+	}
+}

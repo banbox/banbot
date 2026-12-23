@@ -604,7 +604,7 @@ func calcJobOrdersNotional(job *StratJob, orders []*ormo.InOutOrder, _ bool) flo
 				continue
 			}
 			if isFinitePositive(markPx) {
-				total += orderNotional(job, od, markPx, amt, amt*markPx)
+				total += orderNotional(job, od, markPx, amt)
 			} else if hc := od.HoldCost(); isFinitePositive(hc) {
 				total += hc
 			}
@@ -618,18 +618,19 @@ func calcJobOrdersNotional(job *StratJob, orders []*ormo.InOutOrder, _ bool) flo
 				px = od.Enter.Price
 			}
 			if isFinitePositive(px) {
-				total += orderNotional(job, od, px, od.Enter.Amount, od.Enter.Amount*px)
+				total += orderNotional(job, od, px, od.Enter.Amount)
 			}
 		}
 	}
 	return total
 }
 
-// orderNotional is linear (price x quantity) for linear and spot orders. An inverse order is worth face / price in
-// its settlement coin, which the account bridge converts into the base currency of the equity it is compared with.
-func orderNotional(job *StratJob, od *ormo.InOutOrder, price, qty, linear float64) float64 {
+// orderNotional is price x quantity x contract multiplier for linear and spot orders. An inverse order is worth
+// face / price in its settlement coin, which the account bridge converts into the base currency of the equity it is
+// compared with.
+func orderNotional(job *StratJob, od *ormo.InOutOrder, price, qty float64) float64 {
 	if l := od.Ledger(); l == nil || !l.Inverse {
-		return linear
+		return od.Notional(price, qty)
 	}
 	if h := job.host(); h != nil && job.Ins != nil {
 		if b := h.AccountBridge(); b != nil {

@@ -83,8 +83,10 @@ type paperOperation struct {
 	// Liquidity is a fill-size cap (SetLiquidity); Event a ledger event applied to the venue (ApplyBookEvent).
 	Liquidity *paperLiquidityOperation `json:",omitempty"`
 	Event     *ledger.BookEvent        `json:",omitempty"`
-	Orders    []string
-	Proof     [32]byte
+	// BooksPlain: the event also moved holdings without a rule set (see applyBookEventLocked).
+	BooksPlain bool `json:",omitempty"`
+	Orders     []string
+	Proof      [32]byte
 }
 
 // NewDurablePaperAdapter opts into a venue journal in the account's own SQLite
@@ -285,7 +287,7 @@ func (a *PaperAdapter) replayPaperOperationLocked(ctx context.Context, operation
 		if operation.Event == nil {
 			return errors.New("execution: paper event journal payload missing")
 		}
-		return a.applyBookEventLocked(*operation.Event)
+		return a.applyBookEventLocked(*operation.Event, operation.BooksPlain)
 	case "option":
 		if operation.Option == nil {
 			return errors.New("execution: paper option journal payload missing")

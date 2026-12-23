@@ -32,6 +32,9 @@ type Host struct {
 	Conn    func() (*ormu.Queries, *sqlitex.TrackedDB, error)
 	Logger  func() *zap.Logger
 	LogFile func() string
+	// Secrets lists the credential values of the running configuration, masked in every log page. A venue or
+	// notification client may quote one in an error message.
+	Secrets func() []string
 	DataDir func() string
 	// ParsePath resolves a "$", "@" or project relative path; RootDir is the project root.
 	ParsePath func(string) (string, error)
@@ -451,7 +454,7 @@ func (h Host) logPage(ctx context.Context, in logIn) (report.LogOut, error) {
 		return report.LogOut{}, err
 	}
 	page, err := h.Service().LogPage(ctx, in.TaskID, report.LogQuery{End: end, Limit: int64(in.Limit), StartMS: in.StartMS, EndMS: in.EndMS})
-	return report.LogOut{Data: page.Data, Status: page.Status, NextCursor: CursorPage(page.Next)}, devapi.ReportErr(err)
+	return report.LogOut{Data: h.scrubLog(page.Data), Status: page.Status, NextCursor: CursorPage(page.Next)}, devapi.ReportErr(err)
 }
 
 func (h Host) processLogPage(_ context.Context, in processLogIn) (report.LogOut, error) {
@@ -464,7 +467,16 @@ func (h Host) processLogPage(_ context.Context, in processLogIn) (report.LogOut,
 		return report.LogOut{}, op.Invalid("log", "no log file")
 	}
 	page, err := report.TailFile(file, int64(in.Limit), end)
-	return report.LogOut{Data: page.Data, Status: page.Status, NextCursor: CursorPage(page.Next)}, err
+	return report.LogOut{Data: h.scrubLog(page.Data), Status: page.Status, NextCursor: CursorPage(page.Next)}, err
+}
+
+// scrubLog masks credentials in a page of log text, as the live dashboard does.
+func (h Host) scrubLog(text string) string {
+	var secrets []string
+	if h.Secrets != nil {
+		secrets = h.Secrets()
+	}
+	return config.Scrub(text, secrets)
 }
 
 func (h Host) signalPage(ctx context.Context, in signalsIn) (report.SignalsOut, error) {

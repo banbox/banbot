@@ -127,13 +127,8 @@ func SetValue(root *yaml.Node, path []string, value any) error {
 	return nil
 }
 
-func SensitiveKey(key string) bool {
-	key = strings.NewReplacer("_", "", "-", "", ".", "").Replace(strings.ToLower(key))
-	return strings.Contains(key, "secret") || strings.Contains(key, "token") ||
-		strings.Contains(key, "password") || strings.Contains(key, "credential") || strings.Contains(key, "apikey") ||
-		strings.HasSuffix(key, "privatekey") || strings.HasSuffix(key, "passphrase") ||
-		key == "pwd" || key == "pwdhash" || key == "authorization" || key == "cookie" || key == "accesskey"
-}
+// SensitiveKey is config.SecretKey, the one credential key rule.
+func SensitiveKey(key string) bool { return config.SecretKey(key) }
 
 // CredentialExtra reports a value under accounts.<name>.(prod|test).extra: venue-specific account options,
 // secret whatever their key.

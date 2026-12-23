@@ -77,8 +77,8 @@ func (s *Handlers) strategyToolOps() []op.Op {
 				return previewMigration(in.Path, text)
 			}),
 		devapi.Bind(s, meta("get_strategy_params", "Inspect declared strategy parameters and factor definition metadata", op.Read),
-			func(_ context.Context, in devapi.McpStrategyArgs) (any, error) {
-				out, err := strategy.Describe(in.Name, in.Engine)
+			func(ctx context.Context, in devapi.McpStrategyArgs) (any, error) {
+				out, err := strategy.Describe(ctx, in.Name, in.Engine)
 				return out, devapi.WorkspaceError(err)
 			}),
 		devapi.Bind(s, meta("save_strategy_source", "Save an existing Go source file using its current digest", op.Edit),

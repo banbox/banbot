@@ -1,4 +1,3 @@
-import { getUTCStamp, fmtDateStr } from '../dateutil';
 import type { Period, SymbolInfo, BanInd } from './types';
 import * as m from '$lib/paraglide/messages.js';
 
@@ -51,8 +50,8 @@ export class ChartCtx {
 	timeStart: number;
 	timeEnd: number;
 
-	clickSymbolPeriod: number;
-	lastSymbolPeriod: number;
+	commitDates: number; // a date input was committed
+	rangeError: string; // why the date range in the inputs is not loaded
 
 	fireResize: number;
 
@@ -75,8 +74,8 @@ export class ChartCtx {
 		this.timeEnd = 0;
 		this.timeStart = 0;
 
-		this.clickSymbolPeriod = 0;
-		this.lastSymbolPeriod = 0;
+		this.commitDates = 0;
+		this.rangeError = '';
 
 		this.fireResize = 0;
 
@@ -101,6 +100,8 @@ export class ChartSave {
 
 	dateStart: string;
 	dateEnd: string;
+	/** absent in saved state whose dates were filled in automatically at first use */
+	rangeVersion?: number;
 
 	curSymbols: SymbolInfo[];
 	allSymbols: SymbolInfo[];
@@ -125,10 +126,10 @@ export class ChartSave {
 		this.symbol = { name: 'BTC/USDT.P', ticker: 'BTC/USDT:USDT', exchange: 'binance' };
 		this.period = { multiplier: 1, timespan: 'day', timeframe: '1d', secs: 86400 };
 
-		const timeEnd = getUTCStamp();
-		this.dateEnd = fmtDateStr(timeEnd, 'YYYYMMDD');
-		const timeStart = timeEnd - this.period.secs * 1000 * 500;
-		this.dateStart = fmtDateStr(timeStart, 'YYYYMMDD');
+		// empty: the newest bars, kept up to date
+		this.dateStart = '';
+		this.dateEnd = '';
+		this.rangeVersion = 2;
 
 		this.curSymbols = [];
 		this.allSymbols = [];

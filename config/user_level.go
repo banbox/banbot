@@ -19,17 +19,20 @@ import (
 // With LoadOptions.UserLevel the loader treats every --config file and the inline document as user-level and
 // reports each literal credential in one as warning secret_in_user_config.
 
-// secretKeyPattern matches the key names that hold a credential.
-var secretKeyPattern = regexp.MustCompile(`(?i)(secret|passw(or)?d|passphrase|pwd|token|api_?key|access_?key|private_?key)`)
+// secretKeyPattern matches the key names that hold a credential, after separators are removed.
+var secretKeyPattern = regexp.MustCompile(`secret|passw(or)?d|passphrase|pwd|token|apikey|appkey|signerkey|accesskey|privatekey|authorization|cookie|credential|creds$`)
 
-// secretKeyName reports whether a key name holds a credential. `*_env` and `*_file` keys name where the
-// credential is read from, so they hold none.
-func secretKeyName(key string) bool {
+var keySeparators = strings.NewReplacer("_", "", "-", "", ".", "")
+
+// SecretKey reports whether a key name holds a credential. It is the one rule of the editors, the setup page,
+// redaction and log scrubbing. `*_env` and `*_file` keys name where the credential is read from, so they hold
+// none.
+func SecretKey(key string) bool {
 	k := strings.ToLower(key)
 	if strings.HasSuffix(k, "_env") || strings.HasSuffix(k, "_file") {
 		return false
 	}
-	return secretKeyPattern.MatchString(k)
+	return secretKeyPattern.MatchString(keySeparators.Replace(k))
 }
 
 // userLevelSecrets lists the literal credentials of one user-level layer. A value that came out of a ${VAR}
@@ -68,7 +71,7 @@ func userLevelSecrets(layer map[string]any, envPaths map[string]bool, source str
 }
 
 func literalCredential(path, key, value string) bool {
-	if secretKeyName(key) {
+	if SecretKey(key) {
 		return true
 	}
 	// every value of an account credential block (prod/test) is a secret, except the uid identifier

@@ -23,10 +23,12 @@ type guardEntry struct {
 
 // loginGuard is an in-process failure counter with exponential lockout and a global attempt limiter.
 type loginGuard struct {
-	mu        sync.Mutex
-	Now       func() time.Time
-	Ips       map[string]*guardEntry
-	Users     map[string]*guardEntry
+	mu    sync.Mutex
+	Now   func() time.Time
+	Ips   map[string]*guardEntry
+	Users map[string]*guardEntry
+	// trusted are the sources (ip and user) that proved the password recently, with the time of that proof.
+	trusted   map[string]time.Time
 	minute    time.Time
 	minuteCnt int
 }
@@ -208,8 +210,70 @@ func (g *loginGuard) Success(ip, user string) {
 	defer g.mu.Unlock()
 	delete(g.Ips, ip)
 	if user != "" {
+		delete(g.Ips, trustKey(ip, user))
 		delete(g.Users, normGuardUser(user))
 	}
+}
+
+// trustTTL is how long a password proof keeps a source out of the lockouts that other sources cause.
+const trustTTL = 30 * 24 * time.Hour
+
+func trustKey(ip, user string) string { return "trusted\x00" + ip + "\x00" + normGuardUser(user) }
+
+// Trust records that the source (ip and user) proved the user's password now.
+func (g *loginGuard) Trust(ip, user string) {
+	now := g.Now()
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.trusted == nil {
+		g.trusted = map[string]time.Time{}
+	}
+	if len(g.trusted) >= GuardMaxEntries {
+		for k, at := range g.trusted {
+			if now.Sub(at) > trustTTL || len(g.trusted) >= GuardMaxEntries {
+				delete(g.trusted, k)
+			}
+		}
+	}
+	g.trusted[trustKey(ip, user)] = now
+}
+
+func (g *loginGuard) isTrusted(ip, user string) bool {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	at, ok := g.trusted[trustKey(ip, user)]
+	return ok && g.Now().Sub(at) <= trustTTL
+}
+
+// AllowRecheck is Allow for a password re-check of a logged-in user. A source that proved this password recently
+// is held back only by its own failures: somebody else holding a token of the user (or flooding the limiter)
+// cannot lock the administrator out of resetting the kill switch or unfreezing the account. Every other source
+// is locked by the user's failures wherever they came from, so rotating addresses does not help guessing.
+func (g *loginGuard) AllowRecheck(cfg config.LoginGuardConfig, ip, user string) int {
+	if !g.isTrusted(ip, user) {
+		wait, _ := g.Allow(cfg, ip, user)
+		return wait
+	}
+	now := g.Now()
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if e := g.Ips[trustKey(ip, user)]; e != nil && e.lockedUntil.After(now) {
+		return ceilSec(e.lockedUntil.Sub(now))
+	}
+	return 0
+}
+
+// FailRecheck is Fail for a password re-check: a trusted source counts its own failures only.
+func (g *loginGuard) FailRecheck(cfg config.LoginGuardConfig, ip, user string) {
+	if !g.isTrusted(ip, user) {
+		g.Fail(cfg, ip, user)
+		return
+	}
+	cfg = cfg.Resolved()
+	now := g.Now()
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.failKey(g.Ips, cfg, trustKey(ip, user), now)
 }
 
 // loginGuard returns the login limiter bound to the handler set.

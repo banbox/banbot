@@ -75,7 +75,8 @@
 		const current = revision;
 		void getApi('/ping').then((response) => {
 			if (current !== revision) return;
-			if (response.code === 200) {
+			// a bot answers "pong"; the development server answers "dev"
+			if (response.code === 200 && response.status === 'pong') {
 				void goto(localizeHref('/dash'));
 				return;
 			}

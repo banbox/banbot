@@ -2,6 +2,7 @@ package sched
 
 import (
 	"context"
+	"runtime"
 	"testing"
 	"time"
 
@@ -64,4 +65,7 @@ func TestRecoverLeavesQueueOfLiveProcess(t *testing.T) {
 	if got := getTask(t, other, task.ID); got.Status != ormu.BtStatusInit {
 		t.Fatalf("row = %+v", got)
 	}
+	// The queue lease is a file lock held by the owner: without this the collector may finalize the owner's
+	// lock file during the wait, which releases the lock as if its process had exited.
+	runtime.KeepAlive(owner)
 }

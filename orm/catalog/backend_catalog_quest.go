@@ -307,18 +307,32 @@ type instrumentWrite struct {
 	sharedMarkerPath string
 }
 
-// insertInstrumentRows writes the rows one by one and records each as inserted in both markers. n is the number
-// of rows done when it fails.
+// insertMarkBatch is how many written rows are recorded in the recovery markers at once. A marker rewrite is a
+// synced file replacement of the whole batch, so recording every row costs quadratic time on a first sync.
+const insertMarkBatch = 256
+
+// insertInstrumentRows writes the rows one by one and records them as inserted in both markers, a batch at a
+// time and before returning. A row written but not yet recorded when the process dies is replayed with the same
+// version, which changes nothing. n is the number of rows written when it fails.
 func insertInstrumentRows(ctx context.Context, q *storage.Queries, w instrumentWrite) (int64, error) {
+	marked := 0
+	mark := func(end int) error {
+		for _, path := range []string{w.markerPath, w.sharedMarkerPath} {
+			if err := markPendingExSymbolRowsInserted(q.RecoverySync(), path, w.rows[marked:end]); err != nil {
+				return err
+			}
+		}
+		marked = end
+		return nil
+	}
 	for i := range w.rows {
 		if err := insertInstrumentQuest(ctx, q.DB, &w.rows[i].Instrument, w.rows[i].WriteTS, false); err != nil {
-			return int64(i), err
+			return int64(i), errors.Join(err, mark(i))
 		}
-		if err := markPendingExSymbolRowInserted(q.RecoverySync(), w.markerPath, w.rows[i]); err != nil {
-			return int64(i + 1), err
-		}
-		if err := markPendingExSymbolRowInserted(q.RecoverySync(), w.sharedMarkerPath, w.rows[i]); err != nil {
-			return int64(i + 1), err
+		if i+1-marked >= insertMarkBatch || i+1 == len(w.rows) {
+			if err := mark(i + 1); err != nil {
+				return int64(i + 1), err
+			}
 		}
 	}
 	return 0, nil

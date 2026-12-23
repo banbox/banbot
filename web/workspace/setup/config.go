@@ -139,8 +139,13 @@ func (s *Service) LoadDraft() (*Draft, error) {
 }
 
 // loadError is why the layers of d, with base and local replaced, would not load as a runtime configuration.
-func (s *Service) loadError(d *Draft, base, local []byte) error {
-	layers := append([]layer{{name: "config.yml", raw: base}, {name: "config.local.yml", raw: local}}, d.overrides...)
+func (s *Service) loadError(d *Draft, base, local []byte, lowest ...[]byte) error {
+	var layers []layer
+	for _, raw := range lowest {
+		layers = append(layers, layer{name: "setup-essentials.yml", raw: raw})
+	}
+	layers = append(layers, layer{name: "config.yml", raw: base}, layer{name: "config.local.yml", raw: local})
+	layers = append(layers, d.overrides...)
 	raws, names := make([][]byte, 0, len(layers)), make([]string, 0, len(layers))
 	for _, l := range layers {
 		if len(l.raw) != 0 {
@@ -160,17 +165,64 @@ func (s *Service) loadError(d *Draft, base, local []byte) error {
 	return nil
 }
 
-// checkLoads refuses an edit that turns a loadable configuration into one the next start rejects; an
-// incomplete configuration (first setup) may be saved step by step.
+// checkLoads refuses an edit that turns a loadable configuration into one the next start rejects. An
+// incomplete configuration (first setup) may be saved step by step: it is judged with the missing essentials
+// filled in, so only a value the loader rejects is refused, never a section that is not written yet.
 func (s *Service) checkLoads(d *Draft, base, local []byte) error {
-	if s.loadError(d, d.base.raw, d.local.raw) != nil {
+	err := s.loadError(d, base, local)
+	if err == nil {
 		return nil
 	}
-	if err := s.loadError(d, base, local); err != nil {
-		// the UI drops messages of setup requests; details.reason carries the loader's (secret-scrubbed) cause
-		return fail.WithFields(400, "The edited configuration does not load", map[string]string{"reason": err.Error()})
+	if s.loadError(d, d.base.raw, d.local.raw) != nil {
+		if s.loadError(d, d.base.raw, d.local.raw, essentials(d, d.base.raw, d.local.raw)) != nil {
+			// already broken for another reason: let the user edit it into shape
+			return nil
+		}
+		if err = s.loadError(d, base, local, essentials(d, base, local)); err == nil {
+			return nil
+		}
 	}
-	return nil
+	// the UI drops messages of setup requests; details.reason carries the loader's (secret-scrubbed) cause
+	return fail.WithFields(400, "The edited configuration does not load", map[string]string{"reason": err.Error()})
+}
+
+// essentials is a lowest layer with the keys the loader requires and base, local and the overrides do not set
+// yet: a market (and the venue and type of each declared one), the base currency and a start time.
+func essentials(d *Draft, base, local []byte) []byte {
+	present := map[string]any{}
+	markets := map[string]any{}
+	raws := [][]byte{base, local}
+	for _, l := range d.overrides {
+		raws = append(raws, l.raw)
+	}
+	for _, raw := range raws {
+		var values map[string]any
+		if yaml.Unmarshal(raw, &values) != nil {
+			continue
+		}
+		for key, value := range values {
+			present[key] = value
+		}
+		if declared, ok := values["markets"].(map[string]any); ok {
+			for label := range declared {
+				markets[label] = map[string]any{"venue": "binance", "type": "linear"}
+			}
+		}
+	}
+	if len(markets) == 0 {
+		markets["crypto"] = map[string]any{"venue": "binance", "type": "linear"}
+	}
+	fill := map[string]any{"markets": markets}
+	if _, ok := present["base_currency"]; !ok {
+		fill["base_currency"] = "USDT"
+	}
+	_, start := present["time_start"]
+	_, span := present["timerange"]
+	if !start && !span {
+		fill["time_start"] = "20200101"
+	}
+	out, _ := yaml.Marshal(fill)
+	return out
 }
 
 func (d *Draft) layers() []layer {

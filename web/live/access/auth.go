@@ -417,6 +417,9 @@ func (h *Access) login(ctx context.Context, req loginIn) (loginOut, error) {
 			}
 		}
 		guard.Success(clientIP, req.Username)
+		// the password re-checks of this source are not locked by failures from elsewhere
+		recheck, _ := h.RecheckLimiter()
+		recheck.Trust(clientIP, u.Username)
 		log.Info("login ok", zap.String("ip", clientIP), zap.String("user", u.Username))
 		return loginOut{SchemaVersion: common.SchemaLogin, Name: cfg.Name, Token: token, Env: h.RunEnv(), Markets: h.loginMarkets(), Accounts: accRoles}, nil
 	}

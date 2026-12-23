@@ -97,6 +97,7 @@ func runWebWithFactory(ag *CmdArgs, factory ServerFactory) error {
 	if !server.SetupOnly {
 		defer devapi.MountMarket(app, server.Data, server.DataDir())()
 	}
+	regPing(app)
 	server.RegAPI(app.Group("/api/dev"))
 	if err := server.serveStatic(app); err != nil {
 		if !server.SetupOnly {
@@ -121,6 +122,12 @@ func runWebWithFactory(ag *CmdArgs, factory ServerFactory) error {
 }
 
 var openBrowser = cliui.OpenBrowser
+
+// regPing answers the address a bot also answers, so the overview page can tell the two apart without a
+// failed request. The status differs from a bot's "pong", which the deployment health check requires.
+func regPing(app *fiber.App) {
+	app.Get("/api/ping", func(c *fiber.Ctx) error { return c.JSON(fiber.Map{"status": "dev"}) })
+}
 
 func (server *DevServer) serveStatic(app *fiber.App) error {
 	sysLang := ""

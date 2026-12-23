@@ -3,6 +3,7 @@ package sched
 import (
 	"context"
 	"errors"
+	"fmt"
 
 	"os"
 	"os/exec"
@@ -169,10 +170,18 @@ func (s *Scheduler) Run(cmd *exec.Cmd, task *ormu.Task) error {
 		tasks.RecordFailureLog(s.deps.DataDir(), task, b.String())
 		s.logger().Error("run backtest failed", zap.Int64("task", task.ID), zap.String("args", task.Args),
 			zap.String("path", task.Path), zap.String("output", b.String()), zap.Error(err))
-		return err
+		return withReason(err, b.String())
 	}
 	s.logger().Info("done backtest", zap.Int64("id", task.ID), zap.String("args", task.Args))
 	return nil
+}
+
+// withReason adds the error the worker printed to its exit status.
+func withReason(err error, output string) error {
+	if reason := tasks.FailureReason(output); reason != "" {
+		return fmt.Errorf("%w: %s", err, reason)
+	}
+	return err
 }
 
 func (s *Scheduler) handleProgress(text string, taskID int64) error {

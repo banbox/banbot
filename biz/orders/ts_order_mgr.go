@@ -81,10 +81,12 @@ type HubOrderJournal struct {
 	Account           ledger.AccountKey
 	WriterID, Session string
 	Serial            int64
-	Writers           map[ledger.StrategyID]*hubWriter
-	Commands          map[string]*HubFrozenCommand
-	Cursor            int64
-	Lots              map[string]*HubProjectedLot
+	// OrderSeq numbers the facade order IDs of a live journal; unlike Serial it is never given back.
+	OrderSeq int64 `json:",omitempty"`
+	Writers  map[ledger.StrategyID]*hubWriter
+	Commands map[string]*HubFrozenCommand
+	Cursor   int64
+	Lots     map[string]*HubProjectedLot
 	// Retired are the tombstones of the settled lots dropped from Lots (ts_order_retention.go): lot key to the
 	// time it was dropped. Additive: journals without it load unchanged.
 	Retired map[string]int64 `json:",omitempty"`

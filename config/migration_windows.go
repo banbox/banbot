@@ -42,3 +42,14 @@ func preserveConfigPermissions(source, target string) error {
 	}
 	return windows.SetNamedSecurityInfo(target, windows.SE_FILE_OBJECT, flags, nil, nil, dacl, nil)
 }
+
+// tryLockFile succeeds only when no process holds the lock. The lock stays until the file is closed; removing
+// an open file fails on Windows, so it is released here first.
+func tryLockFile(file *os.File) error {
+	handle, overlapped := windows.Handle(file.Fd()), &windows.Overlapped{}
+	err := windows.LockFileEx(handle, windows.LOCKFILE_EXCLUSIVE_LOCK|windows.LOCKFILE_FAIL_IMMEDIATELY, 0, 1, 0, overlapped)
+	if err != nil {
+		return err
+	}
+	return windows.UnlockFileEx(handle, 0, 1, 0, overlapped)
+}

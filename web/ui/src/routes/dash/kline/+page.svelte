@@ -4,6 +4,7 @@
 	import { agentContext, type SetAgentContext } from '$lib/agent/api';
 	import { displayTimezone } from '$lib/stores/timezone';
 	import { page } from '$app/state';
+	import { browser } from '$app/env';
 	import Chart from '$lib/kline/Chart.svelte';
 	import { groupOrderFilter, orderStopMS } from '$lib/kline/groupFilter';
 	import { getAccApi } from '$lib/netio';
@@ -166,7 +167,11 @@
 	$effect(() => {
 		const { pair, tf, start_ms, end_ms } = linked;
 		const exs = pair && exsMap && Object.hasOwn(exsMap, pair) ? exsMap[pair] : undefined;
-		if (!chartReady || !exs || !pair) return;
+		if (!chartReady || !pair) return;
+		if (!exs) {
+			if (exsMap) untrack(() => alerts.error(`${m.bt_symbol_not_found()}: ${pair}`));
+			return;
+		}
 		untrack(() => {
 			const period = tf && /^[1-9]\d{0,3}[smhdw]$/.test(tf) ? makePeriod(tf) : $kcSave.period;
 			const end = end_ms ?? Date.now();
@@ -664,7 +669,7 @@ ${m.holding()}: ${fmtDuration(Math.max(0, exitMS - enterMS) / 1000)}`;
 	<div class="kl-main">
 		<!-- K线图区域 -->
 		<div class="kl-chart">
-			<Chart bind:this={kc} ctx={kcCtx} save={kcSave} customLoad={true} />
+			<Chart bind:this={kc} ctx={kcCtx} save={kcSave} autoLoad={browser && !linked.pair} />
 		</div>
 
 		<!-- 订单面板 -->

@@ -6,10 +6,12 @@ import (
 	"math"
 	"slices"
 	"sort"
+	"strings"
 
 	"github.com/banbox/banbot/orm/download"
 
 	"github.com/banbox/banbot/biz"
+	accountpkg "github.com/banbox/banbot/biz/account"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/market/calendar"
 	"github.com/banbox/banbot/market/calendar/ohlcv"
@@ -235,11 +237,6 @@ func calcBtResultWithDeps(odList []*ormo.InOutOrder, funds map[string]float64, o
 		return nil, errs.NewMsg(core.ErrBadConfig, "report wallet is required")
 	}
 	wallets.SetWallets(funds)
-	wallets.TryUpdateStakePctAmt()
-	totalLegal := wallets.TotalLegal(nil, false)
-	if totalLegal == 0 {
-		return nil, errs.NewMsg(errs.CodeRunTime, "TotalLegal of wallets is empty")
-	}
 	// 更新起止时间、最小周期
 	startMS, endMS, tfSecs, hitSlTp, pairOrders := scanReportOrders(odList, deps)
 	btRes.HitSlTp = hitSlTp
@@ -259,7 +256,24 @@ func calcBtResultWithDeps(odList []*ormo.InOutOrder, funds map[string]float64, o
 	if err = checkPairStatsConsistency(btRes, pairStats); err != nil {
 		return nil, err
 	}
+	// funds in other currencies than the base one need a price to be valued: take the first bar's open
+	seedOpenPrices(deps, wallets, pairStats, startMS)
+	wallets.TryUpdateStakePctAmt()
+	totalLegal := wallets.TotalLegal(nil, false)
+	if totalLegal == 0 {
+		if unpriced := wallets.Unpriced(); len(unpriced) > 0 {
+			return nil, errs.NewMsg(core.ErrBadConfig, "report cannot value wallet_amounts: no rate for %s; "+
+				"add an fx_rates entry or set base_currency to a currency the funds convert to", strings.Join(unpriced, ", "))
+		}
+		return nil, errs.NewMsg(core.ErrBadConfig, "report cannot value wallet_amounts: the funds are empty")
+	}
 	odList = reportReplayOrder(odList)
+	// funds in another currency drift against the base one, which total invest + total profit cannot express
+	for currency, amount := range funds {
+		if amount > 0 && currency != wallets.Base() {
+			btRes.investFXPriced = true
+		}
+	}
 	if deps.Core != nil {
 		deps.Core.SetPairs(sortedPairSids(pairOrders), nil)
 	}
@@ -280,7 +294,7 @@ func calcBtResultWithDeps(odList []*ormo.InOutOrder, funds map[string]float64, o
 		if deps.Clock != nil {
 			deps.Clock.SetTimeMS(curMS)
 		}
-		deps.Market.Prices.SetPricesAt(curMS, pricePoints, "")
+		setReportPrices(deps, curMS, pricePoints)
 		for _, sta := range pairStats {
 			if price, ok := prices[sta.ID]; ok && len(sta.Orders) > 0 {
 				wallets.ObserveMark(int32(sta.Orders[0].Sid), curMS, price)
@@ -369,6 +383,28 @@ func calcBtResultWithDeps(odList []*ormo.InOutOrder, funds map[string]float64, o
 			zap.Float64("calc_diff", btRes.CalcDiff))
 	}
 	return btRes, nil
+}
+
+// setReportPrices publishes the replayed prices: bid/ask and the bar price that currency conversion reads.
+func setReportPrices(deps *ReportDeps, atMS int64, points []marketstate.PricePoint) {
+	deps.Market.Prices.SetPricesAt(atMS, points, "")
+	for _, point := range points {
+		deps.Market.Prices.SetBarPriceAt(atMS, point.Ins, point.Price)
+	}
+}
+
+// seedOpenPrices publishes each pair's first bar open as its price at atMS.
+func seedOpenPrices(deps *ReportDeps, wallets *accountpkg.VenueBalances, pairStats []*PairStat, atMS int64) {
+	var points []marketstate.PricePoint
+	for _, sta := range pairStats {
+		if len(sta.KLines) > 0 {
+			points = append(points, marketstate.PricePoint{Ins: sta.Instrument, Price: sta.KLines[0].Open})
+		}
+	}
+	setReportPrices(deps, atMS, points)
+	for _, point := range points {
+		wallets.ObserveMark(point.Ins.ID, atMS, point.Price)
+	}
 }
 
 // scanReportOrders returns the replay time span, the smallest timeframe seconds,

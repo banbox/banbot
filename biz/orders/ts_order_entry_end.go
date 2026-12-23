@@ -11,6 +11,7 @@ import (
 	"github.com/banbox/banbot/execution/ledger"
 
 	"github.com/banbox/banbot/core"
+	"github.com/banbox/banbot/notify"
 	"github.com/banbox/banbot/orm/ormo"
 	"github.com/banbox/banbot/strat"
 	"github.com/banbox/banexg"
@@ -174,9 +175,23 @@ func (m *TSOrderMgr) queueDropLocked(id string, od *ormo.InOutOrder) {
 		}
 	}
 	m.Journal.EntryDrops = append(m.Journal.EntryDrops, hubOrderDelivery{Order: od, Kind: strat.OdChgExitFill, ID: id})
-	if m.Deps.Strategies != nil && od != nil && od.IOrder != nil {
+	if od != nil && od.IOrder != nil {
 		// the same typed refusal event and counter as the simulated ledger (the code is the owner's)
-		m.Deps.Strategies.NotifyOrderRejected(m.Deps.DefaultAccount, od, od.GetInfoString("reject_code"), true)
+		m.reportEntryRejected(od, od.GetInfoString("reject_code"))
+	}
+}
+
+// reportEntryRejected tells the strategy that an entry was refused. A manual entry has no strategy waiting for it
+// and may be refused after its command was answered as submitted (the venue refuses after the owner accepted), so
+// its refusal also goes out on the notification channels.
+func (m *TSOrderMgr) reportEntryRejected(od *ormo.InOutOrder, code string) {
+	if m.Deps.Strategies != nil {
+		m.Deps.Strategies.NotifyOrderRejected(m.Deps.DefaultAccount, od, code, true)
+	}
+	if od.EnterTag == core.EnterTagUserOpen {
+		notify.SendMap(m.Ctx, m.Deps.Notifications, map[string]any{"type": notify.MsgTypeException, "status": "manual_entry_rejected",
+			"account": m.Deps.DefaultAccount,
+			"text":    fmt.Sprintf("manual entry rejected, no position was opened: %s (%s, order %d): %s", od.Symbol, od.Strategy, od.ID, code)})
 	}
 }
 

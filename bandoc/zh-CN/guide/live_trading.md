@@ -230,7 +230,7 @@ api_server:
       acc_roles: 
         user1: admin  # user1对应accounts中的用户key
 ```
-需要重新输入密码的操作（审批决定、熔断复位、解除风控冻结、脚本预授权）按客户端 IP 与用户名限制失败次数（参数同 `api_server.login_guard`），锁定期间返回 429，密码正确也不放行。
+需要重新输入密码的操作（审批决定、熔断复位、解除风控冻结、脚本预授权）按客户端 IP 与用户名限制失败次数（参数同 `api_server.login_guard`），锁定期间返回 429，密码正确也不放行。近 30 天内在本机器人上用密码登录或复核成功过的来源（同一 IP 与用户名）只受自己的失败次数限制，别人拿着你的登录令牌故意输错锁不住你；若已被锁且机器人重启过，从自己的网络重新登录一次即可。触发熔断不需要密码，任何时候都不会被锁。
 
 共享账户实盘中，时序、因子、混合机器人的所有账户共用一个 `api_server`（一个端口，按 `X-Account` 分发，见 [Dashboard API](./dashboard_api.md#多账户)）；请求须带 `X-Authorization: Bearer <token>` 和 `X-Account`，详见[共享账户与 Hub](./execution.md#运行与排障)。`/api/bot` 使用 JWT，账户操作还需角色授权；`/api/kline`、`/api/ws` 默认同样要求登录，`/api/kline/csv/upload` 还要求某个账户上有 operate、trade 或 admin 角色；只有 `api_server.allow_unauthenticated_chart_api: true` 才让 `/api/kline` 与 `/api/ws` 免登录（上传仍需登录和写角色）。该开关默认关闭，公网部署应保持关闭并在反向代理处限制这些路径的来源。
 

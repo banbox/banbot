@@ -1004,6 +1004,11 @@ func (q Store) keepQuestAggExtras(ctx context.Context, fam *orm.BarFamily, targe
 	if err != nil {
 		return storage.NewDbErr(core.ErrDbReadFail, err)
 	}
+	return fillStoredExtras(rows, names, bars)
+}
+
+// fillStoredExtras reads rows of (bar time, names...) and sets on the bars the values they have none for.
+func fillStoredExtras(rows pgx.Rows, names []string, bars []*orm.DataSeries) *errs.Error {
 	defer rows.Close()
 	byTime := make(map[int64]*orm.DataSeries, len(bars))
 	for _, bar := range bars {
@@ -1025,7 +1030,7 @@ func (q Store) keepQuestAggExtras(ctx context.Context, fam *orm.BarFamily, targe
 			}
 		}
 	}
-	if err = rows.Err(); err != nil {
+	if err := rows.Err(); err != nil {
 		return storage.NewDbErr(core.ErrDbReadFail, err)
 	}
 	return nil
@@ -1128,14 +1133,12 @@ func completeAggBars(exs *orm.Instrument, cal *calendar.Calendar, item *orm.Klin
 	}
 	tfMSecs := item.MSecs
 	fromTfMSecs := int64(utils2.TFToSecs(aggFrom) * 1000)
-	aggBars, lastFinish, err := orm.ResampleDataSeries(exs, item.TimeFrame, src, nil, tfMSecs, 0, fromTfMSecs, cal, false)
+	aggBars, _, err := orm.ResampleDataSeries(exs, item.TimeFrame, src, nil, tfMSecs, 0, fromTfMSecs, cal, false)
 	if err != nil {
 		return nil, errs.New(core.ErrInvalidBars, err)
 	}
-	if !lastFinish && len(aggBars) > 0 {
-		aggBars = aggBars[:len(aggBars)-1]
-	}
-	// Keep only complete bars within [aggStart, endMS).
+	// Keep the bars whose bucket closed inside [aggStart, endMS), also a last one with trailing minutes missing: the
+	// caller leaves out the buckets whose missing part was never fetched (unknownAggBuckets).
 	cut := aggBars[:0]
 	for _, b := range aggBars {
 		if b.TimeMS < aggStart {
@@ -1157,14 +1160,21 @@ func (q Store) refreshAggSessionPg(ctx context.Context, item *orm.KlineAgg, exs 
 	if exs == nil || aggStart >= endMS {
 		return nil
 	}
-	// Every family column is read and aggregated by its rule (BarField.Agg), not only the Kline members.
+	// Every family and extension column is read and aggregated by its rule, not only the Kline members.
 	fam := exs.BarFamily()
-	src, _, err_ := q.querySeriesPg(ctx, exs, aggFrom, fam.Names, aggStart, endMS, 0, false, false)
+	extras, extraTypes, extraErr := q.pgKlineExtras(ctx, fam, fam.Table(aggFrom))
+	if extraErr != nil {
+		return extraErr
+	}
+	src, _, err_ := q.querySeriesPg(ctx, exs, aggFrom, append(slices.Clone(fam.Names), extras...), aggStart, endMS, 0, false, false)
 	if err_ != nil {
 		return storage.NewDbErr(core.ErrDbReadFail, err_)
 	}
 	aggBars, err := completeAggBars(exs, cal, item, src, aggFrom, aggStart, endMS)
 	if err != nil {
+		return err
+	}
+	if err := q.preparePgAggExtras(ctx, fam, fam.Table(item.TimeFrame), exs.ID, extras, extraTypes, aggBars); err != nil {
 		return err
 	}
 	// Only buckets with source rows are removed: a bucket without any proves nothing about its stored bar, and

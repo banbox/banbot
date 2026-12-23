@@ -158,7 +158,7 @@ func pgBarAggExpr(field *orm.BarField, core bool) (string, error) {
 // buildRefreshAggPgSQL is the in-database aggregation of one family table into a larger timeframe of the same
 // family on the fixed epoch grid: every family column is aggregated by its rule. Parameters: $1 sid, $2 start,
 // $3 end, $4 delist time.
-func buildRefreshAggPgSQL(fam *orm.BarFamily, fromTF, toTF string, tfMSecs, fromTfMSecs int64) (string, error) {
+func buildRefreshAggPgSQL(fam *orm.BarFamily, fromTF, toTF string, tfMSecs int64) (string, error) {
 	groupExpr := buildAggGroupExpr(tfMSecs, 0)
 	aggs := make([]string, 0, len(fam.Fields))
 	cols := make([]string, 0, len(fam.Fields))
@@ -183,7 +183,6 @@ SELECT $1::integer AS sid,
 FROM %s
 WHERE sid = $1 AND time >= $2 AND time < $3
 GROUP BY bar_time
-HAVING COUNT(*) = %d OR ($4::bigint > %s AND $4::bigint < %s + %d)
 ), deleted AS (
   DELETE FROM %s target
   WHERE target.sid = $1 AND target.time >= $2 AND target.time < $3
@@ -195,7 +194,7 @@ SELECT sid, bar_time, %s
 FROM complete
 ON CONFLICT (sid, time) DO UPDATE SET
   %s`,
-		groupExpr, strings.Join(aggs, ",\n"), fromTbl, tfMSecs/fromTfMSecs, groupExpr, groupExpr, tfMSecs,
+		groupExpr, strings.Join(aggs, ",\n"), fromTbl,
 		toTbl, toTbl, colList, colList, strings.Join(sets, ", ")), nil
 }
 
@@ -266,8 +265,10 @@ func splitAggRuns(runs [][2]int64, labels []int64, unknown map[int64]bool, tfMSe
 	return out
 }
 
-// refreshAggPg uses an in-DB INSERT … SELECT … GROUP BY for efficient aggregation in TimescaleDB.
-func (q Store) refreshAggPg(ctx context.Context, fam *orm.BarFamily, item *orm.KlineAgg, sid int32, aggStart, endMS int64, aggFrom string, delistMS int64) (int64, int64, *errs.Error) {
+// refreshAggPg uses an in-DB INSERT … SELECT … GROUP BY for efficient aggregation in TimescaleDB. It builds a bar
+// for every bucket of [aggStart, endMS) holding source rows, also one with minutes missing: the caller leaves out
+// the buckets whose missing part was never fetched (unknownAggBuckets).
+func (q Store) refreshAggPg(ctx context.Context, fam *orm.BarFamily, item *orm.KlineAgg, sid int32, aggStart, endMS int64, aggFrom string) (int64, int64, *errs.Error) {
 	if aggFrom == "" {
 		aggFrom = item.AggFrom
 	}
@@ -286,11 +287,11 @@ func (q Store) refreshAggPg(ctx context.Context, fam *orm.BarFamily, item *orm.K
 	if alignedStart >= alignedEnd {
 		return 0, 0, nil
 	}
-	insertSQL, buildErr := buildRefreshAggPgSQL(fam, aggFrom, item.TimeFrame, tfMSecs, fromTfMSecs)
+	insertSQL, buildErr := buildRefreshAggPgSQL(fam, aggFrom, item.TimeFrame, tfMSecs)
 	if buildErr != nil {
 		return 0, 0, errs.New(core.ErrBadConfig, buildErr)
 	}
-	_, err := q.DB.Exec(ctx, insertSQL, sid, alignedStart, alignedEnd, delistMS)
+	_, err := q.DB.Exec(ctx, insertSQL, sid, alignedStart, alignedEnd)
 	if err != nil {
 		return 0, 0, storage.NewDbErr(core.ErrDbExecFail, err)
 	}

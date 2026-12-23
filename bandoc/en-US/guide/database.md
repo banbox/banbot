@@ -165,4 +165,8 @@ Time-series schemas store fixed float/int/string/bool/json columns (json is stor
 
 Use data commands or `SeriesStore` for deletion, backfill, and coverage updates instead of editing coverage metadata directly. Order state and UI tasks use separate SQLite files and are independent of the market-data backend selected here.
 
+Custom extension columns of a source timeframe are aggregated into larger timeframes on both backends, by the rule registered for the instrument or field (last value by default).
+
+Aggregated bars of larger timeframes (such as 5m built from 1m) are built from source data confirmed as fetched: a minute without trades does not stop a bar from being built, on both backends; parts that were never fetched (for example when a download starts midway) are not used to build or overwrite larger bars. A silence of more than 1 hour counts as unknown and is requested again by the next download.
+
 See [Custom Time-Series Data](./custom_data.md) for integration, storage, and consumption.

@@ -144,12 +144,7 @@ func TestLedgerAndOrderValuationAgree(t *testing.T) {
 		}
 		basis := i.Notional(steps, entry)
 		near("notional", basis, od.Notional(e, qty), od.Notional(e, qty))
-		// a linear odvalue average is value/qty as before this package existed: it does not divide by the multiplier
-		scale := 1.0
-		if !inverse {
-			scale = od.Ledger().Multiplier
-		}
-		near("average", i.AveragePrice(steps, basis), odvalue.AveragePrice(od, od.Notional(e, qty), qty)/scale, e)
+		near("average", i.AveragePrice(steps, basis), odvalue.AveragePrice(od, od.Notional(e, qty), qty), e)
 		near("pnl", i.OpenPnL(!short, steps, entry, mark), od.GrossProfit(e, m, qty), od.Notional(e, qty)+od.Notional(m, qty))
 	}
 }
