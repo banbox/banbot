@@ -39,6 +39,11 @@ func TestTransientAccountReadErrorTable(t *testing.T) {
 	if account.TransientAccountReadError(context.Canceled) || account.TransientAccountReadError(fmt.Errorf("w: %w", context.Canceled)) {
 		t.Error("cancel must not be transient")
 	}
+	// a stopping market feed cancels the quote read; the joined stale quote must not freeze the account
+	stopping := errors.Join(context.Canceled, ledger.ErrQuoteExpired("pending order quote stale or unavailable: X"))
+	if !account.TransientAccountReadError(stopping) {
+		t.Fatal("a canceled quote read with a stale quote must be transient")
+	}
 	if account.TransientAccountReadError(nil) {
 		t.Error("nil must not be transient")
 	}

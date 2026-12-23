@@ -86,14 +86,22 @@ const transientOutageAlarm = time.Minute
 // stays unready (new entries are refused with RejectAccountNotReady) until a
 // later reconciliation succeeds. Any other error keeps the fail-closed freeze.
 func TransientAccountReadError(err error) bool {
-	if err == nil || errors.Is(err, context.Canceled) {
+	if err == nil {
 		return false
 	}
-	if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, ErrAccountQuoteNotVisible) {
+	// An unusable quote says nothing about the ledger, so it is checked first: a tick joins it with the
+	// cancellation of the market feed when the process stops before the report worker does.
+	if errors.Is(err, ErrAccountQuoteNotVisible) {
 		return true
 	}
 	var expired *ledger.QuoteExpiredError
 	if errors.As(err, &expired) { // a quote that expired while the tick was preparing: the next tick reads a fresh one
+		return true
+	}
+	if errors.Is(err, context.Canceled) {
+		return false
+	}
+	if errors.Is(err, context.DeadlineExceeded) {
 		return true
 	}
 	var e *errs.Error
