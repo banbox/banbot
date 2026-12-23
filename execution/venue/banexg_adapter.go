@@ -254,7 +254,8 @@ func (a *BanexgAdapter) ApplyLeverage(ctx context.Context) error {
 	}
 	ids := make([]string, 0, len(a.byID))
 	for id, entry := range a.byID {
-		if entry.Leverage > 0 || entry.MarginMode != "" {
+		// options have no venue leverage or margin mode to set (banexg refuses them)
+		if (entry.Leverage > 0 || entry.MarginMode != "") && !entry.Instrument.IsOption() {
 			ids = append(ids, id)
 		}
 	}
