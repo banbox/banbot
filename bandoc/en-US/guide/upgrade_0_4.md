@@ -272,6 +272,7 @@ A request that needs one market answers 400 on a runtime with several markets wh
 - **Trading days**: report groups, "today" in live statistics and the annualization factor follow the trading calendar of each instrument; for crypto the results equal the UTC-day ones. See [reports](./reports.md).
 - **Report fields**: `detail.json` gains `annualDays`, `annualDaysSource`, `fxUnavailable`, `rejectCounts`, `dailyReturns` and `feeBreakdown`, plus `tfScoreMisses` when an instrument scores below the K-line quality threshold; see [Reports](./reports.md) for their meaning.
 - **`low_cost_action`**: the key is removed and a configuration that still sets it is rejected; the minimum order size comes from the instrument rule set.
+- **Sparse buckets without a trade**: a larger bucket holding any source bar is output, even when none of them traded and there are few (v0.9.7 dropped a bucket with less than 20% of its source bars and no volume). Timeframes that are not stored (4h, 3d and so on), live resampling and `BuildOHLCV` may therefore return more zero-volume bars than v0.9.7.
 
 ## Upgrade checklist {#checklist}
 

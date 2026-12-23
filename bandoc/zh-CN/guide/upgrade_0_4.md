@@ -272,6 +272,7 @@ Web 接口载荷中，品种统一用 `sid`、`symbol`、`scope`、`asset`、`ki
 - **交易日**：报告分组、实盘“今日”和年化因子按品种的交易日历计算；加密货币的结果与按 UTC 日计算相同。见[报告](./reports.md)。
 - **报告字段**：`detail.json` 新增 `annualDays`、`annualDaysSource`、`fxUnavailable`、`rejectCounts`、`dailyReturns`、`feeBreakdown`，以及有品种低于 K 线质量阈值时的 `tfScoreMisses`，含义见[报告](./reports.md)。
 - **`low_cost_action`**：该键已删除，写入会被拒绝；最小下单量由品种规则集决定。
+- **稀疏零成交桶**：大周期里只要有源 K 线就输出一根，即使全部零成交、源 K 线很少（v0.9.7 在源数量不足 20% 且零成交时丢弃）。非存储周期（4h、3d 等）、实盘重采样和 `BuildOHLCV` 的结果可能比 v0.9.7 多出开高低收相同或仅随报价变化的零量 bar。
 
 ## 升级检查清单 {#checklist}
 
