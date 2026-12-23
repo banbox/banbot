@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { groupOrderFilter } from './groupFilter.ts';
+import { groupOrderFilter, orderStopMS } from './groupFilter.ts';
 
 const none = { symbol: '', strategy: '', enterTag: '', exitTag: '' };
 
@@ -14,4 +14,9 @@ test('a group row lists only the orders of that group', () => {
 		exitTag: ''
 	});
 	assert.equal(groupOrderFilter(none, 'exitTag', 'demo:ma:stop').exitTag, 'stop');
+});
+
+test('the order window includes the order that closed last in the group', () => {
+	assert.equal(orderStopMS(1000), 1001);
+	assert.equal(orderStopMS(0), 0);
 });

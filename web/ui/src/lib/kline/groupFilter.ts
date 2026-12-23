@@ -19,3 +19,9 @@ export function groupOrderFilter(search: OrderFilter, groupBy: string, key: stri
 	}
 	return filter;
 }
+
+// /orders selects closed orders with start_ms <= exit_at < stop_ms, while a group's time range ends at its
+// last exit: the upper bound is pushed past it, or the newest order of every group is missing. 0 stays unbounded.
+export function orderStopMS(lastExitMS: number): number {
+	return lastExitMS > 0 ? lastExitMS + 1 : 0;
+}

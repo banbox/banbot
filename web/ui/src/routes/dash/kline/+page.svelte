@@ -5,7 +5,7 @@
 	import { displayTimezone } from '$lib/stores/timezone';
 	import { page } from '$app/state';
 	import Chart from '$lib/kline/Chart.svelte';
-	import { groupOrderFilter } from '$lib/kline/groupFilter';
+	import { groupOrderFilter, orderStopMS } from '$lib/kline/groupFilter';
 	import { getAccApi } from '$lib/netio';
 	import { alerts } from '$lib/stores/alerts';
 	import type { OverlayCreate } from 'klinecharts';
@@ -293,7 +293,7 @@
 		// follow the group's first order on the chart
 		clickOrder = null;
 		job.startMS = stat.minTime;
-		job.endMS = stat.maxTime;
+		job.endMS = orderStopMS(stat.maxTime);
 		job.cursor = '';
 		jobCursors = [''];
 		job.page = 1;
@@ -303,7 +303,7 @@
 	function changeTimeRange(start: number, end: number) {
 		let rangeMS = gpEnd - gpStart;
 		job.startMS = Math.round(gpStart + (start / 1000) * rangeMS);
-		job.endMS = Math.round(gpStart + (end / 1000) * rangeMS);
+		job.endMS = orderStopMS(Math.round(gpStart + (end / 1000) * rangeMS));
 		job.cursor = '';
 		jobCursors = [''];
 		job.page = 1;
