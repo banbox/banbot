@@ -305,3 +305,37 @@ func TestLiveFakeVenueExternalCancelOfAProtectiveExitIsSentAgain(t *testing.T) {
 		t.Fatalf("position %v", v.position(alignSym))
 	}
 }
+
+// A venue truncates the profit of a close (Binance: 0.00071999 where the exact value is 0.00072). That rounding
+// neither freezes the account nor blocks an alignment; a difference of more than rounding still does.
+func TestLiveFakeVenueCashRounding(t *testing.T) {
+	_, _, v, a := alignRig(t)
+	drift := func(by float64) {
+		v.mu.Lock()
+		v.cash += by
+		v.mu.Unlock()
+	}
+	v.manual(alignSym, banexg.OdSideSell, 0.4, -4, 0.04, false)
+	drift(-1e-8)
+	fvFrozen(t, a)
+	preview, err := a.borrow.PreviewAlignment(context.Background())
+	if err != nil || len(preview.Blockers) != 0 {
+		t.Fatalf("preview %+v %v", preview, err)
+	}
+	if done, err := a.borrow.ApplyAlignment(context.Background(), preview.Digest, "admin"); err != nil || !done.Applied {
+		t.Fatalf("apply %+v %v", done, err)
+	}
+	fvReady(t, a)
+	drift(-1e-8)
+	if err := a.borrow.Reconcile("rounding", 2); err != nil {
+		t.Fatal(err)
+	}
+	after := fvFrozenSnapshot(t, a)
+	if after.RiskFrozen || !alignNear(after.AccountSettledCash.InexactFloat64(), 100_000-4-0.04-2e-8) {
+		t.Fatalf("after %+v", after)
+	}
+	drift(-1e-5)
+	if err := a.borrow.Reconcile("not-rounding", 3); err == nil {
+		t.Fatal("a real difference was absorbed")
+	}
+}

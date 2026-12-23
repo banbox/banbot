@@ -413,7 +413,7 @@ func (b *SharedAccountBorrow) reconcile(id string, nowMS int64, finality *string
 				return err
 			}
 			if !cash.Equal(local.AccountSettledCash) {
-				restated, err := s.restatePaperRounding(ctx, cash, nowMS)
+				restated, err := s.restateRounding(ctx, cash, nowMS)
 				if err != nil {
 					return err
 				}
@@ -455,13 +455,17 @@ func (b *SharedAccountBorrow) reconcile(id string, nowMS int64, finality *string
 	return err
 }
 
-// restatePaperRounding lets a simulated account that booked funding unrounded reconcile again (see
-// Store.RestatePaperRounding). A real venue's account is never restated.
-func (s *SharedAccount) restatePaperRounding(ctx context.Context, venueCash dnum.Dec, nowMS int64) (bool, error) {
-	if _, simulated := AsSimulated(s.Opts.Adapter); !simulated {
-		return false, nil
+// restateRounding books a cash difference that is only rounding: of unrounded funding on a simulated account
+// (Store.RestatePaperRounding), or of the venue's own per-fill arithmetic on a real one (Store.RestateVenueRounding).
+func (s *SharedAccount) restateRounding(ctx context.Context, venueCash dnum.Dec, nowMS int64) (bool, error) {
+	if _, simulated := AsSimulated(s.Opts.Adapter); simulated {
+		return s.AccountStore.RestatePaperRounding(ctx, venueCash, nowMS)
 	}
-	return s.AccountStore.RestatePaperRounding(ctx, venueCash, nowMS)
+	booked, err := s.AccountStore.RestateVenueRounding(ctx, venueCash, nowMS)
+	if booked {
+		log.Info("execution: booked the venue's rounding of settled cash", zap.String("venue_cash", venueCash.String()))
+	}
+	return booked, err
 }
 
 // RecoverPersisted refreshes all transmitted durable orders before startup

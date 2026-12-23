@@ -398,6 +398,9 @@ func (s *SharedAccount) bookAlignment(ctx context.Context, facts alignFacts, now
 				Fee:   lot.Fee.String(), RealizedPnL: lot.RealizedPnL.String()})
 		}
 	}
+	if _, err := s.restateRounding(ctx, facts.cash, now); err != nil {
+		return err
+	}
 	after, err := s.AccountStore.Snapshot(ctx)
 	if err != nil {
 		return err

@@ -331,7 +331,7 @@ func (b *SharedAccountBorrow) AmendRegistration(caller context.Context, a Regist
 			if err != nil {
 				return err
 			}
-			if _, err := s.restatePaperRounding(ctx, venueCash, a.AtMS); err != nil {
+			if _, err := s.restateRounding(ctx, venueCash, a.AtMS); err != nil {
 				return err
 			}
 			part := func(ctx context.Context, cash dnum.Dec) error { return s.amendLedger(ctx, a, venue, cash) }
