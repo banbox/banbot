@@ -312,9 +312,30 @@ type FillReport struct {
 	// Fees itemises Fee (commission / tax / transfer / exchange) when the source knows the components. Its
 	// Total must equal the incremental fee; otherwise the fee is recorded as commission.
 	Fees *FeeBreakdown `json:",omitempty"`
+	// FeeOffCash is the part of Fee (same convention, incremental or total) the venue charged in another asset,
+	// e.g. a BNB discount, valued in the settlement currency: the order bears it as fee but the account's settled
+	// cash does not move by it. A pointer (nil when nothing was): every fill report is encoded on the fill path, and
+	// an omitzero Dec costs one allocation there.
+	FeeOffCash *dnum.Dec `json:",omitempty"`
 	// Accrued is the interest of a bond fill the venue itself reported (incremental reports); zero lets the
 	// store compute it from the bond terms to the settlement date.
 	Accrued dnum.Dec `json:",omitzero"`
+}
+
+// OffCash is FeeOffCash, zero when absent.
+func (r FillReport) OffCash() dnum.Dec {
+	if r.FeeOffCash == nil {
+		return dnum.Zero
+	}
+	return *r.FeeOffCash
+}
+
+// OffCashFee is the FeeOffCash value of an amount: nil for zero.
+func OffCashFee(amount dnum.Dec) *dnum.Dec {
+	if amount.IsZero() {
+		return nil
+	}
+	return &amount
 }
 
 type VirtualLot struct {

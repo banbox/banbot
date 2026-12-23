@@ -442,6 +442,8 @@ database:
 | `webull` | stock, etf | `tradable` | 是 | 是 | 是 | `not_verified` |
 | `zerodha` | stock, etf, future | `tradable` | 是 | 否 | 是 | `not_verified` |
 
+`pacifica`、`extended` 的 K 线成交量：旧版本下载的数值是实际值的两倍，需删除这些品种的已存 K 线后重新下载。
+
 凭据字段、默认市场类型、主机变体、能力接口列表与验证范围说明见 `tool venues --json`，不在此表中。
 
 ## 会话市场的 bar 时间戳

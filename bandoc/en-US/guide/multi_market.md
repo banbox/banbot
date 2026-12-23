@@ -442,6 +442,8 @@ A declaration says the engine has a path for the capability, not that a particul
 | `webull` | stock, etf | `tradable` | yes | yes | yes | `not_verified` |
 | `zerodha` | stock, etf, future | `tradable` | yes | no | yes | `not_verified` |
 
+Kline volumes of `pacifica` and `extended`: the values downloaded by earlier versions are twice the real ones; delete the stored klines of those symbols and download them again.
+
 Credential fields, default market types, host variants, the capability list and the verification scope are in `tool venues --json`, not in this table.
 
 ## Bar timestamps of session markets

@@ -348,7 +348,8 @@ func (w *VenueBalances) observeWalletMetrics(open []*ormo.InOutOrder, ordersSync
 // A simulated account reads them from its ledger (positions at their marks, free funds = equity less fully
 // paid holdings and initial margin); while the ledger cannot be valued (a missing mark or conversion rate)
 // the metrics are invalid rather than zero. A real account sums the venue's balances at the FX provider's
-// rates and adds the open profit the venue reports, or that of the synced orders when it reports none.
+// rates: equity is the reported total (open profit included) and available the venue's free amount. Balances
+// that were not reported by a venue add the open profit of the synced orders.
 func (w *VenueBalances) AccountMetrics(open []*ormo.InOutOrder, ordersSynced bool) strat.AccountMetrics {
 	return w.MetricsWith(open, ordersSynced, true)
 }
@@ -398,17 +399,18 @@ func (w *VenueBalances) MetricsWith(open []*ormo.InOutOrder, ordersSynced, wantA
 		var scratch [16]string
 		var cachedUPol float64
 		var priced int
-		var hasNonZero bool
+		var hasNonZero, reported bool
 		for _, key := range sortedWalletKeys(w.Items, scratch[:0]) {
 			item := w.Items[key]
 			if item == nil {
 				continue
 			}
-			used := item.Used()
+			cash := item.Total(false)
 			item.lock.Lock()
-			ava, withdraw, upol := item.Available, item.Withdraw, item.UnrealizedPOL
+			ava, upol := item.Available, item.UnrealizedPOL
+			reported = reported || item.Reported
 			item.lock.Unlock()
-			if ava == 0 && withdraw == 0 && used == 0 && upol == 0 {
+			if ava == 0 && cash == 0 && upol == 0 {
 				continue
 			}
 			hasNonZero = true
@@ -419,7 +421,7 @@ func (w *VenueBalances) MetricsWith(open []*ormo.InOutOrder, ordersSynced, wantA
 			}
 			priced++
 			available += ava * rate
-			equity += (ava + withdraw + used) * rate
+			equity += cash * rate
 			cachedUPol += upol * rate
 		}
 		if priced == 0 {
@@ -427,7 +429,8 @@ func (w *VenueBalances) MetricsWith(open []*ormo.InOutOrder, ordersSynced, wantA
 		}
 		if cachedUPol != 0 {
 			equity += cachedUPol
-		} else if w.ContractMarket() && ordersSynced {
+		} else if !reported && w.ContractMarket() && ordersSynced {
+			// a venue report's cash is its total less the open profit, so there is nothing to add to it
 			equity += sumOpenContractProfits(open)
 		}
 		if !hasNonZero && len(open) == 0 {

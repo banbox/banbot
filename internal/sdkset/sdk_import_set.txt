@@ -717,6 +717,7 @@ github.com/banbox/banexg const TimeInForcePO
 github.com/banbox/banexg func NewOrderBook
 github.com/banbox/banexg func NewQuoteBook
 github.com/banbox/banexg method Asset.IsEmpty
+github.com/banbox/banexg method Asset.UsedFromTotal
 github.com/banbox/banexg method Balances.Init
 github.com/banbox/banexg method Kline.Clone
 github.com/banbox/banexg method Kline.TimeMS

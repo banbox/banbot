@@ -6761,6 +6761,10 @@
         },
         {
           "kind": "method",
+          "name": "Asset.UsedFromTotal"
+        },
+        {
+          "kind": "method",
           "name": "Balances.Init"
         },
         {

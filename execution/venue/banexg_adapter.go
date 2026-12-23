@@ -9,6 +9,7 @@ import (
 	"math"
 	"reflect"
 	"sort"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -102,6 +103,8 @@ type BanexgAdapter struct {
 	// leveraged is true once every declared venue leverage has been applied,
 	// or when no instrument declares one.
 	leveraged atomic.Bool
+	// rates caches the minute prices that value fees charged in another asset (banexg_fee.go).
+	rates sync.Map
 }
 
 func missingBanexgBinding(value any) bool {
@@ -254,7 +257,8 @@ func (a *BanexgAdapter) ApplyLeverage(ctx context.Context) error {
 	}
 	ids := make([]string, 0, len(a.byID))
 	for id, entry := range a.byID {
-		if entry.Leverage > 0 || entry.MarginMode != "" {
+		// options have no venue leverage or margin mode to set (banexg refuses them)
+		if (entry.Leverage > 0 || entry.MarginMode != "") && !entry.Instrument.IsOption() {
 			ids = append(ids, id)
 		}
 	}
@@ -629,10 +633,10 @@ func (a *BanexgAdapter) Query(ctx context.Context, clientID, exchangeID string) 
 	if raw == nil {
 		return ledger.QueryResult{}, errors.New("execution: nil banexg query is inconclusive")
 	}
-	return a.orderSnapshot(raw, order)
+	return a.orderSnapshot(ctx, raw, order)
 }
 
-func (a *BanexgAdapter) orderSnapshot(raw *banexg.Order, order ledger.StoredOrder) (ledger.QueryResult, error) {
+func (a *BanexgAdapter) orderSnapshot(ctx context.Context, raw *banexg.Order, order ledger.StoredOrder) (ledger.QueryResult, error) {
 	instrument := order.Intent.Instrument
 	if raw.ID == "" || raw.ClientOrderID != order.ClientID || raw.Symbol != a.byID[instrument.ID].Symbol || raw.Side != string(order.Intent.Side) || order.ExchangeID != "" && raw.ID != order.ExchangeID {
 		return ledger.QueryResult{}, errors.New("execution: banexg order snapshot identity mismatch")
@@ -656,12 +660,9 @@ func (a *BanexgAdapter) orderSnapshot(raw *banexg.Order, order ledger.StoredOrde
 		}
 	}
 	cost = venueNotional(cost, average, filled, instrument)
-	fee := dnum.Zero
+	var charged settledFee
 	if raw.Fee != nil {
-		if raw.Fee.Currency != instrument.SettlementCurrency {
-			return ledger.QueryResult{}, errors.New("execution: banexg fee lacks settlement currency normalization")
-		}
-		fee, err = ledger.DecimalBoundary(raw.Fee.Cost)
+		charged, err = a.orderFee(ctx, raw, instrument)
 		if err != nil {
 			return ledger.QueryResult{}, err
 		}
@@ -691,8 +692,13 @@ func (a *BanexgAdapter) orderSnapshot(raw *banexg.Order, order ledger.StoredOrde
 		return ledger.QueryResult{}, errors.New("execution: invalid banexg update time")
 	}
 	// The dedup key of an SDK cumulative report is an unframed hash of its numeric tail (no '/' parts).
-	eventID := "snapshot-" + storepkg.SnapshotHashID(raw.ID, "/", filled, "/", cost, "/", fee, "/", atMS)
-	fill := ledger.FillReport{EventID: eventID, OrderID: order.Intent.ID, Steps: filled, Price: price, Cost: cost, Fee: fee, Cumulative: true, AuthoritativeSnapshot: true, AtMS: atMS}
+	fee := charged.total
+	tail := []any{raw.ID, "/", filled, "/", cost, "/", fee, "/", atMS}
+	if !charged.offCash.IsZero() {
+		tail = append(tail, "/", charged.offCash)
+	}
+	eventID := "snapshot-" + storepkg.SnapshotHashID(tail...)
+	fill := ledger.FillReport{EventID: eventID, OrderID: order.Intent.ID, Steps: filled, Price: price, Cost: cost, Fee: fee, FeeOffCash: ledger.OffCashFee(charged.offCash), Cumulative: true, AuthoritativeSnapshot: true, AtMS: atMS}
 	// The venue's own open/close flag is kept when it differs from the order's (a close the exchange booked
 	// against today's or yesterday's quantity). banexg reports one fee amount per order, so the fee reaches the
 	// ledger as a total: a rule-bound instrument's breakdown is the ledger's own computation, not the venue's.

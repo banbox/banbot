@@ -360,6 +360,8 @@ type ExternalPositionEvent struct {
 	Steps      int64
 	Price      dnum.Dec
 	Fee        dnum.Dec
+	// FeeOffCash is the part of Fee charged in another asset (see ledger.FillReport).
+	FeeOffCash dnum.Dec `json:",omitzero"`
 	AtMS       int64
 	// Offset is the open/close flag of the trade on a two-sided (hedged) instrument: which side it opened
 	// or closed. rule.OffsetNone reduces the opposite side first and opens the rest.
@@ -465,6 +467,9 @@ func (s *Store) ApplyExternalPosition(ctx context.Context, event ExternalPositio
 			return err
 		}
 		if err := s.commitEventCash(tx, event.ID, currency, accountCash, &freeze); err != nil {
+			return err
+		}
+		if err := s.returnOffCashFee(tx, event.ID, currency, event.FeeOffCash, event.AtMS); err != nil {
 			return err
 		}
 		applied = true

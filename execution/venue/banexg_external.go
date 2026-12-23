@@ -47,11 +47,11 @@ func (a *BanexgAdapter) RecoverExternal(ctx context.Context, report account.Bane
 	if _, err := a.storedIdentity(ctx, raw.ClientOrderID, raw.ID); !errors.Is(err, sql.ErrNoRows) {
 		return nil, errors.Join(errors.New("execution: queried external order belongs to a known or conflicting identity"), err)
 	}
-	totals, err := externalOrderTotals(raw, instrument)
+	totals, err := a.externalOrderTotals(ctx, raw, instrument)
 	if err != nil {
 		return nil, err
 	}
-	return externalTradeEvents(raw, instrument, totals)
+	return a.externalTradeEvents(ctx, raw, instrument, totals)
 }
 
 // checkExternalHint validates the unassigned-order hint and the adapter's recovery capability.
@@ -77,12 +77,12 @@ func (a *BanexgAdapter) checkExternalHint(ctx context.Context, report account.Ba
 type externalTotals struct {
 	filled int64
 	cost   dnum.Dec
-	fee    dnum.Dec
+	fee    settledFee
 }
 
-// externalOrderTotals validates that the order is finished, one-sided and complete in quantity, cost and
-// settlement-currency fee.
-func externalOrderTotals(raw *banexg.Order, instrument ledger.Instrument) (externalTotals, error) {
+// externalOrderTotals validates that the order is finished, one-sided and complete in quantity, cost and fee (in
+// the settlement currency, or converted to it).
+func (a *BanexgAdapter) externalOrderTotals(ctx context.Context, raw *banexg.Order, instrument ledger.Instrument) (externalTotals, error) {
 	var t externalTotals
 	if raw.Status != banexg.OdStatusFilled && raw.Status != banexg.OdStatusCanceled && raw.Status != banexg.OdStatusExpired {
 		return t, errors.New("execution: active external orders remain quarantined")
@@ -99,10 +99,10 @@ func externalOrderTotals(raw *banexg.Order, instrument ledger.Instrument) (exter
 		return t, errors.New("execution: external order fill quantity mismatch")
 	}
 	cost, err := ledger.DecimalBoundary(raw.Cost)
-	if err != nil || !cost.IsPositive() || raw.Fee == nil || raw.Fee.Currency != instrument.SettlementCurrency {
-		return t, errors.New("execution: external cumulative cost or settlement fee is incomplete")
+	if err != nil || !cost.IsPositive() || raw.Fee == nil {
+		return t, errors.New("execution: external cumulative cost or fee is incomplete")
 	}
-	fee, err := ledger.DecimalBoundary(raw.Fee.Cost)
+	fee, err := a.orderFee(ctx, raw, instrument)
 	if err != nil {
 		return t, err
 	}
@@ -111,14 +111,14 @@ func externalOrderTotals(raw *banexg.Order, instrument ledger.Instrument) (exter
 
 // externalTradeEvents turns the order's trades into time-ordered position events and verifies they sum
 // exactly to the cumulative totals.
-func externalTradeEvents(raw *banexg.Order, instrument ledger.Instrument, totals externalTotals) ([]store.ExternalPositionEvent, error) {
+func (a *BanexgAdapter) externalTradeEvents(ctx context.Context, raw *banexg.Order, instrument ledger.Instrument, totals externalTotals) ([]store.ExternalPositionEvent, error) {
 	filled := totals.filled
 	var totalSteps int64
-	totalCost, totalFee := dnum.Zero, dnum.Zero
+	totalCost, totalFee := dnum.Zero, settledFee{}
 	seen := make(map[string]bool)
 	events := make([]store.ExternalPositionEvent, 0, len(raw.Trades))
 	for _, trade := range raw.Trades {
-		if trade == nil || !ledger.CanonicalID(trade.ID) || seen[trade.ID] || trade.Order != raw.ID || trade.Symbol != raw.Symbol || trade.Side != raw.Side || trade.Timestamp <= 0 || trade.Fee == nil || trade.Fee.Currency != instrument.SettlementCurrency {
+		if trade == nil || !ledger.CanonicalID(trade.ID) || seen[trade.ID] || trade.Order != raw.ID || trade.Symbol != raw.Symbol || trade.Side != raw.Side || trade.Timestamp <= 0 || trade.Fee == nil {
 			return nil, errors.New("execution: external trade identity, timestamp or fee is incomplete")
 		}
 		seen[trade.ID] = true
@@ -141,19 +141,19 @@ func externalTradeEvents(raw *banexg.Order, instrument ledger.Instrument, totals
 		if err != nil || !tradeCost.Equal(expected) {
 			return nil, errors.New("execution: external trade cost does not match exact units")
 		}
-		tradeFee, err := ledger.DecimalBoundary(trade.Fee.Cost)
+		tradeFee, err := a.settleFee(ctx, trade.Fee, instrument, trade.Timestamp)
 		if err != nil {
 			return nil, err
 		}
 		totalSteps += steps
 		totalCost = totalCost.Add(tradeCost)
-		totalFee = totalFee.Add(tradeFee)
+		totalFee.add(tradeFee)
 		events = append(events, store.ExternalPositionEvent{
 			ID: "external-trade/" + ledger.RebalanceID(instrument.ID, raw.ID, trade.ID), Kind: ledger.ExternalCashChange,
-			Instrument: instrument, Side: ledger.OrderSide(raw.Side), Steps: steps, Price: price, Fee: tradeFee, AtMS: trade.Timestamp,
+			Instrument: instrument, Side: ledger.OrderSide(raw.Side), Steps: steps, Price: price, Fee: tradeFee.total, FeeOffCash: tradeFee.offCash, AtMS: trade.Timestamp,
 		})
 	}
-	if totalSteps != filled || !totalCost.Equal(totals.cost) || !totalFee.Equal(totals.fee) {
+	if totalSteps != filled || !totalCost.Equal(totals.cost) || !totalFee.total.Equal(totals.fee.total) || !totalFee.offCash.Equal(totals.fee.offCash) {
 		return nil, errors.New("execution: complete external trade history does not match cumulative economics")
 	}
 	sort.Slice(events, func(i, j int) bool {

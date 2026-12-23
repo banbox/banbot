@@ -332,7 +332,10 @@ func (w *reportWorker) onExternalReport(report BanexgStreamReport, now int64) {
 func (w *reportWorker) onOrderReport(report BanexgStreamReport, now int64) {
 	defer w.service.beginReconcileCycle()()
 	if err := w.borrow.Recover(report.OrderID); err != nil {
-		w.freeze.fail("private-recovery/"+report.OrderID, err, now)
+		// A transient read leaves the account unready; the next periodic cycle reads the working order again.
+		if !w.outage.transient("private-recovery/"+report.OrderID, err) {
+			w.freeze.fail("private-recovery/"+report.OrderID, err, now)
+		}
 		return
 	}
 	w.recon.afterOrderReport(report.OrderID, now)
