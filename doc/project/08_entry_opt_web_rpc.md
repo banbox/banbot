@@ -269,7 +269,7 @@ banbot tool compare-backtests /path/to/left-run /path/to/right-run
 - 表单原子更新 `config.local.yml` 中指定节点，原样保留未编辑节点的数据。摘要覆盖读取的配置层，启动参数指定的上层文件仍有优先权。高级 YAML 只接受 `base` 和 `local` 两个文件标识，按原位置恢复掩码对应的凭据。预览省略注释，含锚点、别名或合并键的文档由主机侧编辑。连接测试使用有限时的 PGWire 探测或 banexg 公共行情读取，数据库自动创建、账户认证与交易均不属于探测。
 - 研究 API 密钥：`POST /api/dev/connect/code`、`GET /api/dev/connect/tokens`、`POST /api/dev/connect/revoke`（`create_connect_code`、`list_connect_tokens`、`revoke_connect_token`，业务在 `web/workspace/access.Keys`：一次性配对码、密钥列表与吊销，持有 `connect.Service`），只供 Web UI 使用，无对应 MCP 工具；实盘侧同类路由是 `/api/bot/connect/{code,tokens,revoke}`。
 
-**策略文件与构建**。`strat_tree`、`file_op`、`new_strat`、`text`、`texts`、`save_text`、`strategy_catalog`、`available_strats`；构建 `build_envs`、`build`；`GET task_artifact?id=` 下载构建二进制（原始响应，`dev/editor/task_build.go`）。`build` 在编辑器的工程目录（`BanStratDir`，未设置时为工作目录）执行 `go build`；不给 `path` 时输出覆盖当前可执行文件。
+**策略文件与构建**。`strat_tree`、`file_op`、`new_strat`、`text`、`texts`、`save_text`、`strategy_catalog`、`available_strats`（`file_op` 的新建、重命名、复制与移动不覆盖已有条目，目标已存在返回 409；仅改大小写的重命名除外）；构建 `build_envs`、`build`；`GET task_artifact?id=` 下载构建二进制（原始响应，`dev/editor/task_build.go`）。`build` 在编辑器的工程目录（`BanStratDir`，未设置时为工作目录）执行 `go build`；不给 `path` 时输出覆盖当前可执行文件。
 
 **凭据不出服务端。** 开发端与其 MCP 工具返回的配置、任务记录和诊断不含明文凭据。判定规则统一在 `config.SecretScalar`/`MaskSecrets`（`config/secret_mask.go`）与 `RedactConfigText`：凭据键名、`database.url`/`sid_registry_url`、DSN 与 webhook、通知渠道的 token/收件人/代理、账户 `prod|test`（`uid` 除外）、场所与市场 `options`、网关凭据、带 `user:password@` 的任意值，以及注释掉的凭据行；纯 `${VAR}` 引用保留。
 
