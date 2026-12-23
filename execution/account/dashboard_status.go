@@ -40,7 +40,7 @@ func (b *SharedAccountBorrow) DashboardStatus(ctx context.Context, checkpoint, d
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		status.Ready = s.Ready
+		status.Ready = s.readyForDisplay()
 		settle := s.settle.snapshot()
 		status.Settle = &settle
 		if !s.Opts.Memory {

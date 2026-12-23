@@ -130,6 +130,7 @@ type SharedAccount struct {
 	quotes               pendingQuoteState // in-process quote bookkeeping of pending execution (pending_registry.go)
 	cycleMu              sync.Mutex        // guards cycle (reconcile_cycle.go)
 	cycle                chan struct{}     // open while the report worker runs a reconciliation cycle
+	cycleWasReady        bool              // the account was ready when that cycle began
 	exchangeReads        exchangeReads     // throttle of the dashboard's reads of the exchange (exchange_data.go)
 }
 

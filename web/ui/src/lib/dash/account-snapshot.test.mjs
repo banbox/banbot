@@ -6,6 +6,7 @@ import {
 	holdings,
 	leverageText,
 	accountEntryBlocked,
+	entryBlockReasons,
 	liveAlerts,
 	readAccountSnapshot,
 	rejectRows
@@ -150,4 +151,23 @@ test('rejection counts are sorted and invalid counts dropped', () => {
 		{ code: 'no_short', count: 2 }
 	]);
 	assert.deepEqual(rejectRows(undefined), []);
+});
+
+test('an unready or read-only account is reported as blocked, with its reasons', () => {
+	assert.equal(accountEntryBlocked({ risk_frozen: false, account_ready: false }), true);
+	assert.deepEqual(entryBlockReasons({ account_ready: false, no_trade: true }), [
+		'no_trade',
+		'account_not_ready'
+	]);
+	assert.deepEqual(
+		entryBlockReasons({
+			order_halt: { halted: true },
+			entry_gate: {
+				allow_open: false,
+				reasons: [{ code: 'order_rate_halt' }, { code: 'loss_stop' }]
+			}
+		}),
+		['order_rate_halt', 'loss_stop']
+	);
+	assert.deepEqual(entryBlockReasons({ account_ready: true }), []);
 });

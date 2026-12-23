@@ -192,7 +192,9 @@ export interface LiveAlert {
 
 interface StatusLike {
 	risk_frozen?: boolean | null;
-	entry_gate?: { allow_open: boolean } | null;
+	account_ready?: boolean | null;
+	no_trade?: boolean;
+	entry_gate?: { allow_open: boolean; reasons?: { code: string }[] | null } | null;
 	settlement?: {
 		degraded?: boolean;
 		robot?: { Degraded?: boolean; Event?: string; Cause?: string; Since?: number } | null;
@@ -209,13 +211,44 @@ interface StatusLike {
 		{ from: string; to?: string; strategy: string; reason?: string; at_ms?: number }[] | null;
 }
 
-/** Whether the execution account itself refuses new entries, whatever the robot's own entry pause says. */
+/** Why new entries cannot be placed now, whatever the robot's own entry pause says: stable codes, in the
+ * order an operator has to act on them. */
+export type EntryBlockCode =
+	| 'no_trade'
+	| 'risk_frozen'
+	| 'account_not_ready'
+	| 'order_rate_halt'
+	| 'operator'
+	| 'loss_stop'
+	| 'maintenance_margin'
+	| 'gate';
+
+export function entryBlockReasons(status: StatusLike | null | undefined): EntryBlockCode[] {
+	const codes = new Set<EntryBlockCode>();
+	if (status?.no_trade) codes.add('no_trade');
+	if (status?.risk_frozen === true) codes.add('risk_frozen');
+	if (status?.account_ready === false) codes.add('account_not_ready');
+	if (status?.order_halt?.halted === true) codes.add('order_rate_halt');
+	if (status?.entry_gate?.allow_open === false) {
+		const reasons = status.entry_gate.reasons ?? [];
+		if (!reasons.length) codes.add('gate');
+		for (const { code } of reasons) {
+			codes.add(
+				code === 'operator' ||
+					code === 'loss_stop' ||
+					code === 'maintenance_margin' ||
+					code === 'order_rate_halt'
+					? code
+					: 'gate'
+			);
+		}
+	}
+	return [...codes];
+}
+
+/** Whether the account refuses new entries. */
 export function accountEntryBlocked(status: StatusLike | null | undefined): boolean {
-	return (
-		status?.risk_frozen === true ||
-		status?.order_halt?.halted === true ||
-		status?.entry_gate?.allow_open === false
-	);
+	return entryBlockReasons(status).length > 0;
 }
 
 /** Visible alerts of the execution status: risk freeze, settlement degraded, order guard halted, roll failed. */

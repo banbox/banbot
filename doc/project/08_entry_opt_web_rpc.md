@@ -963,7 +963,7 @@ binance,BTC/USDT:USDT,2022-01-01,5,0.001,0.0004
 
 - `GET /api/bot/exec_status`（`get_exec_status`，`web/live/dashboard/ops_status.go`、`web/live/dashboard/status_api.go`）返回：
   - `health`：进程、行情、执行连通、对账、策略五项信号，各为 `{state, updated_ms}`，`state` 取 `normal`、`stalled`、`error`、`unknown`，时间为 Unix 毫秒。行情由最近一次非预热收数判定，阈值为 15 秒和最短观测周期的两倍，两者取较大者。
-  - 执行账本明细 `lots`、非终态订单 `orders`（附带可用时的 `observed_at_ms`，即原订单意图的行情观测时间）、恢复阶段 `recovery`、可用的 `sender_pid`、`risk_frozen`、最近成功对账 `last_reconciliation`、最近一次亏损熔断 `last_loss_stop`。
+  - 执行账本明细 `lots`、非终态订单 `orders`（附带可用时的 `observed_at_ms`，即原订单意图的行情观测时间）、恢复阶段 `recovery`、可用的 `sender_pid`、`risk_frozen`、`account_ready`（执行账户未完成对账时为 false，例行对账周期内保持原值；无执行账户时省略）、账户配置的 `no_trade`、最近成功对账 `last_reconciliation`、最近一次亏损熔断 `last_loss_stop`。
   - `entry_gate`（开仓闸门：`allow_open`、`reasons`）、`order_halt`（下单速率保护：`halted`、`since_ms`、`sent`、`limit`、`window_ms`、`reason`、`restored`）、`roll_failures`（旧腿平仓失败的移仓，`rolls.RollFailures`：`order_id`、`from`、`to`、`strategy`、`reason`、`tries`、`qty`、`at_ms`）。
   - `settlement`（结算投递状态）：`degraded`、Hub 记录 `hub` 与本机宿主 `robot`（二者按 Go 字段名输出），以及 `warnings`，结算宿主无法调度的应收在其中以类型化警告 `receivable_no_pay_time` 出现。
   - 查询参数 `factor_targets=1` 追加因子目标 `factor_targets`。旧 Hub 保留可读取的账本与恢复信息。
@@ -1285,7 +1285,7 @@ binance,BTC/USDT:USDT,2022-01-01,5,0.001,0.0004
 - 机器人连接信息保存在 localStorage 的 `dash` 键（`BotTicket`：地址、用户名、token、账户、`needs_login`），不保存密码；token 失效（账户请求返回 401）时标记 `needs_login`，程序不会用保存的凭证后台自动重登。登录前读 `GET /api/auth_options`，按 `captcha`（`none|pow|turnstile`）渲染验证码，登录体带 `pow_token` 或 `turnstile_token`；内置 PoW 在浏览器内求解（`src/lib/dash/pow.ts`），token 在 salt 的 `expires` 前 10 秒作废并重新出题。
 - 部署包导出对话框（`ExportPackage.svelte`）：访问密钥只在页面内存与开发端进程内存中，不写磁盘、localStorage、URL 或日志；打开对话框时经 `deploy_package_resume` 续接进行中或已就绪的包（刷新页面不丢失密钥），复制密钥或连接码后释放服务端明文，关闭对话框或返回表单时释放并不再续接；每 1.5 秒轮询 `deploy_package_status`。
 - `/dash/kline`（实盘）点分组行按该组时间范围查 `/orders`；`start_ms`/`stop_ms` 对已平仓订单按 `exit_at` 左闭右开筛选，上界取组内末笔出场 +1ms（`groupFilter.ts` 的 `orderStopMS`）。
-- `/dash/board`：资金与持仓面板读 `GET /account_snapshot`，快照不可读时退回 `/balance`；运行告警取自 `exec_status` 的 `risk_frozen`（带风控页链接）/`settlement`/`order_halt`/`roll_failures`；账户被风控冻结、下单速率熔断或开仓闸门关闭时（`accountEntryBlocked`）页头徽标显示「开单已暂停」，不再沿用机器人侧 `delay_entry` 的「允许开单」；权益曲线读 `GET /equity_curve`（选择按账户存 localStorage `banbot-dash-curve:<账户 id>`，404/405 视为旧版机器人）。
+- `/dash/board`：资金与持仓面板读 `GET /account_snapshot`，快照不可读时退回 `/balance`；运行告警取自 `exec_status` 的 `risk_frozen`（带风控页链接）/`settlement`/`order_halt`/`roll_failures`；账户只读（`no_trade`）、风控冻结、未就绪、下单速率熔断或开仓闸门关闭时（`entryBlockReasons`）页头徽标显示「开单已暂停」并列出全部原因，否则沿用机器人侧 `delay_entry` 的状态；风控页 `risk_summary.entry_enabled` 对未就绪账户同样为 false；权益曲线读 `GET /equity_curve`（选择按账户存 localStorage `banbot-dash-curve:<账户 id>`，404/405 视为旧版机器人）。
 - 账户切换：Dash 外壳的账户菜单列出该机器人登录返回的全部账户（按名称排序，带角色），选中后整页重载，因此每个页面、WebSocket（`events.ts` 以子协议 `account.<base64url>` 重连）都只读所选账户的数据；账户尚未挂接时请求返回 403（`updateAcc` 把它标为 `starting`，机器人列表显示「启动中」），只影响该账户，其他账户照常。页面内容放在以 `[id, url, account, token]` 为键的 `{#key}` 内，令牌或账户在页内变化时同样重新挂载。
 - 实盘账户的内存订单表会保留已平仓订单直到归档清理；看板「今日开仓数/浮盈」、`/stg_jobs` 的持仓数、`calc_profits` 与持仓模式切换的占用判断只计 `status < FullExit` 的订单。
 - 角色：服务端是唯一裁决（`read` < `operate` < `trade` < `admin`，`admin` 拥有全部）；UI 只把会被拒绝的写入口藏起来或禁用（`src/lib/dash/roles.ts` 的 `holdsRole`）：看板「入场控制」（`delay_entry`，`trade`）与钱包刷新（`refresh_wallet`，`operate`）、`/dash/tool` 的下载（`start_trade_download`，`operate`）、持仓模式切换（`admin`）；订单页的平仓（`exit_order`、`close_exg_pos`）与更新利润（`calc_profits`）按 `trade` 角色；手动开单与策略任务页沿用服务端的 `can_write`（`admin` 且账户可远程操作）。
