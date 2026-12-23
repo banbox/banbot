@@ -600,15 +600,23 @@ func runPgMigrationsObserved(ctx context.Context, pool *pgxpool.Pool, observe fu
 	return res
 }
 
-// exSymbolCheckVersion is the migration after which the rows the exsymbol carry-over left out are reported.
+// exSymbolCheckVersion is the migration after which the rows the exsymbol carry-over left out or changed are reported.
 const exSymbolCheckVersion = 16
 
-// orphanExSymbols lists the former exsymbol ids that have no instrument row but still have recorded series: their
-// (scope, symbol) was taken by another row, so nothing reads that history until it is moved or downloaded again.
+// orphanExSymbols lists the former exsymbol rows with recorded series whose sid now belongs to nothing or to
+// another instrument: no instrument row (their (scope, symbol) was taken by another row), or one of another symbol
+// or market type than the catalog the series were stored under.
 func orphanExSymbols(ctx context.Context, pool *pgxpool.Pool) ([]string, error) {
-	rows, err := pool.Query(ctx, `SELECT e.id, e.market, e.symbol FROM public.exsymbol e
-WHERE NOT EXISTS (SELECT 1 FROM public.instrument i WHERE i.sid = e.id)
-  AND EXISTS (SELECT 1 FROM public.sranges s WHERE s.sid = e.id) ORDER BY e.id`)
+	rows, err := pool.Query(ctx, `SELECT e.id, e.market, e.symbol, coalesce(i.symbol, ''),
+  CASE WHEN i.sid IS NULL THEN '' WHEN i.kind = 'option' THEN 'option'
+       WHEN i.kind = 'spot' THEN 'spot' WHEN i.inverse THEN 'inverse' ELSE 'linear' END
+FROM public.exsymbol e LEFT JOIN public.instrument i ON i.sid = e.id
+WHERE EXISTS (SELECT 1 FROM public.sranges s WHERE s.sid = e.id)
+  AND (i.sid IS NULL OR i.symbol <> e.symbol
+    OR (CASE WHEN e.market IN ('option', 'linear', 'inverse') THEN e.market ELSE 'spot' END) <>
+       (CASE WHEN i.kind = 'option' THEN 'option' WHEN i.kind = 'spot' THEN 'spot'
+             WHEN i.inverse THEN 'inverse' ELSE 'linear' END))
+ORDER BY e.id`)
 	if err != nil {
 		return nil, err
 	}
@@ -616,11 +624,15 @@ WHERE NOT EXISTS (SELECT 1 FROM public.instrument i WHERE i.sid = e.id)
 	var out []string
 	for rows.Next() {
 		var sid int32
-		var market, symbol string
-		if err := rows.Scan(&sid, &market, &symbol); err != nil {
+		var market, symbol, nowSymbol, nowMarket string
+		if err := rows.Scan(&sid, &market, &symbol, &nowSymbol, &nowMarket); err != nil {
 			return nil, err
 		}
-		out = append(out, fmt.Sprintf("%d %s %s", sid, market, symbol))
+		line := fmt.Sprintf("%d %s %s", sid, market, symbol)
+		if nowSymbol != "" {
+			line += fmt.Sprintf(" -> now %s %s", nowMarket, nowSymbol)
+		}
+		out = append(out, line)
 	}
 	return out, rows.Err()
 }
@@ -633,7 +645,7 @@ func warnOrphanExSymbols(ctx context.Context, pool *pgxpool.Pool) {
 		return
 	}
 	if len(orphans) > 0 {
-		log.Warn("stored series have no instrument row (sid market symbol of the former exsymbol catalog)",
+		log.Warn("stored series whose sid has no instrument or another one than in the former exsymbol catalog",
 			zap.Int("num", len(orphans)), zap.Strings("rows", orphans))
 	}
 }

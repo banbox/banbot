@@ -74,12 +74,28 @@ VALUES ($1, 'bar_crypto_1m', '1m', 60000, 120000, true)`, sid)
 		ormtest.PgExec(t, pool, `DELETE FROM public.exsymbol WHERE id = $1`, sid)
 		ormtest.PgExec(t, pool, `DELETE FROM public.sranges WHERE sid = $1`, sid)
 	})
+	// a sid whose instrument row is another market than the one its series were stored under
+	moved := sid - 1
+	ormtest.PgExec(t, pool, `INSERT INTO public.exsymbol (id, exchange, exg_real, market, symbol, combined, list_ms, delist_ms)
+VALUES ($1, $2, '', 'linear', 'XRP/USDT', false, 0, 0)`, moved, exchange+"b")
+	ormtest.PgExec(t, pool, `INSERT INTO public.instrument (sid, scope, symbol, ts, kind) VALUES ($1, $2, 'XRP/USDT', 1, 'spot')`,
+		moved, exchange+"b")
+	ormtest.PgExec(t, pool, `INSERT INTO public.sranges (sid, tbl, timeframe, start_ms, stop_ms, has_data)
+VALUES ($1, 'bar_crypto_1m', '1m', 60000, 120000, true)`, moved)
+	t.Cleanup(func() {
+		ormtest.PgExec(t, pool, `DELETE FROM public.instrument WHERE sid = $1`, moved)
+		ormtest.PgExec(t, pool, `DELETE FROM public.exsymbol WHERE id = $1`, moved)
+		ormtest.PgExec(t, pool, `DELETE FROM public.sranges WHERE sid = $1`, moved)
+	})
 	orphans, err := orphanExSymbols(ctx, pool)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if !slices.Contains(orphans, fmt.Sprintf("%d spot XRP/USDT", sid)) {
 		t.Fatalf("orphans = %v", orphans)
+	}
+	if !slices.Contains(orphans, fmt.Sprintf("%d linear XRP/USDT -> now spot XRP/USDT", moved)) {
+		t.Fatalf("moved sid not reported: %v", orphans)
 	}
 	_, step, ok := strings.Cut(DdlPgMigrations, "-- version 16\n")
 	if !ok {
