@@ -65,6 +65,16 @@ func (c *Config) Desensitize() *Config {
 	return res
 }
 
+// PublicYAML is the configuration as an API response may show it: Desensitize, then RedactConfigText for what has
+// no typed field to drop (producer args and other free-form maps, `user:password@` inside any value).
+func (c *Config) PublicYAML() ([]byte, error) {
+	data, err := c.Desensitize().DumpYaml()
+	if err != nil {
+		return nil, err
+	}
+	return []byte(RedactConfigText(string(data))), nil
+}
+
 // channelSecretKey reports whether a notification channel key holds a credential or a recipient: a key that names
 // a secret, token, password or key, a URL or proxy (which may embed one), and the recipient ids.
 func channelSecretKey(key string) bool {
