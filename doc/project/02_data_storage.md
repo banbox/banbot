@@ -33,7 +33,8 @@
 | bool | BOOLEAN | BOOLEAN |
 | json | JSONB | STRING |
 
-- **覆盖范围**：两端都用 `sranges`（QuestDB 为 `sranges_q`）按 `(sid, table, timeframe)` 记录已回答区间，`has_data` 区分有数据与确认无数据，`Missing`/`FillMissing`/`UpdateCoverage` 处理区间与空洞，不能用 min/max 推断中间连续。数据源的 `FetchHistory` 必须区分真实空结果与失败，失败不能记为确认无数据。
+- **覆盖范围**：两端都用 `sranges`（QuestDB 为 `sranges_q`）按 `(sid, table, timeframe)` 记录已回答区间，`has_data` 区分有数据与确认无数据，`Missing`/`FillMissing`/`UpdateCoverage` 处理区间与空洞，不能用 min/max 推断中间连续。数据源的 `FetchHistory` 必须区分真实空结果与失败，失败不能记为确认无数据。禁用网络下载（`NetDisable`）时不向数据源发请求，也不记任何覆盖。误记的排查与修复见下。
+- **误记的空区间**：`has_data = false` 使该区间不再下载；从未真正向数据源问到过的区间一旦这样记下（高周期由未取到的低周期聚合而来），回测会缺数据却不报错。`scripts/sql/detect_false_empty_ranges.sql` 是只读检查（仅 TimescaleDB；QuestDB 的 `sranges_q` 没有现成脚本），列出 bar 表中长于一天的空区间并给出判断：`genuine`（上市前、退市后，保留）；`false`（同一品种在区间内另一周期有 bar）；`suspect`（已上市、同场所同类品种在该区间有 bar）；`unknown`（没有任何记录能说明：可能是场所停机、整个场所从未取到，或上市时间未知）。判断只是线索，最终依据是重新请求数据源：删除一条 `has_data = false` 记录只会让下次下载再问一次，真实为空的区间会被原样记回。修复步骤：1) 停掉写这个库的进程（机器人、回填、网页下载）；2) 备份，如 `pg_dump -t sranges`；3) 按检查结果逐条删除选定行：`DELETE FROM sranges WHERE sid = … AND tbl = … AND timeframe = … AND start_ms = … AND NOT has_data;`（`false`、`suspect` 可直接删，`unknown` 在确认不是停机后删）；4) 重启进程（覆盖范围有进程内缓存），重新下载这些区间；5) 再跑一次检查，仍为空的区间即数据源确实没有。
 - **PIT**：库里的最新值不能证明严格 PIT；因子的严格历史需要事件/可见/接收时间、修订与版本证据，`static-approximation` 须显式声明（见 07）。
 - **QuestDB WAL 规则**：WAL 表是写后读异步模型，成功的 INSERT/CREATE TABLE AS 不代表随后读到。依赖写入结果的逻辑先等待预期的行、时间戳、范围或记录数可见；不凭一次空读做回退或破坏性操作；DROP/RENAME 前先验证替换表等于预期快照；可见性等待超时保留恢复标记。TimescaleDB 的写入在事务提交后立即可读，这些等待在该后端为空操作。完整规则、各写入路径的落实与回归测试见“9. QuestDB 写后读、表替换与恢复标记”。
 - **迁移与回退**：两端数据文件与物理 schema 不能互换，换后端须先备份，再导出、核对字段/时间/NULL/覆盖范围、转换、导入并确认新快照后切换；protobuf K 线归档（`orm/archive`）覆盖全部受支持的 K 线列并可在两个后端之间互导，独立时序表不在其中。升级中的破坏性步骤有闸门与回退脚本，见“配置项与外部依赖”的 `migrate`、“只读存储与回退”。

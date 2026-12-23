@@ -50,3 +50,29 @@ func TestDownloadDoesNotRecordFutureRangeAsCovered(t *testing.T) {
 		t.Fatalf("recorded = %+v, want one range ending at %d", p.res.succDown, closed)
 	}
 }
+
+// With downloads over the network disabled the venue is never asked, so nothing is recorded as answered: not by the
+// fetch pipeline, and not by the download entry, which stops before it touches the database.
+func TestNetDisabledDownloadRecordsNoCoverage(t *testing.T) {
+	now := btime.UTCStamp()
+	start := (now/dayMS - 10) * dayMS
+	exchange := &ormtest.ArchiveTestExchange{InfoX: &banexg.ExgInfo{ID: "test", MarketType: banexg.MarketSpot}}
+	options := storage.KlineRuntimeOptions{ClockValid: true, NowMS: now, NetDisable: true}
+	exs := &orm.Instrument{Symbol: "TEST/USDT"}
+	run := &downloadRun{exchange: exchange, exs: exs, sess: &storage.Queries{}, timeFrame: "1h", options: options}
+	jobs := make(chan *core.DownRange, 1)
+	jobs <- &core.DownRange{Start: start, End: start + dayMS}
+	close(jobs)
+	p := &pipeline{run: run, ctx: context.Background(), cancel: func() {}}
+	p.download(jobs, make(chan []*banexg.Kline, 1), "")
+	if p.outErr != nil {
+		t.Fatal(p.outErr)
+	}
+	if len(p.res.succDown) != 0 {
+		t.Fatalf("recorded = %+v without asking the venue", p.res.succDown)
+	}
+	saved, err := downOHLCV2DBRangeWithOptions(&storage.Queries{}, exchange, exs, "1h", start, start+dayMS, 0, nil, false, options)
+	if err != nil || saved != 0 || len(exchange.ArchiveCalls) != 0 {
+		t.Fatalf("saved=%d err=%v calls=%d", saved, err, len(exchange.ArchiveCalls))
+	}
+}

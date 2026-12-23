@@ -831,7 +831,11 @@ func (p *pipeline) download(chanDown <-chan *core.DownRange, chanKline chan []*b
 			if p.ctx.Err() != nil {
 				return
 			}
-			// only what the venue could have served is recorded: a bar that is not closed yet would read as "no data" for ever
+			// only what the venue was asked for and could have served is recorded: anything else would read as "no
+			// data" for ever
+			if r.options.NetDisable {
+				continue
+			}
 			done := orm.MSRange{Start: min(start, stop), Stop: max(start, stop)}
 			done.Stop = min(done.Stop, cal.Bind(int64(utils2.TFToSecs(r.timeFrame)*1000)).Align(r.options.DownloadNow()))
 			if done.Stop > done.Start {
