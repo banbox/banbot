@@ -1944,6 +1944,7 @@
 	"bt_equity_legend": "Blue is equity, grey is capital in use",
 	"dev_home_optimize_desc": "Search for more robust parameters",
 	"dash_status_unavailable_hint": "This view updates automatically. If it stays unavailable, check that the bot is online and that this account has access.",
+	"dash_manual_entry_rejected": "Manual entry rejected, no position was opened: {symbol} ({strategy}): {reason}",
 	"dev_home_deploy_desc": "Review the configuration and start a paper run",
 	"dash_exec_identity": "Node and account",
 	"bt_result_path": "Result path",

@@ -13,6 +13,15 @@ type Change struct {
 	OrderID int64 `json:"order_id,omitempty,string"`
 	Kind    int   `json:"order_kind,omitempty"`
 	Balance bool  `json:"-"`
+	// Rejected is set when a manual entry was refused after its command had been answered as submitted.
+	Rejected *Rejection `json:"rejected,omitempty"`
+}
+
+// Rejection names a refused manual entry and the typed code of the refusal.
+type Rejection struct {
+	Symbol   string `json:"symbol"`
+	Strategy string `json:"strategy"`
+	Code     string `json:"code"`
 }
 
 type dashboardChangeKey struct {

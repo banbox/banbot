@@ -37,7 +37,7 @@ export type DevFrame = {
 export type LiveErrorMessage = string;
 
 /** Dashboard data changed; refetch the listed topics. */
-export type LiveEventsMessage = { change?: null | { order_id?: number; order_kind?: number; }; seq?: number; snapshot?: boolean; topics: null | Array<string>; };
+export type LiveEventsMessage = { change?: null | { order_id?: number; order_kind?: number; rejected?: null | { code: string; strategy: string; symbol: string; }; }; seq?: number; snapshot?: boolean; topics: null | Array<string>; };
 
 /** Rows of a subscribed instrument's series as they update. */
 export type LiveSeriesMessage = { secs: number; series: null | Array<null | { Closed: boolean; EndMS: number; IsWarmUp: boolean; Sid: number; Source: string; TimeFrame: string; TimeMS: number; Values: Record<string, unknown>; }>; upd: number; };

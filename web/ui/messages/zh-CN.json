@@ -1944,6 +1944,7 @@
 	"bt_equity_legend": "蓝线为净值，灰线为占用资金",
 	"dev_home_optimize_desc": "搜索更稳健的参数",
 	"dash_status_unavailable_hint": "数据随机器人推送自动更新。持续不可用时，请检查机器人是否在线以及当前账户的权限。",
+	"dash_manual_entry_rejected": "手动开单被拒绝，未开仓：{symbol}（{strategy}）：{reason}",
 	"dev_home_deploy_desc": "检查配置并启动模拟盘",
 	"dash_exec_identity": "节点与账户",
 	"bt_result_path": "结果路径",

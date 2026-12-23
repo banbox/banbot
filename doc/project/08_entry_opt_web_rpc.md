@@ -994,7 +994,7 @@ binance,BTC/USDT:USDT,2022-01-01,5,0.001,0.0004
 **事件推送与刷新**
 
 - `GET /api/bot/ws?topics=orders,balance,jobs,logs,execution`（`web/live/dashboard/events_ws.go`；省略 `topics` 即这五项，未知主题 400）使用同一 JWT 和账户鉴权。浏览器在子协议列表提供 `banbot.events.v1`、`bearer.<JWT>` 和 `account.<无填充 base64url UTF-8 账户>`。响应仅协商固定协议，每帧为 `{topic:"events",data:{topics,snapshot?,seq?,change?}}`，下文字段位于 `data`。连接在 JWT 到期、运行时或服务关停时由服务端关闭。
-- 每次连接首包带 `snapshot: true`，客户端重取订阅主题的 HTTP 快照。后续订单和余额变动消息携带连接内递增的 `seq`，订单通知的 `change` 含字符串 `order_id` 和 `order_kind`（`strat.OdChg*`）。客户端跳过重复及旧序号，遇到跳号刷新快照。断线时自动重连并每 5 秒轮询。
+- 每次连接首包带 `snapshot: true`，客户端重取订阅主题的 HTTP 快照。后续订单和余额变动消息携带连接内递增的 `seq`，订单通知的 `change` 含字符串 `order_id` 和 `order_kind`（`strat.OdChg*`）；手动开单在提交后才被拒绝时另带 `rejected{symbol,strategy,code}`，订阅订单主题的页面弹出提示（`lib/dash/events.ts`，页面未打开时只走通知渠道）。客户端跳过重复及旧序号，遇到跳号刷新快照。断线时自动重连并每 5 秒轮询。
 - 订单与执行主题每 2 秒发送无序号的兜底刷新提示，余额和任务每 6 秒发送，日志文件元数据变化时发送日志提示；服务端每 20 秒发 Ping 并附一条空主题帧。
 - 订单页在当前筛选和分页游标上更新机器人订单，任务通知更新手动入场任务列表。总览以即时订单通知更新统计，以余额通知更新余额与统计，周期统计保留 6 秒刷新频率。交易所订单和仓位按页面操作查询。策略任务页刷新任务及操作权限时保留编辑草稿。日志页拉取最新尾部并在重叠时合并历史。
 

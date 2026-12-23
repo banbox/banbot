@@ -5,6 +5,9 @@ import type { BotAccount } from './types';
 import { dashboardReceiver, type DashboardTopic } from './events-protocol';
 import type { FactorState } from '$lib/results/live-api';
 import type { LiveFrame } from '$lib/ws.gen';
+import { alerts } from '$lib/stores/alerts';
+import * as m from '$lib/paraglide/messages';
+import { rejectLabel } from './reject-label';
 
 export type { DashboardTopic } from './events-protocol';
 export type DashboardSignal = {
@@ -113,6 +116,22 @@ function protocolAccount(account: string) {
 		.replace(/=+$/, '');
 }
 
+// several watchers of one page receive the same notice
+const noticed = new Set<number | string>();
+
+/** A manual entry refused after it was submitted has no request left to answer: tell the operator here. */
+function noticeRejected(data: LiveFrame['data']) {
+	const change = data.change;
+	const rejected = change?.rejected;
+	if (!change?.order_id || !rejected || noticed.has(change.order_id)) return;
+	noticed.add(change.order_id);
+	const reason = rejectLabel(rejected.code);
+	alerts.error(
+		m.dash_manual_entry_rejected({ symbol: rejected.symbol, strategy: rejected.strategy, reason }),
+		15
+	);
+}
+
 // A socket notification invalidates the corresponding HTTP query. Requests
 // are coalesced and their results can be discarded after an account change.
 export function watchDashboard(
@@ -189,6 +208,7 @@ export function watchDashboard(
 				if (frame.topic !== 'events') return;
 				const changed = receive(frame.data);
 				if (!changed) return;
+				noticeRejected(frame.data);
 				lastMessage = Date.now();
 				invalidate(changed);
 			} catch {
