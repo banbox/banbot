@@ -164,3 +164,20 @@ func (s pendingSymbols) BySID(id int32) *orm.Instrument {
 	}
 	return nil
 }
+
+// The holes of an aggregated run are only read from the table once its WAL is applied: a timeout or a suspended
+// WAL records nothing.
+func TestRepairAggHolesQuestWaitsForTableWal(t *testing.T) {
+	ins := pendingIns(t)
+	for _, suspended := range []bool{false, true} {
+		d := &pendingQuestDB{barTable: ins.BarTable("5m"), walSeq: 7, walWrite: func() int64 { return 6 }, suspend: suspended}
+		q := On(storagetest.TestQueries(t, d.db(), true, storagetest.QuestScriptedPoll(3)))
+		err := q.repairAggHoles(context.Background(), 1, "5m", d.barTable, [2]int64{0, 900_000})
+		if err == nil {
+			t.Fatalf("suspended=%v: a table with pending writes must fail the repair", suspended)
+		}
+		if len(d.execs) != 0 || d.walReads == 0 {
+			t.Fatalf("suspended=%v: execs=%v walReads=%d", suspended, d.execs, d.walReads)
+		}
+	}
+}

@@ -982,12 +982,23 @@ func (q Store) refreshAggQuest(ctx context.Context, job *aggJob) *errs.Error {
 		// Buckets without any source bar inside the run are holes unless a bar was stored there directly, as on
 		// TimescaleDB. Only the stored rows can tell, so they are read just when the run has such buckets.
 		if aggRunHasHole(cal, tfMSecs, aggBars, run) {
-			if err := q.RepairKlineRangeFromPhysical(ctx, sid, item.TimeFrame, run[0], run[1]); err != nil {
+			if err := q.repairAggHoles(ctx, sid, item.TimeFrame, targetTbl, run); err != nil {
 				return err
 			}
 		}
 	}
 	return nil
+}
+
+// repairAggHoles rewrites the coverage of an aggregated run from the stored bars. All writes of the table, of this
+// batch and of others, must be applied first: a bar not yet visible would be recorded as a hole. A timeout writes
+// nothing and keeps the recovery marker of the job.
+func (q Store) repairAggHoles(ctx context.Context, sid int32, timeFrame, table string, run [2]int64) *errs.Error {
+	if err := q.SeriesBackend().AwaitTableWal(ctx, q.Queries, table,
+		fmt.Sprintf("aggregated bars sid=%d tf=%s", sid, timeFrame)); err != nil {
+		return storage.NewDbErr(core.ErrDbReadFail, err)
+	}
+	return q.RepairKlineRangeFromPhysical(ctx, sid, timeFrame, run[0], run[1])
 }
 
 // aggRunHasHole reports whether bars miss an expected bucket inside the run.
