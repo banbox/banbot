@@ -667,10 +667,10 @@ func (m *TSOrderMgr) settlePageLocked(page exacct.TimeSeriesProjectionPage, reco
 		// that were announced differently: they are marked, not announced.
 		if newEnd && !restore && m.Journal.EndNotifyInit {
 			endDeliveries = append(endDeliveries, hubOrderDelivery{Order: od, Kind: strat.OdChgExitFill, ID: hubEndDeliveryID(lot), Fill: lot.EndCancel})
-			if exacct.IsRejectionCode(lot.EndReason) && m.Deps.Strategies != nil {
+			if exacct.IsRejectionCode(lot.EndReason) {
 				// the owner ended the entry for a typed reason (risk, venue refusal...): one EvtOrderRejected
 				od.Info["reject_code"] = lot.EndReason
-				m.Deps.Strategies.NotifyOrderRejected(m.Deps.DefaultAccount, od, lot.EndReason, true)
+				m.reportEntryRejected(od, lot.EndReason)
 			}
 		}
 	}
