@@ -3,6 +3,7 @@ package series
 import (
 	"context"
 	"fmt"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -932,6 +933,14 @@ func (q Store) refreshAggQuest(ctx context.Context, job *aggJob) *errs.Error {
 	if aggErr != nil || len(aggBars) == 0 {
 		return aggErr
 	}
+	// A bucket the source was only partly fetched for must not overwrite its stored bar.
+	unknown, unknownErr := q.unknownAggBuckets(ctx, job, incompleteAggBuckets(job, src))
+	if unknownErr != nil {
+		return unknownErr
+	}
+	if aggBars = dropAggBars(aggBars, unknown); len(aggBars) == 0 {
+		return nil
+	}
 	values, normalizeErr := normalizeOHLCVSeries(aggBars, sid)
 	if normalizeErr != nil {
 		return normalizeErr
@@ -945,25 +954,169 @@ func (q Store) refreshAggQuest(ctx context.Context, job *aggJob) *errs.Error {
 	if err := ensureQuestKlineExtraColumns(ctx, q.Queries, fam, targetTbl, sourceColumns); err != nil {
 		return storage.NewDbErr(core.ErrDbExecFail, err)
 	}
+	if err := q.keepQuestAggExtras(ctx, fam, targetTbl, sid, values); err != nil {
+		return err
+	}
 	if _, insertErr := q.insertOHLCVRowsLocked(ctx, fam, item.TimeFrame, values); insertErr != nil {
 		return insertErr
 	}
 	// Use actual inserted bar range for srange update
 	// 使用实际插入的bar范围更新srange
-	saveStart := aggBars[0].TimeMS
-	saveEnd := cal.Bind(tfMSecs).Next(aggBars[len(aggBars)-1].TimeMS)
 	if err := waitForQuestKlineTimestampVisible(ctx, q.Queries, sid, item.TimeFrame, aggBars[len(aggBars)-1].TimeMS); err != nil {
 		return err
 	}
 	// Update the effective range of intervals
 	// 更新有效区间范围
-	if rangeErr := q.updateKLineRange(ctx, sid, item.TimeFrame, saveStart, saveEnd); rangeErr != nil {
-		return rangeErr
-	}
-	if err := waitForQuestKlineCoverageVisible(ctx, q.Queries, sid, item.TimeFrame, saveStart, saveEnd); err != nil {
-		return err
+	for _, run := range aggBarRuns(cal, tfMSecs, aggBars, unknown) {
+		if rangeErr := q.updateKLineRange(ctx, sid, item.TimeFrame, run[0], run[1]); rangeErr != nil {
+			return rangeErr
+		}
+		if err := waitForQuestKlineCoverageVisible(ctx, q.Queries, sid, item.TimeFrame, run[0], run[1]); err != nil {
+			return err
+		}
 	}
 	return nil
+}
+
+// keepQuestAggExtras copies into the bars about to be written the stored values of the extension columns of
+// targetTbl they have no value for. A QuestDB upsert replaces the whole row, so a column added to that timeframe
+// only (KLineSeriesStore) would otherwise become NULL on every rebuilt bar. The table's pending writes are
+// awaited first: a lagging read would lose the same values.
+func (q Store) keepQuestAggExtras(ctx context.Context, fam *orm.BarFamily, targetTbl string, sid int32, bars []*orm.DataSeries) *errs.Error {
+	columns, err := qdbx.QueryColumns(ctx, q.DB, targetTbl)
+	if err != nil {
+		return storage.NewDbErr(core.ErrDbReadFail, err)
+	}
+	extras := questKlineExtraColumns(fam, columns)
+	if len(extras) == 0 || len(bars) == 0 {
+		return nil
+	}
+	if err = storage.WaitForQuestWalApplied(ctx, q.Queries, targetTbl, "kline extension columns"); err != nil {
+		return storage.NewDbErr(core.ErrDbReadFail, err)
+	}
+	names := make([]string, len(extras))
+	for i, column := range extras {
+		names[i] = column.Name
+	}
+	rows, err := q.DB.Query(ctx, fmt.Sprintf("SELECT cast(ts as long)/1000, %s FROM %s WHERE sid = $1 AND ts >= $2 AND ts <= $3",
+		strings.Join(QuoteSeriesFields(names), ", "), storage.QuoteIdent(targetTbl)),
+		sid, time.UnixMilli(bars[0].TimeMS).UTC(), time.UnixMilli(bars[len(bars)-1].TimeMS).UTC())
+	if err != nil {
+		return storage.NewDbErr(core.ErrDbReadFail, err)
+	}
+	defer rows.Close()
+	byTime := make(map[int64]*orm.DataSeries, len(bars))
+	for _, bar := range bars {
+		byTime[bar.TimeMS] = bar
+	}
+	for rows.Next() {
+		stored, err := rows.Values()
+		if err != nil {
+			return storage.NewDbErr(core.ErrDbReadFail, err)
+		}
+		at, _ := stored[0].(int64)
+		bar := byTime[at]
+		if bar == nil {
+			continue
+		}
+		for i, name := range names {
+			if bar.Values[name] == nil && stored[i+1] != nil {
+				bar.Values[name] = stored[i+1]
+			}
+		}
+	}
+	if err = rows.Err(); err != nil {
+		return storage.NewDbErr(core.ErrDbReadFail, err)
+	}
+	return nil
+}
+
+// incompleteAggBuckets are the labels of the buckets of job's window that hold some of the source bars src
+// (ordered by time), but fewer than their length takes.
+func incompleteAggBuckets(job *aggJob, src []*orm.DataSeries) []int64 {
+	grid := job.cal.Bind(job.item.MSecs)
+	fromMSecs := int64(utils2.TFToSecs(job.aggFrom) * 1000)
+	var out []int64
+	for i := 0; i < len(src); {
+		bar := grid.Align(src[i].TimeMS)
+		next, first := grid.Next(bar), i
+		for i < len(src) && src[i].TimeMS < next {
+			i++
+		}
+		if bar >= job.aggStart && next <= job.endMS && int64(i-first) < (grid.BarEnd(bar)-bar)/fromMSecs {
+			out = append(out, bar)
+		}
+	}
+	return out
+}
+
+// unknownAggBuckets returns those incomplete buckets (ascending labels) whose source coverage does not span
+// their tradable time: the missing source bars may never have been fetched (a download starting inside the
+// bucket), so they prove nothing about the bar of job.item. Its stored bar is neither rewritten nor removed and
+// no gap is recorded. Buckets of a covered source that lacks bars are real and aggregate as usual.
+func (q Store) unknownAggBuckets(ctx context.Context, job *aggJob, incomplete []int64) (map[int64]bool, *errs.Error) {
+	if len(incomplete) == 0 {
+		return nil, nil
+	}
+	grid := job.cal.Bind(job.item.MSecs)
+	fromMSecs := int64(utils2.TFToSecs(job.aggFrom) * 1000)
+	ranges, err := q.ListSRanges(ctx, job.sid, job.exs.BarTable(job.aggFrom), job.aggFrom,
+		incomplete[0], grid.BarEnd(incomplete[len(incomplete)-1]))
+	if err != nil {
+		return nil, storage.NewDbErr(core.ErrDbReadFail, err)
+	}
+	// A recorded hole shorter than a bucket is a gap inside the fetched data. A longer one may simply never
+	// have been fetched (repair-ranges and correct record everything between two downloads as a hole).
+	covered := make([]orm.MSRange, 0, len(ranges))
+	for _, r := range ranges {
+		if r.HasData || r.StopMs-r.StartMs < job.item.MSecs {
+			covered = append(covered, orm.MSRange{Start: r.StartMs, Stop: r.StopMs})
+		}
+	}
+	covered = orm.MergeMSRanges(covered)
+	unknown := make(map[int64]bool)
+	for _, bar := range incomplete {
+		start, stop := bar, grid.BarEnd(bar)
+		// nothing trades before the listing or after the delisting, so nothing is missing there
+		if job.exs != nil && job.exs.ListMs > start {
+			start = (job.exs.ListMs + fromMSecs - 1) / fromMSecs * fromMSecs
+		}
+		if job.delistMS > 0 {
+			stop = min(stop, job.delistMS)
+		}
+		if start < stop && len(orm.SubtractMSRanges(orm.MSRange{Start: start, Stop: stop}, covered)) > 0 {
+			unknown[bar] = true
+		}
+	}
+	return unknown, nil
+}
+
+// dropAggBars removes the bars of the unknown buckets.
+func dropAggBars(bars []*orm.DataSeries, unknown map[int64]bool) []*orm.DataSeries {
+	if len(unknown) == 0 {
+		return bars
+	}
+	return slices.DeleteFunc(bars, func(bar *orm.DataSeries) bool { return unknown[bar.TimeMS] })
+}
+
+// aggBarRuns are the [start, end) ranges of the written bars, split wherever an unknown bucket lies between
+// two of them so that no coverage is recorded for it.
+func aggBarRuns(cal *calendar.Calendar, tfMSecs int64, bars []*orm.DataSeries, unknown map[int64]bool) [][2]int64 {
+	grid := cal.Bind(tfMSecs)
+	var runs [][2]int64
+	for _, bar := range bars {
+		stop := grid.Next(bar.TimeMS)
+		split := len(runs) == 0
+		for label := range unknown {
+			split = split || (label < bar.TimeMS && label >= runs[len(runs)-1][1])
+		}
+		if split {
+			runs = append(runs, [2]int64{bar.TimeMS, stop})
+		} else {
+			runs[len(runs)-1][1] = stop
+		}
+	}
+	return runs
 }
 
 // completeAggBars aggregates the stored bars src of timeframe aggFrom into the bars of item with the
@@ -999,7 +1152,8 @@ func completeAggBars(exs *orm.Instrument, cal *calendar.Calendar, item *orm.Klin
 // refreshAggSessionPg rebuilds the bars of item labelled inside [aggStart, endMS) for an instrument with a
 // session calendar on TimescaleDB: the source bars are read, bucketed by the calendar in Go and written back in
 // the caller's transaction. Bars whose source rows no longer make a complete bar are removed, like the SQL path does.
-func (q Store) refreshAggSessionPg(ctx context.Context, item *orm.KlineAgg, exs *orm.Instrument, cal *calendar.Calendar, aggStart, endMS int64, aggFrom string) *errs.Error {
+func (q Store) refreshAggSessionPg(ctx context.Context, item *orm.KlineAgg, exs *orm.Instrument, cal *calendar.Calendar, aggStart, endMS int64, aggFrom string,
+	delistMS int64) *errs.Error {
 	if exs == nil || aggStart >= endMS {
 		return nil
 	}
@@ -1013,7 +1167,14 @@ func (q Store) refreshAggSessionPg(ctx context.Context, item *orm.KlineAgg, exs 
 	if err != nil {
 		return err
 	}
-	// Only buckets with source rows are removed: a bucket without any proves nothing about its stored bar.
+	// Only buckets with source rows are removed: a bucket without any proves nothing about its stored bar, and
+	// neither does a partly fetched one.
+	job := &aggJob{item: item, exs: exs, cal: cal, sid: exs.ID, aggStart: aggStart, endMS: endMS, aggFrom: aggFrom, delistMS: delistMS}
+	unknown, err := q.unknownAggBuckets(ctx, job, incompleteAggBuckets(job, src))
+	if err != nil {
+		return err
+	}
+	aggBars = dropAggBars(aggBars, unknown)
 	bind := cal.Bind(item.MSecs)
 	for i := 0; i < len(src); {
 		bar := bind.Align(src[i].TimeMS)
@@ -1021,7 +1182,7 @@ func (q Store) refreshAggSessionPg(ctx context.Context, item *orm.KlineAgg, exs 
 		for i < len(src) && src[i].TimeMS < next {
 			i++
 		}
-		if bar < aggStart || bar >= endMS {
+		if bar < aggStart || bar >= endMS || unknown[bar] {
 			continue
 		}
 		if err = delKLinesPg(ctx, q.Queries, item.TimeFrame, exs.ID, bar, next); err != nil {
@@ -1038,8 +1199,12 @@ func (q Store) refreshAggSessionPg(ctx context.Context, item *orm.KlineAgg, exs 
 	if _, err = q.insertOHLCVRowsLocked(ctx, fam, item.TimeFrame, values); err != nil {
 		return err
 	}
-	saveEnd := cal.Bind(item.MSecs).Next(aggBars[len(aggBars)-1].TimeMS)
-	return q.RepairKlineRangeFromPhysical(ctx, exs.ID, item.TimeFrame, aggBars[0].TimeMS, saveEnd)
+	for _, run := range aggBarRuns(cal, item.MSecs, aggBars, unknown) {
+		if err = q.RepairKlineRangeFromPhysical(ctx, exs.ID, item.TimeFrame, run[0], run[1]); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func aggregateEndForTerminalDelist(orgEndMS, alignedEndMS, delistMS, timeframeMS int64) int64 {

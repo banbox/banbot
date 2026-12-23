@@ -200,34 +200,70 @@ ON CONFLICT (sid, time) DO UPDATE SET
 }
 
 // aggSourceRunsPg returns the [start, end) runs of consecutive job.item buckets inside [job.aggStart,
-// job.endMS) that hold at least one job.aggFrom row.
-func (q Store) aggSourceRunsPg(ctx context.Context, job *aggJob) ([][2]int64, *errs.Error) {
+// job.endMS) that hold at least one job.aggFrom row, and the labels (ascending) of those holding fewer rows
+// than their length takes.
+func (q Store) aggSourceRunsPg(ctx context.Context, job *aggJob) (runs [][2]int64, incomplete []int64, outErr *errs.Error) {
 	tfMSecs := job.item.MSecs
 	start, end := calendar.FullDay.Bind(tfMSecs).Align(job.aggStart), calendar.FullDay.Bind(tfMSecs).Align(job.endMS)
 	if start >= end || job.aggFrom == "" {
-		return nil, nil
+		return nil, nil, nil
 	}
-	sqlText := fmt.Sprintf(`SELECT min(bar_time), max(bar_time) FROM (
-SELECT bar_time, bar_time - row_number() OVER (ORDER BY bar_time) * %d AS run FROM (
-SELECT DISTINCT %s AS bar_time FROM %s WHERE sid = $1 AND time >= $2 AND time < $3) buckets) numbered
-GROUP BY run ORDER BY 1`, tfMSecs, buildAggGroupExpr(tfMSecs, 0), storage.QuoteIdent(job.exs.BarFamily().Table(job.aggFrom)))
+	fromTfMSecs := int64(utils2.TFToSecs(job.aggFrom) * 1000)
+	// one row per run of complete buckets, and one per incomplete bucket
+	sqlText := fmt.Sprintf(`SELECT min(bar_time), max(bar_time), full_bucket FROM (
+SELECT bar_time, full_bucket, CASE WHEN full_bucket THEN bar_time - row_number() OVER (PARTITION BY full_bucket ORDER BY bar_time) * %d ELSE bar_time END AS run FROM (
+SELECT %s AS bar_time, COUNT(*) >= %d AS full_bucket FROM %s WHERE sid = $1 AND time >= $2 AND time < $3 GROUP BY 1) buckets) numbered
+GROUP BY full_bucket, run ORDER BY 1`, tfMSecs, buildAggGroupExpr(tfMSecs, 0), tfMSecs/max(fromTfMSecs, 1),
+		storage.QuoteIdent(job.exs.BarFamily().Table(job.aggFrom)))
 	rows, err := q.DB.Query(ctx, sqlText, job.sid, start, end)
 	if err != nil {
-		return nil, storage.NewDbErr(core.ErrDbReadFail, err)
+		return nil, nil, storage.NewDbErr(core.ErrDbReadFail, err)
 	}
 	defer rows.Close()
-	var runs [][2]int64
 	for rows.Next() {
 		var first, last int64
-		if err = rows.Scan(&first, &last); err != nil {
-			return nil, storage.NewDbErr(core.ErrDbReadFail, err)
+		var full bool
+		if err = rows.Scan(&first, &last, &full); err != nil {
+			return nil, nil, storage.NewDbErr(core.ErrDbReadFail, err)
 		}
-		runs = append(runs, [2]int64{first, last + tfMSecs})
+		if !full {
+			incomplete = append(incomplete, first)
+		}
+		if n := len(runs); n > 0 && runs[n-1][1] == first {
+			runs[n-1][1] = last + tfMSecs
+		} else {
+			runs = append(runs, [2]int64{first, last + tfMSecs})
+		}
 	}
 	if err = rows.Err(); err != nil {
-		return nil, storage.NewDbErr(core.ErrDbReadFail, err)
+		return nil, nil, storage.NewDbErr(core.ErrDbReadFail, err)
 	}
-	return runs, nil
+	return runs, incomplete, nil
+}
+
+// splitAggRuns cuts the unknown buckets (a subset of the ascending labels) out of the ascending runs.
+func splitAggRuns(runs [][2]int64, labels []int64, unknown map[int64]bool, tfMSecs int64) [][2]int64 {
+	if len(unknown) == 0 {
+		return runs
+	}
+	out := make([][2]int64, 0, len(runs)+len(unknown))
+	i := 0
+	for _, run := range runs {
+		start := run[0]
+		for ; i < len(labels) && labels[i] < run[1]; i++ {
+			if !unknown[labels[i]] {
+				continue
+			}
+			if labels[i] > start {
+				out = append(out, [2]int64{start, labels[i]})
+			}
+			start = labels[i] + tfMSecs
+		}
+		if start < run[1] {
+			out = append(out, [2]int64{start, run[1]})
+		}
+	}
+	return out
 }
 
 // refreshAggPg uses an in-DB INSERT … SELECT … GROUP BY for efficient aggregation in TimescaleDB.

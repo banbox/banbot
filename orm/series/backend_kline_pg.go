@@ -190,15 +190,20 @@ func (pgSeries) DelistMS(ctx context.Context, q *storage.Queries, sid int32, _ *
 func (pgSeries) AggregateBars(ctx context.Context, q *storage.Queries, job *aggJob) *errs.Error {
 	if !job.cal.Full() {
 		// time_bucket cannot express session-anchored bars: aggregate in Go, as on QuestDB.
-		return On(q).refreshAggSessionPg(ctx, job.item, job.exs, job.cal, job.aggStart, job.endMS, job.aggFrom)
+		return On(q).refreshAggSessionPg(ctx, job.item, job.exs, job.cal, job.aggStart, job.endMS, job.aggFrom, job.delistMS)
 	}
-	// Only the buckets the source holds rows for are rebuilt. A bucket without any source row proves nothing
-	// about the stored bar of job.item (it may have been downloaded directly): it is neither removed nor
-	// recorded as a gap.
-	runs, err := On(q).aggSourceRunsPg(ctx, job)
+	// Only the buckets the source holds rows for are rebuilt. A bucket without any source row, or only partly
+	// fetched, proves nothing about the stored bar of job.item (it may have been downloaded directly): it is
+	// neither removed nor recorded as a gap.
+	runs, incomplete, err := On(q).aggSourceRunsPg(ctx, job)
 	if err != nil {
 		return err
 	}
+	unknown, err := On(q).unknownAggBuckets(ctx, job, incomplete)
+	if err != nil {
+		return err
+	}
+	runs = splitAggRuns(runs, incomplete, unknown, job.item.MSecs)
 	for _, run := range runs {
 		saveStart, saveEnd, err := On(q).refreshAggPg(ctx, job.exs.BarFamily(), job.item, job.sid, run[0], run[1], job.aggFrom, job.delistMS)
 		if err != nil {
