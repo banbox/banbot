@@ -4,7 +4,7 @@ import { acc } from './store';
 import type { BotAccount } from './types';
 import { dashboardReceiver, type DashboardTopic } from './events-protocol';
 import type { FactorState } from '$lib/results/live-api';
-import type { LiveFrame } from '$lib/ws.gen';
+import type { LiveEventsMessage, LiveFrame } from '$lib/ws.gen';
 import { alerts } from '$lib/stores/alerts';
 import * as m from '$lib/paraglide/messages';
 import { rejectLabel } from './reject-label';
@@ -120,7 +120,7 @@ function protocolAccount(account: string) {
 const noticed = new Set<number | string>();
 
 /** A manual entry refused after it was submitted has no request left to answer: tell the operator here. */
-function noticeRejected(data: LiveFrame['data']) {
+function noticeRejected(data: LiveEventsMessage) {
 	const change = data.change;
 	const rejected = change?.rejected;
 	if (!change?.order_id || !rejected || noticed.has(change.order_id)) return;
@@ -208,7 +208,7 @@ export function watchDashboard(
 				if (frame.topic !== 'events') return;
 				const changed = receive(frame.data);
 				if (!changed) return;
-				noticeRejected(frame.data);
+				noticeRejected(frame.data as LiveEventsMessage);
 				lastMessage = Date.now();
 				invalidate(changed);
 			} catch {

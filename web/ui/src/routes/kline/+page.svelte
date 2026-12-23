@@ -22,7 +22,7 @@
 	let saveRaw = new ChartSave();
 	saveRaw.key = 'chart';
 	const kcSave = persisted(saveRaw.key, saveRaw);
-	let kc: Chart;
+	let kc = $state<Chart>();
 
 	// the chart's APIs do not exist on a setup-only server
 	let setup = $state<'checking' | 'required' | 'done'>('checking');

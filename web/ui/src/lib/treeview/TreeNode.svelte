@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { untrack } from 'svelte';
 	import type { Node, Tree, MenuItem, MenuClickEvent } from './types';
 	import Self from './TreeNode.svelte';
 	import Icon from '$lib/Icon.svelte';
@@ -28,7 +29,8 @@
 		onMenuClick?: (event: MenuClickEvent) => void;
 	} = $props();
 
-	let collapsed = $state(!node || !!node.collapsed);
+	// the initial state only: the user toggles it from here (a controlling parent syncs it below)
+	let collapsed = $state(untrack(() => !node || !!node.collapsed));
 
 	let menuItems: MenuItem[] = $state([]);
 	let showMenu = $state(false);

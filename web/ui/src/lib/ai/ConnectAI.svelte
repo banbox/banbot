@@ -421,7 +421,4 @@
 		opacity: 0.5;
 		cursor: not-allowed;
 	}
-	summary::-webkit-details-marker {
-		display: none;
-	}
 </style>

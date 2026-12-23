@@ -49,7 +49,8 @@
 	let menuY = $state(0);
 	let menuItems: MenuItem[] = $state([]);
 
-	traverseNodes(tree, tree.children);
+	// every tree passed in needs its parent links, not only the first
+	$effect.pre(() => traverseNodes(tree, tree.children));
 
 	function handleNodeClick(event: { node: Node; collapsed: boolean }) {
 		const { node, collapsed } = event;
