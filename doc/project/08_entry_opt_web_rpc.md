@@ -269,7 +269,7 @@ banbot tool compare-backtests /path/to/left-run /path/to/right-run
 - 表单原子更新 `config.local.yml` 中指定节点，原样保留未编辑节点的数据。摘要覆盖读取的配置层，启动参数指定的上层文件仍有优先权。高级 YAML 只接受 `base` 和 `local` 两个文件标识，按原位置恢复掩码对应的凭据。预览省略注释，含锚点、别名或合并键的文档由主机侧编辑。连接测试使用有限时的 PGWire 探测或 banexg 公共行情读取，数据库自动创建、账户认证与交易均不属于探测。
 - 研究 API 密钥：`POST /api/dev/connect/code`、`GET /api/dev/connect/tokens`、`POST /api/dev/connect/revoke`（`create_connect_code`、`list_connect_tokens`、`revoke_connect_token`，业务在 `web/workspace/access.Keys`：一次性配对码、密钥列表与吊销，持有 `connect.Service`），只供 Web UI 使用，无对应 MCP 工具；实盘侧同类路由是 `/api/bot/connect/{code,tokens,revoke}`。
 
-**策略文件与构建**。`strat_tree`、`file_op`、`new_strat`、`text`、`texts`、`save_text`、`strategy_catalog`、`available_strats`（`file_op` 的新建、重命名、复制与移动不覆盖已有条目，目标已存在返回 409；仅改大小写的重命名除外）；构建 `build_envs`、`build`；`GET task_artifact?id=` 下载构建二进制（原始响应，`dev/editor/task_build.go`）。`build` 在编辑器的工程目录（`BanStratDir`，未设置时为工作目录）执行 `go build`；不给 `path` 时输出覆盖当前可执行文件。
+**策略文件与构建**。`strat_tree`、`file_op`、`new_strat`、`text`、`texts`、`save_text`、`strategy_catalog`、`available_strats`（`file_op` 的新建、重命名、复制与移动不覆盖已有条目，目标已存在返回 409；仅改大小写的重命名除外。`new_strat` 同名文件返回 409，名称或目录非法返回 400）；构建 `build_envs`、`build`；`GET task_artifact?id=` 下载构建二进制（原始响应，`dev/editor/task_build.go`）。`build` 在编辑器的工程目录（`BanStratDir`，未设置时为工作目录）执行 `go build`；不给 `path` 时输出覆盖当前可执行文件。
 
 **凭据不出服务端。** 开发端与其 MCP 工具返回的配置、任务记录和诊断不含明文凭据。判定规则统一在 `config.SecretScalar`/`MaskSecrets`（`config/secret_mask.go`）与 `RedactConfigText`：凭据键名、`database.url`/`sid_registry_url`、DSN 与 webhook、通知渠道的 token/收件人/代理、账户 `prod|test`（`uid` 除外）、场所与市场 `options`、网关凭据、带 `user:password@` 的任意值，以及注释掉的凭据行；纯 `${VAR}` 引用保留。
 
@@ -1123,7 +1123,7 @@ binance,BTC/USDT:USDT,2022-01-01,5,0.001,0.0004
 - **`workspace/deploy`**：`Manager` 运行器（子进程、私有配置/资产/日志/租约、运行记录与恢复）；`Paper` 服务（预览配置生成与检查、预览存储、启动/停止、转实盘配置差异）；`LocalRequest` 判断部署路由请求（仅回环、同源、写请求仅小 JSON；`Allow()` 返回拒绝状态码，只读取适配层传入的请求事实）；`Summary` 是 Agent 可见的运行视图。
 - **`workspace/setup`**：YAML 节点编辑、多层配置草稿与表单字段、连接探测、首检状态；表单字段类型来自配置键的 struct tag（`config.LookupField`）。
 - **`workspace/pkg`**：配置脱敏生成、zip 组装、后台构建任务。
-- **`workspace/editor`**：`Project`（工程根）、`ParsePath`（把 `$`/`@` 与相对路径限定在工程或数据目录并排除私有目录）、`ReadText`/`WriteText`（带修订摘要的文本读写）、`FileOp`（文件操作与符号链接/私有目录守卫）、`Tree`（文件树）、`SourcePath`（把 MCP 工具路径限定在工程内并解析符号链接）、`GoBuild`（交叉编译）、`NewStrategy` 与 `WriteAgentScaffold`（策略模板和 Agent 脚手架）。失败为带 HTTP 状态的 `*editor.Error`，`mcp.Classify` 按其 `HTTPStatus()` 归类；路径包含判断复用 `workspace/task.PathWithin`。
+- **`workspace/editor`**：`Project`（工程根）、`ParsePath`（把 `$`/`@` 与相对路径限定在工程或数据目录并排除私有目录）、`ReadText`/`WriteText`（带修订摘要的文本读写）、`FileOp`（文件操作与符号链接/私有目录守卫）、`Tree`（文件树）、`SourcePath`（把 MCP 工具路径限定在工程内并解析符号链接）、`GoBuild`（交叉编译）、`NewStrategy` 与 `WriteAgentScaffold`（策略模板和 Agent 脚手架）。失败为带 HTTP 状态的 `*editor.Error`，`mcp.Classify` 按其 `HTTPStatus()` 归类；路径包含判断复用 `workspace/task.PathWithin`。 `WriteText` 对 YAML 配置走 `config.WriteConfigAtomic`（留下跨进程锁文件 `<path>.migration.lock`），对策略源码等其他文件走 `config.WriteSourceAtomic`（同样的过期字节校验与原子替换，不建锁文件）。
 - **`workspace/runcfg`**：`Prepare` 把一次 Web 回测请求的配置输入快照到私有临时目录（高级路径按原文件基准改写为绝对路径），`ValidateTimeSeries` 校验时序回测必填项。
 - **`workspace/strategy`**：`Describe` 读取已注册策略的参数声明。
 - **`workspace/symbols`**：`ReadDetail`（覆盖区间与复权因子）、`ReadGaps`（缺口）、`ReadBars`（OHLCV 行）、`Connect`（绑定品种目录的存储会话）。

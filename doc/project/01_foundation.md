@@ -64,7 +64,7 @@
 | `config/shallow.go` | `normalizeConfigLayer`（处理 `engine`、`factor` 块展开、`execution.accounts` 别名、密码规范化）；`normalizeMarketLayer`（拒绝已移除的根键 `removedRootKeys` 与嵌套在场所名下的账户凭据、把标量写法的 `asset/kind/quote/settle` 与策略 `markets` 规范为列表）；市场、账户、规则的未知键由 tag 驱动的已知键检查报告 |
 | `config/advanced_docs*.go` | 高级区块每个键的中英文说明：`advancedDocs()` 汇总 `advDocsRuntime`（data/execution/account/instrument）、`advDocsFactor`、`advDocsPortfolio` 三张表，键为 `<区块名>.<键>`；供 `JSONSchema()` 的 `description` 与 bandoc 高级区块表使用 |
 | `config/advanced.go` | 因子引擎高级区块（data/execution/accounts/run_policy 因子键）的声明式表：`advancedSections`（各嵌套层级允许的键，按顺序首个匹配）与 `advancedRules`（值的类型/枚举/范围），`validateAdvanced` 据此校验；`ParseDurationOverride` |
-| `config/migration.go` | 配置路径规范化与原子写回（`WriteConfigAtomic`，带路径锁、过期字节校验、临时文件 + rename） |
+| `config/migration.go` | 配置路径规范化与原子写回（`WriteConfigAtomic`，带路径锁、过期字节校验、临时文件 + rename；`WriteSourceAtomic` 用于从不迁移的项目文件，不建锁文件） |
 | `config/migration_unix.go` / `migration_windows.go` | 文件锁（unix 为 `flock`，windows 为 `LockFileEx` 独占锁，锁文件为 `<path>.migration.lock`）、权限保留、目录 fsync 的平台实现 |
 | `config/runtime_config.go` | `(*Config).NormalizeRuntime`（tag 默认值、枚举/范围校验、`NormalizeMarkets`、保证金模式、`NormalizeRunPolicies`；`Spec.ForRuntime` 调用它并把默认值记为 `default` 来源） |
 | `config/margin_mode.go` | 合约保证金模式 `MarginCross`/`MarginIsolated`、`NormalizeMarginMode`（空 = cross，未知值报错）、`(*Config).MarginModeOf(account, market)` 与 `ResolveMarginMode`（优先级 `markets.<市场>.margin_mode` > `accounts.<账户>.margin_mode` > 根 `margin_mode` > cross；语义见 05「资金检查」） |

@@ -116,13 +116,14 @@ func (p *Project) WriteText(args Save) (digest string, goSource bool, err error)
 	} else if create || Digest(expected) != args.Digest {
 		return "", false, &Error{http.StatusConflict, "The file changed since it was read; reload it before saving"}
 	}
-	content := args.Content
+	content, write := args.Content, config.WriteSourceAtomic
 	if IsConfigFile(path) {
+		write = config.WriteConfigAtomic
 		if content, err = config.RestoreConfigFile(content, string(expected)); err != nil {
 			return "", false, &Error{http.StatusConflict, err.Error()}
 		}
 	}
-	if writeErr := config.WriteConfigAtomic(path, expected, []byte(content)); writeErr != nil {
+	if writeErr := write(path, expected, []byte(content)); writeErr != nil {
 		if strings.Contains(writeErr.Error(), "conflict") {
 			return "", false, &Error{http.StatusConflict, "The file changed while saving; reload it before saving"}
 		}
