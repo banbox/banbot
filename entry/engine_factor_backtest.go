@@ -42,6 +42,11 @@ func factorBacktestMode(spec *config.Spec) (runner.Mode, error) {
 // ValidateBacktestRunSpec checks replay inputs and strategy registration before
 // Web or MCP queues the backtest.
 func ValidateBacktestRunSpec(spec *config.Spec) error {
+	return validateBacktestRunSpec(spec, nil)
+}
+
+// validateBacktestRunSpec is ValidateBacktestRunSpec accepting also the strategy names known reports.
+func validateBacktestRunSpec(spec *config.Spec, known func(string) bool) error {
 	if spec == nil {
 		return errors.New("backtest RunSpec is required")
 	}
@@ -52,17 +57,17 @@ func ValidateBacktestRunSpec(spec *config.Spec) error {
 	if _, err := engine.Plan(spec, CommandBacktest); err != nil {
 		return err
 	}
-	return validateBacktestStrategyNames(spec)
+	return validateBacktestStrategyNames(spec, known)
 }
 
-func validateBacktestStrategyNames(spec *config.Spec) error {
+func validateBacktestStrategyNames(spec *config.Spec, known func(string) bool) error {
 	// Script strategies resolve against the active workspace store at runtime.
 	var issues []config.Issue
 	for i, policy := range spec.View().Policies {
 		if policy == nil || !policy.IsEngine(config.EngineTimeSeries) || strings.HasPrefix(policy.Name, stratjs.Prefix) {
 			continue
 		}
-		if _, ok := strat.GetStrategyFactory(policy.Name); !ok {
+		if _, ok := strat.GetStrategyFactory(policy.Name); !ok && (known == nil || !known(policy.Name)) {
 			issues = append(issues, *config.NewIssue(CodeStrategyNotFound, fmt.Sprintf("run_policy[%d].name", i),
 				"strategy not found: %s (build and run the strategy project that registers it)", policy.Name))
 		}

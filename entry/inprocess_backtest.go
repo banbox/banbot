@@ -31,7 +31,8 @@ const idleGroupTTL = 5 * time.Minute
 // back-tests do not re-sync markets or re-read the same bars. Every run owns its fork, its logger and its
 // output directory; out.log carries the run's log exactly as the child process would have written it.
 //
-// Runs this executor cannot serve (factor engines, a task without --out) return sched.ErrNotInProcess before
+// Runs this executor cannot serve (factor engines, a task without --out, any run after the executable was
+// rebuilt) return sched.ErrNotInProcess before
 // they touch anything, so the scheduler runs them as a child process.
 type InProcessBacktests struct {
 	ctx         context.Context
@@ -42,6 +43,7 @@ type InProcessBacktests struct {
 	parse       BacktestArgsParser
 	root        *Root // the process owner the runs belong to (nil: each run gets its own)
 	idle        time.Duration
+	build       buildStamp // the executable the compiled-in strategies come from
 
 	mu     sync.Mutex
 	groups map[string]*backtestGroup
@@ -55,7 +57,7 @@ func NewInProcessBacktests(dataDir, strategyDir string, logger *zap.Logger, pars
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	return &InProcessBacktests{ctx: ctx, cancel: cancel, dataDir: dataDir, strategyDir: strategyDir, logger: logger, parse: parse,
-		idle: idleGroupTTL, groups: map[string]*backtestGroup{}}
+		idle: idleGroupTTL, build: currentBuild(), groups: map[string]*backtestGroup{}}
 }
 
 // Close ends every group. Runs still in flight must have been cancelled by their contexts.
@@ -96,7 +98,8 @@ func (e *InProcessBacktests) Run(ctx context.Context, task *ormu.Task, progress 
 	if opts.Root == nil {
 		opts.Root = e.root
 	}
-	if parsed.Mode != "" || opts.Out == "" {
+	// after a build replaced the executable, only a child process runs the new strategy code
+	if parsed.Mode != "" || opts.Out == "" || e.build.rebuilt() {
 		return sched.ErrNotInProcess
 	}
 	spec, specErr := opts.loadSpec()

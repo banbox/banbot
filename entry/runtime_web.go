@@ -140,6 +140,7 @@ func newDevRuntimeServer(root *Root, args *dev.CmdArgs, allowSetup bool, parse B
 	exchangeFor := dataspider.SpiderExchangeFactory(func(name, market string) (banexg.Venue, *errs.Error) {
 		return session.identityExchange(rt.Markets, snapshot, name, market)
 	})
+	preflight, inspect := devPreflights(currentBuild())
 	executor, closeExecutor := newBacktestExecutor(process.Root, snapshot, session.logger, parse)
 	server, err := dev.NewDevServer(dev.DevDeps{
 		BacktestExecutor:  executor,
@@ -149,8 +150,8 @@ func newDevRuntimeServer(root *Root, args *dev.CmdArgs, allowSetup bool, parse B
 		SetupArgs:         &process.Load,
 		Scripts:           process.Root.Scripts(),
 		Maintenance:       devMaintenanceRunner(exchangeFor),
-		BacktestPreflight: ValidateBacktestRunSpec,
-		InspectBacktest:   InspectBacktestRunSpec,
+		BacktestPreflight: preflight,
+		InspectBacktest:   inspect,
 		DeploymentConfig:  session.runSpec,
 		InspectPaper:      inspectManagedPaper(rt.BizDeps().DataDeps()),
 	})
