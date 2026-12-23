@@ -76,7 +76,7 @@ func (t toolset) apiRef(_ context.Context, a apiRefArgs, _ *mcp.Source) (any, er
 			"Define the slot's fixed entry function globally. No require/import, files, timers, eval or network.",
 			"Keep cross-call state in ctx.state, never in top-level variables.",
 			"script_run is a dry run: notifications, intents and UI commands are captured, never sent.",
-			"State changes (put_script, activate_script, rollback_script, disable_script) need an idempotency_key; activation may return confirmation_required or forbidden.",
+			"State changes (put_script, activate_script, rollback_script, disable_script) need an idempotency_key; activation may return confirmation_required or forbidden. On a live bot activating a signal script starts it (symbols+timeframes or cron; carrier and max_cost when it trades).",
 		},
 		"workflow": []string{
 			"1. script_api_ref (once)  2. script_run with source (validates and trial-runs)  3. fix using error.hint and re-run",

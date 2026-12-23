@@ -303,7 +303,7 @@ func (s *ScriptSignal) Generation(id string) int64 {
 func (s *ScriptSignal) infoOf(st scriptsignal.Status, act scriptsignal.Activation) control.RemoteScriptInfo {
 	return control.RemoteScriptInfo{
 		ID: st.ID, Hash: st.Hash, Version: st.Version, Account: s.accountOf(act), Pairs: st.Pairs, TimeFrames: st.TimeFrames,
-		Cron: st.Cron, Capabilities: slices.Clone(act.Capabilities), Confirmed: act.Confirmed, CanTrade: st.CanTrade,
+		Cron: st.Cron, Capabilities: slices.Clone(act.Capabilities), Carrier: act.Carrier, MaxCost: act.MaxCost, Confirmed: act.Confirmed, CanTrade: st.CanTrade,
 		TradeNote: st.TradeNote, Runs: st.Runs, Failures: st.Failures, Notices: st.Notices, Intents: st.Intents,
 		Blocked: st.Blocked, LastRunMS: st.LastRunMS, LastOK: st.LastOK, LastErr: st.LastErr,
 	}

@@ -71,6 +71,8 @@ type RemoteScriptInfo struct {
 	TimeFrames   []string            `json:"timeframes,omitempty"`
 	Cron         string              `json:"cron,omitempty"`
 	Capabilities []script.Capability `json:"capabilities,omitempty"`
+	Carrier      string              `json:"carrier,omitempty"`
+	MaxCost      float64             `json:"max_cost,omitempty"`
 	Confirmed    bool                `json:"confirmed"`
 	CanTrade     bool                `json:"can_trade"`
 	TradeNote    string              `json:"trade_note,omitempty"`

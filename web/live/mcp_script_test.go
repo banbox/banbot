@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/banbox/banbot/biz"
+	"github.com/banbox/banbot/biz/control"
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/script"
 	"github.com/banbox/banbot/web/mcp/gateway"
@@ -100,7 +101,8 @@ func TestLiveMCPScriptsAbsentWithoutEnvironment(t *testing.T) {
 
 func TestLiveMCPScriptLifecycleAndApprovalGap(t *testing.T) {
 	scripts := installLiveScriptEnv(t)
-	app, _ := scripts.app(t, config.LiveMCPConfig{Enable: true, Level: "trade"})
+	app, h := scripts.app(t, config.LiveMCPConfig{Enable: true, Level: "trade"})
+	control.BindScriptController(h.Deps.Trading, &fakeRunner{})
 	events := scripts.events
 	session, ctx := liveMCPSession(t, app, "trader", "acc")
 
@@ -109,7 +111,7 @@ func TestLiveMCPScriptLifecycleAndApprovalGap(t *testing.T) {
 		t.Fatalf("put_script: %s", raw)
 	}
 	// Notify-only activates directly in a dry-run environment and is audited with the caller.
-	_, failed, raw = callLiveMCP(t, ctx, session, "activate_script", map[string]any{"name": "alert", "idempotency_key": "a1"})
+	_, failed, raw = callLiveMCP(t, ctx, session, "activate_script", map[string]any{"name": "alert", "symbols": []string{"BTC/USDT"}, "timeframes": []string{"1h"}, "idempotency_key": "a1"})
 	if failed || !strings.Contains(raw, `"status":"activated"`) {
 		t.Fatalf("activate_script: %s", raw)
 	}

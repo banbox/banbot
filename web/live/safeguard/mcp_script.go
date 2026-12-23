@@ -35,11 +35,14 @@ func (h *Safeguard) ScriptEnv() *scriptmcp.Env {
 	}
 	h.LazyMu.Lock()
 	defer h.LazyMu.Unlock()
-	if env := h.ScriptEnvCache; env != nil && env.Store == template.Store && env.Registry == template.Registry {
-		return env
+	if env := h.ScriptEnvCache; env != nil && env.Store == template.Store {
+		if reg, ok := env.Registry.(liveScriptRegistry); ok && reg.Registry == template.Registry {
+			return env
+		}
 	}
 	env := template.Derive()
 	env.Kind = "live"
+	env.Registry = liveScriptRegistry{Registry: template.Registry, h: h}
 	dry := h.ApprovalDryRun()
 	env.DryRunEnv, env.LiveAccount = dry, func(context.Context) bool { return !h.ApprovalDryRun() }
 	env.Approver = liveScriptApprover{h}
