@@ -3,11 +3,13 @@ package entry
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/execution/dnum"
 	"github.com/banbox/banbot/execution/hub"
+	"github.com/banbox/banbot/execution/ledger"
 	storepkg "github.com/banbox/banbot/execution/store"
 	venuepkg "github.com/banbox/banbot/execution/venue"
 	"github.com/banbox/banexg"
@@ -48,5 +50,20 @@ func TestHubRefusesRegistrationOfOldContractUnits(t *testing.T) {
 	c.Instruments[0].Instrument = expected
 	if _, err = verifyHubInstruments(context.Background(), exchange, hub.HubAccountRegistration{Env: core.RunEnvDryRun}, &c); errors.Is(err, storepkg.ErrContractSizeUnits) {
 		t.Fatal(err)
+	}
+}
+
+// A hand-written old contract_size on an account without such data asks for a configuration change, not for the
+// removal of a store.
+func TestHubContractUnitsAdvice(t *testing.T) {
+	old := &oldContractUnitsError{instrument: "BTC", declared: dnum.RequireFromString("0.01")}
+	fresh := explainContractUnits(old, hubPlan{}, "/data/execution/x")
+	if strings.Contains(fresh.Error(), "remove the store") || !strings.Contains(fresh.Error(), "contract_size to 1") {
+		t.Fatal(fresh)
+	}
+	file := hubHostDeclaration{Instruments: []venuepkg.BanexgInstrument{{Instrument: ledger.Instrument{ID: "BTC", ContractSize: dnum.RequireFromString("0.01")}}}}
+	stored := explainContractUnits(old, hubPlan{File: &file}, "/data/execution/x")
+	if !errors.Is(stored, storepkg.ErrContractSizeUnits) || !strings.Contains(stored.Error(), "/data/execution/x") {
+		t.Fatal(stored)
 	}
 }
