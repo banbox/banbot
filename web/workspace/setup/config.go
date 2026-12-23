@@ -167,7 +167,8 @@ func (s *Service) checkLoads(d *Draft, base, local []byte) error {
 		return nil
 	}
 	if err := s.loadError(d, base, local); err != nil {
-		return fail.New(400, "The edited configuration does not load: "+err.Error())
+		// the UI drops messages of setup requests; details.reason carries the loader's (secret-scrubbed) cause
+		return fail.WithFields(400, "The edited configuration does not load", map[string]string{"reason": err.Error()})
 	}
 	return nil
 }

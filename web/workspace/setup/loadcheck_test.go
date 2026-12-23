@@ -1,10 +1,13 @@
 package setup
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/banbox/banbot/web/workspace/fail"
 )
 
 const loadable = `database: {url: "postgresql://u@127.0.0.1:1/x", db_type: timescale}
@@ -29,7 +32,8 @@ func TestSaveYAMLRefusesWhatTheNextStartRejects(t *testing.T) {
 	// a second market without a rule profile parses as YAML but stops the next start
 	bad := strings.Replace(current.Data, "markets:\n", "markets:\n    spot: {venue: binance, type: spot}\n", 1)
 	_, err = service.SaveYAML(SaveYAMLIn{File: "local", Content: bad, Digest: current.Digest})
-	if err == nil || !strings.Contains(err.Error(), "profile") {
+	var refused *fail.Error
+	if !errors.As(err, &refused) || !strings.Contains(refused.Fields["reason"], "profile") {
 		t.Fatalf("unloadable edit: %v", err)
 	}
 	if raw, _ := os.ReadFile(path); string(raw) != loadable {

@@ -58,7 +58,9 @@
 				status =
 					response.code === 409
 						? m.setup_conflict()
-						: [m.setup_yaml_save_failed(), response.msg].filter(Boolean).join(' ');
+						: [m.setup_yaml_save_failed(), response.fields_errors?.reason]
+								.filter(Boolean)
+								.join(' ');
 			}
 		} finally {
 			busy = false;
