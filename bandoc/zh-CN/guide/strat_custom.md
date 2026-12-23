@@ -223,7 +223,7 @@ type Handlers struct {
 ```
 
 :::tip[并发约定]
-同一个`StratJob`的所有回调在同一goroutine内串行执行；不同品种的任务可并行（`ParallelOnBar`）。`TradeStrat`及其闭包由所有任务共享，只读；逐品种状态放在`StratJob.More`。`OnData`收到的K线类`*DataEvent`归任务所有并被复用，仅在回调内有效。实盘WS推送（逐笔/盘口/实时K线）在数据goroutine上投递，与该任务的bar回调并发，推送与bar回调共同访问的状态须自行加锁（见`examples/ws_flow.go`）。
+同一个`StratJob`的所有回调在同一goroutine内串行执行；不同品种的任务可并行（`ParallelOnBar`）。`TradeStrat`及其闭包由所有任务共享，只读；逐品种状态放在`StratJob.More`。`OnData`收到的K线类`*DataEvent`归任务所有并被复用，仅在回调内有效。实盘WS推送（逐笔/盘口/实时K线）在数据goroutine上投递，与该任务的bar回调并发，推送与bar回调共同访问的状态须自行加锁（见`examples/ws_flow.go`）。策略自己起的 goroutine 要自行 `recover`：引擎捕获不到其中的 panic，会使整个进程退出；开发端默认在服务进程内回测，若要让这类错误只失败当前回测，启动前设置环境变量 `BANBOT_BACKTEST_EXECUTOR=subprocess`（每个回测多约零点几秒启动时间）。
 :::
 
 :::tip[tip]
