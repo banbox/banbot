@@ -196,11 +196,12 @@ func TestDelKLinesRunsPerFamilyAndVerifiesBeforeSwap(t *testing.T) {
 		return out
 	}
 
-	// Below half of a table's rows: sranges already hide them, no rewrite.
+	// A small share of a table's rows is removed too (readers do not consult sranges): the rewrite starts, and
+	// stops before any destructive statement because the double cannot serve the source snapshot.
 	db := newDB()
 	q := ormCatalog.On(storage.NewQueries(db)).WithSeriesCatalog(catalog).WithKlineRuntimeOptions(storagetest.TestKlineOptions(storage))
-	if err := On(q).DelKLines(context.Background(), "1m", map[int32]bool{crypto.ID: true}); err != nil {
-		t.Fatal(err)
+	if err := On(q).DelKLines(context.Background(), "1m", map[int32]bool{crypto.ID: true}); err == nil {
+		t.Fatal("a delete of a small share was skipped")
 	}
 	if !reflect.DeepEqual(db.Read, []string{"bar_crypto_1m"}) || len(destructive(db)) != 0 {
 		t.Fatalf("crypto delete read %v and executed %v", db.Read, destructive(db))
@@ -210,11 +211,11 @@ func TestDelKLinesRunsPerFamilyAndVerifiesBeforeSwap(t *testing.T) {
 	// snapshot, so verification fails before any CTAS / RENAME / DROP.
 	db = newDB()
 	q = ormCatalog.On(storage.NewQueries(db)).WithSeriesCatalog(catalog).WithKlineRuntimeOptions(storagetest.TestKlineOptions(storage))
-	err := On(q).DelKLines(context.Background(), "1m", map[int32]bool{crypto.ID: true, stock.ID: true})
+	err := On(q).DelKLines(context.Background(), "1m", map[int32]bool{stock.ID: true})
 	if err == nil {
 		t.Fatal("a rewrite whose source snapshot cannot be captured succeeded")
 	}
-	if !reflect.DeepEqual(db.Read, []string{"bar_crypto_1m", "bar_stock_1m"}) {
+	if !reflect.DeepEqual(db.Read, []string{"bar_stock_1m"}) {
 		t.Fatalf("family tables read = %v", db.Read)
 	}
 	if got := destructive(db); len(got) != 0 {

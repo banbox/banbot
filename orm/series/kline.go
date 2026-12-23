@@ -1146,8 +1146,6 @@ const (
 	barDeleteNone barDeleteAction = iota
 	// barDeleteTruncate: every sid is deleted, the table is recreated empty.
 	barDeleteTruncate
-	// barDeleteSkip: few rows go, sranges already hide them and a rewrite is not worth it.
-	barDeleteSkip
 	// barDeleteRewrite: the table is rewritten with the kept sids only.
 	barDeleteRewrite
 )
@@ -1166,8 +1164,9 @@ type barDeletePlan struct {
 }
 
 // planBarDelete decides what to do with a table whose rows per sid are counts when delSids are deleted:
-// nothing for an empty table, a truncate when no sid stays, no rewrite below 50% removed rows (sranges soft-delete
-// already hides them) and a rewrite otherwise.
+// nothing when no row belongs to them, a truncate when no sid stays and a rewrite otherwise. Every removed row has
+// to leave the table however few they are: readers, aggregation and `kline correct` read the bar tables, not
+// sranges.
 func planBarDelete(counts []sidRowCount, delSids map[int32]bool) barDeletePlan {
 	plan := barDeletePlan{keepCounts: make(map[int32]int64)}
 	for _, item := range counts {
@@ -1179,7 +1178,7 @@ func planBarDelete(counts []sidRowCount, delSids map[int32]bool) barDeletePlan {
 		}
 	}
 	plan.remove = plan.total - plan.keep
-	if plan.total == 0 {
+	if plan.remove == 0 {
 		plan.action = barDeleteNone
 		return plan
 	}
@@ -1188,10 +1187,6 @@ func planBarDelete(counts []sidRowCount, delSids map[int32]bool) barDeletePlan {
 		return plan
 	}
 	plan.ratio = float64(plan.remove) / float64(plan.total)
-	if plan.ratio < 0.5 {
-		plan.action = barDeleteSkip
-		return plan
-	}
 	plan.estSecs = float64(plan.keep) / 1_000_000
 	if plan.estSecs < 1 {
 		plan.estSecs = 1
@@ -1311,23 +1306,16 @@ func (q Store) delBarTableSidsQuest(ctx context.Context, fam *orm.BarFamily, tim
 		}
 		log.Info("DelKLines: table truncated", zap.String("tf", timeFrame))
 		return nil
-	case barDeleteSkip:
-		// 3. Below 50% removed rows a rewrite is not worth it: the sranges soft-delete already hides them.
-		log.Info("DelKLines: delete ratio < 50%, skip rewrite (sranges already cleaned)",
-			zap.String("tf", timeFrame), zap.Int64("total", plan.total),
-			zap.Int64("delete", plan.remove), zap.Int64("keep", plan.keep),
-			zap.String("deleteRatio", fmt.Sprintf("%.1f%%", plan.ratio*100)))
-		return nil
 	}
 
-	// 4. Estimate the rewrite time (QuestDB copies about a million rows per second).
+	// 3. Estimate the rewrite time (QuestDB copies about a million rows per second).
 	log.Info("DelKLines: rewriting table, please wait...",
 		zap.String("tf", timeFrame), zap.Int64("total", plan.total),
 		zap.Int64("keep", plan.keep), zap.Int64("remove", plan.remove),
 		zap.String("deleteRatio", fmt.Sprintf("%.1f%%", plan.ratio*100)),
 		zap.Int("est_secs", int(plan.estSecs)))
 
-	// 5. Create and verify the new table, back up the old one, activate and re-verify the new one, drop the backup.
+	// 4. Create and verify the new table, back up the old one, activate and re-verify the new one, drop the backup.
 	if err := q.rewriteQuestKlineTable(ctx, questTableRewrite{table: tblName, partBy: partBy, predicate: plan.predicate,
 		sourceTxn: sourceTxn, keepCounts: plan.keepCounts, checkKeep: true}); err != nil {
 		return err

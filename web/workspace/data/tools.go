@@ -75,7 +75,7 @@ func ToolPlan(action, market, venue, folder string, pairs int, periods []string,
 		totalMins := barNum/concurrency/core.DownKNumMin + 1
 		msg += fmt.Sprintf("Cost Time: %d Hours %d Minutes", totalMins/60, totalMins%60)
 	} else if action == "purge" {
-		msg = fmt.Sprintf("\nMarket: %s\nVenue: %s\nPairs: %v\nPeriods: %v\nTime range: all stored data of these periods is deleted",
+		msg = fmt.Sprintf("\nMarket: %s\nVenue: %s\nPairs: %v\nPeriods: %v\nTime range: all stored data of these periods is deleted\nThe adjustment factors and corporate actions of these pairs are deleted too",
 			market, venue, pairs, periods)
 	} else if !ToolNeedsMarket(action) {
 		msg = fmt.Sprintf("\nFolder: %s", folder)
