@@ -392,7 +392,7 @@ func TestHubViewInverseAverageIsFillPrice(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if _, err = m.foldLotLocked(event, lot.Record.TimeSeriesLotKey, lot.Record, exacct.StrategyAcceptedEvent{}, report.OrderID, costs, true); err != nil {
+		if _, err = m.foldLotLocked(event, lot.Record.TimeSeriesLotKey, lot.Record, exacct.StrategyAcceptedEvent{}, report.OrderID, "", costs, true); err != nil {
 			t.Fatal(err)
 		}
 	}

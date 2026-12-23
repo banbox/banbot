@@ -98,6 +98,8 @@
 	};
 	const orderTypeText = (type: string | undefined) =>
 		type ? (orderTypes[type.toLowerCase()]?.() ?? type) : '-';
+	// a price of zero means none was set
+	const fmtPrice = (price: number | undefined) => (price ? fmtAmount(price) : '-');
 </script>
 
 {#snippet exOrder(title: string, od: ExOrder, tag: string, at: number, isEnter: boolean)}
@@ -119,10 +121,14 @@
 				</dd>
 				{#if isEnter}
 					<dt>{m.trigger_price()}</dt>
-					<dd>{fmtAmount(currentOrder?.stop)}</dd>
+					<dd>{fmtPrice(currentOrder?.stop)}</dd>
 				{/if}
 				<dt>{isEnter ? m.enter_price() : m.exit_price()}</dt>
-				<dd>{fmtAmount(od.price)}</dd>
+				<dd>
+					{od.order_type?.toLowerCase() === 'market' && !od.price
+						? m.market_order()
+						: fmtPrice(od.price)}
+				</dd>
 				<dt>{m.amount()}</dt>
 				<dd>{fmtAmount(od.amount)}</dd>
 				{#if isEnter}

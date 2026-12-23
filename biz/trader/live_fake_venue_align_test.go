@@ -155,6 +155,10 @@ func TestLiveFakeVenueAlignManualClose(t *testing.T) {
 			if od.Exit == nil || !alignNear(od.Exit.Average, 90) || !alignNear(od.Exit.Fee, 0.04) || amount == 1 && od.ExitTag != core.ExitTagThird {
 				t.Fatalf("order %+v exit %+v", od.IOrder, od.Exit)
 			}
+			// the order detail names the exchange orders and the fee currency
+			if !strings.HasPrefix(od.Enter.OrderID, "fv-crypto-") || od.Exit.FeeType != "USDT" {
+				t.Fatalf("venue facts: enter %+v exit %+v", od.Enter, od.Exit)
+			}
 			// the account trades again and the closed quantity is not bought back
 			fvReady(t, a)
 			creates := len(v.createLog())

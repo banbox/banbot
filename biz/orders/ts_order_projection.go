@@ -40,6 +40,8 @@ type HubProjectedLot struct {
 	// rounding of EntryCost and ExitCost, so that the view's average price is the fills' (see viewAverage).
 	EntryExact, ExitExact dnum.Dec `json:",omitzero"`
 	EntryMS, ExitMS       int64
+	// EntryOrderID and ExitOrderID are the exchange's ids of the last order that filled each leg of the lot.
+	EntryOrderID, ExitOrderID string `json:",omitempty"`
 	// AutoExitTag is why the LAST reduction of the lot happened when the Hub
 	// owner's software/native protection (stop-loss, take-profit, ladder rung,
 	// trailing) executed it. It is captured from the owner's pending definition
@@ -412,7 +414,7 @@ func (m *TSOrderMgr) foldEventLocked(event exacct.CommittedEvent, records map[st
 	if err != nil {
 		return nil, err
 	}
-	var fillOrderID string
+	var fillOrderID, venueOrder string
 	if event.Kind == "OrderState" {
 		var changed exacct.OrderStateEvent
 		if err = json.Unmarshal(event.Payload, &changed); err != nil {
@@ -423,6 +425,9 @@ func (m *TSOrderMgr) foldEventLocked(event exacct.CommittedEvent, records map[st
 			kinds[hubLotKey(a.Strategy, a.Lot)] = a.Kind
 		}
 		m.Journal.OrderKinds[changed.OrderID] = kinds
+		if !m.Config.Replay { // simulated order ids are not the exchange's
+			venueOrder = changed.ExchangeID
+		}
 	}
 	if event.Kind == "ExchangeFill" {
 		var fill ledger.FillReport
@@ -454,7 +459,7 @@ func (m *TSOrderMgr) foldEventLocked(event exacct.CommittedEvent, records map[st
 		if !ok {
 			continue
 		}
-		out, err := m.foldLotLocked(event, key, record, accepted, fillOrderID, costs, restore)
+		out, err := m.foldLotLocked(event, key, record, accepted, fillOrderID, venueOrder, costs, restore)
 		if err != nil {
 			return nil, err
 		}
@@ -492,9 +497,15 @@ func (m *TSOrderMgr) seatLotLocked(event exacct.CommittedEvent, key exacct.TimeS
 }
 
 // foldLotLocked applies one committed event to one lot of the journal and returns the callbacks it produces.
-func (m *TSOrderMgr) foldLotLocked(event exacct.CommittedEvent, key exacct.TimeSeriesLotKey, record exacct.TimeSeriesProjectionRecord, accepted exacct.StrategyAcceptedEvent, fillOrderID string, costs map[int64]dnum.Dec, restore bool) ([]hubOrderDelivery, error) {
+func (m *TSOrderMgr) foldLotLocked(event exacct.CommittedEvent, key exacct.TimeSeriesLotKey, record exacct.TimeSeriesProjectionRecord, accepted exacct.StrategyAcceptedEvent, fillOrderID, venueOrder string, costs map[int64]dnum.Dec, restore bool) ([]hubOrderDelivery, error) {
 	var out []hubOrderDelivery
 	k, lot := m.seatLotLocked(event, key, record, accepted)
+	if venueOrder != "" {
+		var changed exacct.OrderStateEvent
+		if json.Unmarshal(event.Payload, &changed) == nil {
+			lot.noteVenueOrder(changed.Allocations, key, venueOrder)
+		}
+	}
 	for _, entry := range event.Ledger {
 		if entry.Strategy != key.Strategy || entry.Lot != key.Lot {
 			continue
@@ -1125,6 +1136,9 @@ func (m *TSOrderMgr) viewLocked(lot *HubProjectedLot, latest bool) (*ormo.InOutO
 	}
 	od.Info[ormo.OdInfoCallbackPct], od.Info[ormo.OdInfoActivePrice] = req.CallbackPct, req.ActivationPrice
 	viewExitTags(od, lot)
+	if !m.Config.Replay {
+		viewVenueFacts(od, lot, instrument.SettlementCurrency)
+	}
 	if latest {
 		m.applyEntryEndLocked(lot, od)
 	}
@@ -1270,4 +1284,34 @@ func (m *TSOrderMgr) reportsOrderState(event exacct.CommittedEvent) bool {
 		return true
 	}
 	return false
+}
+
+// noteVenueOrder records the exchange id of the order that serves the lot's entry or exit.
+func (lot *HubProjectedLot) noteVenueOrder(allocations []ledger.FillAllocation, key exacct.TimeSeriesLotKey, id string) {
+	for _, a := range allocations {
+		if a.Strategy != key.Strategy || a.Lot != key.Lot {
+			continue
+		}
+		if a.Kind == ledger.ExitIntent {
+			lot.ExitOrderID = id
+		} else {
+			lot.EntryOrderID = id
+		}
+	}
+}
+
+// viewVenueFacts adds what only a real account has: the exchange ids of the legs and the currency of their fees.
+func viewVenueFacts(od *ormo.InOutOrder, lot *HubProjectedLot, currency string) {
+	for _, leg := range []struct {
+		od *ormo.ExOrder
+		id string
+	}{{od.Enter, lot.EntryOrderID}, {od.Exit, lot.ExitOrderID}} {
+		if leg.od == nil {
+			continue
+		}
+		leg.od.OrderID = leg.id
+		if leg.od.Fee != 0 {
+			leg.od.FeeType = currency
+		}
+	}
 }
