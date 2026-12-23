@@ -3083,6 +3083,7 @@
 	"ui_status_error": "Error",
 	"ui_status_idle": "Idle",
 	"ui_status_done": "Done",
+	"ui_status_canceled": "Canceled",
 	"ui_status_unknown": "Unknown",
 	"ui_side_buy": "Buy",
 	"ui_side_sell": "Sell",

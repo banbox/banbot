@@ -3083,6 +3083,7 @@
 	"ui_status_error": "异常",
 	"ui_status_idle": "空闲",
 	"ui_status_done": "已完成",
+	"ui_status_canceled": "已撤销",
 	"ui_status_unknown": "未知",
 	"ui_side_buy": "买入",
 	"ui_side_sell": "卖出",
