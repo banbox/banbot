@@ -3,6 +3,7 @@ package script
 import (
 	"encoding/json"
 	"fmt"
+	"math"
 	"strings"
 
 	"github.com/dop251/goja"
@@ -14,13 +15,15 @@ import (
 type modSet struct {
 	data, query, ui, kv *goja.Object
 	notify, enter, exit goja.Value
+	setStop             goja.Value
 	log                 goja.Value
+	signalOnly          goja.Value
 	denied              map[string]goja.Value // name -> accessor getter / stub that throws
 }
 
 var capByName = map[string]Capability{
 	"data": CapDataRead, "query": CapQuery, "notify": CapNotify,
-	"enter": CapTrade, "exit": CapTrade, "ui": CapUI, "kv": CapKV,
+	"enter": CapTrade, "exit": CapTrade, "setStop": CapTrade, "ui": CapUI, "kv": CapKV,
 }
 
 func (inst *instance) throw(err error) {
@@ -119,6 +122,8 @@ func (inst *instance) buildMods() *modSet {
 	_ = m.data.Set("series", mk(inst.dataSeries))
 	_ = m.data.Set("symbols", mk(inst.dataSymbols))
 	_ = m.data.Set("rankByVolume", mk(inst.dataRank))
+	_ = m.data.Set("ticker", mk(inst.dataTicker))
+	_ = m.data.Set("funding", mk(inst.dataFunding))
 	// ---- query
 	m.query = rt.NewObject()
 	_ = m.query.Set("positions", mk(func(c goja.FunctionCall) goja.Value {
@@ -161,6 +166,7 @@ func (inst *instance) buildMods() *modSet {
 	m.notify = mk(inst.notifyFn)
 	m.enter = mk(func(c goja.FunctionCall) goja.Value { return inst.intentFn(c, "enter") })
 	m.exit = mk(func(c goja.FunctionCall) goja.Value { return inst.intentFn(c, "exit") })
+	m.setStop = mk(func(c goja.FunctionCall) goja.Value { return inst.intentFn(c, ActionSetStop) })
 	// ---- ui
 	m.ui = rt.NewObject()
 	for _, op := range []string{"navigate", "setWatchlist", "addOverlay", "highlight", "clear"} {
@@ -174,6 +180,10 @@ func (inst *instance) buildMods() *modSet {
 	_ = m.kv.Set("delete", mk(inst.kvDelete))
 	m.log = mk(func(c goja.FunctionCall) goja.Value { inst.addLog("info", c); return goja.Undefined() })
 
+	m.signalOnly = mk(func(goja.FunctionCall) goja.Value {
+		inst.typeErr("ctx.setStop is only available in signal scripts")
+		return nil
+	})
 	for name, cp := range capByName {
 		cp := cp
 		m.denied[name] = mk(func(goja.FunctionCall) goja.Value {
@@ -229,13 +239,20 @@ func (inst *instance) bindCtx(cs *callState) *goja.Object {
 	return v.obj
 }
 
+func isEffectFn(k string) bool {
+	return k == "notify" || k == "enter" || k == "exit" || k == "setStop"
+}
+
 func isModuleKey(k string) bool { _, ok := capByName[k]; return ok }
 
 func (v *ctxView) moduleVal(key string) goja.Value {
 	inst := v.inst
 	cp := capByName[key]
+	if key == "setStop" && inst.impl.spec.Slot != SlotSignal {
+		return inst.mod.signalOnly
+	}
 	if inst.cur.eff&capBit(cp) == 0 {
-		if key == "notify" || key == "enter" || key == "exit" {
+		if isEffectFn(key) {
 			return inst.mod.denied[key] // a function that throws when called
 		}
 		inst.throw(inst.capErr(cp, false)) // module getters throw on access
@@ -251,6 +268,8 @@ func (v *ctxView) moduleVal(key string) goja.Value {
 		return inst.mod.enter
 	case "exit":
 		return inst.mod.exit
+	case "setStop":
+		return inst.mod.setStop
 	case "ui":
 		return inst.mod.ui
 	}
@@ -311,7 +330,7 @@ func (v *ctxView) Get(key string) goja.Value {
 			return v.noopLog
 		}
 		return inst.mod.log
-	case "data", "query", "notify", "enter", "exit", "ui", "kv":
+	case "data", "query", "notify", "enter", "exit", "setStop", "ui", "kv":
 		return v.moduleVal(key)
 	}
 	raw, ok := cs.in.Input[key]
@@ -424,7 +443,7 @@ func (v *ctxView) Set(key string, val goja.Value) bool {
 // moduleWritable: granted modules and the effect functions were plain data
 // properties (assignable); denied accessor modules had no setter.
 func (inst *instance) moduleWritable(key string) bool {
-	if key == "notify" || key == "enter" || key == "exit" {
+	if isEffectFn(key) {
 		return true
 	}
 	return inst.cur.eff&capBit(capByName[key]) != 0
@@ -462,7 +481,10 @@ func (v *ctxView) Keys() []string {
 	}
 	for k, cp := range capByName {
 		// denied data/query/ui/kv accessors were non-enumerable
-		if cs.eff&capBit(cp) != 0 || k == "notify" || k == "enter" || k == "exit" {
+		if k == "setStop" && v.inst.impl.spec.Slot != SlotSignal {
+			continue
+		}
+		if cs.eff&capBit(cp) != 0 || isEffectFn(k) {
 			add(k)
 		}
 	}
@@ -598,6 +620,44 @@ func (inst *instance) dataRank(c goja.FunctionCall) goja.Value {
 	return inst.rt.ToValue(out)
 }
 
+// marketArgs resolves the reader and instrument of ctx.data.ticker/funding.
+func (inst *instance) marketArgs(c goja.FunctionCall) (*callState, MarketReader, MarketQuery) {
+	cs := inst.need(CapDataRead)
+	mr := cs.in.Providers.Market
+	if mr == nil {
+		inst.throw(inst.capErr(CapDataRead, true))
+	}
+	q := MarketQuery{Exchange: inst.inputStr("exchange"), Market: inst.inputStr("market"), Symbol: inst.inputStr("symbol")}
+	if a := c.Argument(0); a != nil && !goja.IsUndefined(a) && !goja.IsNull(a) {
+		q.Symbol = a.String()
+	}
+	if q.Symbol == "" {
+		inst.typeErr("ctx.data.ticker/funding needs a symbol")
+	}
+	return cs, mr, q
+}
+
+func (inst *instance) dataTicker(c goja.FunctionCall) goja.Value {
+	cs, mr, q := inst.marketArgs(c)
+	t, err := mr.Ticker(cs.cctx(), q)
+	if err != nil {
+		inst.throw(err)
+	}
+	return inst.rt.ToValue(map[string]any{"last": t.Last, "bid": t.Bid, "ask": t.Ask, "ts": t.TS})
+}
+
+func (inst *instance) dataFunding(c goja.FunctionCall) goja.Value {
+	cs, mr, q := inst.marketArgs(c)
+	f, err := mr.Funding(cs.cctx(), q)
+	if err != nil {
+		inst.throw(err)
+	}
+	if f == nil {
+		return goja.Null()
+	}
+	return inst.rt.ToValue(map[string]any{"rate": f.Rate, "nextFundingMs": f.NextFundingMS})
+}
+
 // ---------------------------------------------------------------- effects
 
 func (inst *instance) notifyFn(c goja.FunctionCall) goja.Value {
@@ -640,7 +700,25 @@ func (inst *instance) intentFn(c goja.FunctionCall, action string) goja.Value {
 	}
 	a := inst.argMap(c, 0)
 	it := Intent{Action: action, Symbol: strOf(a, "symbol"), Side: strOf(a, "side"), Tag: strOf(a, "tag")}
-	if it.Symbol == "" {
+	if v, ok := a["orderId"]; ok && v != nil {
+		id, isNum := toFinite(v)
+		if !isNum || id <= 0 || id != math.Trunc(id) || id > 1<<53 || action == ActionEnter || inst.impl.spec.Slot != SlotSignal {
+			inst.typeErr("orderId must be a positive integer order id, on ctx.exit or ctx.setStop of a signal script")
+		}
+		it.OrderID = int64(id)
+	}
+	if v, ok := a["price"]; ok && v != nil {
+		price, isNum := toFinite(v)
+		if !isNum || price <= 0 || action != ActionSetStop {
+			inst.typeErr("price must be a positive number, on ctx.setStop only")
+		}
+		it.Price = price
+	}
+	if action == ActionSetStop && (it.OrderID == 0 || it.Price == 0) {
+		inst.typeErr("ctx.setStop needs {orderId, price}")
+	}
+	// an intent addressing one order takes the symbol of that order, not of the trigger
+	if it.Symbol == "" && it.OrderID == 0 {
 		it.Symbol = inst.inputStr("symbol")
 	}
 	switch it.Side {
@@ -652,7 +730,7 @@ func (inst *instance) intentFn(c goja.FunctionCall, action string) goja.Value {
 		inst.typeErr("ctx.enter needs side: 'long' | 'short'")
 	}
 	for k, v := range a {
-		if k == "symbol" || k == "side" || k == "tag" {
+		if k == "symbol" || k == "side" || k == "tag" || k == "orderId" || k == "price" {
 			continue
 		}
 		if it.Args == nil {

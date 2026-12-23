@@ -298,11 +298,17 @@ var strategyEntryNames = []string{"onData", "onBar", "onOrder", "onCheckExit", "
 // definedEntries lists the entry functions the script actually defines
 // (strategy scripts may define onData instead of the slot default onBar).
 func definedEntries(p *script.Program, slotEntry string) []string {
-	if p.Meta.Slot != script.SlotStrategy {
+	names := strategyEntryNames
+	switch p.Meta.Slot {
+	case script.SlotStrategy:
+	case script.SlotSignal:
+		spec, _ := script.Spec(script.SlotSignal)
+		names = spec.Entries()
+	default:
 		return []string{slotEntry}
 	}
 	var out []string
-	for _, n := range strategyEntryNames {
+	for _, n := range names {
 		if p.HasEntry(n) {
 			out = append(out, n)
 		}
@@ -319,6 +325,11 @@ func primaryEntry(p *script.Program, slotEntry string) string {
 		}
 		if p.HasEntry("onBar") {
 			return "onBar"
+		}
+	}
+	if p.Meta.Slot == script.SlotSignal && !p.HasEntry(slotEntry) {
+		if defined := definedEntries(p, slotEntry); len(defined) > 0 {
+			return defined[0]
 		}
 	}
 	return slotEntry

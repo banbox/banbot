@@ -200,6 +200,11 @@ func Compile(name, source string, slotHint Slot) (*Program, error) {
 			return nil, &ScriptError{Kind: "meta", Message: "strategy needs onBar(ctx) or onData(ctx)",
 				Hint: "添加 function onBar(ctx){...}；入口必须是顶层 function 声明或 const 函数"}
 		}
+	} else if meta.Slot == SlotSignal {
+		if len(entries) == 0 {
+			return nil, &ScriptError{Kind: "meta", Message: "missing entry function: a signal script needs onBar(ctx), onTick(ctx) or onOrder(ctx)",
+				Hint: "添加 function onBar(ctx) { ... }（或 onTick/onOrder）"}
+		}
 	} else if !defined[spec.Entry] {
 		return nil, &ScriptError{Kind: "meta", Message: fmt.Sprintf("missing entry function %s(ctx) for slot %s", spec.Entry, meta.Slot),
 			Hint: fmt.Sprintf("添加 function %s(ctx) { ... }", spec.Entry)}
@@ -222,6 +227,9 @@ func Compile(name, source string, slotHint Slot) (*Program, error) {
 				impl.defEntry = n
 			}
 		}
+	}
+	if spec.Slot == SlotSignal {
+		impl.defEntry = entries[0]
 	}
 	impl.params = meta.Params
 	impl.maxPool = min(runtime.GOMAXPROCS(0), maxPoolInstances)
@@ -428,7 +436,24 @@ func runBudget(rt *goja.Runtime, d time.Duration, f func() error) error {
 	return err
 }
 
+// The bounded wrappers stop the single native calls that would allocate without ever reaching an interrupt
+// check. They are not a memory limit: goja has none, so a script can still grow memory step by step until its
+// time budget ends.
 const sandboxJS = `(function(g){
+ var bound = function(obj, name, size, max){
+  var f = obj[name];
+  obj[name] = function(){ "use strict";
+   if (size(this, arguments) > max) throw new RangeError(name + " exceeds the sandbox size limit " + max);
+   return f.apply(this, arguments); };
+ };
+ var len = function(v){ return v != null && typeof v.length === "number" ? v.length : 0; };
+ bound(g.String.prototype, "repeat", function(s,a){ return len(String(s)) * Number(a[0]); }, 4194304);
+ bound(g.String.prototype, "padStart", function(s,a){ return Number(a[0]); }, 4194304);
+ bound(g.String.prototype, "padEnd", function(s,a){ return Number(a[0]); }, 4194304);
+ bound(g.Array.prototype, "fill", len, 1048576);
+ bound(g.Array.prototype, "join", len, 1048576);
+ bound(g.Array, "from", function(s,a){ return len(a[0]); }, 1048576);
+ ["ArrayBuffer","Int8Array","Uint8Array","Uint8ClampedArray","Int16Array","Uint16Array","Int32Array","Uint32Array","Float32Array","Float64Array","BigInt64Array","BigUint64Array"].forEach(function(n){ delete g[n]; });
  var thrower = function(){ throw new TypeError("eval/Function constructor is disabled in the script sandbox"); };
  var FP = Function.prototype;
  Object.defineProperty(thrower, 'prototype', {value: FP, writable: false});

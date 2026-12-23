@@ -11,10 +11,10 @@ import (
 // capabilityDocs explains each capability. A test asserts every capability
 // used by a slot ceiling is described, so a new capability cannot ship silent.
 var capabilityDocs = map[script.Capability]string{
-	script.CapDataRead: "read-only series, symbols and volume rankings; reads are clamped to ctx.asof and never trigger downloads",
+	script.CapDataRead: "read-only series, symbols and volume rankings (clamped to ctx.asof, never downloading); signal scripts also get the public ticker and funding rate",
 	script.CapQuery:    "read-only positions, orders and balance",
 	script.CapNotify:   "send notifications (ctx.notify); captured, not sent, in script_run",
-	script.CapTrade:    "submit trade INTENTS (ctx.enter/ctx.exit); never executes directly and needs confirmation to activate",
+	script.CapTrade:    "submit trade INTENTS (ctx.enter/ctx.exit, and ctx.setStop in signal scripts); never executes directly and needs confirmation to activate",
 	script.CapUI:       "display commands (navigate, watchlist, overlays); never trades",
 	script.CapKV:       "per-script persistent key/value",
 	script.CapNet:      "allow-listed HTTP; never granted by script_run",

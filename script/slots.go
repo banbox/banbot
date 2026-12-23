@@ -66,19 +66,19 @@ var allEntries = func() []string {
 // Entries returns every entry function name a program of this slot may define:
 // the strategy callbacks for the strategy slot, otherwise the single Entry.
 func (s SlotSpec) Entries() []string {
-	if s.Slot == SlotStrategy {
+	switch s.Slot {
+	case SlotStrategy:
 		return strategyEntries
+	case SlotSignal:
+		return signalEntries
 	}
 	return []string{s.Entry}
 }
 
+var signalEntries = []string{EntryOnBar, EntryOnTick, EntryOnOrder}
+
 // IsEntry reports whether name is a valid entry of the slot.
-func (s SlotSpec) IsEntry(name string) bool {
-	if s.Slot == SlotStrategy {
-		return slices.Contains(strategyEntries, name)
-	}
-	return name == s.Entry
-}
+func (s SlotSpec) IsEntry(name string) bool { return slices.Contains(s.Entries(), name) }
 
 func buildSlotSpecs() map[Slot]SlotSpec {
 	m := map[Slot]SlotSpec{}
@@ -123,12 +123,19 @@ function filter(ctx){ return ctx.pairs.filter(p => String(p.symbol||p).startsWit
 	add(SlotSpec{
 		Slot: SlotSignal, Entry: "onBar", Timeout: 2 * time.Second,
 		Allowed: []Capability{CapDataRead, CapQuery, CapNotify, CapTrade, CapKV},
-		InputDoc: ctxCommonDoc + `signal 入口：function onBar(ctx)，在 bar 收盘后周期触发。ctx.symbol/ctx.tf/ctx.bar/ctx.bars 等由宿主提供，只含已收盘数据；ctx.bars 的根数为 meta.warmup（<=1000）。
-- ctx.enter 只接受 symbol、side、tag(忽略)、cost(不超过 max_cost)、limit、stopLoss/takeProfit(价格)、stopLossPct/takeProfitPct(相对限价或现价的价格幅度，0~1，不能与对应价格同时给出)；ctx.exit 只接受 symbol、side、tag。其他参数（如 leverage）使该意图被拒绝；止损无法设置时不开仓。
+		InputDoc: ctxCommonDoc + `signal 入口（至少定义一个）：function onBar(ctx)（K 线收盘或 cron 触发）、onTick(ctx)（按激活配置的间隔触发，至少 1s）、onOrder(ctx)（订单成交触发）。定义了某个入口就必须为它配置触发器，否则激活被拒绝。
+- ctx.trigger 为 bar|cron|tick|order；ctx.symbol/ctx.tf/ctx.account 由宿主提供。ctx.bar/ctx.bars 只含已收盘数据（根数为 meta.warmup，<=1000；onTick/onOrder 仅在配置了 timeframes 时提供）。onOrder 另有 ctx.change（enter_fill|exit_fill）与 ctx.order（字段同 positions() 元素）。
+- ctx.state 按（脚本, 品种）持久化；本次调用有开仓/平仓意图未能执行（被拒绝、受限或失败）时，本次对 state/kv 的修改整体丢弃，下次触发时重试。
+- ctx.data.ticker(symbol?) → {last,bid,ask,ts}（公共行情快照）；ctx.data.funding(symbol?) → {rate,nextFundingMs}，无资金费率的品种（现货等）返回 null。二者能力为 data.read，缺省品种为 ctx.symbol。
+- ctx.notify(level, msg, fields?)：能力 notify。
+- ctx.enter({symbol?, side:'long'|'short', tag?, cost?, limit?, stopLoss?|stopLossPct?, takeProfit?|takeProfitPct?})：能力 trade；cost 不超过激活的 max_cost；Pct 是相对限价或现价的价格幅度（0~1）；不支持 leverage 等其他参数（意图被拒绝）；带止损的开仓成交后若止损缺失，宿主重设 3 次仍失败则平掉该单。
+- ctx.exit({orderId?} | {symbol?, side?}, tag?)：整单平仓。按 orderId 可平本账户任意受该规则可见的订单；按品种只平 carrier 策略的订单。
+- ctx.setStop({orderId, price})：仅 signal 槽；只在收紧时生效（多单更高、空单更低），不收紧则忽略。应在每次触发时按需重复调用，不要在 ctx.state 里记为“已设置”——以 positions()[].stopPrice 为准。止损是否挂在交易所取决于 bot 的执行配置；bot 本地止损在 bot 停止时失效。
 - ctx.ta：方法与策略脚本相同（sma/ema/rsi/atr/macd/boll/cross/get…），在 ctx.bars 上计算末根的值，历史不足返回 NaN（按需调大 meta.warmup）。
-- ctx.query（能力 query，仅本账户）：positions() → [{id,symbol,short,strategy,enterPrice,amount,enterAt,profitRate(含杠杆，未成交为 null),profit,leverage,stopPrice(0 表示无)}]；orders({...})；balance() → {account,base,items:[{currency,total,free,used}]}。
-- ctx.kv（能力 kv）：按脚本持久化，热更新与重启后保留，停用脚本时删除；最多 1000 个键。`,
-		OutputDoc: `可返回 undefined；效应通过 ctx.notify / ctx.enter / ctx.exit 产生。
+- ctx.query（能力 query，仅本账户，并受激活的 order_filter 过滤）：positions() → [{id,symbol,short,strategy,enterPrice,amount,enterAt,profitRate(含杠杆，未成交为 null),profit,leverage,stopPrice(0 表示无)}]；orders({...})（历史订单，不过滤）；balance() → {account,base,items:[{currency,total,free,used}]}。
+- ctx.kv（能力 kv）：按脚本持久化，热更新与重启后保留，停用脚本时删除；最多 1000 个键。
+- 资源限制：单次调用有时间预算（超时中断）；repeat/padStart/padEnd/fill/join/Array.from 有长度上限。引擎无法限制脚本的总内存占用。`,
+		OutputDoc: `可返回 undefined；效应通过 ctx.notify / ctx.enter / ctx.exit / ctx.setStop 产生。冷却/次数限制只作用于通知与开仓，平仓与收紧止损不受限。
 最小示例：
 const meta = {name:'rsi_alert', slot:'signal', capabilities:['notify']};
 function onBar(ctx){ if (ctx.bar && ctx.bar.close < 1) ctx.notify('info', 'low price ' + ctx.symbol); }`,

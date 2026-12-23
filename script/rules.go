@@ -11,7 +11,7 @@ const (
 	ActionSetStop = "set_stop" // move the stop of one order; hosts apply it only when it tightens
 )
 
-// Entry functions of the signal slot. Only EntryOnBar is called so far.
+// Entry functions of the signal slot; a script defines at least one of them.
 const (
 	EntryOnBar   = "onBar"
 	EntryOnTick  = "onTick"
