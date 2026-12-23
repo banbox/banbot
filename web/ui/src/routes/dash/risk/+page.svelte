@@ -17,7 +17,9 @@
 	// 404: no execution account is bound, so there is nothing to freeze
 	const readFreeze = async () => {
 		const r = await getAccApi('/risk_freeze');
-		return r.code === 200 ? (r as unknown as LiveGetRiskFreezeOutput) : null;
+		if (r.code === 200) return r as unknown as LiveGetRiskFreezeOutput;
+		// a repair running elsewhere holds the account: keep what is shown until it can be read again
+		return r.code === 503 ? freeze : null;
 	};
 	const percent = (value: number | null) =>
 		value === null ? '-' : `${fmtAmount(value * 100, 2)}%`;
@@ -79,6 +81,20 @@
 			<a class="btn btn-sm btn-ghost" href={localizeHref('/dash/audit')}>{m.live_audit()}</a>
 		{/snippet}
 	</PageHeader>
+
+	{#if risk?.exit_alerts?.length}
+		<div class="alert alert-soft alert-error flex-col items-start gap-1" role="alert">
+			<strong class="text-sm">{m.mm_alert_exit_lost()}</strong>
+			{#each risk.exit_alerts.toReversed() as exit (exit.order_id + exit.at_ms)}
+				<span class="text-[0.8125rem] wrap-anywhere"
+					>{m.mm_alert_exit_lost_hint({
+						detail: `${exit.instrument} (${exit.strategy}) · ${exit.code}`
+					})}
+					<span class="bb-subtle">{fmtTime(exit.at_ms, $displayTimezone, true)}</span></span
+				>
+			{/each}
+		</div>
+	{/if}
 
 	{#if freeze}
 		<RiskFreeze {freeze} onchange={async () => (freeze = await readFreeze())} />

@@ -1,6 +1,7 @@
 package orders
 
 import (
+	dashboardpkg "github.com/banbox/banbot/biz/dashboard"
 	"github.com/banbox/banbot/execution/account"
 	exacct "github.com/banbox/banbot/execution/account"
 
@@ -189,6 +190,10 @@ func (m *TSOrderMgr) reportEntryRejected(od *ormo.InOutOrder, code string) {
 		m.Deps.Strategies.NotifyOrderRejected(m.Deps.DefaultAccount, od, code, true)
 	}
 	if od.EnterTag == core.EnterTagUserOpen {
+		if m.Deps.Trading != nil {
+			m.Deps.Trading.DashboardStreamFor(m.Deps.DefaultAccount).Publish(dashboardpkg.Change{OrderID: od.ID,
+				Rejected: &dashboardpkg.Rejection{Symbol: od.Symbol, Strategy: od.Strategy, Code: code}}, "rejected")
+		}
 		notify.SendMap(m.Ctx, m.Deps.Notifications, map[string]any{"type": notify.MsgTypeException, "status": "manual_entry_rejected",
 			"account": m.Deps.DefaultAccount,
 			"text":    fmt.Sprintf("manual entry rejected, no position was opened: %s (%s, order %d): %s", od.Symbol, od.Strategy, od.ID, code)})

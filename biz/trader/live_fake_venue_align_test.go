@@ -103,7 +103,8 @@ func TestLiveFakeVenueAlignManualClose(t *testing.T) {
 		t.Run(fmt.Sprint(amount), func(t *testing.T) {
 			_, rt, v, a := alignRig(t)
 			before := fvFrozenSnapshot(t, a)
-			v.manual(alignSym, banexg.OdSideSell, amount, -10*amount, 0.04, false)
+			manual := v.manual(alignSym, banexg.OdSideSell, amount, -10*amount, 0.04, false)
+			time.Sleep(20 * time.Millisecond) // the alignment happens later than the fill
 			frozen := fvFrozen(t, a)
 			if reason := fvFreezeReason(t, a); !strings.Contains(reason, "reduced the robot's position") || !strings.Contains(reason, alignSym) {
 				t.Fatalf("reason %q", reason)
@@ -158,6 +159,10 @@ func TestLiveFakeVenueAlignManualClose(t *testing.T) {
 			// the order detail names the exchange orders and the fee currency
 			if !strings.HasPrefix(od.Enter.OrderID, "fv-crypto-") || od.Exit.FeeType != "USDT" {
 				t.Fatalf("venue facts: enter %+v exit %+v", od.Enter, od.Exit)
+			}
+			// the exit is dated and identified by the external fill, not by the alignment
+			if od.Exit.OrderID != manual.ID || od.Exit.UpdateAt != manual.Trades[0].Timestamp || amount == 1 && od.ExitAt != manual.Trades[0].Timestamp {
+				t.Fatalf("external exit: id %s want %s, at %d/%d want %d", od.Exit.OrderID, manual.ID, od.Exit.UpdateAt, od.ExitAt, manual.Trades[0].Timestamp)
 			}
 			// the account trades again and the closed quantity is not bought back
 			fvReady(t, a)

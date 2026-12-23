@@ -1,8 +1,6 @@
 package config
 
 import (
-	"bytes"
-	"errors"
 	"strings"
 
 	"github.com/banbox/banbot/core"
@@ -93,18 +91,11 @@ func (c *Config) SnapshotYAML() ([]byte, *errs.Error) {
 	if !strings.Contains(redacted, redactedValue) {
 		return data, nil
 	}
-	var doc yaml.Node
-	if err := yaml.Unmarshal([]byte(redacted), &doc); err != nil {
-		return nil, errs.New(core.ErrMarshalFail, err)
+	out, err_ := withoutRedacted([]byte(redacted))
+	if err_ != nil {
+		return nil, errs.New(core.ErrMarshalFail, err_)
 	}
-	dropRedacted(&doc)
-	var out bytes.Buffer
-	enc := yaml.NewEncoder(&out)
-	enc.SetIndent(2)
-	if err := errors.Join(enc.Encode(&doc), enc.Close()); err != nil {
-		return nil, errs.New(core.ErrMarshalFail, err)
-	}
-	return out.Bytes(), nil
+	return out, nil
 }
 
 // dropRedacted removes the mapping entries and list items whose value holds a redaction marker.

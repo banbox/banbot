@@ -91,6 +91,9 @@ func runWebWithFactory(ag *CmdArgs, factory ServerFactory) error {
 		if err := server.backtest.CollectBtResults(); err != nil {
 			return err
 		}
+		if err := server.Sched.ScrubStoredSecrets(); err != nil {
+			server.Logger().Warn("remove credentials from stored task configurations", zap.Error(err))
+		}
 		server.Sched.Start()
 	}
 	app := base.NewGuardedApp(ag.Password)

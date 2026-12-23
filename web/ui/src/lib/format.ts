@@ -107,8 +107,29 @@ export function fmtMoney(value: unknown, opts: FmtMoneyOptions = {}): string {
 }
 
 const CENT_CURRENCIES = new Set([
-	'USD', 'USDT', 'USDC', 'FDUSD', 'TUSD', 'BUSD', 'DAI', 'USDE', 'PYUSD',
-	'CNY', 'CNH', 'HKD', 'JPY', 'KRW', 'EUR', 'GBP', 'CHF', 'CAD', 'AUD', 'SGD', 'INR', 'BRL', 'TRY'
+	'USD',
+	'USDT',
+	'USDC',
+	'FDUSD',
+	'TUSD',
+	'BUSD',
+	'DAI',
+	'USDE',
+	'PYUSD',
+	'CNY',
+	'CNH',
+	'HKD',
+	'JPY',
+	'KRW',
+	'EUR',
+	'GBP',
+	'CHF',
+	'CAD',
+	'AUD',
+	'SGD',
+	'INR',
+	'BRL',
+	'TRY'
 ]);
 
 /** 某结算币金额的小数位：法币与稳定币 2 位，币本位等其它币种 8 位；币种未知时按 2 位。 */

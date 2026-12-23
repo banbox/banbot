@@ -42,7 +42,11 @@ func (s *Handlers) GetOptimizeTask(ctx context.Context, id int64) (*ormu.Task, e
 
 func (s *Handlers) OptimizeSnapshot(task *ormu.Task) ([]byte, error) {
 	raw, err := optimize.ReadSnapshot(s.DataDir(), task)
-	return raw, devapi.FaultError(err)
+	if err != nil {
+		return nil, devapi.FaultError(err)
+	}
+	// the stored snapshot holds no credential: drafts and deployments take them from the local configuration
+	return s.Sched.WithSecrets(raw)
 }
 
 // OptimizeTrials reads the trials of an optimization; includeDrafts adds the draft payloads.

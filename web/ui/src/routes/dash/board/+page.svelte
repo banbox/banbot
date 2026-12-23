@@ -19,7 +19,8 @@
 	import PositionMode from '$lib/dash/PositionMode.svelte';
 	import {
 		baseTotal,
-		accountEntryBlocked,
+		entryBlockReasons,
+		type EntryBlockCode,
 		liveAlerts,
 		readAccountSnapshot,
 		type AccountSnapshot
@@ -142,7 +143,18 @@
 	let executionFailed = $state(false);
 	const progress = $derived(progressView(execution, executionFailed));
 	const alerts = $derived(liveAlerts(execution));
-	const accountBlocked = $derived(accountEntryBlocked(execution));
+	const blockLabels: Record<EntryBlockCode, () => string> = {
+		no_trade: m.entry_block_no_trade,
+		risk_frozen: m.entry_block_risk_frozen,
+		account_not_ready: m.entry_block_account_not_ready,
+		order_rate_halt: m.entry_block_order_rate_halt,
+		operator: m.entry_block_operator,
+		loss_stop: m.entry_block_loss_stop,
+		maintenance_margin: m.entry_block_maintenance_margin,
+		gate: m.entry_block_gate
+	};
+	const blockReasons = $derived(entryBlockReasons(execution));
+	const accountBlocked = $derived(blockReasons.length > 0);
 	const snapshotTotal = $derived(snapshot ? baseTotal(snapshot) : null);
 	// account money: coin-settled accounts need more than cents
 	const moneyMax = $derived(moneyDigits(execution?.currency ?? snapshot?.base));
@@ -150,13 +162,15 @@
 		risk_frozen: m.risk_frozen_title,
 		settlement: m.mm_alert_settlement,
 		order_halt: m.mm_alert_order_halt,
-		roll_failed: m.mm_alert_roll_failed
+		roll_failed: m.mm_alert_roll_failed,
+		exit_lost: m.mm_alert_exit_lost
 	};
 	const alertHints = {
 		risk_frozen: () => m.risk_frozen_hint(),
 		settlement: (detail: string) => m.mm_alert_settlement_hint({ detail }),
 		order_halt: (detail: string) => m.mm_alert_order_halt_hint({ detail }),
-		roll_failed: (detail: string) => m.mm_alert_roll_failed_hint({ detail })
+		roll_failed: (detail: string) => m.mm_alert_roll_failed_hint({ detail }),
+		exit_lost: (detail: string) => m.mm_alert_exit_lost_hint({ detail })
 	};
 	// Date.now() is not reactive: tick so an expired pause stops reading as "no entries"
 	let now = $state(getUTCStamp());
@@ -454,6 +468,9 @@
 					? 'badge-success'
 					: 'badge-warning'}">{accountBlocked ? m.exec_entry_paused() : entryStatus}</span
 			>
+			{#if accountBlocked}<span class="text-[0.8125rem] text-warning"
+					>{blockReasons.map((code) => blockLabels[code]()).join(' · ')}</span
+				>{/if}
 			{#if data.markets?.length}<span
 					class="max-w-[28rem] truncate text-[0.8125rem] bb-muted"
 					title={marketsText(data.markets)}>{marketsText(data.markets)}</span
@@ -490,7 +507,7 @@
 
 	{#if alerts.length}
 		<div class="flex flex-col gap-2" role="alert" aria-label={m.mm_alerts_label()}>
-			{#each alerts as alert (alert.kind + alert.detail)}
+			{#each alerts as alert (alert.kind + alert.detail + (alert.sinceMS ?? ''))}
 				<div
 					class="alert alert-soft {alert.kind === 'settlement'
 						? 'alert-warning'
@@ -847,7 +864,7 @@
 							<thead>
 								<tr>
 									<th>{m.asset()}</th>
-									<th class="num">{m.wallet_total()}</th>
+									<th class="num">{m.wallet_total_with_upol()}</th>
 									<th class="num">{m.wallet_free()}</th>
 									<th class="num">{m.wallet_upol()}</th>
 								</tr>

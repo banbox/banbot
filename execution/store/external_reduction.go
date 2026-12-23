@@ -28,6 +28,16 @@ type ExternalReduction struct {
 	Instrument ledger.Instrument
 	Lots       []ExternalReductionLot
 	AtMS       int64
+	// FillAtMS and VenueOrderIDs are the time of the last external fill that closed and the exchange ids of the
+	// orders those fills belong to; AtMS is when the alignment booked them.
+	FillAtMS      int64    `json:",omitempty"`
+	VenueOrderIDs []string `json:",omitempty"`
+}
+
+// ExternalSource names the venue orders whose fills an external reduction nets (zero when unknown).
+type ExternalSource struct {
+	FillAtMS int64
+	OrderIDs []string
 }
 
 // UnexplainedExternalError reports external inventory that does not merely reduce strategy lots: it opens or adds
@@ -46,8 +56,8 @@ func (e *UnexplainedExternalError) Error() string {
 // them. Fees and funding of the external book move to the reduced lots; round trips made wholly in the external book
 // stay unassigned. The external book must be fully consumed, otherwise *UnexplainedExternalError is returned and the
 // caller rolls back. No lot is changed when the external book is already flat. Call it inside Store.Atomically.
-func (s *Store) ReduceLotsByExternal(ctx context.Context, id string, instrument ledger.Instrument, atMS int64) (ExternalReduction, error) {
-	result := ExternalReduction{Instrument: instrument, AtMS: atMS}
+func (s *Store) ReduceLotsByExternal(ctx context.Context, id string, instrument ledger.Instrument, atMS int64, source ExternalSource) (ExternalReduction, error) {
+	result := ExternalReduction{Instrument: instrument, AtMS: atMS, FillAtMS: source.FillAtMS, VenueOrderIDs: source.OrderIDs}
 	if !ledger.CanonicalID(id) || atMS < 0 {
 		return result, errors.New("execution: invalid external reduction")
 	}

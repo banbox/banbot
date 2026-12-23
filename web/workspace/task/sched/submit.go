@@ -112,10 +112,14 @@ func (s *Scheduler) SubmitBacktest(ctx context.Context, req BacktestRequest, sub
 			return nil, err
 		}
 	}
-	if err := config.WriteConfigAtomic(filepath.Join(absPath, "config.yml"), nil, cfgData); err != nil {
+	stored, _, err := config.SnapshotText(cfgData)
+	if err != nil {
 		return nil, err
 	}
-	task, err := qu.AddTask(ctx, addParams(cfg, taskPath, report.BacktestArgs(spec, btPath, req.Separate), cfgData))
+	if err := config.WriteConfigAtomic(filepath.Join(absPath, "config.yml"), nil, stored); err != nil {
+		return nil, err
+	}
+	task, err := qu.AddTask(ctx, addParams(cfg, taskPath, report.BacktestArgs(spec, btPath, req.Separate), stored))
 	if err != nil {
 		return nil, err
 	}
@@ -128,6 +132,7 @@ func (s *Scheduler) SubmitBacktest(ctx context.Context, req BacktestRequest, sub
 	// A backup without an old database row has no owner until this task is accepted.
 	backupOwned = backupOwned || backupAbs != ""
 	keepOutput = true
+	s.holdSecrets(task.ID, cfgData, stored)
 	if !s.Enqueue(task) && sub == nil {
 		return nil, context.Canceled
 	}
@@ -182,6 +187,7 @@ func (s *Scheduler) SubmitReruns(ctx context.Context, items []Rerun) ([]*ormu.Ta
 	}
 	defer conn.Close()
 	params := make([]ormu.AddTaskParams, 0, len(items))
+	stored := make([][]byte, len(items))
 	var reserved []string
 	committed := false
 	defer func() {
@@ -191,7 +197,7 @@ func (s *Scheduler) SubmitReruns(ctx context.Context, items []Rerun) ([]*ormu.Ta
 			}
 		}
 	}()
-	for _, item := range items {
+	for i, item := range items {
 		absPath, err := config.AllocateOutputDir(filepath.Join(s.deps.BacktestDir(), textx.MD5(item.Raw)[:10]))
 		if err != nil {
 			return nil, err
@@ -203,10 +209,13 @@ func (s *Scheduler) SubmitReruns(ctx context.Context, items []Rerun) ([]*ormu.Ta
 		if err != nil {
 			return nil, err
 		}
-		if err := config.WriteConfigAtomic(filepath.Join(absPath, "config.yml"), nil, item.Raw); err != nil {
+		if stored[i], _, err = config.SnapshotText(item.Raw); err != nil {
 			return nil, err
 		}
-		p := addParams(item.Cfg, path, args, item.Raw)
+		if err := config.WriteConfigAtomic(filepath.Join(absPath, "config.yml"), nil, stored[i]); err != nil {
+			return nil, err
+		}
+		p := addParams(item.Cfg, path, args, stored[i])
 		if item.Batch.BatchID != "" {
 			info, err := json.Marshal(item.Batch)
 			if err != nil {
@@ -234,7 +243,8 @@ func (s *Scheduler) SubmitReruns(ctx context.Context, items []Rerun) ([]*ormu.Ta
 		return nil, err
 	}
 	committed = true
-	for _, task := range added {
+	for i, task := range added {
+		s.holdSecrets(task.ID, items[i].Raw, stored[i])
 		if !s.Enqueue(task) {
 			break
 		}

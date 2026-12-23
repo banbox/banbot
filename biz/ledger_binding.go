@@ -159,6 +159,22 @@ func (l DashboardLedger) RiskFreeze(ctx context.Context) *exacct.RiskFreeze {
 	return nil
 }
 
+// ExitAlerts reads the exit orders the venue cancelled or refused (execution/store.ExitAlert), oldest first.
+func (l DashboardLedger) ExitAlerts(ctx context.Context) []exacct.ExitAlert {
+	if l.owner != nil {
+		alerts, _ := l.owner.Service().AccountStore.LoadExitAlerts(ctx)
+		return alerts
+	}
+	if hub, ok := l.Hub.(interface {
+		DashboardStatus(context.Context, ledger.AccountKey, int64) (account.DashboardAccountStatus, error)
+	}); ok {
+		if state, err := hub.DashboardStatus(ctx, l.Account, 0); err == nil {
+			return state.ExitAlerts
+		}
+	}
+	return nil
+}
+
 // UnfreezeRisk re-verifies the bound account and lifts its risk freeze. bound is false when no execution
 // account supports it.
 func (l DashboardLedger) UnfreezeRisk(ctx context.Context, by string) (bound bool, err error) {

@@ -15,6 +15,7 @@ import (
 // pairing-code exchange belongs to the shared routes (regMCPShared).
 func (h *apiHandlers) regMCP(app *fiber.App, auth fiber.Handler, cfg config.LiveMCPConfig, market *common.DashboardMarket) {
 	if !cfg.Enable {
+		h.RegConnectOff(app, auth, cfg)
 		return
 	}
 	registry := h.LiveMCPRegistry(market)

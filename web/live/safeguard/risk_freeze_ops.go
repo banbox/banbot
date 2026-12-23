@@ -21,6 +21,9 @@ type riskFreezeStatus struct {
 	Source      string `json:"source,omitempty"`
 	Reason      string `json:"reason,omitempty"`
 	CanUnfreeze bool   `json:"can_unfreeze"`
+	// InProgress is "align" or "unfreeze" while that repair runs: the account is frozen until it ends and cannot
+	// be read meanwhile.
+	InProgress string `json:"in_progress,omitempty"`
 }
 
 type alignApplyIn struct {
@@ -59,9 +62,12 @@ func (h *Safeguard) RiskFreezeOps() []op.Op {
 			Meta: op.Meta{Name: "get_risk_freeze", Summary: "Read whether the execution account is frozen by risk control, since when and why", Path: "/risk_freeze",
 				Level: op.Read, Idempotent: true, NoStore: true, NoMCP: true},
 			Handle: func(ctx context.Context, h *Safeguard, _ struct{}) (riskFreezeStatus, error) {
-				_, admin, err := approvalCaller(ctx)
+				p, admin, err := approvalCaller(ctx)
 				if err != nil {
 					return riskFreezeStatus{}, err
+				}
+				if kind := h.runningRepair(p.Account); kind != "" {
+					return riskFreezeStatus{Frozen: true, InProgress: kind, CanUnfreeze: admin}, nil
 				}
 				dctx, cancel := h.DashboardContext()
 				defer cancel()
@@ -85,6 +91,8 @@ func (h *Safeguard) RiskFreezeOps() []op.Op {
 				if err := h.checkPassword(p, in.Password); err != nil {
 					return riskFreezeStatus{}, err
 				}
+				done := h.repairing(p.Account, "unfreeze")
+				defer done()
 				// the strings outlive the pooled request (audit queue)
 				_, cmdErr := h.Remote.Run(control.RemoteCommand{
 					Source: control.RemoteSourceWeb, Actor: p.User, Account: p.Account, Action: control.RemoteActionUnfreezeRisk,
@@ -98,6 +106,7 @@ func (h *Safeguard) RiskFreezeOps() []op.Op {
 				}
 				dctx, cancel := h.DashboardContext()
 				defer cancel()
+				done()
 				return h.riskFreezeView(dctx, admin)
 			},
 		}.Bind(h),
@@ -105,13 +114,14 @@ func (h *Safeguard) RiskFreezeOps() []op.Op {
 			Meta: op.Meta{Name: "get_exchange_alignment", Summary: "Preview how aligning the ledger with the exchange's external fills would change positions and cash (administrator)", Path: "/risk_freeze/align",
 				Level: op.Read, Idempotent: true, NoStore: true, NoMCP: true},
 			Handle: func(ctx context.Context, h *Safeguard, _ struct{}) (account.Alignment, error) {
-				_, admin, err := approvalCaller(ctx)
+				p, admin, err := approvalCaller(ctx)
 				if err != nil {
 					return account.Alignment{}, err
 				}
 				if !admin {
 					return account.Alignment{}, forbiddenErr()
 				}
+				defer h.repairing(p.Account, "align")()
 				// reading the venue's order history takes longer than a status read
 				dctx, cancel := context.WithTimeout(h.Remote.Deps.Context(), 90*time.Second)
 				defer cancel()
@@ -142,6 +152,7 @@ func (h *Safeguard) RiskFreezeOps() []op.Op {
 				if err := h.checkPassword(p, in.Password); err != nil {
 					return account.Alignment{}, err
 				}
+				defer h.repairing(p.Account, "align")()
 				res, cmdErr := h.Remote.Run(control.RemoteCommand{
 					Source: control.RemoteSourceWeb, Actor: p.User, Account: p.Account, Action: control.RemoteActionAlignExchange,
 					Idempotency: strings.Clone(common.IdempotencyKey(ctx, in.IdempotencyKey)), Confirmed: true, AlignDigest: strings.Clone(in.Digest),

@@ -80,5 +80,27 @@ func SnapshotAccountView(snapshot ledger.AccountSnapshot, marks ledger.Marks) le
 		view.Positions = append(view.Positions, row)
 	}
 	sort.Slice(view.Positions, func(i, j int) bool { return view.Positions[i].Instrument < view.Positions[j].Instrument })
+	cashUnrealized(&view)
 	return view
+}
+
+// cashUnrealized sums the open profit of the positions settling in each cash currency, as the Book's account view
+// does: nil when a position of that currency has no mark.
+func cashUnrealized(view *ledger.AccountView) {
+	for i := range view.Cash {
+		sum, known := 0.0, true
+		for _, pos := range view.Positions {
+			if pos.Currency != view.Cash[i].Currency {
+				continue
+			}
+			if pos.Unrealized == nil {
+				known = false
+				break
+			}
+			sum += *pos.Unrealized
+		}
+		if known {
+			view.Cash[i].Unrealized = &sum
+		}
+	}
 }

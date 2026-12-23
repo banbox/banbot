@@ -58,7 +58,8 @@
 				<thead>
 					<tr>
 						<th>{m.mm_col_currency()}</th>
-						<th class="num">{m.wallet_total()}</th>
+						<th class="num" title={m.mm_col_cash_hint()}>{m.mm_col_cash()}</th>
+						<th class="num">{m.wallet_upol()}</th>
 						<th class="num" title={m.mm_col_available_hint()}>{m.mm_col_available()}</th>
 						<th class="num">{m.mm_col_frozen()}</th>
 						<th class="num">{m.mm_col_unsettled()}</th>
@@ -71,6 +72,12 @@
 						<tr>
 							<td class="font-medium">{cash.currency}</td>
 							<td class="num">{fmtAmount(cash.total)}</td>
+							<td
+								class="num"
+								class:up={(cash.unrealized ?? 0) > 0}
+								class:down={(cash.unrealized ?? 0) < 0}
+								>{cash.unrealized == null ? '-' : fmtAmount(cash.unrealized, 4)}</td
+							>
 							<td class="num">{fmtAmount(cash.free - (cash.margin ?? 0))}</td>
 							<td class="num">{fmtAmount(cash.frozen)}</td>
 							<td class="num">{fmtAmount(cash.unsettled)}</td>

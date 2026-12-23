@@ -22,6 +22,8 @@ type DashboardAccountStatus struct {
 	Settle *SettleStatus
 	// RiskFreeze is the last recorded freeze cause; it applies only while the snapshot reports RiskFrozen.
 	RiskFreeze *store.RiskFreeze
+	// ExitAlerts are the latest exit orders the venue cancelled or refused while the position stayed open.
+	ExitAlerts []store.ExitAlert
 }
 
 // DashboardLossStop is the most recent trip retained by the loss-stop checkpoint.
@@ -40,7 +42,7 @@ func (b *SharedAccountBorrow) DashboardStatus(ctx context.Context, checkpoint, d
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		status.Ready = s.Ready
+		status.Ready = s.readyForDisplay()
 		settle := s.settle.snapshot()
 		status.Settle = &settle
 		if !s.Opts.Memory {
@@ -76,6 +78,9 @@ func (b *SharedAccountBorrow) DashboardStatus(ctx context.Context, checkpoint, d
 		}
 		if freeze.SinceMS > 0 || freeze.Source != "" {
 			status.RiskFreeze = &freeze
+		}
+		if status.ExitAlerts, err = s.AccountStore.LoadExitAlerts(ctx); err != nil {
+			return err
 		}
 		if state.TrippedAtMS > 0 {
 			status.LastLossStop = &DashboardLossStop{

@@ -223,7 +223,7 @@ type Handlers struct {
 ```
 
 :::tip[Concurrency contract]
-All callbacks of one `StratJob` run serially on one goroutine; jobs of different symbols may run in parallel (`ParallelOnBar`). `TradeStrat` and its closures are shared by every job and are read-only; keep per-symbol state in `StratJob.More`. The K-line `*DataEvent` passed to `OnData` belongs to the job and is reused: valid only during the callback. Live websocket pushes (trades, order books, live K-lines) are delivered on the feed goroutines, concurrently with the job's bar callbacks: state touched by both must be locked by the strategy (see `examples/ws_flow.go`).
+All callbacks of one `StratJob` run serially on one goroutine; jobs of different symbols may run in parallel (`ParallelOnBar`). `TradeStrat` and its closures are shared by every job and are read-only; keep per-symbol state in `StratJob.More`. The K-line `*DataEvent` passed to `OnData` belongs to the job and is reused: valid only during the callback. Live websocket pushes (trades, order books, live K-lines) are delivered on the feed goroutines, concurrently with the job's bar callbacks: state touched by both must be locked by the strategy (see `examples/ws_flow.go`). Recover inside any goroutine a strategy starts itself: the engine cannot catch a panic there and the whole process exits. The developer web UI runs backtests inside the server process by default; set `BANBOT_BACKTEST_EXECUTOR=subprocess` before starting it to have such an error fail only that backtest (a few hundred milliseconds more per run).
 :::
 
 :::tip[tip]

@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { page } from '$app/state';
-	import { onMount, setContext } from 'svelte';
+	import { onMount, setContext, untrack } from 'svelte';
 	import * as kc from 'klinecharts';
 	import { type Nullable } from 'klinecharts';
 	import { persisted } from 'svelte-persisted-store';
@@ -73,8 +73,8 @@
 	});
 
 	let {
-		ctx = writable<ChartCtx>(new ChartCtx()),
-		save = persisted('chart', new ChartSave()),
+		ctx: ctxProp = writable<ChartCtx>(new ChartCtx()),
+		save: saveProp = persisted('chart', new ChartSave()),
 		class: className = '',
 		autoLoad = false,
 		deepLink = undefined,
@@ -90,6 +90,9 @@
 		/** 独立 /kline 页没有外壳，工具条最左侧显示回研究端首页的 Logo 链接 */
 		homeLink?: boolean;
 	} = $props();
+	// the stores are fixed for the life of the chart: its context, subscriptions and children capture them once
+	const ctx = untrack(() => ctxProp);
+	const save = untrack(() => saveProp);
 
 	const maxBarNum = 5000;
 	if ($save.key) {

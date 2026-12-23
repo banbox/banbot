@@ -146,7 +146,7 @@ func TestWPRerunBacktestSnapshot(t *testing.T) {
 	btExtRequest(t, s, http.MethodPost, "rerun_backtest", BtTaskID{task.ID}, http.StatusOK, nil)
 	select {
 	case rerun := <-s.Notify:
-		if rerun.ID == task.ID || rerun.Path == task.Path || rerun.Config != task.Config || rerun.Status != ormu.BtStatusInit {
+		if rerun.ID == task.ID || rerun.Path == task.Path || rerun.Config != btExtSnapshot(t, task.Config) || rerun.Status != ormu.BtStatusInit {
 			t.Fatalf("invalid rerun: %+v", rerun)
 		}
 		// the recorded single-dash flags are rewritten to the --flag form
@@ -154,7 +154,7 @@ func TestWPRerunBacktestSnapshot(t *testing.T) {
 			t.Fatalf("rerun args = %q, want %q", rerun.Args, want)
 		}
 		raw, err := os.ReadFile(filepath.Join(s.BacktestDir(), rerun.Path, "config.yml"))
-		if err != nil || string(raw) != task.Config {
+		if err != nil || string(raw) != rerun.Config {
 			t.Fatalf("rerun snapshot differs: %v", err)
 		}
 	default:
@@ -222,4 +222,14 @@ func TestWPCompareMissingBacktestMetrics(t *testing.T) {
 		t.Fatalf("partial metrics leaked or input diff missing: %+v", result)
 	}
 	btExtRequest(t, s, http.MethodGet, fmt.Sprintf("compare_metrics?ids=%d,%d", complete.ID, complete.ID), nil, http.StatusBadRequest, nil)
+}
+
+// btExtSnapshot is the stored form of a configuration: without its credentials.
+func btExtSnapshot(t *testing.T, text string) string {
+	t.Helper()
+	stored, _, err := config.SnapshotText([]byte(text))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(stored)
 }

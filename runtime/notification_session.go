@@ -12,7 +12,7 @@ func newNotificationSession(deps *biz.RuntimeDeps, dir *rpc.Directory) (*rpc.Ses
 	session := rpc.NewSession(deps.Config, deps.AccountConfigs())
 	session.Core, session.Clock = deps.Core, deps.Clock
 	session.Orders = control.NewTelegramOrderManager(deps)
-	session.Wallets = control.NewRuntimeWalletInfoProvider(deps.Trading)
+	session.Wallets = ledgerWallets{deps: deps, wallets: control.NewRuntimeWalletInfoProvider(deps.Trading)}
 	// every account of the runtime joins the process directory, so the one bot command listener of the process can
 	// serve each account through that account's own runtime
 	var removes []func()

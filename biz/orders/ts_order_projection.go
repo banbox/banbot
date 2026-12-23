@@ -9,6 +9,7 @@ import (
 	"runtime"
 	"sort"
 	"strconv"
+	"strings"
 
 	"github.com/banbox/banbot/strat/engine"
 
@@ -532,6 +533,7 @@ func (m *TSOrderMgr) foldLotLocked(event exacct.CommittedEvent, key exacct.TimeS
 			if event.Kind == exacct.ExternalReductionKind {
 				lot.AutoExitTag = core.ExitTagThird // closed outside the robot
 				lot.AutoExitTags = append(lot.AutoExitTags, lot.AutoExitTag)
+				lot.noteExternalExit(event.Payload)
 			}
 			if event.Kind == "ExchangeFill" || event.Kind == "InternalFill" {
 				// Last reduction wins; an explicit exit resets it to "".
@@ -1297,6 +1299,21 @@ func (lot *HubProjectedLot) noteVenueOrder(allocations []ledger.FillAllocation, 
 		} else {
 			lot.EntryOrderID = id
 		}
+	}
+}
+
+// noteExternalExit dates an exit closed on the exchange by its fills and names their orders; without them the
+// alignment's own time stands.
+func (lot *HubProjectedLot) noteExternalExit(payload []byte) {
+	var reduction exacct.ExternalReduction
+	if json.Unmarshal(payload, &reduction) != nil {
+		return
+	}
+	if reduction.FillAtMS > 0 {
+		lot.ExitMS = reduction.FillAtMS
+	}
+	if len(reduction.VenueOrderIDs) > 0 {
+		lot.ExitOrderID = strings.Join(reduction.VenueOrderIDs, ",")
 	}
 }
 

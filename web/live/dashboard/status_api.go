@@ -62,17 +62,21 @@ type dashboardLot struct {
 }
 
 type ExecutionStatus struct {
-	Health             dashboardHealth                 `json:"health"`
-	Mode               string                          `json:"mode"`
-	Environment        string                          `json:"environment"`
-	Currency           string                          `json:"currency"`
-	Equity             *float64                        `json:"equity"`
-	Available          *float64                        `json:"available"`
-	Lots               []dashboardLot                  `json:"lots"`
-	Orders             []dashboardOrder                `json:"orders"`
-	Recovery           string                          `json:"recovery"`
-	SenderPID          *int                            `json:"sender_pid"`
-	RiskFrozen         *bool                           `json:"risk_frozen"`
+	Health      dashboardHealth  `json:"health"`
+	Mode        string           `json:"mode"`
+	Environment string           `json:"environment"`
+	Currency    string           `json:"currency"`
+	Equity      *float64         `json:"equity"`
+	Available   *float64         `json:"available"`
+	Lots        []dashboardLot   `json:"lots"`
+	Orders      []dashboardOrder `json:"orders"`
+	Recovery    string           `json:"recovery"`
+	SenderPID   *int             `json:"sender_pid"`
+	RiskFrozen  *bool            `json:"risk_frozen"`
+	// AccountReady is false while the execution account is not reconciled: new entries are refused
+	// (account_not_ready). Nil without an execution account. NoTrade is the account's no_trade setting.
+	AccountReady       *bool                           `json:"account_ready,omitempty"`
+	NoTrade            bool                            `json:"no_trade,omitempty"`
 	LastReconciliation *DashboardSignal                `json:"last_reconciliation"`
 	LastLossStop       *account.DashboardLossStop      `json:"last_loss_stop"`
 	FactorTargets      *portfolio.FactorDashboardState `json:"factor_targets,omitempty"`
@@ -85,6 +89,8 @@ type ExecutionStatus struct {
 	// EntryGate is the merged entry gate of the bound execution account: allow_open false lists every reason new
 	// entries are refused (operator, loss_stop, maintenance_margin, order_rate_halt).
 	EntryGate *account.EntryGateStatus `json:"entry_gate,omitempty"`
+	// ExitAlerts are the exit orders cancelled or refused by the venue in the last 24 hours.
+	ExitAlerts []account.ExitAlert `json:"exit_alerts,omitempty"`
 	// RollFailures lists the contract rolls whose old leg could not be closed.
 	RollFailures []rollpkg.RollFailure `json:"roll_failures,omitempty"`
 }
@@ -106,6 +112,8 @@ type riskSummary struct {
 	AccountDrawdown *float64            `json:"account_drawdown"`
 	EntryEnabled    *bool               `json:"entry_enabled"`
 	EntryUntilMS    int64               `json:"entry_until_ms"`
+	// ExitAlerts are the exit orders cancelled or refused by the venue in the last 24 hours.
+	ExitAlerts []account.ExitAlert `json:"exit_alerts,omitempty"`
 }
 
 func RegisterDashboardMarket(app *fiber.App, deps *biz.RuntimeDeps) *common.DashboardMarket {
@@ -192,6 +200,9 @@ func (h *Dashboard) readExecutionStatusWithContext(ctx context.Context, account 
 	now := h.NowMS()
 	result := ExecutionStatus{Health: h.DashboardRuntimeHealth(now, market), Mode: "legacy", Environment: h.RunEnv()}
 	result.StrategyJobs = h.ReadStrategyStatus(account, now)
+	if cfg := h.Deps.AccountConfigs()[account]; cfg != nil {
+		result.NoTrade = cfg.NoTrade
+	}
 	result.Health.Strategy = summarizeStrategyJobs(result.StrategyJobs)
 	ledger := h.ReadDashboardLedger(ctx, true)
 	result.Diagnostics = diagnostics
@@ -258,6 +269,7 @@ func (h *Dashboard) readExecutionStatusWithContext(ctx context.Context, account 
 		}
 	}
 	result.RiskFrozen = &snapshot.RiskFrozen
+	result.ExitAlerts = recentExitAlerts(ctx, ledger, now)
 	result.Lots = make([]dashboardLot, 0, len(snapshot.Lots))
 	result.Orders = make([]dashboardOrder, 0, len(snapshot.Orders))
 	for _, lot := range snapshot.Lots {
@@ -313,6 +325,7 @@ func (s *ExecutionStatus) applyAccountStatus(state account.DashboardAccountStatu
 		s.Settlement.Hub = state.Settle
 		s.Settlement.Degraded = s.Settlement.Degraded || state.Settle.Degraded
 	}
+	s.AccountReady = &state.Ready
 	if !state.Ready {
 		s.Health.Reconciliation = DashboardSignal{State: "stalled"}
 	}
@@ -366,11 +379,20 @@ func (h *Dashboard) readRiskSummaryWithContext(ctx context.Context, account stri
 		enabled = false
 		result.EntryEnabled = &enabled
 	}
+	result.ExitAlerts = recentExitAlerts(ctx, ledger, now)
+	if hub, ok := ledger.Hub.(interface {
+		DashboardStatus(context.Context, ledgerpkg.AccountKey, int64) (accountpkg.DashboardAccountStatus, error)
+	}); ok {
+		if state, err := hub.DashboardStatus(ctx, ledger.Account, 0); err == nil && !state.Ready {
+			enabled = false
+			result.EntryEnabled = &enabled
+		}
+	}
 	if ledger.HasOwner() {
 		dayStart := time.UnixMilli(now).UTC().Truncate(24 * time.Hour).UnixMilli()
 		if state, _, err := ledger.OwnerStatus(ctx, 0, dayStart); err == nil {
 			result.EntryUntilMS = max(result.EntryUntilMS, state.PausedUntilMS)
-			enabled = enabled && result.EntryUntilMS <= now
+			enabled = enabled && result.EntryUntilMS <= now && state.Ready
 			result.EntryEnabled = &enabled
 			if metrics.Valid && state.DailyPeak != nil {
 				result.DailyDrawdown = common.FiniteNumber(max(0, 1-metrics.Equity/state.DailyPeak.InexactFloat64()))
@@ -388,6 +410,16 @@ func (h *Dashboard) readRiskSummaryWithContext(ctx context.Context, account stri
 		return h.DashboardLocalMark(instrumentSymbols, inst)
 	})
 	return result
+}
+
+func recentExitAlerts(ctx context.Context, ledger biz.DashboardLedger, now int64) []account.ExitAlert {
+	var recent []account.ExitAlert
+	for _, alert := range ledger.ExitAlerts(ctx) {
+		if now-alert.AtMS <= (24 * time.Hour).Milliseconds() {
+			recent = append(recent, alert)
+		}
+	}
+	return recent
 }
 
 func dashboardExposure(lots []ledger.VirtualLot, mark func(ledger.Instrument) dnum.Dec) ([]dashboardPosition, *dnum.Dec) {

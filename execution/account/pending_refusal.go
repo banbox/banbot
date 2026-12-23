@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 
 	"github.com/banbox/banbot/execution/ledger"
 	"github.com/banbox/banbot/execution/store"
@@ -29,7 +30,8 @@ type refusalRecord struct {
 	Kind       ledger.IntentKind
 	AtMS       int64
 	// retried: the protection that placed the order triggers again
-	retried bool
+	retried  bool
+	strategy ledger.StrategyID
 }
 
 // requireSending refuses new commands and ticks while the order-rate guard of the account is tripped. Nothing is
@@ -124,7 +126,7 @@ func (s *SharedAccount) endRefusedPending(ctx context.Context, refused []refused
 					final = pending.ProtectionRefusals == 1
 					if !final {
 						// the strategy was told already; the log names every attempt
-						logged = append(logged, refusalRecord{Code: code, Instrument: order.Intent.Instrument.ID, OrderID: order.Intent.ID, Kind: allocation.Kind, retried: true})
+						logged = append(logged, refusalRecord{Code: code, Instrument: order.Intent.Instrument.ID, OrderID: order.Intent.ID, Kind: allocation.Kind, retried: true, strategy: allocation.Strategy})
 						continue
 					}
 				}
@@ -139,7 +141,7 @@ func (s *SharedAccount) endRefusedPending(ctx context.Context, refused []refused
 				Strategy: allocation.Strategy, Name: "pending-refused:" + string(allocation.Lot) + ":" + string(allocation.Kind), Payload: body,
 				Events: []store.StrategyAcceptedEvent{{Strategy: allocation.Strategy, Lot: allocation.Lot, Kind: allocation.Kind, CommandID: "refused-" + order.Intent.ID, AtMS: now, Rejected: code}},
 			})
-			logged = append(logged, refusalRecord{Code: code, Instrument: order.Intent.Instrument.ID, OrderID: order.Intent.ID, Kind: allocation.Kind, retried: retried})
+			logged = append(logged, refusalRecord{Code: code, Instrument: order.Intent.Instrument.ID, OrderID: order.Intent.ID, Kind: allocation.Kind, retried: retried, strategy: allocation.Strategy})
 		}
 	}
 	// a repeated refusal of a protection adds no record but still moves its retry state
@@ -159,7 +161,7 @@ func (s *SharedAccount) endRefusedPending(ctx context.Context, refused []refused
 				return err
 			}
 		}
-		return nil
+		return s.AccountStore.NoteExitAlerts(ctx, exitAlerts(logged, now))
 	})
 	if err != nil {
 		return err
@@ -183,4 +185,40 @@ func (s *SharedAccount) endRefusedPending(ctx context.Context, refused []refused
 		}
 	}
 	return nil
+}
+
+// exitAlerts are the refusals that leave a position without its exit order: the cases logged as errors.
+func exitAlerts(logged []refusalRecord, now int64) []store.ExitAlert {
+	var alerts []store.ExitAlert
+	for _, r := range logged {
+		if r.Kind == ledger.ExitIntent && (r.Code == RejectVenueCanceled || !r.retried) {
+			alerts = append(alerts, store.ExitAlert{AtMS: now, Strategy: r.strategy, Instrument: r.Instrument, OrderID: r.OrderID, Code: r.Code, Retried: r.retried})
+		}
+	}
+	return alerts
+}
+
+// noteNativeExitCanceled reports a venue-native stop-loss/take-profit order that somebody else cancelled while its
+// position is still open. The protection stays armed and a later round places it again.
+func (s *SharedAccount) noteNativeExitCanceled(ctx context.Context, order ledger.StoredOrder) error {
+	snapshot, err := s.AccountStore.Snapshot(ctx)
+	if err != nil {
+		return err
+	}
+	var alerts []store.ExitAlert
+	for _, allocation := range order.Intent.Allocations {
+		open := slices.ContainsFunc(snapshot.Lots, func(lot ledger.VirtualLot) bool {
+			return lot.Strategy == allocation.Strategy && lot.ID == allocation.Lot && lot.Instrument.ID == order.Intent.Instrument.ID && lot.SignedSteps != 0
+		})
+		if allocation.Kind == ledger.ExitIntent && open {
+			alerts = append(alerts, store.ExitAlert{AtMS: s.Opts.Timing.WithDefaults().Clock.NowMS(), Strategy: allocation.Strategy,
+				Instrument: order.Intent.Instrument.ID, OrderID: order.Intent.ID, Code: RejectVenueCanceled, Retried: true})
+		}
+	}
+	if len(alerts) == 0 {
+		return nil
+	}
+	log.Error("execution: a stop-loss/take-profit order of the robot was cancelled on the exchange; the position is still open and the protection is placed again",
+		zap.String("instrument", order.Intent.Instrument.ID), zap.String("order", order.Intent.ID), alertField())
+	return s.AccountStore.NoteExitAlerts(ctx, alerts)
 }

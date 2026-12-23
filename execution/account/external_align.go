@@ -446,7 +446,7 @@ func (s *SharedAccount) reduceByExternal(ctx context.Context, facts alignFacts, 
 			continue // an addition: the takeover owner adopts it
 		}
 		id := fmt.Sprintf("external-reduction/%s/%x", external.Instrument.ID, sha256.Sum256([]byte(fmt.Sprint(facts.events))))
-		reduction, err := s.AccountStore.ReduceLotsByExternal(ctx, id, external.Instrument, now)
+		reduction, err := s.AccountStore.ReduceLotsByExternal(ctx, id, external.Instrument, now, externalSource(facts.fills, external))
 		var unexplained *store.UnexplainedExternalError
 		if errors.As(err, &unexplained) {
 			out.Blockers = append(out.Blockers, fmt.Sprintf("the exchange holds %s of %s that does not only close the robot's positions; close it on the exchange first",
@@ -459,6 +459,26 @@ func (s *SharedAccount) reduceByExternal(ctx context.Context, facts alignFacts, 
 		reductions = append(reductions, reduction)
 	}
 	return reductions, nil
+}
+
+// externalSource names the external fills on the closing side of the quarantined book of one instrument.
+func externalSource(fills []ExternalOrderFills, external ledger.VirtualLot) store.ExternalSource {
+	closing := ledger.Sell
+	if external.SignedSteps > 0 {
+		closing = ledger.Buy
+	}
+	var out store.ExternalSource
+	for _, order := range fills {
+		for _, e := range order.Events {
+			if e.Instrument.ID == external.Instrument.ID && e.Side == closing {
+				out.FillAtMS = max(out.FillAtMS, e.AtMS)
+				if !slices.Contains(out.OrderIDs, order.ExchangeID) {
+					out.OrderIDs = append(out.OrderIDs, order.ExchangeID)
+				}
+			}
+		}
+	}
+	return out
 }
 
 // reducePending brings the pending definitions of reduced lots in line with what they now hold, so that the owner

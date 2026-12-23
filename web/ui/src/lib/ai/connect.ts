@@ -155,9 +155,9 @@ export function statusOf(res: { code?: unknown }): number {
 	return typeof res.code === 'number' ? res.code : 200;
 }
 
-/** A robot with MCP off (api_server.mcp.enable) mounts no pairing routes, so its token list answers 404. */
-export function liveMcpOff(live: boolean, code: number): boolean {
-	return live && code === 404;
+/** A robot with MCP off (api_server.mcp.enable) answers its token list with `enabled: false`; an older one with 404. */
+export function liveMcpOff(live: boolean, res: { code?: unknown; enabled?: unknown }): boolean {
+	return live && (res.code === 404 || res.enabled === false);
 }
 
 export function connectErrorKind(code: number, msg = ''): ConnectErrorKind {

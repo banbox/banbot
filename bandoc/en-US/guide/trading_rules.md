@@ -82,6 +82,8 @@ The rule set of an instrument is merged in this order, later layers overriding e
 3. product rules: matched by `product` (the product root in the exchange's spelling, e.g. `IF`, `rb`);
 4. the instrument facts the venue reports (lot, tick, T+N, short selling, price limit, close mode, settlement cycle, fees, margin, multiplier);
 5. instrument rules: matched by `symbol`;
+
+**Old option data is not detected at start, check it yourself**: before banexg v1.0.3, on venues that count option quantities in contracts (OKX among them), the account ledger recorded quantity, step and amounts per contract while the stored contract size was 1, so old and new records cannot be told apart reliably. If you traded options with a real account on such a venue with an older version (the account store holds option orders or positions of that venue, closed ones of a still-listed contract included), follow steps 1-3 above (cancel orders, close at the venue, remove the account store) before the first start of the new version. Symptoms: the ledger's quantity of an option is a whole multiple (e.g. 100x) of what the venue shows, or the account is frozen for a cash difference. Backtests, simulated accounts and accounts that never traded options need nothing.
 6. the market's class patch (`markets.<label>.rules.class`);
 7. the instrument's own rule patch (`rule_overrides` of the instrument master);
 8. the market's patch for the symbol (`markets.<label>.rules.symbols.<symbol>`).

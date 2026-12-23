@@ -74,3 +74,13 @@ func ListenHubUnix(path string, h *Hub) (*HubServer, error) { return hub.ListenH
 func NewBanexgAdapter(ctx context.Context, exchange banexg.Venue, config BanexgAdapterConfig) (*BanexgAdapter, error) {
 	return venue.NewBanexgAdapter(ctx, exchange, config)
 }
+
+// RecordCancelAttempt leaves the durable trace of a cancel the owner asked for, as a process that died right after
+// the venue confirmed it would.
+func RecordCancelAttempt(ctx context.Context, borrow *account.SharedAccountBorrow, orderID string) error {
+	st := borrow.Service().AccountStore
+	return st.Commit(ctx, func(tx *store.StoreTxn) error {
+		return st.RecordOrderAttempt(tx, ledger.OrderAttempt{OrderID: orderID, Number: 2, Kind: ledger.CancelAttempt,
+			Generation: 1, AtMS: 1, Phase: ledger.AttemptStarted, Result: string(ledger.OrderCancelPending)})
+	})
+}

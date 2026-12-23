@@ -177,8 +177,10 @@ test('a string code in the body is the pairing code, not an HTTP status', () => 
 	assert.equal(statusOf({}), 200);
 });
 
-test('only a live 404 means the robot has AI connections off', () => {
-	assert.equal(liveMcpOff(true, 404), true);
-	assert.equal(liveMcpOff(true, 500), false);
-	assert.equal(liveMcpOff(false, 404), false);
+test('a live robot reports AI connections off with enabled: false (older ones with 404)', () => {
+	assert.equal(liveMcpOff(true, { code: 200, enabled: false }), true);
+	assert.equal(liveMcpOff(true, { code: 404 }), true);
+	assert.equal(liveMcpOff(true, { code: 200, enabled: true }), false);
+	assert.equal(liveMcpOff(true, { code: 500 }), false);
+	assert.equal(liveMcpOff(false, { code: 404 }), false);
 });

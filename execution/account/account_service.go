@@ -130,6 +130,7 @@ type SharedAccount struct {
 	quotes               pendingQuoteState // in-process quote bookkeeping of pending execution (pending_registry.go)
 	cycleMu              sync.Mutex        // guards cycle (reconcile_cycle.go)
 	cycle                chan struct{}     // open while the report worker runs a reconciliation cycle
+	cycleWasReady        bool              // the account was ready when that cycle began
 	exchangeReads        exchangeReads     // throttle of the dashboard's reads of the exchange (exchange_data.go)
 }
 
@@ -762,6 +763,12 @@ func (s *SharedAccount) executorFor(ctx context.Context) *OwnerExecutor {
 	executor.Context = ctx
 	// the request of a limit order cancelled on the exchange ends with it; planning it again would undo the cancel
 	executor.VenueCanceled = func(ctx context.Context, order ledger.StoredOrder) error {
+		if order.Intent.Conditional != nil {
+			return s.noteNativeExitCanceled(ctx, order)
+		}
+		if !order.Intent.Limit.IsPositive() {
+			return nil
+		}
 		return s.endRefusedPending(ctx, []refusedOrder{{order: order, code: RejectVenueCanceled}}, s.Opts.Timing.WithDefaults().Clock.NowMS())
 	}
 	return &executor

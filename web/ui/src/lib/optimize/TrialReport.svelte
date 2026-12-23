@@ -90,10 +90,13 @@
 			{#each fields as [key, label, unit] (key)}
 				<Kpi
 					label={label()}
-					trend={key === 'totProfitPct' && !detail.returnUnavailable && typeof detail[key] === 'number'
+					trend={key === 'totProfitPct' &&
+					!detail.returnUnavailable &&
+					typeof detail[key] === 'number'
 						? (detail[key] as number)
 						: undefined}
-					value={typeof detail[key] === 'number' && !(key === 'totProfitPct' && detail.returnUnavailable)
+					value={typeof detail[key] === 'number' &&
+					!(key === 'totProfitPct' && detail.returnUnavailable)
 						? fmtNum(detail[key] as number, { digits: 3 }) + unit
 						: '-'}
 				/>
