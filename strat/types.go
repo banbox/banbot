@@ -335,7 +335,7 @@ type EnterReq struct {
 	StopBars        int                // If the entry limit order exceeds how many bars and is not executed, it will be cancelled 入场限价单超过多少个bar未成交则取消
 	ClientID        string             // used as suffix of ClientOrderID to exchange
 	Infos           map[string]string
-	refusal         string // set when OpenOrder refuses the request without queuing it, see Refusal
+	refusal         string // set when OpenOrder refuses the request without queuing it, see JobEngine.Refusal
 	Log             bool   // 是否自动记录错误日志
 	// DecisionTF is the timeframe of the auxiliary (Info) callback event the request is processed in; the order manager
 	// fills it when the requests are drained, a backtest matches such an order on bars of that timeframe. Empty for requests

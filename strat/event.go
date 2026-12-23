@@ -258,10 +258,6 @@ func (s *StratJob) deliverAdjEvent(adj *orm.AdjEvent) {
 	s.emit(&Event{Kind: kind, TimeMS: adj.TimeMS, Corp: adj})
 }
 
-// Refusal is the reason code of an entry request that OpenOrder refused without an error (the request was not
-// queued, the strategy receives EvtOrderRejected); "" when it was not refused.
-func (q *EnterReq) Refusal() string { return q.refusal }
-
 // rejectEntry refuses an entry request of the job during OpenOrder: counted and queued as EvtOrderRejected.
 func (s *StratJob) rejectEntry(req *EnterReq, reason string, qty, price float64, msg string) {
 	if s.IsWarmUp() {

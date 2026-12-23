@@ -91,7 +91,7 @@ func (s *RemoteCommandService) runForceEnter(cmd RemoteCommand) (*RemoteCommandR
 	if err != nil {
 		return nil, err
 	}
-	if reason := req.Refusal(); reason != "" {
+	if reason := engine.Of(job).Eng().Refusal(req); reason != "" {
 		return entryRejected(reason)
 	}
 	// Another dispatch may already be processing this job and drain the request.

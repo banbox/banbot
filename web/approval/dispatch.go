@@ -105,6 +105,7 @@ func (a *Service) dispatch(record Record, guard *os.File) {
 	admit := func() *errs.Error { return checkMarker(a.Rule(record)) }
 	result, err := a.ports.Remote().DispatchApprovedMCP(cmd, record.ID, closeIDs, check, admit, boundary)
 	record.Status = "succeeded"
+	reason = refusalReason(reason, result)
 	if result != nil {
 		record.Result = &Result{Submitted: result.Submitted, CloseCount: result.CloseNum,
 			FailedCount: result.FailNum, EntryUntilMS: result.UntilMS, Targets: result.Targets}
@@ -131,8 +132,6 @@ func (a *Service) dispatch(record Record, guard *os.File) {
 		record.Status, record.Reason = "expired", reason
 	case reason != "":
 		record.Status, record.Reason = "failed", reason
-	case result != nil && result.Rejected != "":
-		record.Status, record.Reason = "failed", "entry_rejected"
 	case err != nil && err.Code == core.ErrOutOfResource && result == nil:
 		record.Status, record.Reason = "failed", "remote_command_limit"
 	case err != nil:
@@ -263,4 +262,12 @@ func (a *Service) Rule(r Record) *config.LiveMCPApprovalRule {
 		}
 	}
 	return nil
+}
+
+// refusalReason names a dispatch whose entry the order manager dropped: nothing was placed, so it failed for sure.
+func refusalReason(reason string, result *control.RemoteMCPResult) string {
+	if reason == "" && result != nil && result.Rejected != "" {
+		return "entry_rejected"
+	}
+	return reason
 }
