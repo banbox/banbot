@@ -9,6 +9,8 @@ import (
 	"regexp"
 	"strings"
 
+	"github.com/banbox/banbot/web/workspace/fail"
+
 	"github.com/banbox/banbot/orm/ormu"
 )
 
@@ -51,6 +53,7 @@ var credentialField = regexp.MustCompile(`(?i)([\w-]*(?:password|passwd|pwd|pass
 
 // SafeText masks URL credentials and secret-looking fields in text that is shown to a client.
 func SafeText(text string) string {
+	text = fail.StripStack(text)
 	text = urlCredentials.ReplaceAllString(text, "${1}[redacted]@")
 	return credentialField.ReplaceAllString(text, "${1}[redacted]")
 }

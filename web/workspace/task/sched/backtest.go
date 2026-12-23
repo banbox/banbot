@@ -227,7 +227,7 @@ func (s *Scheduler) Finish(task *ormu.Task, runErr error, elapsed ...time.Durati
 	}
 	fail := func(cause error) {
 		if err := qu.UpdateTask(ctx, ormu.UpdateTaskParams{Status: int64(ormu.BtStatusFail), Progress: 1,
-			Info: s.deps.Annotate(current, cause.Error()), ID: task.ID}); err != nil {
+			Info: s.deps.Annotate(current, tasks.SafeText(cause.Error())), ID: task.ID}); err != nil {
 			s.logger().Error("update failed backtest task status fail", zap.Error(err))
 		}
 	}

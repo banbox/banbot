@@ -307,7 +307,7 @@ func (s *Scheduler) finishOptimize(id int64, runErr error) {
 	defer conn.Close()
 	status, message := ormu.BtStatusDone, ""
 	if runErr != nil {
-		status, message = ormu.BtStatusFail, runErr.Error()
+		status, message = ormu.BtStatusFail, tasks.SafeText(runErr.Error())
 	}
 	_, err := conn.Exec(`UPDATE task SET status=?, progress=1, info=? WHERE id=? AND mode=? AND status=?`,
 		status, message, id, tasks.ModeOptimize, ormu.BtStatusRunning)

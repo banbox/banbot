@@ -5,6 +5,7 @@ import (
 	"strconv"
 
 	"github.com/banbox/banbot/web/mcp"
+	"github.com/banbox/banbot/web/workspace/fail"
 	"github.com/banbox/banexg/log"
 	"github.com/gofiber/fiber/v2"
 	"go.uber.org/zap"
@@ -38,6 +39,8 @@ func Failure(err error) (int, *APIError) {
 	default:
 		failure = mcp.Classify(err)
 	}
+	// errs errors carry their call stack in Error(): it is for the log, not for the page
+	failure.Reason = fail.StripStack(failure.Reason)
 	return failure.HTTPStatus(), failure
 }
 

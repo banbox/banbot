@@ -3,6 +3,7 @@
 package fail
 
 import (
+	"regexp"
 	"strings"
 )
 
@@ -91,4 +92,15 @@ func Bounded(message string) string {
 	line, _, _ := strings.Cut(message, "\n")
 	runes := []rune(line)
 	return string(runes[:min(240, len(runes))])
+}
+
+// stackFrame is one line of the call stack that errs.Error.Error() appends to its message.
+var stackFrame = regexp.MustCompile(`(?m)\n?^ {2}at .+:\d+ \S+$`)
+
+// StripStack removes call stack lines from a message shown to a user; the full error stays in the logs.
+func StripStack(message string) string {
+	if !strings.Contains(message, "  at ") {
+		return message
+	}
+	return strings.TrimSpace(stackFrame.ReplaceAllString(message, ""))
 }
