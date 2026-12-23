@@ -21,14 +21,14 @@ func RuleScope(venueID string, market *banexg.Market) string {
 }
 
 // QtyMultiplier is rule.Spec.Multiplier, the value of one quantity unit per unit of price, of a venue contract size.
-// banexg amounts of crypto markets (asset "" or "crypto") are base-asset units unless the contract is inverse (the
-// adapter converts from and to contracts with the contract size, see banexg.Order), so one unit is worth one base
-// asset and the contract size must not be applied again. Inverse contracts count contracts (their size is the face
-// value) and lot-quoted markets (any other asset) count lots: both keep the contract size. So do options: not
-// every adapter converts their amounts (an option quantity can stay in contracts of ContractSize units, e.g. a
-// unit of 1000 underlying). An unknown size stays 0.
+// banexg amounts of crypto markets (asset "" or "crypto") are base-asset units unless the contract is an inverse
+// future or swap (the adapter converts from and to contracts with the contract size, see banexg.Order), so one unit
+// is worth one base asset and the contract size must not be applied again. That includes every option, coin-settled
+// ones too: the price is the premium of one base unit. Inverse futures and swaps count contracts (their size is the
+// face value) and lot-quoted markets (any other asset) count lots: both keep the contract size. An unknown size
+// stays 0.
 func QtyMultiplier(asset string, inverse, option bool, contractSize float64) float64 {
-	if contractSize > 0 && !inverse && !option && (asset == "" || asset == banexg.AssetCrypto) {
+	if contractSize > 0 && (option || !inverse) && (asset == "" || asset == banexg.AssetCrypto) {
 		return 1
 	}
 	return contractSize
