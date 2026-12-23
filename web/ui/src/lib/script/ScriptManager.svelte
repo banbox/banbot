@@ -482,8 +482,10 @@
 						class="w-full max-w-xl divide-y divide-base-300 rounded-md border border-base-300 text-left"
 					>
 						{#each EXAMPLE_PROMPTS as key, i (key)}
-							<li class="flex items-center gap-2 px-3 py-2 text-[0.8125rem] text-base-content">
-								<span class="min-w-0 flex-1 wrap-anywhere">{exampleLabels[key]()}</span>
+							<li
+								class="flex flex-wrap items-center justify-end gap-2 px-3 py-2 text-[0.8125rem] text-base-content"
+							>
+								<span class="min-w-0 flex-1 basis-48 wrap-anywhere">{exampleLabels[key]()}</span>
 								<button
 									type="button"
 									class="btn btn-ghost btn-xs"

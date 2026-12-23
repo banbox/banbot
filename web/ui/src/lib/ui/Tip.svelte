@@ -43,6 +43,11 @@
 		vertical-align: middle;
 		min-width: 0;
 	}
+	/* 隐藏的气泡只是透明，仍占布局宽度，窄屏会撑出横向滚动条 */
+	.bb-tip:not(:hover, :focus-within)::before,
+	.bb-tip:not(:hover, :focus-within)::after {
+		display: none;
+	}
 	.bb-tip-btn {
 		display: inline-grid;
 		place-items: center;
