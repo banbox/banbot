@@ -192,11 +192,26 @@ func (pgSeries) AggregateBars(ctx context.Context, q *storage.Queries, job *aggJ
 		// time_bucket cannot express session-anchored bars: aggregate in Go, as on QuestDB.
 		return On(q).refreshAggSessionPg(ctx, job.item, job.exs, job.cal, job.aggStart, job.endMS, job.aggFrom)
 	}
-	saveStart, saveEnd, err := On(q).refreshAggPg(ctx, job.exs.BarFamily(), job.item, job.sid, job.aggStart, job.endMS, job.aggFrom, job.delistMS)
-	if err != nil || saveStart == 0 || saveEnd <= saveStart {
+	// Only the buckets the source holds rows for are rebuilt. A bucket without any source row proves nothing
+	// about the stored bar of job.item (it may have been downloaded directly): it is neither removed nor
+	// recorded as a gap.
+	runs, err := On(q).aggSourceRunsPg(ctx, job)
+	if err != nil {
 		return err
 	}
-	return On(q).RepairKlineRangeFromPhysical(ctx, job.sid, job.item.TimeFrame, saveStart, saveEnd)
+	for _, run := range runs {
+		saveStart, saveEnd, err := On(q).refreshAggPg(ctx, job.exs.BarFamily(), job.item, job.sid, run[0], run[1], job.aggFrom, job.delistMS)
+		if err != nil {
+			return err
+		}
+		if saveStart == 0 || saveEnd <= saveStart {
+			continue
+		}
+		if err = On(q).RepairKlineRangeFromPhysical(ctx, job.sid, job.item.TimeFrame, saveStart, saveEnd); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func (pgSeries) DelBarTableSids(ctx context.Context, q *storage.Queries, fam *orm.BarFamily, tf string, delSids map[int32]bool) *errs.Error {

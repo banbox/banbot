@@ -199,6 +199,37 @@ ON CONFLICT (sid, time) DO UPDATE SET
 		toTbl, toTbl, colList, colList, strings.Join(sets, ", ")), nil
 }
 
+// aggSourceRunsPg returns the [start, end) runs of consecutive job.item buckets inside [job.aggStart,
+// job.endMS) that hold at least one job.aggFrom row.
+func (q Store) aggSourceRunsPg(ctx context.Context, job *aggJob) ([][2]int64, *errs.Error) {
+	tfMSecs := job.item.MSecs
+	start, end := calendar.FullDay.Bind(tfMSecs).Align(job.aggStart), calendar.FullDay.Bind(tfMSecs).Align(job.endMS)
+	if start >= end || job.aggFrom == "" {
+		return nil, nil
+	}
+	sqlText := fmt.Sprintf(`SELECT min(bar_time), max(bar_time) FROM (
+SELECT bar_time, bar_time - row_number() OVER (ORDER BY bar_time) * %d AS run FROM (
+SELECT DISTINCT %s AS bar_time FROM %s WHERE sid = $1 AND time >= $2 AND time < $3) buckets) numbered
+GROUP BY run ORDER BY 1`, tfMSecs, buildAggGroupExpr(tfMSecs, 0), storage.QuoteIdent(job.exs.BarFamily().Table(job.aggFrom)))
+	rows, err := q.DB.Query(ctx, sqlText, job.sid, start, end)
+	if err != nil {
+		return nil, storage.NewDbErr(core.ErrDbReadFail, err)
+	}
+	defer rows.Close()
+	var runs [][2]int64
+	for rows.Next() {
+		var first, last int64
+		if err = rows.Scan(&first, &last); err != nil {
+			return nil, storage.NewDbErr(core.ErrDbReadFail, err)
+		}
+		runs = append(runs, [2]int64{first, last + tfMSecs})
+	}
+	if err = rows.Err(); err != nil {
+		return nil, storage.NewDbErr(core.ErrDbReadFail, err)
+	}
+	return runs, nil
+}
+
 // refreshAggPg uses an in-DB INSERT … SELECT … GROUP BY for efficient aggregation in TimescaleDB.
 func (q Store) refreshAggPg(ctx context.Context, fam *orm.BarFamily, item *orm.KlineAgg, sid int32, aggStart, endMS int64, aggFrom string, delistMS int64) (int64, int64, *errs.Error) {
 	if aggFrom == "" {

@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/banbox/banbot/internal/testutil"
+	"github.com/banbox/banbot/market/calendar"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/catalog/catalogtest"
 	"github.com/banbox/banbot/orm/ormtest"
@@ -165,5 +166,57 @@ func TestFindSRangesPgPagesGaps(t *testing.T) {
 	}
 	if total != 3 || len(rows) != 2 || rows[0].StartMs != 300 || rows[1].StartMs != 100 {
 		t.Fatalf("total=%d rows=%d", total, len(rows))
+	}
+}
+
+// A larger bar downloaded directly must survive an aggregation window that reaches a bucket without any source
+// row (a 1m download starting at 05:00 aggregates from the 15m bucket before it).
+func TestAggregateBarsKeepsBucketsWithoutSourceRows(t *testing.T) {
+	testutil.RequireIntegration(t)
+	catalogtest.OpenIntegrationPg(t)
+
+	const base = int64(1_700_000_100_000)
+	sid := testutil.UniqueSID(2_100_000)
+	ctx := context.Background()
+	q, conn, err := catalogtest.IntegrationConn(ctx)
+	if err != nil {
+		t.Fatalf("Conn fail: %v", err)
+	}
+	defer conn.Release()
+	cleanup := func() {
+		for _, table := range []string{"bar_crypto_1m", "bar_crypto_5m"} {
+			if _, execErr := q.DB.Exec(ctx, `DELETE FROM `+table+` WHERE sid = $1`, sid); execErr != nil {
+				t.Errorf("cleanup %s: %v", table, execErr)
+			}
+		}
+		if _, execErr := q.DB.Exec(ctx, `DELETE FROM sranges WHERE sid = $1`, sid); execErr != nil {
+			t.Errorf("cleanup sranges: %v", execErr)
+		}
+	}
+	cleanup()
+	defer cleanup()
+	insert := func(table string, at int64) {
+		if _, execErr := q.DB.Exec(ctx, `INSERT INTO `+table+` (sid, time, open, high, low, close, volume, quote, buy_volume, trade_num)
+VALUES ($1, $2, 1, 1, 1, 1, 1, 1, 1, 1)`, sid, at); execErr != nil {
+			t.Fatal(execErr)
+		}
+	}
+	// 5m bars downloaded directly in buckets 0 and 2; 1m source only for bucket 1.
+	insert("bar_crypto_5m", base)
+	insert("bar_crypto_5m", base+600_000)
+	for index := int64(0); index < 5; index++ {
+		insert("bar_crypto_1m", base+300_000+index*60_000)
+	}
+	job := &aggJob{item: orm.NewKlineAgg("5m", "1m", "", "", "", "", ""), exs: &orm.Instrument{ID: sid},
+		cal: calendar.FullDay, sid: sid, aggStart: base, endMS: base + 900_000, aggFrom: "1m"}
+	if err := (pgSeries{}).AggregateBars(ctx, q, job); err != nil {
+		t.Fatal(err)
+	}
+	var count int
+	if scanErr := q.DB.QueryRow(ctx, `SELECT count(*) FROM bar_crypto_5m WHERE sid = $1`, sid).Scan(&count); scanErr != nil {
+		t.Fatal(scanErr)
+	}
+	if count != 3 {
+		t.Fatalf("5m bars=%d, want the two downloaded ones and the aggregated one", count)
 	}
 }

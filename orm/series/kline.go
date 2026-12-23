@@ -998,7 +998,7 @@ func completeAggBars(exs *orm.Instrument, cal *calendar.Calendar, item *orm.Klin
 
 // refreshAggSessionPg rebuilds the bars of item labelled inside [aggStart, endMS) for an instrument with a
 // session calendar on TimescaleDB: the source bars are read, bucketed by the calendar in Go and written back in
-// the caller's transaction. Bars of the window that are no longer complete are removed, like the SQL path does.
+// the caller's transaction. Bars whose source rows no longer make a complete bar are removed, like the SQL path does.
 func (q Store) refreshAggSessionPg(ctx context.Context, item *orm.KlineAgg, exs *orm.Instrument, cal *calendar.Calendar, aggStart, endMS int64, aggFrom string) *errs.Error {
 	if exs == nil || aggStart >= endMS {
 		return nil
@@ -1013,8 +1013,20 @@ func (q Store) refreshAggSessionPg(ctx context.Context, item *orm.KlineAgg, exs 
 	if err != nil {
 		return err
 	}
-	if err = delKLinesPg(ctx, q.Queries, item.TimeFrame, exs.ID, aggStart, endMS); err != nil {
-		return err
+	// Only buckets with source rows are removed: a bucket without any proves nothing about its stored bar.
+	bind := cal.Bind(item.MSecs)
+	for i := 0; i < len(src); {
+		bar := bind.Align(src[i].TimeMS)
+		next := bind.Next(bar)
+		for i < len(src) && src[i].TimeMS < next {
+			i++
+		}
+		if bar < aggStart || bar >= endMS {
+			continue
+		}
+		if err = delKLinesPg(ctx, q.Queries, item.TimeFrame, exs.ID, bar, next); err != nil {
+			return err
+		}
 	}
 	if len(aggBars) == 0 {
 		return nil
