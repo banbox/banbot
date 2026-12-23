@@ -979,8 +979,24 @@ func (q Store) refreshAggQuest(ctx context.Context, job *aggJob) *errs.Error {
 		if err := waitForQuestKlineCoverageVisible(ctx, q.Queries, sid, item.TimeFrame, run[0], run[1]); err != nil {
 			return err
 		}
+		// Buckets without any source bar inside the run are holes unless a bar was stored there directly, as on
+		// TimescaleDB. Only the stored rows can tell, so they are read just when the run has such buckets.
+		if aggRunHasHole(cal, tfMSecs, aggBars, run) {
+			if err := q.RepairKlineRangeFromPhysical(ctx, sid, item.TimeFrame, run[0], run[1]); err != nil {
+				return err
+			}
+		}
 	}
 	return nil
+}
+
+// aggRunHasHole reports whether bars miss an expected bucket inside the run.
+func aggRunHasHole(cal *calendar.Calendar, tfMSecs int64, bars []*orm.DataSeries, run [2]int64) bool {
+	times := make([]int64, 0, len(bars))
+	for _, bar := range bars {
+		times = append(times, bar.TimeMS)
+	}
+	return len(orm.BarHoles(cal, times, tfMSecs, run[0], run[1])) > 0
 }
 
 // keepQuestAggExtras copies into the bars about to be written the stored values of the extension columns of
@@ -1912,13 +1928,24 @@ func (q Store) recoverPendingIns(ctx context.Context, i *orm.InsKline, exs *orm.
 	tfMS := int64(utils2.TFToSecs(i.Timeframe) * 1000)
 	cal := ormCatalog.On(q.Queries).CalendarOf(exs)
 	lo, hi := times[0], cal.Bind(tfMS).Next(times[len(times)-1])
-	for _, run := range orm.SubtractMSRanges(orm.MSRange{Start: lo, Stop: hi}, orm.BarHoles(cal, times, tfMS, lo, hi)) {
+	holes := orm.BarHoles(cal, times, tfMS, lo, hi)
+	for _, run := range orm.SubtractMSRanges(orm.MSRange{Start: lo, Stop: hi}, holes) {
 		if err := q.updateKLineRange(ctx, i.Sid, i.Timeframe, run.Start, run.Stop); err != nil {
 			return false, err
 		}
 	}
 	if err := q.UpdateBigHyper(ctx, exs, i.Timeframe, lo, hi); err != nil {
 		return false, err
+	}
+	// The interrupted job may have recorded its whole span as covered before it could record the holes in it:
+	// take a long one back, after the coarser bars were built as the download builds them.
+	for _, hole := range holes {
+		if IsQuietGap(cal, tfMS, hole.Start, hole.Stop) {
+			continue
+		}
+		if err_ := q.UpdateSRanges(ctx, i.Sid, table, i.Timeframe, hole.Start, hole.Stop, false); err_ != nil {
+			return false, storage.NewDbErr(core.ErrDbExecFail, err_)
+		}
 	}
 	return false, nil
 }

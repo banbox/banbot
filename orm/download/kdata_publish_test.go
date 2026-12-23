@@ -4,8 +4,10 @@ import (
 	"fmt"
 	"reflect"
 	"testing"
+	"time"
 
 	"github.com/banbox/banbot/core"
+	"github.com/banbox/banbot/market/calendar"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banexg/errs"
 )
@@ -136,6 +138,49 @@ func TestPlanDownloadCoverage(t *testing.T) {
 		t.Fatalf("spans = %v, want %v", spans, want)
 	}
 	if want := []orm.MSRange{span(100, 500)}; !reflect.DeepEqual(holes, want) {
+		t.Fatalf("holes = %v, want %v", holes, want)
+	}
+}
+
+// A failed step after the spans were recorded must not leave a long hole in them recorded as covered.
+func TestPublishDownloadedMarksHolesAfterFailure(t *testing.T) {
+	const m = int64(60_000)
+	ops := &writeOpsStub{failAt: "hyper", failErr: errs.NewMsg(core.ErrTimeout, "boom")}
+	marker := &insMarker{}
+	res := pipelineResult{saveNum: 3, realStart: m, realEnd: 500 * m, succDown: []orm.MSRange{{Start: m, Stop: 501 * m}},
+		runs: []orm.MSRange{{Start: m, Stop: 2 * m}, {Start: 400 * m, Stop: 501 * m}}}
+	run := &downloadRun{exs: &orm.Instrument{ID: 7}, timeFrame: "1m"}
+	if err := run.publishDownloaded(ops, marker, res, nil); err == nil || !marker.keep {
+		t.Fatalf("err=%v keep=%v", err, marker.keep)
+	}
+	if last := ops.calls[len(ops.calls)-1]; last != "empty 2-400" {
+		t.Fatalf("calls = %v", ops.calls)
+	}
+}
+
+// Breaks and nights of a session calendar are not holes; silence inside a session longer than an hour is one.
+func TestPlanDownloadCoverageSessionCalendar(t *testing.T) {
+	cal, err := calendar.NewFromTemplates(calendar.TemplateSpec{
+		Sessions: []calendar.Template{{Kind: calendar.KindRegular, Start: 570, End: 690}, {Kind: calendar.KindRegular, Start: 780, End: 900}},
+		TZ:       "UTC", From: 20240101, To: 20241231,
+	}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	at := func(day, hour, minute int) int64 {
+		return time.Date(2024, 3, day, hour, minute, 0, 0, time.UTC).UnixMilli()
+	}
+	run := func(a, b int64) orm.MSRange { return orm.MSRange{Start: a, Stop: b} }
+	fetched := []orm.MSRange{run(at(4, 9, 30), at(6, 15, 0))}
+	// lunch and overnight
+	runs := []orm.MSRange{run(at(4, 9, 30), at(4, 11, 30)), run(at(4, 13, 0), at(4, 15, 0)), run(at(5, 9, 30), at(5, 9, 40)),
+		// most of the morning and the whole break
+		run(at(5, 11, 20), at(5, 11, 30))}
+	spans, holes := planDownloadCoverage(cal, 60_000, fetched, runs)
+	if want := []orm.MSRange{run(at(4, 9, 30), at(5, 11, 30))}; !reflect.DeepEqual(spans, want) {
+		t.Fatalf("spans = %v, want %v", spans, want)
+	}
+	if want := []orm.MSRange{run(at(5, 9, 40), at(5, 11, 20))}; !reflect.DeepEqual(holes, want) {
 		t.Fatalf("holes = %v, want %v", holes, want)
 	}
 }

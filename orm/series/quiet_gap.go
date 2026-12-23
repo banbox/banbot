@@ -4,6 +4,7 @@ import (
 	"context"
 
 	"github.com/banbox/banbot/core"
+	"github.com/banbox/banbot/market/calendar"
 	"github.com/banbox/banbot/orm"
 	ormStorage "github.com/banbox/banbot/orm/storage"
 	"github.com/banbox/banexg/errs"
@@ -13,6 +14,13 @@ import (
 // MaxQuietGapMSecs bounds the run of minutes without a trade that is taken as fetched. A longer silence may be
 // data the venue did not return, so it stays unknown and is downloaded again.
 const MaxQuietGapMSecs = int64(3600_000)
+
+// IsQuietGap reports whether the bars missing in [from, to) may be taken as minutes without a trade: the timeframe
+// is below MaxQuietGapMSecs and the calendar expects at most that much trading time there, so breaks, nights,
+// weekends and holidays do not count.
+func IsQuietGap(cal *calendar.Calendar, tfMSecs, from, to int64) bool {
+	return tfMSecs < MaxQuietGapMSecs && int64(orm.MissingBars(cal, tfMSecs, from, to))*tfMSecs <= MaxQuietGapMSecs
+}
 
 // CoverQuietGap records [from, to) of the instrument's timeFrame bars as fetched without a bar. Venues publish no
 // bar for a minute without trades; a caller may only report such a gap after a fetch of it succeeded and a later

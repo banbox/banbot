@@ -159,3 +159,31 @@ func TestFetchArchiveGapsFallBackToAPI(t *testing.T) {
 		}
 	}
 }
+
+// failingGapAPI serves an archive but no API bar, like a delisted contract.
+type failingGapAPI struct{ gappyArchive }
+
+func (e *failingGapAPI) FetchOHLCV(string, string, int64, int, map[string]interface{}) ([]*banexg.Kline, *errs.Error) {
+	return nil, errs.NewMsg(core.ErrRunTime, "symbol delisted")
+}
+
+// A failed request for an archive gap does not fail the download: the archived bars are delivered.
+func TestFetchArchiveGapApiFailureKeepsArchive(t *testing.T) {
+	const hour = int64(3600_000)
+	start := int64(1_700_000_000_000) / hour * hour
+	options := storage.KlineRuntimeOptions{ClockValid: true, NowMS: start + 24*30*hour}
+	exchange := &failingGapAPI{gappyArchive{ArchiveTestExchange: ormtest.ArchiveTestExchange{InfoX: &banexg.ExgInfo{ID: "test"}},
+		bars: []*banexg.Kline{{Time: start}, {Time: start + 5*hour}}}}
+	out := make(chan []*banexg.Kline, 100)
+	if err := FetchApiOHLCVWithOptions(context.Background(), exchange, "TEST/USDT", "1m", start, start+10*hour, out, options); err != nil {
+		t.Fatal(err)
+	}
+	close(out)
+	num := 0
+	for batch := range out {
+		num += len(batch)
+	}
+	if num != 2 {
+		t.Fatalf("delivered %d bars, want the archive's 2", num)
+	}
+}

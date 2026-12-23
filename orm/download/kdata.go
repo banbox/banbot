@@ -170,8 +170,13 @@ func fetchArchiveBars(ctx context.Context, exchange banexg.Venue, pair, timeFram
 			}
 			gap := plan
 			gap.curSince, gap.endMS = start, data[i].Time
-			if err = fetchBarBatches(ctx, exchange, pair, "", timeFrame, gap, out, cal); err != nil {
-				return curSince, false, err
+			if gapErr := fetchBarBatches(ctx, exchange, pair, "", timeFrame, gap, out, cal); gapErr != nil {
+				if ctx.Err() != nil {
+					return curSince, false, gapErr
+				}
+				// e.g. a delisted contract: publish the archive, the gap stays uncovered
+				log.Warn("fetch of an archive gap failed", zap.String("pair", pair), zap.String("tf", timeFrame),
+					zap.Int64("start", gap.curSince), zap.Int64("end", gap.endMS), zap.String("err", gapErr.Short()))
 			}
 		}
 	}
@@ -952,7 +957,7 @@ func planDownloadCoverage(cal *calendar.Calendar, tfMSecs int64, fetched, runs [
 			}
 			if prevStop == 0 {
 				span.Start = start
-			} else if quiet := tfMSecs < series.MaxQuietGapMSecs && start-prevStop <= series.MaxQuietGapMSecs; !quiet {
+			} else if !series.IsQuietGap(cal, tfMSecs, prevStop, start) {
 				holes = append(holes, orm.ExpectedHoles(cal, tfMSecs, []orm.MSRange{{Start: prevStop, Stop: start}})...)
 			}
 			prevStop, span.Stop = stop, stop
@@ -1093,13 +1098,14 @@ func (r *downloadRun) publishDownloaded(ops downloadWriteOps, marker *insMarker,
 			marker.retain()
 		}
 	}
-	// only now: the coarser bars at the edges of a hole are built from the span as fetched
+	// only now: the coarser bars at the edges of a hole are built from the span as fetched. A failed step above
+	// does not skip this, or the spans already recorded would keep claiming the holes.
 	for _, hole := range holes {
-		if outErr != nil {
-			break
-		}
-		if outErr = ops.MarkEmpty(exs, timeFrame, hole.Start, hole.Stop); outErr != nil {
+		if err := ops.MarkEmpty(exs, timeFrame, hole.Start, hole.Stop); err != nil {
 			marker.retain()
+			if outErr == nil {
+				outErr = err
+			}
 		}
 	}
 	return outErr
