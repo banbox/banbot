@@ -192,7 +192,10 @@ resend a refused command unchanged. Limit prices (not trigger levels) are tick-c
 
 Private account traffic never enters public spider broadcasts. The socket is mode 0600 and its directory must not be
 group/world writable; every client of the same OS user may operate every registered account (no multi-user or
-strategy-level authorization), and there is no network transport. Existing sockets are not unlinked or taken over;
+strategy-level authorization), and there is no network transport. That includes `reset-order-halt` and `unfreeze-risk`:
+any local client that can open the socket can already register and trade the account, so per-account authorization on
+single routes would protect nothing. Operator authentication for them is done by the callers (the Dashboard's admin role
+and password recheck, Telegram's chat allowlist). Existing sockets are not unlinked or taken over;
 shutdown unlinks only the inode it created. After a host crash, verify the old owner is stopped before removing a stale
 socket. Credential-bearing factory errors are not returned over RPC; the host logs them privately.
 
