@@ -39,7 +39,10 @@ type PriceState struct {
 	lockBars   sync.RWMutex
 	loadMu     sync.Mutex
 	lastLoadMS int64
-	parity     atomic.Pointer[map[string]struct{}]
+	// a venue rate limit on the ticker read: no further request before pausedUntilMS
+	pausedUntilMS int64
+	limitErr      *errs.Error
+	parity        atomic.Pointer[map[string]struct{}]
 }
 
 // NewPriceState creates an empty price table.
@@ -95,7 +98,8 @@ func (p *PriceState) IsParityCurrency(code string) bool {
 	return ok
 }
 
-// RefreshLatestPriceAt loads the tickers of exchange (at most every 3 seconds) and checks that ins has a valid
+// RefreshLatestPriceAt loads the tickers of exchange (at most every 3 seconds, and not before the Retry-After of a
+// rate limit has passed) and checks that ins has a valid
 // price. A ticker symbol is mapped to its instrument through the exchange's venue in the catalog.
 func (p *PriceState) RefreshLatestPriceAt(nowMS int64, exchange banexg.Venue, symbols *catalog.Catalog, ins *orm.Instrument) *errs.Error {
 	if p == nil || exchange == nil {
@@ -106,7 +110,8 @@ func (p *PriceState) RefreshLatestPriceAt(nowMS int64, exchange banexg.Venue, sy
 	}
 	p.loadMu.Lock()
 	defer p.loadMu.Unlock()
-	if p.lastLoadMS == 0 || nowMS-p.lastLoadMS >= 3000 {
+	paused := nowMS < p.pausedUntilMS
+	if !paused && (p.lastLoadMS == 0 || nowMS-p.lastLoadMS >= 3000) {
 		fetcher, err := exgvenue.Require[banexg.TickerFetcher](exchange)
 		if err != nil {
 			return err
@@ -114,6 +119,9 @@ func (p *PriceState) RefreshLatestPriceAt(nowMS int64, exchange banexg.Venue, sy
 		tickers, err := fetcher.FetchTickers(nil, map[string]interface{}{banexg.ParamQuoteOnly: true})
 		p.lastLoadMS = nowMS
 		if err != nil {
+			if pause := exgvenue.RateLimitPause(err); pause > 0 {
+				p.pausedUntilMS, p.limitErr = nowMS+pause.Milliseconds(), err
+			}
 			return err
 		}
 		for _, ticker := range tickers {
@@ -128,6 +136,9 @@ func (p *PriceState) RefreshLatestPriceAt(nowMS int64, exchange banexg.Venue, sy
 		}
 	}
 	if p.GetPriceSafeExpAt(nowMS, ins.ID, "", PriceExpireMS) <= 0 {
+		if paused {
+			return p.limitErr
+		}
 		return errs.NewMsg(errs.CodeRunTime, "no valid price for %s", ins.Symbol)
 	}
 	return nil

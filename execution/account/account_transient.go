@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/banbox/banbot/execution/ledger"
+	exgvenue "github.com/banbox/banbot/exg/venue"
 	"github.com/banbox/banbot/internal/lifecycle"
 	"github.com/banbox/banexg/errs"
 	"github.com/banbox/banexg/log"
@@ -131,18 +132,8 @@ type TransientOutage struct {
 	PauseUntilMS int64 `json:"-"`
 }
 
-// rateLimitPause is the back-off a rate-limit error asks for: the venue's
-// Retry-After when banexg carries it, else rateLimitDefaultPause.
-func RateLimitPause(err error) time.Duration {
-	var e *errs.Error
-	if !errors.As(err, &e) || e == nil || e.Code != errs.CodeRateLimit && e.Code != errs.CodeTemporarilyBanned {
-		return 0
-	}
-	if seconds, ok := e.Data.(int64); ok && seconds > 0 {
-		return time.Duration(seconds) * time.Second
-	}
-	return RateLimitDefaultPause
-}
+// RateLimitPause is the back-off a rate-limit error asks for (exg/venue.RateLimitPause).
+func RateLimitPause(err error) time.Duration { return exgvenue.RateLimitPause(err) }
 
 // noteRateLimit extends the polling pause when err is a venue rate limit.
 func (o *TransientOutage) NoteRateLimit(stage string, err error) {
