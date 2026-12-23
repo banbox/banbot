@@ -22,7 +22,7 @@ You can execute the following command to actively download candlestick data:
 
 `bot kline down --timeframes 1h,1d --timerange 20240101-20250101 --pairs BTC,ETH`
 
-A range that an earlier download found empty is requested again later; if that request fails (for example, the exchange rejects a delisted symbol), a warning is logged and the download still succeeds. A failed request for a range that was never downloaded is still an error.
+After downloading a smaller timeframe, only the larger-timeframe candles (such as 5m and 15m) that received new source candles are re-aggregated; other stored larger candles stay unchanged. A range that an earlier download found empty is requested again later; if that request fails (for example, the exchange rejects a delisted symbol), a warning is logged and the download still succeeds. A failed request for a range that was never downloaded is still an error.
 
 `--timeframes` is required; the time range and pairs can come from YAML. Use `--timerange` or a `--timestart`/`--timeend` pair. Examples assume a configured exchange, market, database, and data directory. Select configuration with `--config`; `@` paths are relative to the data directory.
 

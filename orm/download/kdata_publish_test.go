@@ -43,6 +43,7 @@ type writeOpsStub struct {
 	calls   []string
 	failAt  string
 	failErr *errs.Error
+	written []orm.MSRange // the written span of every UpdateBigHyper call
 }
 
 func (s *writeOpsStub) step(name string) *errs.Error {
@@ -68,8 +69,9 @@ func (s *writeOpsStub) MarkEmpty(_ *orm.Instrument, _ string, start, stop int64)
 func (s *writeOpsStub) CoverQuietGap(*orm.Instrument, string, int64, int64) *errs.Error {
 	return s.step("cover_gap")
 }
-func (s *writeOpsStub) UpdateBigHyper(_ *orm.Instrument, _ string, start, _ int64) *errs.Error {
-	if start == 0 {
+func (s *writeOpsStub) UpdateBigHyper(_ *orm.Instrument, _ string, fetched, written orm.MSRange) *errs.Error {
+	s.written = append(s.written, written)
+	if fetched.Start == 0 {
 		return s.step("hyper0")
 	}
 	return s.step("hyper")
@@ -197,5 +199,22 @@ func TestPublishDownloadedMarksUnfetchedShortGaps(t *testing.T) {
 	}
 	if last := ops.calls[len(ops.calls)-1]; last != "empty 2-3" {
 		t.Fatalf("calls = %v", ops.calls)
+	}
+}
+
+// Coarser bars are rebuilt from the first to the last bar stored inside each fetched range, not over the range.
+func TestPublishDownloadedAggregatesWrittenSpans(t *testing.T) {
+	const m = int64(60_000)
+	span := func(a, b int64) orm.MSRange { return orm.MSRange{Start: a * m, Stop: b * m} }
+	res := pipelineResult{saveNum: 5, realStart: 10 * m, realEnd: 2040 * m,
+		succDown: []orm.MSRange{span(1, 1000), span(1500, 1600), span(2000, 3000)},
+		runs:     []orm.MSRange{span(10, 20), span(30, 40), span(2000, 2041)}}
+	ops := &writeOpsStub{}
+	run := &downloadRun{exs: &orm.Instrument{ID: 7}, timeFrame: "1m"}
+	if err := run.publishDownloaded(ops, &insMarker{}, res, nil); err != nil {
+		t.Fatal(err)
+	}
+	if want := []orm.MSRange{span(10, 40), {}, span(2000, 2041)}; !reflect.DeepEqual(ops.written, want) {
+		t.Fatalf("written = %v, want %v", ops.written, want)
 	}
 }

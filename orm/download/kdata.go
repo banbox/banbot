@@ -1083,7 +1083,7 @@ type downloadWriteOps interface {
 	UpdateKRange(exs *orm.Instrument, timeFrame string, startMS, endMS int64) *errs.Error
 	MarkEmpty(exs *orm.Instrument, timeFrame string, startMS, endMS int64) *errs.Error
 	CoverQuietGap(exs *orm.Instrument, timeFrame string, from, to int64) *errs.Error
-	UpdateBigHyper(exs *orm.Instrument, timeFrame string, startMS, endMS int64) *errs.Error
+	UpdateBigHyper(exs *orm.Instrument, timeFrame string, fetched, written orm.MSRange) *errs.Error
 }
 
 type seriesWriteOps struct {
@@ -1115,8 +1115,8 @@ func (o seriesWriteOps) CoverQuietGap(exs *orm.Instrument, timeFrame string, fro
 	return series.On(o.sess).CoverQuietGap(o.ctx, exs, timeFrame, from, to)
 }
 
-func (o seriesWriteOps) UpdateBigHyper(exs *orm.Instrument, timeFrame string, startMS, endMS int64) *errs.Error {
-	return series.On(o.sess).UpdateBigHyper(o.ctx, exs, timeFrame, startMS, endMS)
+func (o seriesWriteOps) UpdateBigHyper(exs *orm.Instrument, timeFrame string, fetched, written orm.MSRange) *errs.Error {
+	return series.On(o.sess).UpdateBigHyperWritten(o.ctx, exs, timeFrame, fetched, written)
 }
 
 // publishDownloaded makes what the pipeline stored visible and records it: it waits until the last stored bar is
@@ -1126,15 +1126,14 @@ func (o seriesWriteOps) UpdateBigHyper(exs *orm.Instrument, timeFrame string, st
 func (r *downloadRun) publishDownloaded(ops downloadWriteOps, marker *insMarker, res pipelineResult, cal *calendar.Calendar) *errs.Error {
 	exs, timeFrame := r.exs, r.timeFrame
 	var outErr *errs.Error
-	var holes []orm.MSRange
+	tfMSecs := int64(utils2.TFToSecs(timeFrame) * 1000)
+	// per fetched range, from its first to its last stored bar
+	spans, holes := planDownloadCoverage(cal, tfMSecs, res.succDown, res.runs)
 	if res.saveNum > 0 {
 		if waitErr := ops.AwaitKlineTimestamp(exs.ID, timeFrame, res.realEnd); waitErr != nil {
 			marker.retain()
 			return waitErr
 		}
-		tfMSecs := int64(utils2.TFToSecs(timeFrame) * 1000)
-		var spans []orm.MSRange
-		spans, holes = planDownloadCoverage(cal, tfMSecs, res.succDown, res.runs)
 		// after the quiet gaps: marking them empty overrides any tolerance
 		holes = append(holes, res.unfetched...)
 		for _, span := range spans {
@@ -1161,9 +1160,20 @@ func (r *downloadRun) publishDownloaded(ops downloadWriteOps, marker *insMarker,
 			}
 		}
 	}
+	if res.saveNum == 0 {
+		holes = nil
+	}
 	if outErr == nil {
 		outErr = updateDownloadedRanges(res.succDown, func(item orm.MSRange) *errs.Error {
-			return ops.UpdateBigHyper(exs, timeFrame, item.Start, item.Stop)
+			// coarser bars are rebuilt only where this download stored source bars
+			var written orm.MSRange
+			for _, span := range spans {
+				if span.Start >= item.Start && span.Stop <= item.Stop {
+					written = span
+					break
+				}
+			}
+			return ops.UpdateBigHyper(exs, timeFrame, item, written)
 		})
 		if outErr != nil {
 			marker.retain()

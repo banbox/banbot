@@ -848,22 +848,90 @@ func (q Store) UpdateBigHyper(ctx context.Context, exs *orm.Instrument, timeFram
 	return nil
 }
 
+// UpdateBigHyperWritten rebuilds the coarser timeframes after a download of fetched stored bars of timeFrame only
+// inside written, the [first bar, end of last bar) span of what it stored (zero: nothing). Unlike UpdateBigHyper,
+// buckets outside written keep their stored bars, which may have come from the venue directly. A bucket the fetched
+// range starts inside of is also built when it has no bar yet: the download may have completed it without
+// storing a bar in it.
+func (q Store) UpdateBigHyperWritten(ctx context.Context, exs *orm.Instrument, timeFrame string, fetched, written orm.MSRange) *errs.Error {
+	tfMSecs := int64(utils2.TFToSecs(timeFrame) * 1000)
+	cal := ormCatalog.On(q.Queries).CalendarOf(exs)
+	delistMS, delistErr := q.SeriesBackend().DelistMS(ctx, q.Queries, exs.ID, exs)
+	if delistErr != nil {
+		return delistErr
+	}
+	aggTfs := map[string]bool{timeFrame: true}
+	for _, item := range orm.AggList {
+		if item.MSecs <= tfMSecs || !aggTfs[item.AggSource(cal)] {
+			continue
+		}
+		aggTfs[item.TimeFrame] = true
+		grid := cal.Bind(item.MSecs)
+		closedEnd := aggClosedEnd(cal, item.MSecs, fetched.Stop, delistMS)
+		var start, end int64
+		if written.Stop > written.Start {
+			start = grid.Align(written.Start)
+			end = min(grid.Next(grid.Align(cal.Bind(tfMSecs).Prev(written.Stop))), closedEnd)
+		}
+		head := grid.Align(fetched.Start)
+		if headEnd := min(grid.Next(head), closedEnd); head < fetched.Start && head < headEnd && (start >= end || head < start) {
+			has, err := q.hasStoredBar(ctx, exs, item.TimeFrame, head, headEnd)
+			if err != nil {
+				return err
+			}
+			if !has {
+				if start < end && headEnd >= start {
+					start = head
+				} else if err = q.refreshAggWindow(ctx, item, exs, cal, head, headEnd, "", delistMS); err != nil {
+					return err
+				}
+			}
+		}
+		if start < end {
+			if err := q.refreshAggWindow(ctx, item, exs, cal, start, end, "", delistMS); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// hasStoredBar reports whether timeFrame holds a bar labelled inside [startMS, endMS). The table's pending writes
+// are applied first (QuestDB WAL): a lagging read would let the bar be overwritten; on timeout nothing is written.
+func (q Store) hasStoredBar(ctx context.Context, exs *orm.Instrument, timeFrame string, startMS, endMS int64) (bool, *errs.Error) {
+	if err := q.SeriesBackend().AwaitTableWal(ctx, q.Queries, exs.BarTable(timeFrame),
+		fmt.Sprintf("stored bar sid=%d tf=%s", exs.ID, timeFrame)); err != nil {
+		return false, storage.NewDbErr(core.ErrDbReadFail, err)
+	}
+	times, err := q.GetKLineTimes(ctx, exs.ID, timeFrame, startMS, endMS)
+	return len(times) > 0, err
+}
+
+// aggClosedEnd is the end of the buckets of length tfMSecs that source data up to orgEndMS completes: unfinished
+// ones are left out, except the last bar of a market that ended inside it.
+func aggClosedEnd(cal *calendar.Calendar, tfMSecs, orgEndMS, delistMS int64) int64 {
+	grid := cal.Bind(tfMSecs)
+	endMS := grid.Align(orgEndMS)
+	if cal.Full() {
+		return aggregateEndForTerminalDelist(orgEndMS, endMS, delistMS, tfMSecs)
+	}
+	if orgEndMS >= delistMS && delistMS > endMS && delistMS < grid.BarEnd(endMS) {
+		return grid.Next(endMS)
+	}
+	return endMS
+}
+
 func (q Store) refreshAgg(ctx context.Context, item *orm.KlineAgg, sid int32, orgStartMS, orgEndMS int64, aggFrom string, isCont bool) *errs.Error {
 	tfMSecs := item.MSecs
 	exs := q.SymbolByID(sid)
 	cal := ormCatalog.On(q.Queries).CalendarOf(exs)
 	startMS := cal.Bind(tfMSecs).Align(orgStartMS)
-	endMS := cal.Bind(tfMSecs).Align(orgEndMS)
+	var endMS int64
 	delistMS, delistErr := q.SeriesBackend().DelistMS(ctx, q.Queries, sid, exs)
 	if delistErr != nil {
 		return delistErr
 	}
-	if cal.Full() {
-		endMS = aggregateEndForTerminalDelist(orgEndMS, endMS, delistMS, tfMSecs)
-	} else if orgEndMS >= delistMS && delistMS > endMS && delistMS < cal.Bind(tfMSecs).BarEnd(endMS) {
-		// The market ended inside this bar: its partial last bar is real data.
-		endMS = cal.Bind(tfMSecs).Next(endMS)
-	}
+	endMS = aggClosedEnd(cal, tfMSecs, orgEndMS, delistMS)
 	if startMS == endMS && endMS < orgStartMS {
 		// 没有出现新的完成的bar数据，无需更新
 		// 前2个相等，说明：插入的数据所属bar尚未完成。
@@ -872,7 +940,14 @@ func (q Store) refreshAgg(ctx context.Context, item *orm.KlineAgg, sid int32, or
 	}
 	// It is possible that startMs happens to be the beginning of the next bar, and the previous one requires -1
 	// 有可能startMs刚好是下一个bar的开始，前一个需要-1
-	aggStart := cal.Bind(tfMSecs).Prev(startMS)
+	return q.refreshAggWindow(ctx, item, exs, cal, cal.Bind(tfMSecs).Prev(startMS), endMS, aggFrom, delistMS)
+}
+
+// refreshAggWindow rebuilds the bars of item labelled inside [aggStart, endMS), extended over the parts beyond
+// the stored coarse range that would otherwise leave a void.
+func (q Store) refreshAggWindow(ctx context.Context, item *orm.KlineAgg, exs *orm.Instrument, cal *calendar.Calendar,
+	aggStart, endMS int64, aggFrom string, delistMS int64) *errs.Error {
+	sid := exs.ID
 	oldStart, oldEnd := q.GetKlineRange(ctx, sid, item.TimeFrame)
 	if oldStart > 0 && oldEnd > oldStart {
 		// Avoid voids or data errors

@@ -1,10 +1,12 @@
 package download
 
 import (
+	"context"
 	"testing"
 
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/orm/ormtest"
+	"github.com/banbox/banbot/orm/series"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
 )
@@ -27,6 +29,44 @@ func (c *pendingCase) venueOf(spans ...[2]int) *ormtest.RealDBGapVenue {
 		bars = append(bars, c.bars(s[0], s[1])...)
 	}
 	return &ormtest.RealDBGapVenue{InfoX: &banexg.ExgInfo{ID: "p26"}, Bars: map[string][]*banexg.Kline{pendingTF: bars}}
+}
+
+// opens reads the stored bars of tf in the job window as minute offset -> open price.
+func (c *pendingCase) opens(tf string) map[int]float64 {
+	c.t.Helper()
+	bars, err := series.On(c.sess).QueryOHLCV(context.Background(), c.ins, tf, c.start, c.stop(), 0, false)
+	if err != nil {
+		c.t.Fatal(err)
+	}
+	out := map[int]float64{}
+	for _, k := range bars {
+		out[int((k.Time-c.start)/60_000)] = k.Open
+	}
+	return out
+}
+
+func (c *pendingCase) wantOpens(tf string, want map[int]float64) {
+	c.t.Helper()
+	var got map[int]float64
+	ok := false
+	defer func() {
+		if !ok {
+			c.t.Logf("%s opens = %v, want %v", tf, got, want)
+		}
+	}()
+	ormtest.RealDBEventually(c.t, tf+" bars", func() bool {
+		got = c.opens(tf)
+		if len(got) != len(want) {
+			return false
+		}
+		for k, v := range want {
+			if got[k] != v {
+				return false
+			}
+		}
+		return true
+	})
+	ok = true
 }
 
 func TestRealDBHoleAndCoarseBarsQuest(t *testing.T)     { runHoleAndCoarseBars(t, true) }
@@ -59,4 +99,76 @@ func runHoleAndCoarseBars(t *testing.T, quest bool) {
 		}
 	})
 
+	t.Run("first download builds every coarse bar", func(t *testing.T) {
+		c := newCase(120)
+		c.t = t
+		if _, err := c.downloadRange(c.venueOf([2]int{0, 120}), 0, 120); err != nil {
+			t.Fatal(err)
+		}
+		for tf, size := range map[string]int{"5m": 5, "15m": 15} {
+			want := map[int]float64{}
+			for i := 0; i < 120; i += size {
+				want[i] = 100 + float64(i)
+			}
+			c.wantOpens(tf, want)
+		}
+	})
+
+	t.Run("venue coarse bars stay where nothing was stored", func(t *testing.T) {
+		c := newCase(60)
+		c.t = t
+		var direct []*banexg.Kline
+		for i := 0; i < 60; i += 5 {
+			direct = append(direct, &banexg.Kline{Time: c.start + int64(i)*60_000, Open: 9000, High: 9001, Low: 8999, Close: 9000, Volume: 1})
+		}
+		if _, err := series.On(c.sess).InsertKLinesAuto(context.Background(), "5m", c.ins, direct, false); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := c.downloadRange(c.venueOf([2]int{20, 30}), 0, 60); err != nil {
+			t.Fatal(err)
+		}
+		want := map[int]float64{}
+		for i := 0; i < 60; i += 5 {
+			want[i] = 9000
+		}
+		want[20], want[25] = 120, 125
+		c.wantOpens("5m", want)
+	})
+
+	t.Run("the bar before the downloaded range is left alone", func(t *testing.T) {
+		c := newCase(60)
+		c.t = t
+		if _, err := c.downloadRange(c.venueOf([2]int{0, 30}), 0, 30); err != nil {
+			t.Fatal(err)
+		}
+		// the venue's own 5m bar differs from the 1m aggregate
+		direct := &banexg.Kline{Time: c.start + 25*60_000, Open: 9000, High: 9001, Low: 8999, Close: 9000, Volume: 1}
+		if _, err := series.On(c.sess).InsertKLines(context.Background(), "5m", c.ins.ID, []*banexg.Kline{direct}); err != nil {
+			t.Fatal(err)
+		}
+		want := map[int]float64{0: 100, 5: 105, 10: 110, 15: 115, 20: 120, 25: 9000}
+		c.wantOpens("5m", want)
+		if _, err := c.downloadRange(c.venueOf([2]int{30, 60}), 30, 60); err != nil {
+			t.Fatal(err)
+		}
+		for i := 30; i < 60; i += 5 {
+			want[i] = 100 + float64(i)
+		}
+		c.wantOpens("5m", want)
+	})
+
+	t.Run("bucket completed without a new bar", func(t *testing.T) {
+		c := newCase(30)
+		c.t = t
+		venue := c.venueOf([2]int{0, 13}, [2]int{15, 30})
+		if _, err := c.downloadRange(c.venueOf([2]int{0, 13}), 0, 13); err != nil {
+			t.Fatal(err)
+		}
+		c.wantOpens("5m", map[int]float64{0: 100, 5: 105})
+		if _, err := c.downloadRange(venue, 0, 30); err != nil {
+			t.Fatal(err)
+		}
+		c.wantOpens("5m", map[int]float64{0: 100, 5: 105, 10: 110, 15: 115, 20: 120, 25: 125})
+		c.wantOpens("15m", map[int]float64{0: 100, 15: 115})
+	})
 }
