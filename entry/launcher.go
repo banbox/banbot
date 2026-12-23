@@ -198,6 +198,9 @@ func (l *Launcher) Open(ctx context.Context, robot LiveRobot) (handle *LiveHandl
 	if err = l.startShell(ctx, h, robot); err != nil {
 		return nil, err
 	}
+	if l.Plan.Services.Notifier {
+		h.push(startFreezeWatch(ctx, rt, robot.Account))
+	}
 	return h, nil
 }
 

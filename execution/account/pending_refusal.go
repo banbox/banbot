@@ -173,13 +173,13 @@ func (s *SharedAccount) endRefusedPending(ctx context.Context, refused []refused
 		case r.Kind == ledger.EntryIntent:
 			log.Warn("execution: the venue refused an order; its pending entry ended and is not retried", fields...)
 		case r.retried && canceled:
-			log.Error("execution: a stop-loss/take-profit order of the robot was cancelled on the exchange; the position is still open and the protection is sent again after a pause", fields...)
+			log.Error("execution: a stop-loss/take-profit order of the robot was cancelled on the exchange; the position is still open and the protection is sent again after a pause", append(fields, alertField())...)
 		case r.retried:
 			log.Warn("execution: the venue refused a stop-loss/take-profit order; it is sent again after a pause", fields...)
 		case canceled:
-			log.Error("execution: an exit order of the robot was cancelled on the exchange; the position is still open and this exit is not placed again", fields...)
+			log.Error("execution: an exit order of the robot was cancelled on the exchange; the position is still open and this exit is not placed again", append(fields, alertField())...)
 		default:
-			log.Error("execution: the venue refused an exit order; the position is still open and this exit is not retried", fields...)
+			log.Error("execution: the venue refused an exit order; the position is still open and this exit is not retried", append(fields, alertField())...)
 		}
 	}
 	return nil
