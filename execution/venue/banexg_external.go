@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/banbox/banbot/execution/account"
 	"github.com/banbox/banbot/execution/dnum"
@@ -167,6 +168,9 @@ func externalTradeEvents(raw *banexg.Order, instrument ledger.Instrument, totals
 // externalScanLimit bounds the orders one instrument's history scan reads.
 const externalScanLimit = 500
 
+// externalScanLookback bounds how far back ExternalFills reads; older differences must be settled by hand.
+const externalScanLookback = 90 * 24 * time.Hour
+
 // ExternalFills lists the finished orders of the instruments, created since sinceMS and not placed by this
 // execution account, with their exact trades. An order whose history is incomplete fails the whole call: the
 // ledger is only aligned with fills the venue proves completely. A working external order is reported as such.
@@ -185,12 +189,16 @@ func (a *BanexgAdapter) ExternalFills(ctx context.Context, instruments []string,
 		}
 	}
 	sort.Strings(symbols)
+	// the history is read window by window: an account never reconciled would otherwise page from 1970
+	now := time.Now().UnixMilli()
+	sinceMS = max(sinceMS, now-externalScanLookback.Milliseconds())
 	var result []account.ExternalOrderFills
 	for _, symbol := range symbols {
 		instrument := a.bySymbol[symbol]
 		params := a.params(ctx)
 		// venues that limit one history request to a window page through it
 		params[banexg.ParamLoopIntv] = int64(7 * 24 * 60 * 60 * 1000)
+		params[banexg.ParamUntil] = now
 		var orders []*banexg.Order
 		if err := a.invoke(ctx, func() error {
 			fetcher, err := exgvenue.Require[banexg.OrderFetcher](a.exchange)
