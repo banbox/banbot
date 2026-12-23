@@ -24,6 +24,7 @@ type entry.BoundsError internal
 type entry.NoDecisionError internal
 type entry.PlanError internal
 type entry.UnknownPolicyError internal
+type entry.oldContractUnitsError internal
 type execution/account.RegistrationRefusedError registration_change_refused
 type execution/account.SettleDeliveryError internal
 type execution/account.SettleProtocolError internal
