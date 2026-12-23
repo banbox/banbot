@@ -78,7 +78,8 @@ func (r *venueReader) Ticker(ctx context.Context, q script.MarketQuery) (script.
 	if !ok {
 		return script.Ticker{}, marketErr("ticker", q.Symbol, errors.New("the venue serves no tickers"))
 	}
-	t, e := fetcher.FetchTicker(q.Symbol, map[string]interface{}{banexg.ParamContext: ctx})
+	// banexg keeps a 24h ticker on disk for 30 minutes: a stop or an alert must see the price of now
+	t, e := fetcher.FetchTicker(q.Symbol, map[string]interface{}{banexg.ParamContext: ctx, banexg.ParamNoCache: true})
 	if e != nil {
 		return script.Ticker{}, marketErr("ticker", q.Symbol, e)
 	}
@@ -109,7 +110,7 @@ func (r *venueReader) Funding(ctx context.Context, q script.MarketQuery) (*scrip
 		if !ok {
 			return nil, marketErr("funding", q.Symbol, errors.New("the venue serves no funding rates"))
 		}
-		rate, e := fetcher.FetchFundingRate(q.Symbol, map[string]interface{}{banexg.ParamContext: ctx})
+		rate, e := fetcher.FetchFundingRate(q.Symbol, map[string]interface{}{banexg.ParamContext: ctx, banexg.ParamNoCache: true})
 		if e != nil {
 			return nil, marketErr("funding", q.Symbol, e)
 		}
