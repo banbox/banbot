@@ -264,9 +264,43 @@ type Result struct {
 	Notices  []Notice      `json:"notices,omitempty"`
 	Intents  []Intent      `json:"intents,omitempty"`
 	UI       []UICmd       `json:"ui,omitempty"`
+	KV       []KVOp        `json:"kv,omitempty"` // captured ctx.kv writes; a dry-run host applies them itself
 	Duration time.Duration `json:"duration_ns"`
 	Hash     string        `json:"hash"`
 	DryRun   bool          `json:"dry_run,omitempty"` // effects were captured, not dispatched
+}
+
+// KVOp is one ctx.kv write of a call.
+type KVOp struct {
+	Key    string `json:"key"`
+	Value  any    `json:"value,omitempty"`
+	Delete bool   `json:"delete,omitempty"`
+}
+
+// Position is one open order tracked by the engine, the element of ctx.query.positions() in signal scripts.
+type Position struct {
+	ID         int64    `json:"id"`
+	Symbol     string   `json:"symbol"`
+	Short      bool     `json:"short"`
+	Strategy   string   `json:"strategy"`
+	EnterPrice float64  `json:"enterPrice"`
+	Amount     float64  `json:"amount"` // amount still held
+	EnterAt    int64    `json:"enterAt"`
+	ProfitRate *float64 `json:"profitRate"` // leveraged return of the engine; null before the entry fills
+	Profit     float64  `json:"profit"`
+	Leverage   float64  `json:"leverage"`
+	StopPrice  float64  `json:"stopPrice"` // 0: no stop
+}
+
+// Map is the script view of p, with the JSON field names.
+func (p Position) Map() map[string]any {
+	var rate any
+	if p.ProfitRate != nil {
+		rate = *p.ProfitRate
+	}
+	return map[string]any{"id": p.ID, "symbol": p.Symbol, "short": p.Short, "strategy": p.Strategy,
+		"enterPrice": p.EnterPrice, "amount": p.Amount, "enterAt": p.EnterAt, "profitRate": rate,
+		"profit": p.Profit, "leverage": p.Leverage, "stopPrice": p.StopPrice}
 }
 
 // ScriptError is a structured, Agent-friendly error.

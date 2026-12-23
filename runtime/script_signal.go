@@ -24,6 +24,7 @@ import (
 	"github.com/banbox/banbot/script"
 	"github.com/banbox/banbot/script/hosts"
 	scriptsignal "github.com/banbox/banbot/script/signal"
+	"github.com/banbox/banbot/script/stratjs"
 	"github.com/banbox/banexg/errs"
 	"github.com/banbox/banexg/log"
 	"go.uber.org/zap"
@@ -40,7 +41,7 @@ type ScriptSignalOptions struct {
 	// Activations, when set, is the store the runtimes of one process share; nil opens Dir/activations.json,
 	// which is only right for a single account.
 	Activations *scriptsignal.ActivationStore
-	// Query is the read-only account/order face bound into ctx.query (optional).
+	// Query overrides ctx.query; default: the orders and balance of the activation's account in this runtime.
 	Query script.Querier
 	// Send overrides notification delivery (default: the runtime session).
 	Send func(map[string]interface{})
@@ -132,6 +133,11 @@ func newScriptSignal(deps *biz.RuntimeDeps, opts ScriptSignalOptions, p scriptSi
 	ropt.Reader = p.reader
 	ropt.NewData = p.newData
 	ropt.Query = opts.Query
+	if opts.Query == nil {
+		ropt.QueryFor = func(a scriptsignal.Activation) script.Querier { return scriptAccountQuerier(deps, s.accountOf(a)) }
+	}
+	ropt.Indicators = stratjs.BarsTA
+	ropt.KV = scriptsignal.NewFileKVStore(filepath.Join(dir, "kv"))
 	ropt.Notify = s.notify
 	ropt.Intents = scriptIntentSink{s}
 	ropt.Failures = registryFailures{opts.Registry}

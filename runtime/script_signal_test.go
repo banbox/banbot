@@ -25,8 +25,12 @@ const sigHour = int64(3600_000)
 
 type sigRows struct{}
 
-func (sigRows) ClosedBars(_ context.Context, _, _ string, open int64, _ int) ([]map[string]any, error) {
-	return []map[string]any{{"time": open, "close": 1.0}}, nil
+func (sigRows) ClosedBars(_ context.Context, _, _ string, open int64, limit int) ([]map[string]any, error) {
+	rows := make([]map[string]any, limit)
+	for i := range rows {
+		rows[i] = map[string]any{"time": open - int64(limit-1-i)*sigHour, "open": 1.0, "high": 1.0, "low": 1.0, "close": 1.0, "volume": 1.0}
+	}
+	return rows, nil
 }
 
 type sigEnv struct {
@@ -40,6 +44,7 @@ type sigEnv struct {
 	sig   *ScriptSignal
 	svc   *ctl.RemoteCommandService
 	deps  *biz.RuntimeDeps
+	wire  func() // extends deps before the runner starts
 }
 
 func newSigEnv(t *testing.T) *sigEnv {
@@ -57,6 +62,9 @@ func (e *sigEnv) start() {
 
 		Trading:  biz.NewTradingState(),
 		Accounts: rtenv.NewAccountBook(map[string]*config.AccountConfig{"acc": {}}), DefaultAccount: "acc",
+	}
+	if e.wire != nil {
+		e.wire()
 	}
 	sig, err := newScriptSignal(e.deps, ScriptSignalOptions{
 		Registry: e.reg, Store: e.store, Dir: e.dir + "/sig",
@@ -132,6 +140,24 @@ func (e *sigEnv) waitHash(want string) {
 		time.Sleep(5 * time.Millisecond)
 	}
 	e.t.Fatalf("runner never reached hash %s: %+v", want, e.sig.runner.Status())
+}
+
+// waitText2 waits for substr in a message after the first skip ones.
+func (e *sigEnv) waitText2(skip int, substr string) {
+	e.t.Helper()
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		if texts := e.texts(); len(texts) > skip {
+			for _, x := range texts[skip:] {
+				if strings.Contains(x, substr) {
+					return
+				}
+			}
+		}
+		e.bar()
+		time.Sleep(15 * time.Millisecond)
+	}
+	e.t.Fatalf("no new message containing %q, got %v", substr, e.texts())
 }
 
 const sigSrcA = `const meta={name:'sig',slot:'signal',version:1,capabilities:['notify']};

@@ -763,7 +763,7 @@ func (inst *instance) kvSet(c goja.FunctionCall) goja.Value {
 		cs.kvOver = map[string]kvVal{}
 	}
 	cs.kvOver[k] = kvVal{val: clean}
-	cs.kvOps = append(cs.kvOps, kvOp{key: k, val: clean})
+	cs.kvOps = append(cs.kvOps, KVOp{Key: k, Value: clean})
 	return goja.Undefined()
 }
 
@@ -780,7 +780,7 @@ func (inst *instance) kvDelete(c goja.FunctionCall) goja.Value {
 		cs.kvOver = map[string]kvVal{}
 	}
 	cs.kvOver[k] = kvVal{del: true}
-	cs.kvOps = append(cs.kvOps, kvOp{key: k, delete: true})
+	cs.kvOps = append(cs.kvOps, KVOp{Key: k, Delete: true})
 	return goja.Undefined()
 }
 

@@ -43,7 +43,7 @@ function run(ctx) { /* ... */ }
 
 ## 效应与失败语义
 
-- ctx.notify/enter/exit/ui/kv.set 只收集进 `Result`。`dryRun=false` 且调用成功后才按 KV → Notify → Intents → UI 顺序分发；失败/超时/limit 的调用不产生任何分发。`dryRun=true` 永不调用 Providers 的写接口。KV 在同一次调用内读自己的写入。
+- ctx.notify/enter/exit/ui/kv.set 只收集进 `Result`。`dryRun=false` 且调用成功后才按 KV → Notify → Intents → UI 顺序分发；失败/超时/limit 的调用不产生任何分发。`dryRun=true` 永不调用 Providers 的写接口。KV 在同一次调用内读自己的写入，捕获的写入同时列在 `Result.KV`。信号运行器用 `dryRun=true` 调用，成功后自行保存 `Result.KV` 并分发效应。
 - 限制：Notice/Intent/UI/KV 写各 100 条；日志 200 行/16KiB（Pure 槽丢弃日志）；输出 JSON ≤1MiB；调用栈深 1000；单次读取行数 50 万；源码 256KiB。超限为 `kind=limit`，且不可被脚本 try/catch 吞掉。
 - 超时用 `time.AfterFunc + vm.Interrupt`（`kind=timeout`，运行时实例被丢弃重建）；宿主 panic 被回收为 `kind=runtime`。
 - `ScriptError.Kind`：syntax / meta / capability / timeout / runtime / output / data_missing / limit，带行列与可操作 Hint。

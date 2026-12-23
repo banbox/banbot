@@ -300,12 +300,6 @@ func topLevelError(err error, impl *programImpl, src string) *ScriptError {
 
 // ---------------------------------------------------------------- instances
 
-type kvOp struct {
-	key    string
-	val    any
-	delete bool
-}
-
 type kvVal struct {
 	val any
 	del bool
@@ -327,7 +321,7 @@ type callState struct {
 	notes    []Notice
 	ints     []Intent
 	uis      []UICmd
-	kvOps    []kvOp
+	kvOps    []KVOp
 	kvOver   map[string]kvVal
 	rows     int
 	fatal    *ScriptError
@@ -726,7 +720,7 @@ func (p *Program) Call(ctx context.Context, in CallInput, dryRun bool) (res *Res
 				Hint: "只返回需要的行/列，或在脚本里先聚合再返回"}
 		}
 	}
-	res = &Result{Output: out, Logs: cs.logs, Notices: cs.notes, Intents: cs.ints, UI: cs.uis,
+	res = &Result{Output: out, Logs: cs.logs, Notices: cs.notes, Intents: cs.ints, UI: cs.uis, KV: cs.kvOps,
 		Hash: p.Hash, DryRun: dryRun}
 	if !dryRun {
 		if derr := dispatch(ctx, cs, p); derr != nil {
@@ -748,10 +742,10 @@ func dispatch(ctx context.Context, cs *callState, p *Program) error {
 	}
 	if pv.KV != nil {
 		for _, op := range cs.kvOps {
-			if op.delete {
-				keep(pv.KV.Delete(ctx, op.key))
+			if op.Delete {
+				keep(pv.KV.Delete(ctx, op.Key))
 			} else {
-				keep(pv.KV.Set(ctx, op.key, op.val))
+				keep(pv.KV.Set(ctx, op.Key, op.Value))
 			}
 		}
 	}

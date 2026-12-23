@@ -122,8 +122,11 @@ function filter(ctx){ return ctx.pairs.filter(p => String(p.symbol||p).startsWit
 	})
 	add(SlotSpec{
 		Slot: SlotSignal, Entry: "onBar", Timeout: 2 * time.Second,
-		Allowed:  []Capability{CapDataRead, CapQuery, CapNotify, CapTrade, CapKV},
-		InputDoc: ctxCommonDoc + `signal 入口：function onBar(ctx)，在 bar 收盘后周期触发。ctx.symbol/ctx.tf/ctx.bars 等由宿主提供，只含已收盘数据。`,
+		Allowed: []Capability{CapDataRead, CapQuery, CapNotify, CapTrade, CapKV},
+		InputDoc: ctxCommonDoc + `signal 入口：function onBar(ctx)，在 bar 收盘后周期触发。ctx.symbol/ctx.tf/ctx.bar/ctx.bars 等由宿主提供，只含已收盘数据；ctx.bars 的根数为 meta.warmup（<=1000）。
+- ctx.ta：方法与策略脚本相同（sma/ema/rsi/atr/macd/boll/cross/get…），在 ctx.bars 上计算末根的值，历史不足返回 NaN（按需调大 meta.warmup）。
+- ctx.query（能力 query，仅本账户）：positions() → [{id,symbol,short,strategy,enterPrice,amount,enterAt,profitRate(含杠杆，未成交为 null),profit,leverage,stopPrice(0 表示无)}]；orders({...})；balance() → {account,base,items:[{currency,total,free,used}]}。
+- ctx.kv（能力 kv）：按脚本持久化，热更新与重启后保留，停用脚本时删除；最多 1000 个键。`,
 		OutputDoc: `可返回 undefined；效应通过 ctx.notify / ctx.enter / ctx.exit 产生。
 最小示例：
 const meta = {name:'rsi_alert', slot:'signal', capabilities:['notify']};

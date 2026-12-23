@@ -36,7 +36,13 @@ type Options struct {
 	// reader) and takes precedence over Data.
 	NewData func() script.DataReader
 	Query   script.Querier
-	Notify  NotifySink
+	// QueryFor, when set, builds ctx.query for an activation (bound to its account) and takes precedence over Query.
+	QueryFor func(Activation) script.Querier
+	// Indicators, when set, builds ctx.ta over the closed bars of a call (stratjs.BarsTA in live wiring).
+	Indicators func(symbol, tf string, bars []map[string]any) any
+	// KV persists ctx.kv; nil keeps it in memory.
+	KV     KVStore
+	Notify NotifySink
 	// Intents receives authorized trade intents. Nil drops them (counted as blocked).
 	Intents  IntentSink
 	Failures FailureReporter
@@ -98,6 +104,9 @@ func (o *Options) defaults() {
 	}
 	if o.State == nil {
 		o.State = NewMemStateStore()
+	}
+	if o.KV == nil {
+		o.KV = NewFileKVStore("")
 	}
 }
 
@@ -406,8 +415,11 @@ func (r *Runner) Remove(id string) {
 	r.thr.forget(id + "|")
 }
 
-// Purge forgets the persisted ctx.state of a script that is gone for good.
-func (r *Runner) Purge(id string) { _ = r.opt.State.Delete(id) }
+// Purge forgets the persisted ctx.state and ctx.kv of a script that is gone for good.
+func (r *Runner) Purge(id string) {
+	_ = r.opt.State.Delete(id)
+	_ = r.opt.KV.Delete(id)
+}
 
 func (r *Runner) retire(e *entry) {
 	e.mu.Lock()
@@ -613,6 +625,7 @@ func (r *Runner) run(e *entry, spec *Spec, j job) (err error) {
 			bars[i] = row
 		}
 		input["bars"], input["bar"] = bars, rows[len(rows)-1]
+		r.bindTA(input, j, rows)
 		input["barTime"], input["barEnd"] = j.open, j.end
 	} else {
 		if j.tf != "" && r.opt.Reader != nil && j.pair != "" {
@@ -625,6 +638,7 @@ func (r *Runner) run(e *entry, spec *Spec, j job) (err error) {
 					bars[i] = row
 				}
 				input["bars"], input["bar"] = bars, rows[len(rows)-1]
+				r.bindTA(input, j, rows)
 			}
 		}
 		input["fireTime"] = j.end
@@ -648,7 +662,7 @@ func (r *Runner) run(e *entry, spec *Spec, j job) (err error) {
 	in := script.CallInput{
 		Slot: script.SlotSignal, Input: input, State: state, AsOfMS: asOf, Seed: int64(h.Sum64() >> 1),
 		Timeout: r.opt.RunTimeout, Granted: spec.Act.Capabilities,
-		Providers: script.Providers{Data: data, Query: r.opt.Query},
+		Providers: script.Providers{Data: data, Query: r.querier(spec.Act), KV: kvView{r.opt.KV, spec.ID}},
 	}
 	callCtx, cancel := context.WithTimeout(ctx, r.opt.RunTimeout+time.Second)
 	defer cancel()
@@ -661,8 +675,26 @@ func (r *Runner) run(e *entry, spec *Spec, j job) (err error) {
 			log.Warn("script signal: save state fail", zap.String("script", spec.ID), zap.Error(serr))
 		}
 	}
+	if len(res.KV) > 0 {
+		if err := r.opt.KV.Apply(spec.ID, res.KV); err != nil {
+			return err
+		}
+	}
 	r.applyEffects(e, spec, j, res)
 	return nil
+}
+
+func (r *Runner) querier(act Activation) script.Querier {
+	if r.opt.QueryFor != nil {
+		return r.opt.QueryFor(act)
+	}
+	return r.opt.Query
+}
+
+func (r *Runner) bindTA(input map[string]any, j job, rows []map[string]any) {
+	if r.opt.Indicators != nil {
+		input["ta"] = r.opt.Indicators(j.pair, j.tf, rows)
+	}
 }
 
 func (r *Runner) loadBars(ctx context.Context, j job, n int) ([]map[string]any, error) {
