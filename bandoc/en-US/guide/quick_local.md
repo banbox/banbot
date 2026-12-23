@@ -141,7 +141,7 @@ If the compiled bot has a time-series example and the workspace has no strategy 
 
 Use **Advanced YAML** for extensions and other settings. Keep masked values at their original positions and use environment variable references for new credentials. The YAML view omits comments. Edit files that use anchors, aliases or merge keys on the host.
 
-The developer server never returns plaintext credentials: keys, database URLs, notification tokens and recipients appear in the editor as `<secret:…>` placeholders and are restored from the file on disk when you save or submit a backtest. Keep each placeholder on its own key; reopen the file after restarting the server. Form and YAML saves check the merged configuration first and are refused, with the reason, when they would stop a loadable configuration from loading.
+The developer server never returns plaintext credentials: keys, database URLs, notification tokens and recipients appear in the editor as `<secret:…>` placeholders and are restored from the file on disk when you save or submit a backtest. Keep each placeholder on its own key; reopen the file after restarting the server. Form and YAML saves check the merged configuration first and are refused, with the reason, when they would stop a loadable configuration from loading. During first setup you can fill the file in over several saves: missing sections do not block saving, but wrong values (an unknown exchange, an invalid `env`) are refused.
 
 Creating, renaming, copying or moving a file on the **Strategy** page never replaces an existing entry (the target is reported as already existing). **Build** runs in `BanStratDir` (the start directory when unset).
 
