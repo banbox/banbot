@@ -26,6 +26,7 @@ import (
 const idleGroupTTL = 5 * time.Minute
 
 // InProcessBacktests runs the queued back-tests of a workspace server inside the server process (sched.Executor).
+// It is opt-in (BacktestExecutorEnv): a panic in a goroutine of a strategy takes the server down with it.
 // The runs whose venue sessions, database and data directory agree form a group: the group opens one base
 // runtime and one history cache (opt.TrialRunner) and forks it for every run, so research trials and repeated
 // back-tests do not re-sync markets or re-read the same bars. Every run owns its fork, its logger and its
@@ -248,14 +249,16 @@ func (e *InProcessBacktests) release(group *backtestGroup) {
 	})
 }
 
-// BacktestExecutorEnv selects the back-test backend of the workspace servers: "subprocess" runs every queued
-// back-test as a child process of the executable; anything else (the default) runs them in-process.
+// BacktestExecutorEnv selects the back-test backend of the workspace servers: "inprocess" (or "in-process") runs
+// the queued back-tests inside the server process; anything else (the default) runs each one as a child process of
+// the executable.
 const BacktestExecutorEnv = "BANBOT_BACKTEST_EXECUTOR"
 
 // newBacktestExecutor is the scheduler executor of a workspace server and the function that closes it. A nil
 // executor keeps the child-process backend.
 func newBacktestExecutor(root *Root, snapshot *config.Spec, logger *zap.Logger, parse BacktestArgsParser) (sched.Executor, func()) {
-	if strings.EqualFold(os.Getenv(BacktestExecutorEnv), "subprocess") || snapshot == nil || parse == nil {
+	mode := strings.ToLower(os.Getenv(BacktestExecutorEnv))
+	if (mode != "inprocess" && mode != "in-process") || snapshot == nil || parse == nil {
 		return nil, func() {}
 	}
 	executor := NewInProcessBacktests(snapshot.DataDir(), snapshot.StrategyDir(), logger, parse)

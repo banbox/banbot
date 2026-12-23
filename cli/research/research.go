@@ -24,7 +24,9 @@ type BacktestOptions struct {
 	cmdkit.BTStrictFlag
 	Separate       bool
 	OrderLifecycle bool
-	Mode           string
+	// OfflineFallback is set by the Web workbench on its child back-tests (hidden flag).
+	OfflineFallback bool
+	Mode            string
 }
 
 func (o *BacktestOptions) Bind(fs *pflag.FlagSet) {
@@ -37,6 +39,8 @@ func (o *BacktestOptions) Bind(fs *pflag.FlagSet) {
 	o.ProgressFlag.Bind(fs)
 	fs.BoolVar(&o.Separate, "separate", false, "backtest each policy separately")
 	o.BTStrictFlag.Bind(fs)
+	fs.BoolVar(&o.OfflineFallback, "offline-fallback", false, "replay on the stored instrument master when the venue is unreachable")
+	_ = fs.MarkHidden("offline-fallback")
 	fs.BoolVar(&o.OrderLifecycle, "order-lifecycle", false, "write order-lifecycle.jsonl next to a time-series backtest report")
 	fs.StringVar(&o.Mode, "mode", "", "override factor execution.mode: weights or events (default: YAML mode, then events)")
 }
@@ -48,6 +52,7 @@ func (o *BacktestOptions) Run() entry.RunOptions {
 	return entry.RunOptions{
 		Process: cmdkit.Build(&o.Common, &o.TimeRangeFlags, &o.StakeFlags, &o.PairFlags, &o.BTStrictFlag),
 		Out:     o.Out, Progress: o.Prefix, ProgressJSON: o.JSON(), ProgressFD: o.FD, Separate: o.Separate, OrderLifecycle: o.OrderLifecycle,
+		OfflineFallback: o.OfflineFallback,
 	}
 }
 

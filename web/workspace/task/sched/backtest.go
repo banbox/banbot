@@ -69,7 +69,7 @@ func (s *Scheduler) execute(task *ormu.Task) {
 		s.Finish(task, err)
 		return
 	}
-	cmd := exec.CommandContext(s.deps.Ctx, exePath, append([]string{"backtest"}, strings.Split(run.Args, " ")...)...)
+	cmd := exec.CommandContext(s.deps.Ctx, exePath, workerArgs(run.Args)...)
 	cmd.Env = append(os.Environ(), "BanDataDir="+s.deps.DataDir(), "BanStratDir="+s.deps.StrategyDir())
 	lease.Attach(cmd)
 
@@ -77,6 +77,12 @@ func (s *Scheduler) execute(task *ormu.Task) {
 	err = s.Run(cmd, task)
 	s.Finish(task, err, time.Since(started))
 	s.deps.Progress(task.ID, 1)
+}
+
+// workerArgs is the command line of the child that runs the stored task arguments. The server keeps working on
+// the stored instrument master when the exchange is unreachable, so the child is told to do the same.
+func workerArgs(taskArgs string) []string {
+	return append([]string{"backtest", "--offline-fallback"}, strings.Split(taskArgs, " ")...)
 }
 
 // start moves the row to running and starts the process under the lock, so a concurrent

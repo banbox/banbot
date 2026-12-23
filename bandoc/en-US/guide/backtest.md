@@ -28,6 +28,8 @@ Then, configure the parameters and run the backtest in [Backtest].
 
 After the backtest is finished, you can go to the backtest report page to view the detailed backtest report.
 
+Each backtest submitted in the WebUI runs in its own child process by default: a crashing strategy fails only that task and the WebUI keeps serving, and cancelling a task ends its process. When the exchange cannot be reached, the backtest runs offline on the instrument information already in the database and on the local K-lines; it downloads nothing, and `out.log` in the task directory records a warning. To run backtests inside the WebUI process instead (about 0.25 s faster per task, but a panic in a goroutine started by a strategy takes the whole WebUI down), set the environment variable `BANBOT_BACKTEST_EXECUTOR=inprocess` before starting it.
+
 #### Drill into a report
 
 - Select a time window on the asset curve or enter start and end times. Run Logs, Orders, and Order Analysis use the same window. Logs match replay timestamps recognized in the message body. Clear the selection to see the full log.

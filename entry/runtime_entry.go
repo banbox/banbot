@@ -211,6 +211,35 @@ func (s *explicitEntrySession) marketsFor(cfg *config.Config, mode string) (*exg
 	return markets, nil
 }
 
+// offlineIfUnreachable loads the market tables a back-test of snapshot needs and, when a venue cannot serve one,
+// turns the session offline so that the run resolves its instruments from the stored master, as the Web workbench
+// does when it starts without the exchange. A table that loads stays on its venue session for the run.
+func (s *explicitEntrySession) offlineIfUnreachable(snapshot *config.Spec) *errs.Error {
+	if s.netDisable {
+		return nil
+	}
+	markets, err := s.marketsFor(snapshot.View(), core.RunModeBackTest)
+	if err != nil {
+		return err
+	}
+	for _, market := range markets.List() {
+		exchange := market.DataExchange()
+		if exchange == nil || hasExplicitMarketSnapshot(snapshot, core.RunModeBackTest, exgvenue.VenueID(exchange)) {
+			continue
+		}
+		if _, err := exchange.LoadMarkets(false, map[string]interface{}{banexg.ParamContext: s.ctx}); err != nil {
+			if s.ctx.Err() != nil {
+				return errs.New(core.ErrRunTime, s.ctx.Err())
+			}
+			s.logger.Warn("exchange unreachable, back-testing OFFLINE on the stored instrument master (no downloads)",
+				zap.String("venue", exgvenue.VenueID(exchange)), zap.String("error", err.Short()))
+			s.netDisable = true
+			return nil
+		}
+	}
+	return nil
+}
+
 // marketsKey fingerprints what decides the venue sessions of a configuration.
 func marketsKey(cfg *config.Config, real, netDisable bool) string {
 	sum := sha256.New()
@@ -631,6 +660,11 @@ func runTimeSeriesBacktest(ctx context.Context, opts RunOptions, spec *config.Sp
 	}
 	defer session.close()
 	cfg := snapshot.View()
+	if opts.OfflineFallback {
+		if err := session.offlineIfUnreachable(snapshot); err != nil {
+			return err
+		}
+	}
 	outPath := opts.Out
 	allocatedOutput := false
 	if outPath == "" {
