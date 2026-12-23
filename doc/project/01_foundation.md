@@ -74,7 +74,7 @@
 | `config/live_check.go` | `Config.LiveAccessIssues`：实盘静态预检的 API 访问项——`APIServerConfig.Validate` 与账户/用户角色（`LiveRoles` 之外为警告 `role_unknown`）；`LiveRoles` 为仪表盘写路由识别的角色集。 |
 | `config/schema.go` | 结构体 tag 引擎：`schema:"required enum= min= max= default= init hint"` 与 `doc`/`doc_zh`；`KnownKeys`、`collectUnknownKeys`（未知键报错并给出最接近的键，`x-` 前缀根键忽略）、`applyDefaults`、`validateSchema`、`LookupField` |
 | `config/schema_json.go` `config/schema_doc.go` | `JSONSchema()`/`JSONSchemaBytes()`（Web 编辑器与 MCP 的配置 schema，生成 `doc/config.schema.json`）；`ReferenceMarkdown(lang)` 生成 bandoc 配置指南中的键参考表（`<!-- config-reference:begin/end -->` 之间），`schema_docs_test.go` 的过期测试比对它们，`UPDATE_CONFIG_DOCS=1 go test ./config -run TestGeneratedConfig` 重新生成 |
-| `config/paths.go` | 目录解析：`ResolveDataDir`（显式 `--datadir` 优先于 `BanDataDir`）；没有无参数据目录读取与包级目录缓存，路径解析用 `Spec.ParsePath` |
+| `config/paths.go` | 目录解析：`ResolveDataDir`（显式 `--datadir` 优先于 `BanDataDir`）、`ResolveScriptDir`（`BanScriptDir`，缺省 `<data_dir>/scripts`）；没有无参数据目录读取与包级目录缓存，路径解析用 `Spec.ParsePath` |
 | `config/overrides.go` | CLI 覆盖与时间范围：`(*Config).Apply/applyArguments/applyTimeRange`、`applyCLIOrigins`（`Kind="cli"`） |
 | `config/policy.go` | 引擎常量 `time_series`/`factor`、`RunPolicyConfig` 的引擎字段（`Engine/StrategyID/Account/CapitalWeight/Factor`）与 `MarshalYAML`、`decodePolicy`、`(*Config).PoliciesOf/TimeSeriesPolicies/Engines/PolicyAccounts（无 `account` 的策略在所有环境都运行在全部可交易账户上）/validate/CheckTimeSeriesOnly` |
 | `config/policy_params.go` | `RunPolicyConfig` 的参数方法（`ID/Key/OdDirt/Param/Def/DefInt/Require/Requiref/HyperParams/MergeDefsFrom/KeepHyperOnly/ToYaml/PairDup`）与 `BadParamError` |
@@ -493,6 +493,7 @@ Runtime 路径不读取下列状态；它们服务于无 Runtime 的命令行维
 | 名称 | 作用 |
 | --- | --- |
 | `BanDataDir` / `--datadir` | 数据目录（配置、日志、K 线、输出的根） |
+| `BanScriptDir` | 脚本目录（脚本版本、启用记录、`ctx.state`、预授权规则）；缺省 `<data_dir>/scripts`。多个所有者的机器人共用一个数据目录时，宿主须为每个机器人单独设置 |
 | `BanStratDir` | 策略目录 |
 | 环境变量展开 | 配置各层字符串值内的 `${VAR}` / `${VAR:-默认}` 在 YAML 解码后按 `EnvPolicy` 展开（`config/envexpand.go`，见 §1；命令行全部展开，嵌入宿主与 Web 请求默认禁用）；未设置报 `env_var_missing`，禁用时报 `env_expand_disabled`；`$${` 转义；`$VAR` 不展开；展开出的值不进入任何消息 |
 

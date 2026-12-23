@@ -15,6 +15,7 @@ import (
 	"github.com/banbox/banbot/biz/control"
 
 	"github.com/banbox/banbot/biz"
+	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/internal/goroutine"
 	"github.com/banbox/banbot/notify"
@@ -34,7 +35,7 @@ type ScriptSignalOptions struct {
 	// Store maps a reviewed version hash to a version number. Required for
 	// activations that name a hash.
 	Store script.Store
-	// Dir keeps activations and ctx.state; default <data_dir>/scripts/signal.
+	// Dir keeps activations and ctx.state; default signal/ under config.ResolveScriptDir.
 	Dir string
 	// Query is the read-only account/order face bound into ctx.query (optional).
 	Query script.Querier
@@ -105,7 +106,7 @@ type scriptSignalParts struct {
 func newScriptSignal(deps *biz.RuntimeDeps, opts ScriptSignalOptions, p scriptSignalParts) (*ScriptSignal, error) {
 	dir := opts.Dir
 	if dir == "" {
-		dir = filepath.Join(deps.Config.DataDir(), "scripts", "signal")
+		dir = filepath.Join(config.ResolveScriptDir(deps.Config.DataDir()), "signal")
 	}
 	acts, err := scriptsignal.OpenActivationStore(filepath.Join(dir, "activations.json"))
 	if err != nil {

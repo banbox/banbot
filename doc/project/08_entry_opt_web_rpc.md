@@ -1454,7 +1454,7 @@ binance,BTC/USDT:USDT,2022-01-01,5,0.001,0.0004
 
 脚本工具实现在 `web/scriptmcp`，开发端与实盘端共用同一套处理器，各自注册到自己的 `mcp.Registry`；实盘只读网关不含任何脚本工具（`gateway.IsAccountRead` 白名单不包含）。存储、版本注册表、Providers、审批与审计经 `scriptmcp.Env` 注入：
 
-- 开发端：`scriptrun.NewEnv`（`web/workspace/scriptrun/fromscript.go`）建立 `<data_dir>/scripts` 文件库（`Backend` 适配 `script.Store` 与 `script.Registry`），`web/dev/editor/script_task.go` 注册工具；没有数据目录时无 Env，工具返回 `unavailable`。
+- 开发端：`scriptrun.NewEnv`（`web/workspace/scriptrun/fromscript.go`）建立脚本目录（`config.ResolveScriptDir`）文件库（`Backend` 适配 `script.Store` 与 `script.Registry`），`web/dev/editor/script_task.go` 注册工具；没有数据目录时无 Env，工具返回 `unavailable`。
 - 实盘端：`entry/script_host.go` 在运行时装配时经 `scriptmcp.BindLiveEnv` 绑定宿主接线模板（`scriptmcp.LiveEnvOf` 读取），`web/live/safeguard/mcp_script.go` 的 `ScriptEnv()` 从模板派生出带账户身份、`Approver` 与 `PreAuth` 的 Env；未绑定模板则不注册脚本工具。`scriptShared` 按账户登记各运行时（`bind`/`depsFor`）：脚本通知（`stratNotifier`）按任务的账户、预授权守卫的消息（`scriptShared` 作为守卫的 `Notifier`，按消息的账户）经该账户自己的通知会话发出，MCP 读取提供者绑定在各自运行时上；不带账户且存在多个运行时的消息被丢弃而不是走最后启动的运行时；`allow_real_account` 要求全部运行时都允许（`TestScriptHostRoutesByAccount`、`TestScriptHostAllowRealNeedsEveryRuntime`）。
 
 `get_kb` 的 `script` 主题由 `script.Specs()` 生成槽位契约，样例经 `script.Compile` 验证（`script/kb_ref_test.go` 的 `TestScriptKBGeneratedFromSpecs`）。

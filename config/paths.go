@@ -23,3 +23,22 @@ func ResolveDataDir(explicit string) string {
 	}
 	return strings.TrimSpace(absPath)
 }
+
+// ScriptDirEnv names the environment variable that gives one robot its own script directory.
+const ScriptDirEnv = "BanScriptDir"
+
+// ResolveScriptDir is the directory of the script store, activations, ctx.state and pre-authorization rules:
+// BanScriptDir when set, else <dataDir>/scripts. A host that runs robots of different owners on one data dir must
+// set BanScriptDir per robot. It is an environment variable rather than a config key so that the robot's own
+// configuration cannot point it at another robot's scripts.
+func ResolveScriptDir(dataDir string) string {
+	value := strings.TrimSpace(os.Getenv(ScriptDirEnv))
+	if value == "" {
+		return filepath.Join(dataDir, "scripts")
+	}
+	absPath, err := filepath.Abs(value)
+	if err != nil {
+		panic(err)
+	}
+	return absPath
+}

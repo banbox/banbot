@@ -7,6 +7,7 @@ import (
 	"sync"
 
 	"github.com/banbox/banbot/biz/control"
+	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
 
 	"github.com/banbox/banbot/biz"
@@ -115,7 +116,7 @@ func (r *Root) installScriptHost(dataDir string) (*scriptShared, error) {
 	}
 	r.scriptHostMu.Lock()
 	defer r.scriptHostMu.Unlock()
-	dir := filepath.Join(dataDir, "scripts")
+	dir := config.ResolveScriptDir(dataDir)
 	if r.scriptHost != nil && r.scriptHost.dir == dir {
 		return r.scriptHost, nil
 	}
@@ -224,7 +225,7 @@ func installScriptPreAuth(kill *core.KillSwitch, sh *scriptShared, deps *biz.Run
 	defer sh.preauthMu.Unlock()
 	g := sh.preauth
 	if g == nil {
-		dir, err := filepath.Abs(filepath.Join(cfg.DataDir(), "scripts"))
+		dir, err := filepath.Abs(config.ResolveScriptDir(cfg.DataDir()))
 		if err != nil {
 			return err
 		}

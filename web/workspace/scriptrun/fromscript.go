@@ -3,11 +3,11 @@ package scriptrun
 import (
 	"context"
 	"fmt"
-	"path/filepath"
 	"sync"
 	"sync/atomic"
 	"time"
 
+	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/data"
 	"github.com/banbox/banbot/script"
 	"github.com/banbox/banbot/script/hosts"
@@ -89,7 +89,7 @@ func NewEnv(dataDir string, scripts *script.SharedSet, submit scriptmcp.TaskSubm
 	if scripts == nil {
 		scripts = script.NewSharedSet()
 	}
-	store, reg, _ := scripts.Get(filepath.Join(dataDir, "scripts"))
+	store, reg, _ := scripts.Get(config.ResolveScriptDir(dataDir))
 	backend := scriptmcp.NewBackend(store, reg)
 	return &scriptmcp.Env{Kind: "dev", Store: backend, Registry: backend, DryRunEnv: true, TaskSubmitter: submit,
 		Providers: func(context.Context) script.Providers { return providers(0) }}
