@@ -3,7 +3,6 @@ package opt
 import (
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/orm"
-	"github.com/banbox/banbot/orm/odvalue"
 	"github.com/banbox/banbot/orm/ormo"
 	"github.com/banbox/banbot/orm/series"
 	"github.com/banbox/banexg/errs"
@@ -98,7 +97,7 @@ func cutOrdersInRange(orders []*ormo.InOutOrder, startMS, endMS int64, deps *Rep
 			if od.RealEnterMS() < openMS {
 				od.InitPrice = priceOpen
 				if od.Enter != nil {
-					curAmt := od.EnterCost() / odvalue.Value(od, priceOpen, 1, priceOpen)
+					curAmt := od.EnterCost() / od.Notional(priceOpen, 1)
 					amtRate = curAmt / od.Enter.Filled
 					od.Enter.Filled = curAmt
 					od.Enter.Amount = curAmt

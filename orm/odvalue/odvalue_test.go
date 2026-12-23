@@ -14,7 +14,7 @@ func near(a, b float64) bool { return math.Abs(a-b) <= 1e-12*math.Max(1, math.Ab
 func TestInverseOrderValuation(t *testing.T) {
 	od := &ormo.InOutOrder{IOrder: &ormo.IOrder{}, Info: map[string]any{}}
 	od.SetLedger(&ormo.OrderLedger{Currency: "BTC", Multiplier: 100, Inverse: true})
-	if got := Value(od, 50000, 10, 500000); !near(got, 0.02) {
+	if got := od.Notional(50000, 10); !near(got, 0.02) {
 		t.Fatal("value", got)
 	}
 	avg := AveragePrice(od, 0.0225, 10)
@@ -26,9 +26,14 @@ func TestInverseOrderValuation(t *testing.T) {
 	}
 }
 
-func TestLinearOrderValueUnchanged(t *testing.T) {
+func TestLinearAveragePrice(t *testing.T) {
 	od := &ormo.InOutOrder{IOrder: &ormo.IOrder{}, Info: map[string]any{}}
-	if Value(od, 100, 2, 200.5) != 200.5 || AveragePrice(od, 200, 2) != 100 || AveragePrice(od, 200, 0) != 0 {
-		t.Fatal("linear values must be the caller's")
+	if AveragePrice(od, 200, 2) != 100 || AveragePrice(od, 200, 0) != 0 {
+		t.Fatal("linear average without terms is value / quantity")
+	}
+	// lot-quoted: 2 lots of 10 at 3500 are worth 70000
+	od.SetLedger(&ormo.OrderLedger{Currency: "CNY", Multiplier: 10})
+	if AveragePrice(od, od.Notional(3500, 2), 2) != 3500 {
+		t.Fatal("the average of a multiplier contract is a price")
 	}
 }

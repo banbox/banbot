@@ -8,7 +8,6 @@ import (
 	"sort"
 	"strconv"
 
-	"github.com/banbox/banbot/orm/odvalue"
 	"github.com/banbox/banbot/orm/ormo"
 )
 
@@ -91,7 +90,7 @@ func calcExOrder(order *ormo.InOutOrder, od *ormo.ExOrder) (string, string, stri
 	if price == 0 {
 		price = od.Price
 	}
-	exitGot := odvalue.Value(order, price, od.Filled, price*od.Filled)
+	exitGot := order.Notional(price, od.Filled)
 	priceStr := strconv.FormatFloat(price, 'f', 8, 64)
 	amtStr := strconv.FormatFloat(od.Filled, 'f', 8, 64)
 	valStr := strconv.FormatFloat(exitGot, 'f', 4, 64)

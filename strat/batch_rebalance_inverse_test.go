@@ -26,14 +26,14 @@ func TestInverseOrderNotionalInBaseCurrency(t *testing.T) {
 	od := &ormo.InOutOrder{IOrder: &ormo.IOrder{}, Info: map[string]any{}}
 	od.SetLedger(&ormo.OrderLedger{Currency: "BTC", Multiplier: 100, Inverse: true})
 	job := &StratJob{Ins: &orm.Instrument{ID: 1}, rt: &Runtime{Host: usdBridgeHost{}}}
-	if got := orderNotional(job, od, 50000, 10, 500000); got != 1000 {
+	if got := orderNotional(job, od, 50000, 10); got != 1000 {
 		t.Fatal("converted notional", got)
 	}
-	if got := orderNotional(&StratJob{}, od, 50000, 10, 500000); math.Abs(got-0.02) > 1e-12 {
+	if got := orderNotional(&StratJob{}, od, 50000, 10); math.Abs(got-0.02) > 1e-12 {
 		t.Fatal("settlement notional without a bridge", got)
 	}
 	linear := &ormo.InOutOrder{IOrder: &ormo.IOrder{}, Info: map[string]any{}}
-	if got := orderNotional(job, linear, 50000, 10, 500000); got != 500000 {
-		t.Fatal("linear value must be the caller's", got)
+	if got := orderNotional(job, linear, 50000, 10); got != 500000 {
+		t.Fatal("linear notional is price x quantity", got)
 	}
 }

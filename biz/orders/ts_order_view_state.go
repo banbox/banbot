@@ -9,7 +9,6 @@ import (
 	"github.com/banbox/banbot/execution/ledger"
 
 	"github.com/banbox/banbot/execution/dnum"
-	"github.com/banbox/banbot/orm/odvalue"
 	"github.com/banbox/banbot/orm/ormo"
 	"go.uber.org/zap"
 )
@@ -193,7 +192,11 @@ func (m *TSOrderMgr) applyProfitsLocked(lot *HubProjectedLot, od *ormo.InOutOrde
 		unrealized := instrument.OpenPnL(!od.Short, lot.Entered-lot.Exited, dnum.NewFromFloat(od.Enter.Average), dnum.NewFromFloat(mark))
 		od.Profit = lot.Realized.Add(lot.Funding).Add(unrealized).Sub(lot.Fees).InexactFloat64()
 	}
-	od.ProfitRate = od.Profit / odvalue.Value(od, od.Enter.Average, od.Enter.Filled, od.Enter.Average*od.Enter.Filled*instrument.ContractSize.InexactFloat64())
+	notional := od.Enter.Average * od.Enter.Filled * instrument.ContractSize.InexactFloat64()
+	if instrument.IsInverse() {
+		notional = od.Notional(od.Enter.Average, od.Enter.Filled)
+	}
+	od.ProfitRate = od.Profit / notional
 	if math.IsNaN(od.ProfitRate) || math.IsInf(od.ProfitRate, 0) {
 		od.ProfitRate = 0
 		return
