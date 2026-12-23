@@ -132,7 +132,7 @@
 
 | 文件 | 作用 |
 |---|---|
-| kline_runtime.go | K 线运行时选项（回测/实盘/下载开关、时钟、StrictReplay） |
+| kline_runtime.go | K 线运行时选项（回测/实盘/下载开关、时钟、StrictReplay）。下载的时间上界取 `DownloadNow`：回测时钟停在回放时刻，待回放的 K 线仍可从场所下载，故回测中取墙钟；读取仍按运行时钟。下载只把场所已能提供的部分（截至最后一根已收盘 bar）记为已覆盖 |
 | kline_insert_lock*.go | K 线插入的文件锁（各平台实现分文件）（租约根在 `Storage.ProcessLockRoot()` 下）与等待完成 |
 | bar_schema.go | 由表族数据生成两端 DDL（`questBarTableDDL`、`pgBarTableDDL`、`pgBarHypertableSQL`），启动时建表（`ensureQuestBarTables`、`ensurePgBarTables`），`kline_*` → `bar_crypto_*` 迁移钩子（QuestDB version 8、PostgreSQL version 13） |
 | migration_steps.go | 迁移脚本的统一步骤模型：脚本解析成版本（`migrationVersion`），版本拆成单元（`migrationUnit`：一条 SQL 或该版本的 Go 钩子）；`Describe()` 给出静态分类（`StepInfo`：种类、表、是否破坏性）。两端执行器（PG `applyPgMigration`、QuestDB `applyQuestDBMigrations`）与计划都遍历同一份单元列表，计划因此与执行不会漂移。`splitPgStatements` 按 `$$`、引号与注释切分 PG 脚本；`legacyBarPairs` 是两端 `kline_*` → `bar_crypto_*` 钩子与计划共用的表名对 |

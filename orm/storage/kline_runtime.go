@@ -4,6 +4,7 @@ import (
 	"context"
 	"time"
 
+	"github.com/banbox/banbot/btime"
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banexg/errs"
@@ -86,6 +87,15 @@ func ValidateKlineRuntimeOptions(options KlineRuntimeOptions) *errs.Error {
 }
 
 func (o KlineRuntimeOptions) Now() int64 {
+	return o.NowMS
+}
+
+// DownloadNow is the time up to which a venue has closed bars to serve. The clock of a backtest stands at the replayed
+// moment, which says nothing about what can be downloaded: the replay needs the bars ahead of it.
+func (o KlineRuntimeOptions) DownloadNow() int64 {
+	if o.Backtest {
+		return max(o.NowMS, btime.UTCStamp())
+	}
 	return o.NowMS
 }
 

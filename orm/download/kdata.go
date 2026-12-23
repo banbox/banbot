@@ -69,7 +69,7 @@ func fetchApiOHLCVWithMarketOptions(ctx context.Context, exchange banexg.Venue, 
 	if options.NetDisable {
 		return nil
 	}
-	plan, ok := planKlineFetch(exchange, marketType, timeFrame, startMS, endMS, useArchive, options.Now(), cal)
+	plan, ok := planKlineFetch(exchange, marketType, timeFrame, startMS, endMS, useArchive, options.DownloadNow(), cal)
 	if !ok {
 		return nil
 	}
@@ -522,7 +522,7 @@ func (r *downloadRun) fetchAndPublish(plan downloadPlan, bar *cliui.PrgBarJob, e
 		return res.saveNum, errs.New(errs.CodeRunTime, err)
 	}
 
-	curMS := r.options.Now()
+	curMS := r.options.DownloadNow()
 	cal := catalog.On(r.sess).CalendarOf(r.exs)
 	r.fetchUnfinishedBar(cal, curMS)
 	outErr := r.publishDownloaded(seriesWriteOps{be: r.be, sess: r.sess, ctx: r.writeCtx}, marker, res, cal)
@@ -821,7 +821,8 @@ func (p *pipeline) download(chanDown <-chan *core.DownRange, chanKline chan []*b
 			if job.Reverse {
 				start, stop = job.End, job.Start
 			}
-			err := fetchApiOHLCVWithMarketOptions(p.ctx, r.exchange, r.exs.Symbol, marketType, r.timeFrame, start, stop, chanKline, r.useArchive, r.options, catalog.On(r.sess).CalendarOf(r.exs))
+			cal := catalog.On(r.sess).CalendarOf(r.exs)
+			err := fetchApiOHLCVWithMarketOptions(p.ctx, r.exchange, r.exs.Symbol, marketType, r.timeFrame, start, stop, chanKline, r.useArchive, r.options, cal)
 			if err != nil {
 				p.setOutErr(err)
 				p.cancel()
@@ -830,7 +831,12 @@ func (p *pipeline) download(chanDown <-chan *core.DownRange, chanKline chan []*b
 			if p.ctx.Err() != nil {
 				return
 			}
-			p.res.succDown = append(p.res.succDown, orm.MSRange{Start: min(start, stop), Stop: max(start, stop)})
+			// only what the venue could have served is recorded: a bar that is not closed yet would read as "no data" for ever
+			done := orm.MSRange{Start: min(start, stop), Stop: max(start, stop)}
+			done.Stop = min(done.Stop, cal.Bind(int64(utils2.TFToSecs(r.timeFrame)*1000)).Align(r.options.DownloadNow()))
+			if done.Stop > done.Start {
+				p.res.succDown = append(p.res.succDown, done)
+			}
 		}
 	}
 }
