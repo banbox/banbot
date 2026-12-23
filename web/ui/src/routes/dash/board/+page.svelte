@@ -864,7 +864,7 @@
 							<thead>
 								<tr>
 									<th>{m.asset()}</th>
-									<th class="num">{m.wallet_total()}</th>
+									<th class="num">{m.wallet_total_with_upol()}</th>
 									<th class="num">{m.wallet_free()}</th>
 									<th class="num">{m.wallet_upol()}</th>
 								</tr>
