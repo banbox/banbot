@@ -28,6 +28,8 @@ type refusalRecord struct {
 	OrderID    string
 	Kind       ledger.IntentKind
 	AtMS       int64
+	// retried: the protection that placed the order triggers again
+	retried bool
 }
 
 // requireSending refuses new commands and ticks while the order-rate guard of the account is tripped. Nothing is
@@ -73,6 +75,7 @@ func (s *SharedAccount) endRefusedPending(ctx context.Context, refused []refused
 	cfg := s.Guard.Config()
 	var records []store.StrategyCheckpoint
 	var logged []refusalRecord
+	changed := false
 	for _, refusal := range refused {
 		order, code := refusal.order, refusal.code
 		for _, allocation := range order.Intent.Allocations {
@@ -87,12 +90,13 @@ func (s *SharedAccount) endRefusedPending(ctx context.Context, refused []refused
 			}
 			pending := &definitions[index].Order
 			held := pendingLot(snapshot, pending, definitions[index].Instrument.ID).SignedSteps
-			final := true
+			final, retried := true, false
 			switch allocation.Kind {
 			case ledger.EntryIntent:
 				if pending.Canceled || pending.Entry.State == ledger.Filled || pending.Entry.State == ledger.Canceled || pending.Entry.State == ledger.Expired {
 					continue
 				}
+				changed = true
 				pending.Canceled, pending.Desired = true, held
 				pending.Entry.State = ledger.Canceled
 				pending.Entry.FilledSteps = ledger.AbsSteps(held)
@@ -102,7 +106,10 @@ func (s *SharedAccount) endRefusedPending(ctx context.Context, refused []refused
 				if pending.Exit == nil || pending.Exit.State == ledger.Filled || pending.Exit.State == ledger.Canceled || pending.Exit.State == ledger.Expired {
 					continue
 				}
-				protection := pending.LastProtection != "" && pending.Exit.ID == allocation.IntentID
+				// the allocation names the plan's virtual intent, so the protection is told by the exit it armed
+				trigger, armed := pending.Protections[string(pending.LastProtection)]
+				protection := armed && trigger.ID == pending.Exit.ID
+				changed = true
 				pending.Exit.State = ledger.Canceled
 				pending.Exit.ReservedSteps = 0
 				pending.Exit.VenueLimit = nil
@@ -113,8 +120,11 @@ func (s *SharedAccount) endRefusedPending(ctx context.Context, refused []refused
 					pending.ProtectionRefusals++
 					pending.ProtectionRetryAtMS = now + cfg.ProtectionRetry.Milliseconds()
 					pending.ProtectionDone[string(pending.LastProtection)] = false
+					retried = true
 					final = pending.ProtectionRefusals == 1
 					if !final {
+						// the strategy was told already; the log names every attempt
+						logged = append(logged, refusalRecord{Code: code, Instrument: order.Intent.Instrument.ID, OrderID: order.Intent.ID, Kind: allocation.Kind, retried: true})
 						continue
 					}
 				}
@@ -129,10 +139,11 @@ func (s *SharedAccount) endRefusedPending(ctx context.Context, refused []refused
 				Strategy: allocation.Strategy, Name: "pending-refused:" + string(allocation.Lot) + ":" + string(allocation.Kind), Payload: body,
 				Events: []store.StrategyAcceptedEvent{{Strategy: allocation.Strategy, Lot: allocation.Lot, Kind: allocation.Kind, CommandID: "refused-" + order.Intent.ID, AtMS: now, Rejected: code}},
 			})
-			logged = append(logged, refusalRecord{Code: code, Instrument: order.Intent.Instrument.ID, OrderID: order.Intent.ID, Kind: allocation.Kind})
+			logged = append(logged, refusalRecord{Code: code, Instrument: order.Intent.Instrument.ID, OrderID: order.Intent.ID, Kind: allocation.Kind, retried: retried})
 		}
 	}
-	if len(records) == 0 {
+	// a repeated refusal of a protection adds no record but still moves its retry state
+	if !changed {
 		return nil
 	}
 	book, err := store.PendingBookCheckpoint(definitions)
@@ -154,11 +165,22 @@ func (s *SharedAccount) endRefusedPending(ctx context.Context, refused []refused
 		return err
 	}
 	for _, r := range logged {
-		msg := "execution: the venue refused an order; its pending entry/exit ended and is not retried"
-		if r.Code == RejectVenueCanceled {
-			msg = "execution: an order of the robot was cancelled on the exchange; its pending entry/exit ended and is not placed again"
+		fields := []zap.Field{zap.String("code", r.Code), zap.String("instrument", r.Instrument), zap.String("order", r.OrderID), zap.String("kind", string(r.Kind))}
+		canceled := r.Code == RejectVenueCanceled
+		switch {
+		case r.Kind == ledger.EntryIntent && canceled:
+			log.Warn("execution: an entry order of the robot was cancelled on the exchange; the pending entry ended and is not placed again", fields...)
+		case r.Kind == ledger.EntryIntent:
+			log.Warn("execution: the venue refused an order; its pending entry ended and is not retried", fields...)
+		case r.retried && canceled:
+			log.Error("execution: a stop-loss/take-profit order of the robot was cancelled on the exchange; the position is still open and the protection is sent again after a pause", fields...)
+		case r.retried:
+			log.Warn("execution: the venue refused a stop-loss/take-profit order; it is sent again after a pause", fields...)
+		case canceled:
+			log.Error("execution: an exit order of the robot was cancelled on the exchange; the position is still open and this exit is not placed again", fields...)
+		default:
+			log.Error("execution: the venue refused an exit order; the position is still open and this exit is not retried", fields...)
 		}
-		log.Warn(msg, zap.String("code", r.Code), zap.String("instrument", r.Instrument), zap.String("order", r.OrderID), zap.String("kind", string(r.Kind)))
 	}
 	return nil
 }

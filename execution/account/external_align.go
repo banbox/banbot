@@ -80,6 +80,8 @@ type Alignment struct {
 	// Digest names the facts above; applying requires the digest of the preview the operator confirmed.
 	Digest  string `json:"digest"`
 	Applied bool   `json:"applied"`
+	// bookedDigest covers the facts that get booked (Digest without the orders to cancel).
+	bookedDigest string
 }
 
 var errAlignDryRun = errors.New("execution: alignment preview")
@@ -89,7 +91,7 @@ func (b *SharedAccountBorrow) PreviewAlignment(ctx context.Context) (Alignment, 
 	if err := b.refreshForAlignment(ctx); err != nil {
 		return Alignment{}, err
 	}
-	return b.align(ctx, false)
+	return b.align(ctx, nil)
 }
 
 // ApplyAlignment books the confirmed alignment, lifts the freeze and restarts a stopped report worker. digest must
@@ -99,10 +101,10 @@ func (b *SharedAccountBorrow) ApplyAlignment(ctx context.Context, digest, by str
 	if err := b.refreshForAlignment(ctx); err != nil {
 		return Alignment{}, err
 	}
-	preview, err := b.align(ctx, false)
+	preview, err := b.align(ctx, nil)
 	if err != nil || len(preview.Blockers) > 0 || preview.Digest != digest {
 		if err == nil && preview.Digest != digest {
-			preview.Blockers = append(preview.Blockers, "the exchange or the ledger changed since the preview; review the new facts")
+			preview.Blockers = append(preview.Blockers, alignChanged)
 		}
 		return preview, err
 	}
@@ -119,7 +121,8 @@ func (b *SharedAccountBorrow) ApplyAlignment(ctx context.Context, digest, by str
 			return preview, fmt.Errorf("execution: cancel the robot's order %s before aligning: %w", id, err)
 		}
 	}
-	result, err := b.align(ctx, true)
+	// the venue is read again: only what was confirmed is booked
+	result, err := b.align(ctx, &preview)
 	if err != nil || !result.Applied {
 		return result, err
 	}
@@ -160,7 +163,10 @@ func (b *SharedAccountBorrow) refreshForAlignment(ctx context.Context) error {
 	return recovery.RecoverCash(ctx, b)
 }
 
-func (b *SharedAccountBorrow) align(callerCtx context.Context, apply bool) (Alignment, error) {
+const alignChanged = "the exchange or the ledger changed since the preview; review the new facts"
+
+// align previews the alignment (confirmed nil) or books it if the facts still are those of confirmed.
+func (b *SharedAccountBorrow) align(callerCtx context.Context, confirmed *Alignment) (Alignment, error) {
 	var out Alignment
 	// A report being recovered right now may still record its freeze. Wait outside Use: the worker needs it.
 	if err := b.service.awaitReconcileCycle(b.Ctx, callerCtx); err != nil {
@@ -176,7 +182,7 @@ func (b *SharedAccountBorrow) align(callerCtx context.Context, apply bool) (Alig
 			ctx, cancel := context.WithTimeout(ctx, 60*time.Second)
 			defer cancel()
 			var err error
-			out, err = s.alignLocked(ctx, source, apply)
+			out, err = s.alignLocked(ctx, source, confirmed)
 			return err
 		})
 	})
@@ -194,7 +200,7 @@ type alignFacts struct {
 	symbols map[string]string
 }
 
-func (s *SharedAccount) alignLocked(ctx context.Context, source ExternalFillSource, apply bool) (Alignment, error) {
+func (s *SharedAccount) alignLocked(ctx context.Context, source ExternalFillSource, confirmed *Alignment) (Alignment, error) {
 	out := Alignment{Currency: s.AccountStore.Account().SettlementDomain}
 	facts, err := s.gatherAlignment(ctx, source, &out)
 	if err != nil {
@@ -205,7 +211,11 @@ func (s *SharedAccount) alignLocked(ctx context.Context, source ExternalFillSour
 		if err := s.bookAlignment(ctx, facts, now, &out); err != nil {
 			return err
 		}
-		if !apply || len(out.Blockers) > 0 {
+		out.bookedDigest = bookedDigest(out, facts.events)
+		if confirmed != nil && len(out.Blockers) == 0 && (out.bookedDigest != confirmed.bookedDigest || len(out.CancelOrders) > 0) {
+			out.Blockers = append(out.Blockers, alignChanged)
+		}
+		if confirmed == nil || len(out.Blockers) > 0 {
 			return errAlignDryRun
 		}
 		return nil
@@ -251,6 +261,9 @@ func (s *SharedAccount) gatherAlignment(ctx context.Context, source ExternalFill
 			out.Blockers = append(out.Blockers, FailureText(err))
 		}
 	}
+	if facts.fills, err = s.afterBaseline(ctx, facts.fills); err != nil {
+		return facts, err
+	}
 	// venue listings are unordered: the same facts must give the same preview
 	sort.Slice(facts.fills, func(i, j int) bool {
 		a, b := facts.fills[i].Events[0], facts.fills[j].Events[0]
@@ -273,6 +286,31 @@ func (s *SharedAccount) gatherAlignment(ctx context.Context, source ExternalFill
 	}
 	sort.Strings(out.CancelOrders)
 	return facts, nil
+}
+
+// afterBaseline drops the orders whose every trade is older than the ledger's opening balance and was never booked:
+// the balance it started from already holds them (the history window reaches a little before the last
+// reconciliation, which can be before the start of a new ledger).
+func (s *SharedAccount) afterBaseline(ctx context.Context, fills []ExternalOrderFills) ([]ExternalOrderFills, error) {
+	floor, err := s.AccountStore.FinancialBaselineMS(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var out []ExternalOrderFills
+	for _, order := range fills {
+		if slices.ContainsFunc(order.Events, func(e store.ExternalPositionEvent) bool { return e.AtMS > floor }) {
+			out = append(out, order)
+			continue
+		}
+		booked, err := s.AccountStore.EventsRecorded(ctx, order.Events)
+		if err != nil {
+			return nil, err
+		}
+		if booked {
+			out = append(out, order)
+		}
+	}
+	return out, nil
 }
 
 func foreignOrders(venue ledger.VenueSnapshot, local ledger.AccountSnapshot) []string {
@@ -489,13 +527,19 @@ func symbolOf(symbols map[string]string, id string) string {
 	return id
 }
 
-// alignmentDigest covers what the operator confirms: the external fills, the lot changes, the orders to cancel and
-// the blockers. Cash and time stamps of the preview run are left out.
-func alignmentDigest(a Alignment, events []store.ExternalPositionEvent) string {
+// bookedDigest names what an alignment books: the external fills and the lot changes.
+func bookedDigest(a Alignment, events []store.ExternalPositionEvent) string {
 	ids := make([]string, len(events))
 	for i, e := range events {
 		ids[i] = e.ID
 	}
-	body, _ := json.Marshal([]any{ids, a.Lots, a.CancelOrders, a.Blockers})
+	body, _ := json.Marshal([]any{ids, a.Lots})
+	return fmt.Sprintf("%x", sha256.Sum256(body))
+}
+
+// alignmentDigest covers what the operator confirms: the external fills, the lot changes, the orders to cancel and
+// the blockers. Cash and time stamps of the preview run are left out.
+func alignmentDigest(a Alignment, events []store.ExternalPositionEvent) string {
+	body, _ := json.Marshal([]any{bookedDigest(a, events), a.CancelOrders, a.Blockers})
 	return fmt.Sprintf("%x", sha256.Sum256(body))
 }

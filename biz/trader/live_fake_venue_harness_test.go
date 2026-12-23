@@ -92,9 +92,11 @@ type fvVenue struct {
 	acctMode string
 	// denyModeSwitch makes SetPositionMode answer as a key without the permission.
 	denyModeSwitch bool
-	posSides       map[string]string  // position side of each order, by exchange id
-	long           map[string]float64 // two-sided books
-	short          map[string]float64
+	// onCancel runs after the venue answered a cancel, outside the venue lock.
+	onCancel func()
+	posSides map[string]string  // position side of each order, by exchange id
+	long     map[string]float64 // two-sided books
+	short    map[string]float64
 	// opened today per two-sided symbol and side, rolled to yesterday when the trading day changes
 	today    map[string]map[string]float64
 	todayDay map[string]int64
@@ -515,12 +517,18 @@ func (v *fvVenue) FetchOrder(symbol, id string, params map[string]any) (*banexg.
 
 func (v *fvVenue) CancelOrder(id, symbol string, _ map[string]any) (*banexg.Order, *errs.Error) {
 	v.mu.Lock()
-	defer v.mu.Unlock()
+	hook := v.onCancel
+	defer func() {
+		v.mu.Unlock()
+		if hook != nil {
+			hook()
+		}
+	}()
 	od := v.orders[id]
 	if od == nil {
 		return nil, errs.NewMsg(errs.CodeOrderNotFound, "no such order")
 	}
-	if od.Status == banexg.OdStatusOpen {
+	if od.Status == banexg.OdStatusOpen || od.Status == banexg.OdStatusPartFilled {
 		od.Status = banexg.OdStatusCanceled
 	}
 	cp := *od
@@ -586,7 +594,7 @@ func (v *fvVenue) FetchOpenOrders(string, int64, int, map[string]any) ([]*banexg
 	defer v.mu.Unlock()
 	var rows []*banexg.Order
 	for _, od := range v.orders {
-		if od.Status == banexg.OdStatusOpen {
+		if od.Status == banexg.OdStatusOpen || od.Status == banexg.OdStatusPartFilled {
 			cp := *od
 			rows = append(rows, &cp)
 		}
