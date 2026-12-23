@@ -78,6 +78,8 @@ Derivation (explicitly written `execution.*` / `accounts.<name>.*` keys always w
 
 The real venue balance is imported once, when the account ledger is first created: the account cash = the real balance in the settlement currency (including what exceeds the capital), each strategy's capital = its declared share, the rest is unassigned cash the robot never uses. Afterwards the ledger cash moves with fills, fees and funding and is reconciled with the venue without tolerance; a mismatch freezes the account; the declared amount never rewrites the ledger again. The wallet and equity a strategy sees are the ledger's (real cash plus open positions at the market), not `wallet_amounts`.
 
+**Fees paid in another asset** (such as Binance's BNB discount): the ledger values the fee in the settlement currency at the time of the fill and charges it to the strategy and the order. The settlement cash was not actually debited, so that amount goes to unassigned cash and reconciliation does not freeze the account over it. The ledger does not track the holding of the fee asset. When no price is available the reconciliation reports an error instead of booking zero. A spot order whose fee is taken out of the asset bought (a spot buy without the discount) is not supported yet.
+
 When the real balance differs from the declaration:
 
 | Case | Result |

@@ -55,6 +55,8 @@ Option rules live in the `kind: option` entry of a profile. The built-in profile
 
 The contract multiplier, tick size, exercise style (European / American), delivery, strike, expiry and underlying come from the venue's instrument data, not from the profile.
 
+Crypto option quantities, positions and prices are per unit of the underlying (the quantity of a BTC option is a number of BTC), with a contract multiplier of 1. Balance queries of a Binance options account are not supported yet, so it cannot be traded live or health-checked. Binance DOGE and XRP option klines downloaded by earlier versions use other units; delete and download them again.
+
 :::caution[These numbers are approximations]
 The 20% / 10% of `margin.option` come from the uncovered margin formula of US equity options and approximate what a broker really requires; for crypto options they are only a conservative placeholder, since exchanges margin options by portfolio or by their own schedules. The `us_stock` option commission is one broker's default rate and the `crypto` option commission is marked UNVERIFIED in the profile; neither is an exchange rule. Margin amounts and fee rates the venue itself reports win over these defaults. Back-test results obtained with these numbers must not be read as real margin usage and cost.
 :::
