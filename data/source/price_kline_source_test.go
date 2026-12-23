@@ -72,7 +72,7 @@ func (m *mockPriceKlineExchange) FetchPriceOHLCVArchive(_ context.Context, price
 
 func (m *mockPriceKlineExchange) FetchOHLCV(_ string, timeframe string, since int64, limit int, params map[string]interface{}) ([]*banexg.Kline, *errs.Error) {
 	m.restCalls++
-	priceType := utils2.GetMapVal(params, "price", "")
+	priceType := utils2.GetMapVal(params, banexg.ParamPriceType, "")
 	until := utils2.GetMapVal(params, banexg.ParamUntil, int64(0))
 	src := m.restData[priceType+"|"+timeframe]
 	var out []*banexg.Kline

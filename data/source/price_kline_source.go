@@ -360,8 +360,8 @@ func (f *historyFetch) fetchREST(ctx context.Context, curSince int64) (unsupport
 		}
 		windowEnd := min(f.closedEndMS, curSince+int64(reqBatch)*f.tfMS) - 1
 		bars, fetchErr := fetcher.FetchOHLCV(f.symbol, f.tf, curSince, reqBatch, map[string]interface{}{
-			"price":           f.s.priceType,
-			banexg.ParamUntil: windowEnd,
+			banexg.ParamPriceType: f.s.priceType,
+			banexg.ParamUntil:     windowEnd,
 		})
 		if fetchErr != nil {
 			if fetchErr.Code == errs.CodeNotSupport {
