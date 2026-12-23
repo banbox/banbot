@@ -85,7 +85,7 @@
 
 | 入口 | 计划 / 执行步骤 |
 |---|---|
-| `downOHLCV2DBRangeWithOptions`（orm/download/kdata.go） | `planDownloadJobs`、`openDownloadRun`、`claimInsertJob`、`publishDownloaded`（经 `downloadWriteOps`）；任一步失败都保留插入任务标记。覆盖记录只按实际收到的 bar 写（`planDownloadCoverage`）：每个抓取区间记首根到末根，区间内非安静缺口（`series.IsQuietGap`：周期小于 `MaxQuietGapMSecs` 且按日历应有的缺失交易时长不超过它；午休、夜间、周末、假日不计）在聚合完大周期后改记为无数据，前面步骤失败时同样改记。归档（`fetchArchiveBars`）整窗无 bar 时改走 API；归档首尾及中间的任何缺失 bar（不论长短）都向 API 补请求（仅全天候日历，每个缺口至少一次请求），归档本身不能证明安静；补请求失败只告警、照常发布归档数据，失败的剩余区间记为无数据，不享受安静缺口宽容。场所本身没有数据的区间与从未抓取不区分，每次覆盖到它的下载都会重新请求。等待其他进程的插入任务为 `awaitPeer` |
+| `downOHLCV2DBRangeWithOptions`（orm/download/kdata.go） | `planDownloadJobs`、`openDownloadRun`、`claimInsertJob`、`publishDownloaded`（经 `downloadWriteOps`）；任一步失败都保留插入任务标记。覆盖记录只按实际收到的 bar 写（`planDownloadCoverage`）：每个抓取区间记首根到末根，区间内非安静缺口（`series.IsQuietGap`：周期小于 `MaxQuietGapMSecs` 且按日历应有的缺失交易时长不超过它；午休、夜间、周末、假日不计）在聚合完大周期后改记为无数据，前面步骤失败时同样改记。归档（`fetchArchiveBars`）整窗无 bar 时改走 API；归档首尾及中间的任何缺失 bar（不论长短）都向 API 补请求（仅全天候日历，每个缺口至少一次请求），归档本身不能证明安静；补请求失败只告警、照常发布归档数据，失败的剩余区间记为无数据，不享受安静缺口宽容。场所本身没有数据的区间与从未抓取一样，每次覆盖到它的下载都会重新请求；已记为无数据（`has_data=false`）的区间请求失败（如场所拒绝已退市品种）只告警，发布已取到的部分、该区间保持未覆盖、下载成功。失败请求的剩余部分只要含有未记为无数据的应有 bar（从未抓取），或任务上下文已取消，仍返回错误。等待其他进程的插入任务为 `awaitPeer` |
 | `SyncVenue`、`syncMarketVenue`、`completeVenueMaster`（orm/catalog） | `planVenueWants`/`planVenueFacts`；`planVenueSync`（快照/非实时/实时三种计划与市场过滤，无存储走 `syncMarketVenueMemory`）；`planVenueCompletion` 读目录内存视图得出 `adds`/`fills`/`aliases`，`executeVenueCompletion` 写入 |
 | QuestDB 的 `AddInstruments`/`addSymbolsQuestDBWithRegistry` | `settlePendingInstrumentRows` → `allocateInstrumentRows` → `insertInstrumentRows` → `confirmInstrumentRows`，可见性超时保留恢复标记 |
 | `reconcilePendingExSymbolMarkersLocked` | `planMarkerReservations`/`awaitMarkerRows`/`retireMarker` |

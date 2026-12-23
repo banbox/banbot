@@ -52,13 +52,16 @@ func FetchApiOHLCVWithOptions(ctx context.Context, exchange banexg.Venue, pair, 
 func fetchApiOHLCVWithOptions(ctx context.Context, exchange banexg.Venue, pair, timeFrame string, startMS, endMS int64,
 	out chan []*banexg.Kline, useArchive bool, options storage.KlineRuntimeOptions,
 ) *errs.Error {
-	return fetchApiOHLCVWithMarketOptions(ctx, exchange, pair, "", timeFrame, startMS, endMS, out, useArchive, options, nil, nil)
+	return fetchApiOHLCVWithMarketOptions(ctx, exchange, pair, "", timeFrame, startMS, endMS, out, useArchive, options, nil, nil, nil)
 }
 
 func fetchApiOHLCVWithMarketOptions(ctx context.Context, exchange banexg.Venue, pair, marketType, timeFrame string, startMS, endMS int64,
 	out chan []*banexg.Kline, useArchive bool, options storage.KlineRuntimeOptions, cal *calendar.Calendar, onUnfetched func(orm.MSRange),
+	onAPIFail func(reached int64),
 ) *errs.Error {
-	// onUnfetched (optional) is told the ranges of an archive gap whose API request failed.
+	// onUnfetched (optional) is told the ranges of an archive gap whose API request failed. onAPIFail (optional) is
+	// told where the returned error left off when it is the failure of an API request outside an archive gap: the
+	// bars before reached were sent to out.
 	// cal is the instrument's calendar (nil: around the clock). On a session calendar the bars sent to out are
 	// labelled as calendar.Bucket labels them: vendor daily bars keyed by date are mapped onto the trading day's
 	// local midnight, and only bars labelled inside [startMS, endMS) that are closed are kept.
@@ -81,7 +84,10 @@ func fetchApiOHLCVWithMarketOptions(ctx context.Context, exchange banexg.Venue, 
 			return err
 		}
 	}
-	_, err := fetchBarBatches(ctx, exchange, pair, marketType, timeFrame, plan, out, cal)
+	reached, err := fetchBarBatches(ctx, exchange, pair, marketType, timeFrame, plan, out, cal)
+	if err != nil && onAPIFail != nil {
+		onAPIFail(reached)
+	}
 	return err
 }
 
@@ -470,6 +476,9 @@ func downOHLCV2DBRangeWithOptions(sess *storage.Queries, exchange banexg.Venue, 
 		skipProgress(pBar)
 		return 0, nil
 	}
+	if run.holes, err = run.recordedHoleRanges(); err != nil {
+		return 0, err
+	}
 	if err := taskCtx.Err(); err != nil {
 		return 0, errs.New(errs.CodeRunTime, err)
 	}
@@ -551,6 +560,33 @@ func (r *downloadRun) missingRanges() ([]orm.MSRange, *errs.Error) {
 	return orm.SubtractMSRanges(orm.MSRange{Start: r.startMS, Stop: r.endMS}, covered), nil
 }
 
+// recordedHoleRanges are the parts of the requested range already recorded as having no data.
+func (r *downloadRun) recordedHoleRanges() ([]orm.MSRange, *errs.Error) {
+	ranges, err := series.On(r.sess).ListSRanges(r.taskCtx, r.exs.ID, r.exs.BarTable(r.timeFrame), r.timeFrame, r.startMS, r.endMS)
+	if err != nil {
+		return nil, storage.NewDbErr(core.ErrDbReadFail, err)
+	}
+	var holes []orm.MSRange
+	for _, item := range ranges {
+		if !item.HasData {
+			holes = append(holes, orm.MSRange{Start: item.StartMs, Stop: item.StopMs})
+		}
+	}
+	return orm.MergeMSRanges(holes), nil
+}
+
+// isRecordedHole reports whether every closed bar expected in [start, stop) is recorded as having no data.
+func (r *downloadRun) isRecordedHole(start, stop int64) bool {
+	cal := catalog.On(r.sess).CalendarOf(r.exs)
+	tfMSecs := int64(utils2.TFToSecs(r.timeFrame) * 1000)
+	stop = cal.Bind(tfMSecs).Align(min(stop, r.options.Now()))
+	if start >= stop {
+		return true
+	}
+	rest := orm.SubtractMSRanges(orm.MSRange{Start: start, Stop: stop}, r.holes)
+	return len(orm.ExpectedHoles(cal, tfMSecs, rest)) == 0
+}
+
 // fetchAndPublish runs the fetch/store pipeline of an owned insert job, then makes what it stored visible and
 // recorded. marker decides the fate of the job's recovery marker.
 func (r *downloadRun) fetchAndPublish(plan downloadPlan, bar *cliui.PrgBarJob, enrichWarned bool, marker *insMarker) (int, *errs.Error) {
@@ -626,6 +662,7 @@ type downloadRun struct {
 	endMS      int64
 	useArchive bool
 	options    storage.KlineRuntimeOptions
+	holes      []orm.MSRange // recorded as empty before this download: a failed API request there is no error
 }
 
 // openDownloadRun acquires the session a download runs on and binds the caller's catalog, exchange and runtime
@@ -891,17 +928,28 @@ func (p *pipeline) download(chanDown <-chan *core.DownRange, chanKline chan []*b
 			if job.Reverse {
 				start, stop = job.End, job.Start
 			}
+			var reached int64
 			err := fetchApiOHLCVWithMarketOptions(p.ctx, r.exchange, r.exs.Symbol, marketType, r.timeFrame, start, stop, chanKline, r.useArchive, r.options, catalog.On(r.sess).CalendarOf(r.exs),
-				func(item orm.MSRange) { p.res.unfetched = append(p.res.unfetched, item) })
+				func(item orm.MSRange) { p.res.unfetched = append(p.res.unfetched, item) },
+				func(at int64) { reached = at })
+			done := orm.MSRange{Start: min(start, stop), Stop: max(start, stop)}
 			if err != nil {
-				p.setOutErr(err)
-				p.cancel()
-				return
+				if p.ctx.Err() != nil || reached == 0 || !r.isRecordedHole(max(reached, done.Start), done.Stop) {
+					p.setOutErr(err)
+					p.cancel()
+					return
+				}
+				// e.g. a delisted symbol: the range already has no data, so it just stays uncovered
+				log.Warn("fetch of a recorded hole failed", zap.String("pair", r.exs.Symbol), zap.String("tf", r.timeFrame),
+					zap.Int64("start", reached), zap.Int64("end", done.Stop), zap.String("err", err.Short()))
+				done.Stop = max(done.Start, min(reached, done.Stop))
 			}
 			if p.ctx.Err() != nil {
 				return
 			}
-			p.res.succDown = append(p.res.succDown, orm.MSRange{Start: min(start, stop), Stop: max(start, stop)})
+			if done.Stop > done.Start {
+				p.res.succDown = append(p.res.succDown, done)
+			}
 		}
 	}
 }

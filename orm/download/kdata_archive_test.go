@@ -222,7 +222,7 @@ func TestFetchArchiveShortGapsAskedAndFailuresReported(t *testing.T) {
 	out := make(chan []*banexg.Kline, 100)
 	var unfetched []orm.MSRange
 	err := fetchApiOHLCVWithMarketOptions(context.Background(), exchange, "TEST/USDT", "", "1m", start, start+6*m, out, true,
-		options, nil, func(r orm.MSRange) { unfetched = append(unfetched, r) })
+		options, nil, func(r orm.MSRange) { unfetched = append(unfetched, r) }, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
