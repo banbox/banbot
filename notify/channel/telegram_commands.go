@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"html"
+	"math"
 	"regexp"
 	"strconv"
 	"strings"
@@ -772,6 +773,14 @@ func (t *Telegram) handleWalletCommand(ctx context.Context, b *bot.Bot, update *
 	t.sendResponse(update, response)
 }
 
+// walletFigure renders an amount of the wallet summary, "-" for one that cannot be valued.
+func walletFigure(v float64) string {
+	if math.IsNaN(v) {
+		return "-"
+	}
+	return fmt.Sprintf("%.2f", v)
+}
+
 // getWalletSummary 获取钱包汇总信息
 func (t *Telegram) getWalletSummary() string {
 	account := t.activeAccountSnapshot()
@@ -794,9 +803,9 @@ func (t *Telegram) getWalletSummary() string {
 	var total, ava, upol float64
 	if t.wallets() != nil {
 		total, ava, upol = t.wallets().GetSummary(account)
-		bld.WriteString(fmt.Sprintf("<b>%s</b> <code>%.2f</code>\n", totalAmount, total))
-		bld.WriteString(fmt.Sprintf("<b>%s</b> <code>%.2f</code>\n", availableAmount, ava))
-		bld.WriteString(fmt.Sprintf("<b>%s</b> <code>%.2f</code>\n", unrealizedPnl, upol))
+		bld.WriteString(fmt.Sprintf("<b>%s</b> <code>%s</code>\n", totalAmount, walletFigure(total)))
+		bld.WriteString(fmt.Sprintf("<b>%s</b> <code>%s</code>\n", availableAmount, walletFigure(ava)))
+		bld.WriteString(fmt.Sprintf("<b>%s</b> <code>%s</code>\n", unrealizedPnl, walletFigure(upol)))
 	} else {
 		bld.WriteString(fmt.Sprintf("%s\n", notInitialized))
 	}

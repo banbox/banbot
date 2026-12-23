@@ -30,7 +30,8 @@ type refusalRecord struct {
 	Kind       ledger.IntentKind
 	AtMS       int64
 	// retried: the protection that placed the order triggers again
-	retried bool
+	retried  bool
+	strategy ledger.StrategyID
 }
 
 // requireSending refuses new commands and ticks while the order-rate guard of the account is tripped. Nothing is
@@ -76,7 +77,6 @@ func (s *SharedAccount) endRefusedPending(ctx context.Context, refused []refused
 	cfg := s.Guard.Config()
 	var records []store.StrategyCheckpoint
 	var logged []refusalRecord
-	var alerts []store.ExitAlert
 	changed := false
 	for _, refusal := range refused {
 		order, code := refusal.order, refusal.code
@@ -126,10 +126,7 @@ func (s *SharedAccount) endRefusedPending(ctx context.Context, refused []refused
 					final = pending.ProtectionRefusals == 1
 					if !final {
 						// the strategy was told already; the log names every attempt
-						logged = append(logged, refusalRecord{Code: code, Instrument: order.Intent.Instrument.ID, OrderID: order.Intent.ID, Kind: allocation.Kind, retried: true})
-						if code == RejectVenueCanceled {
-							alerts = append(alerts, store.ExitAlert{AtMS: now, Strategy: allocation.Strategy, Instrument: order.Intent.Instrument.ID, OrderID: order.Intent.ID, Code: code, Retried: true})
-						}
+						logged = append(logged, refusalRecord{Code: code, Instrument: order.Intent.Instrument.ID, OrderID: order.Intent.ID, Kind: allocation.Kind, retried: true, strategy: allocation.Strategy})
 						continue
 					}
 				}
@@ -144,11 +141,7 @@ func (s *SharedAccount) endRefusedPending(ctx context.Context, refused []refused
 				Strategy: allocation.Strategy, Name: "pending-refused:" + string(allocation.Lot) + ":" + string(allocation.Kind), Payload: body,
 				Events: []store.StrategyAcceptedEvent{{Strategy: allocation.Strategy, Lot: allocation.Lot, Kind: allocation.Kind, CommandID: "refused-" + order.Intent.ID, AtMS: now, Rejected: code}},
 			})
-			logged = append(logged, refusalRecord{Code: code, Instrument: order.Intent.Instrument.ID, OrderID: order.Intent.ID, Kind: allocation.Kind, retried: retried})
-			// the same cases are logged as errors below
-			if allocation.Kind == ledger.ExitIntent && (code == RejectVenueCanceled || !retried) {
-				alerts = append(alerts, store.ExitAlert{AtMS: now, Strategy: allocation.Strategy, Instrument: order.Intent.Instrument.ID, OrderID: order.Intent.ID, Code: code, Retried: retried})
-			}
+			logged = append(logged, refusalRecord{Code: code, Instrument: order.Intent.Instrument.ID, OrderID: order.Intent.ID, Kind: allocation.Kind, retried: retried, strategy: allocation.Strategy})
 		}
 	}
 	// a repeated refusal of a protection adds no record but still moves its retry state
@@ -168,7 +161,7 @@ func (s *SharedAccount) endRefusedPending(ctx context.Context, refused []refused
 				return err
 			}
 		}
-		return s.AccountStore.NoteExitAlerts(ctx, alerts)
+		return s.AccountStore.NoteExitAlerts(ctx, exitAlerts(logged, now))
 	})
 	if err != nil {
 		return err
@@ -192,6 +185,17 @@ func (s *SharedAccount) endRefusedPending(ctx context.Context, refused []refused
 		}
 	}
 	return nil
+}
+
+// exitAlerts are the refusals that leave a position without its exit order: the cases logged as errors.
+func exitAlerts(logged []refusalRecord, now int64) []store.ExitAlert {
+	var alerts []store.ExitAlert
+	for _, r := range logged {
+		if r.Kind == ledger.ExitIntent && (r.Code == RejectVenueCanceled || !r.retried) {
+			alerts = append(alerts, store.ExitAlert{AtMS: now, Strategy: r.strategy, Instrument: r.Instrument, OrderID: r.OrderID, Code: r.Code, Retried: r.retried})
+		}
+	}
+	return alerts
 }
 
 // noteNativeExitCanceled reports a venue-native stop-loss/take-profit order that somebody else cancelled while its

@@ -9,7 +9,7 @@ import (
 
 	exacct "github.com/banbox/banbot/execution/account"
 	"github.com/banbox/banbot/execution/ledger"
-	"github.com/banbox/banbot/execution/store"
+	"github.com/banbox/banbot/execution/testkit"
 	"github.com/banbox/banexg"
 )
 
@@ -24,7 +24,7 @@ func fvByExchangeID(t *testing.T, a *fvAccountRT, id string) ledger.StoredOrder 
 	return ledger.StoredOrder{}
 }
 
-func fvExitAlerts(t *testing.T, a *fvAccountRT) []store.ExitAlert {
+func fvExitAlerts(t *testing.T, a *fvAccountRT) []exacct.ExitAlert {
 	t.Helper()
 	alerts, err := a.borrow.Service().AccountStore.LoadExitAlerts(context.Background())
 	if err != nil {
@@ -62,10 +62,7 @@ func TestLiveFakeVenueOwnCancelAfterCrashIsNotExternal(t *testing.T) {
 	resting := fvByExchangeID(t, a, exchangeID)
 	st := a.borrow.Service().AccountStore
 	ctx := context.Background()
-	if err := st.Commit(ctx, func(tx *store.StoreTxn) error {
-		return st.RecordOrderAttempt(tx, ledger.OrderAttempt{OrderID: resting.Intent.ID, Number: 2, Kind: ledger.CancelAttempt,
-			Generation: 1, AtMS: 1, Phase: ledger.AttemptStarted, Result: "CancelPending"})
-	}); err != nil {
+	if err := testkit.RecordCancelAttempt(ctx, a.borrow, resting.Intent.ID); err != nil {
 		t.Fatal(err)
 	}
 	creates := len(v.createLog())
