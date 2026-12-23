@@ -23,6 +23,9 @@ type OwnerExecutor struct {
 	Guard *SubmitGuard
 	// Gate is the in-memory entry-gate state of the account (entry_gate.go); nil reads the store.
 	Gate *gateCache
+	// VenueCanceled hears, inside the transaction that records it, of a resting limit order the venue cancelled
+	// without the owner asking (a manual cancel on the exchange); nil ignores it.
+	VenueCanceled func(context.Context, ledger.StoredOrder) error
 }
 
 func (e *OwnerExecutor) local(call func(context.Context) error) error {
@@ -407,12 +410,7 @@ func (e *OwnerExecutor) Recover(id string) error {
 			return nil
 		}
 		if result.Canceled {
-			return e.Store.Commit(detachedPersist(ctx), func(tx *store.StoreTxn) error {
-				if _, err := e.Store.TransitionOrder(tx, id, ledger.EventCanceled, ledger.OrderFacts{}); err != nil {
-					return err
-				}
-				return e.Store.RecordAttemptResult(tx, id, -1, string(ledger.OrderCanceled))
-			})
+			return e.recordCanceled(ctx, order, current)
 		}
 		if order.State == ledger.OrderCancelPending {
 			return e.Store.Commit(detachedPersist(ctx), func(tx *store.StoreTxn) error {
@@ -429,6 +427,25 @@ func (e *OwnerExecutor) Recover(id string) error {
 // order query; persisting the query's quantity/cost/fee highwaters prevents the
 // same historical trade from being credited twice. Periodic Recover handles
 // eventual query visibility when a venue snapshot temporarily trails a trade.
+// recordCanceled records the final cancellation a query proved. before is the order as the recovery found it:
+// a resting limit order nobody asked to cancel was cancelled on the venue, and VenueCanceled hears of it in the
+// same transaction.
+func (e *OwnerExecutor) recordCanceled(ctx context.Context, before, current ledger.StoredOrder) error {
+	unasked := (before.State == ledger.OrderAcknowledged || before.State == ledger.OrderPartial) &&
+		before.Intent.Limit.IsPositive() && before.Intent.Conditional == nil
+	return e.Store.Atomically(detachedPersist(ctx), func(ctx context.Context) error {
+		if err := e.Store.Commit(ctx, func(tx *store.StoreTxn) error {
+			if _, err := e.Store.TransitionOrder(tx, before.Intent.ID, ledger.EventCanceled, ledger.OrderFacts{}); err != nil {
+				return err
+			}
+			return e.Store.RecordAttemptResult(tx, before.Intent.ID, -1, string(ledger.OrderCanceled))
+		}); err != nil || !unasked || e.VenueCanceled == nil {
+			return err
+		}
+		return e.VenueCanceled(ctx, current)
+	})
+}
+
 func (e *OwnerExecutor) ApplyTrade(report ledger.FillReport) error {
 	return e.local(func(ctx context.Context) error {
 		var mode string

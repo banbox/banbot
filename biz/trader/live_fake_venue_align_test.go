@@ -342,3 +342,97 @@ func TestLiveFakeVenueAlignCancelsTheRobotsWorkingOrders(t *testing.T) {
 		}
 	}
 }
+
+// manualCancel cancels a resting order on the venue itself, as its website does, and sends the private report.
+func (v *fvVenue) manualCancel(id string) {
+	v.mu.Lock()
+	od := v.orders[id]
+	od.Status, od.LastUpdateTimestamp = banexg.OdStatusCanceled, v.nowMS()
+	v.reportsOwed++
+	report := &banexg.MyTrade{Trade: banexg.Trade{Symbol: od.Symbol, Order: od.ID, Side: od.Side, Timestamp: v.nowMS()}, ClientID: od.ClientOrderID, State: banexg.OdStatusCanceled}
+	v.mu.Unlock()
+	v.trades <- report
+}
+
+// An order cancelled on the exchange stays cancelled: its entry or exit ends instead of being placed again.
+func TestLiveFakeVenueExternalCancelIsNotReplaced(t *testing.T) {
+	for _, name := range []string{"entry", "exit"} {
+		t.Run(name, func(t *testing.T) {
+			var w *fvWorld
+			var rt *fvRuntime
+			var v *fvVenue
+			var a *fvAccountRT
+			if name == "exit" {
+				w, rt, v, a = alignRig(t, ledger.OrderPolicy{Mode: ledger.ExchangeFirst})
+				w.setPrice(alignSym, 100)
+				fvEventually(t, "the projected entry", func() bool {
+					_ = a.mgr.Poll(false)
+					ods := fvOpenOrders(rt, fvAccCrypt)
+					return len(ods) == 1 && ods[0].Status == ormo.InOutStatusFullEnter
+				})
+			} else {
+				w = newFVWorld(t, fvSpecs())
+				w.setPrice(alignSym, 100)
+				w.policy = ledger.OrderPolicy{Mode: ledger.ExchangeFirst}
+				rt = w.start()
+				t.Cleanup(rt.Stop)
+				v, a = w.venues["fv-crypto"], rt.account(fvAccCrypt)
+				fvBar(rt, alignSym, "2030-03-06 08:00", 100, nil)
+			}
+			v.onceMode(fvRest)
+			fvBar(rt, alignSym, "2030-03-06 10:00", 100, func(job *strat.StratJob) {
+				var err error
+				if name == "exit" {
+					if e := engine.Of(job).SubmitExit(&strat.ExitReq{Tag: "tp", Limit: 120, OrderType: core.OrderTypeLimit}); e != nil {
+						err = e
+					}
+				} else if e := engine.Of(job).SubmitEnter(&strat.EnterReq{Tag: "btc", Amount: 1, Limit: 70}); e != nil {
+					err = e
+				}
+				if err != nil {
+					t.Fatal(err)
+				}
+			})
+			resting := ""
+			fvEventually(t, "the resting limit", func() bool {
+				for _, o := range fvFrozenSnapshot(t, a).Orders {
+					if o.State == ledger.OrderAcknowledged {
+						resting = o.ExchangeID
+					}
+				}
+				return resting != ""
+			})
+			fvEventually(t, "its reports", v.reportsSettled)
+			fvReady(t, a)
+			creates := len(v.createLog())
+			v.manualCancel(resting)
+			fvEventually(t, "the order to end in the ledger", func() bool {
+				for _, o := range fvFrozenSnapshot(t, a).Orders {
+					if !fvTerminal(o.State) {
+						return false
+					}
+				}
+				return true
+			})
+			fvBar(rt, alignSym, "2030-03-06 11:00", 100, nil)
+			time.Sleep(500 * time.Millisecond)
+			fvReady(t, a)
+			if after := v.createLog(); len(after) != creates {
+				t.Fatalf("placed again: %+v", after[creates:])
+			}
+			fvEventually(t, "the robot's order", func() bool {
+				_ = a.mgr.Poll(false)
+				ods := fvOpenOrders(rt, fvAccCrypt)
+				if name == "exit" {
+					return len(ods) == 1 && ods[0].Status == ormo.InOutStatusFullEnter
+				}
+				// the unfilled entry ends, and tells the strategy why
+				return len(ods) == 1 && ods[0].Status >= ormo.InOutStatusFullExit && ods[0].ExitTag == core.ExitTagForceExit &&
+					ods[0].Info["status_msg"] == exacct.RejectVenueCanceled
+			})
+			if after := fvFrozenSnapshot(t, a); after.RiskFrozen {
+				t.Fatalf("frozen: %s", fvFreezeReason(t, a))
+			}
+		})
+	}
+}

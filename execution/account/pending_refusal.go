@@ -18,6 +18,9 @@ import (
 // RejectOrderHalted is the code of a command refused while the account's order-rate guard is tripped.
 const RejectOrderHalted = "order_halted"
 
+// RejectVenueCanceled ends a pending entry or exit whose resting limit order was cancelled on the exchange.
+const RejectVenueCanceled = "venue_canceled"
+
 // refusalRecord is the audit payload kept with the terminated lot.
 type refusalRecord struct {
 	Code       string
@@ -151,7 +154,11 @@ func (s *SharedAccount) endRefusedPending(ctx context.Context, refused []refused
 		return err
 	}
 	for _, r := range logged {
-		log.Warn("execution: the venue refused an order; its pending entry/exit ended and is not retried", zap.String("code", r.Code), zap.String("instrument", r.Instrument), zap.String("order", r.OrderID), zap.String("kind", string(r.Kind)))
+		msg := "execution: the venue refused an order; its pending entry/exit ended and is not retried"
+		if r.Code == RejectVenueCanceled {
+			msg = "execution: an order of the robot was cancelled on the exchange; its pending entry/exit ended and is not placed again"
+		}
+		log.Warn(msg, zap.String("code", r.Code), zap.String("instrument", r.Instrument), zap.String("order", r.OrderID), zap.String("kind", string(r.Kind)))
 	}
 	return nil
 }
