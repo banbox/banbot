@@ -679,3 +679,22 @@ func TestRetryBarEnrichGapsQuestClearsAfterVisibleUpdate(t *testing.T) {
 		t.Fatalf("after the clear: gaps=%v err=%v", gaps, gapErr)
 	}
 }
+
+// A gap reaches up to the next expected bar, the coverage only to the end of the last one: the rest of the gap, a
+// weekend without any expected bar, is cleared too.
+func TestRetryBarEnrichGapsClearsNonTradingTail(t *testing.T) {
+	const tz = "Asia/Shanghai"
+	cal := ormtest.TestAShareCalendar(t, 20240101, 20241231)
+	at := func(text string) int64 { return ormtest.TestCalMS(t, tz, text) }
+	venue := &ormtest.EnrichFlakyVenue{Limits: []*banexg.PriceLimit{{Time: at("2024-06-06 00:00"), Upper: 11, Lower: 9, PrevClose: 10}}}
+	store := enrichStockStore(t, at)
+	store.pending[orm.BarEnrichLimit] = []orm.MSRange{{Start: at("2024-06-06 09:30"), Stop: at("2024-06-10 09:30")}}
+	store.cover = []*orm.SRange{{StartMs: at("2024-06-06 09:30"), StopMs: at("2024-06-07 15:00"), HasData: true}}
+	if _, err := retryBarEnrichGaps(context.Background(), store, venue, ormtest.EnrichStockIns(), "1m", cal, storagetest.EnrichRetryPage(t, 0)); err != nil {
+		t.Fatal(err)
+	}
+	last := store.cleared[len(store.cleared)-1]
+	if last.Start != at("2024-06-07 15:00") || last.Stop != at("2024-06-10 09:30") {
+		t.Fatalf("cleared = %+v", store.cleared)
+	}
+}

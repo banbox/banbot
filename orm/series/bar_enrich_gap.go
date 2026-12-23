@@ -426,6 +426,7 @@ func RetryBarEnrichGaps(ctx context.Context, sess *storage.Queries, exchange ban
 
 func retryBarEnrichGaps(ctx context.Context, store barEnrichStore, exchange banexg.Venue, exs *orm.Instrument, timeFrame string, cal *calendar.Calendar, page int) (int, *errs.Error) {
 	filled := 0
+	tfMSecs := int64(utils2.TFToSecs(timeFrame)) * 1000
 	for _, kind := range exs.BarFamily().EnrichKinds() {
 		if NewBarEnricher(exchange, exs, timeFrame, cal).Only(kind) == nil {
 			continue
@@ -458,6 +459,17 @@ func retryBarEnrichGaps(ctx context.Context, store barEnrichStore, exchange bane
 				if err != nil {
 					return filled, err
 				}
+			}
+			// The gap may reach over a break or night up to the next expected bar, past the bar coverage: a part
+			// outside the coverage where the calendar expects no bar has nothing waiting either.
+			cursor := gap.Start
+			for _, span := range append(spans, &orm.SRange{StartMs: gap.Stop, StopMs: gap.Stop}) {
+				if stop := min(span.StartMs, gap.Stop); cursor < stop && orm.MissingBars(cal, tfMSecs, cursor, stop) == 0 {
+					if err = store.clearGap(ctx, kind, cursor, stop); err != nil {
+						return filled, err
+					}
+				}
+				cursor = max(cursor, span.StopMs)
 			}
 		}
 	}
