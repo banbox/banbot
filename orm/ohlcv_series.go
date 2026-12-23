@@ -92,7 +92,9 @@ func resampleOHLCVSeries(state SymbolSource, exs *Instrument, tf string, rows, p
 	if err := flushExtra(); err != nil {
 		return nil, false, err
 	}
-	if keepOHLCVBucket(big, aggCnt, aggNum) {
+	// A bucket still open is always kept: its bars may be handed over one at a time, so a quiet start says nothing yet.
+	done := big != nil && fromTFMS > 0 && cal.Bind(toTFMS).SlotDone(cal.Bind(fromTFMS), shiftMS, rows[len(rows)-1].TimeMS, big.TimeMS)
+	if big != nil && (fromTFMS > 0 && !done || keepOHLCVBucket(big, aggCnt, aggNum)) {
 		big.aggRows = append([]*DataSeries(nil), bucketRows...)
 		result = append(result, big)
 	}
@@ -175,18 +177,18 @@ func mergeOHLCVCore(dst, src *DataSeries) error {
 	if err != nil {
 		return errs.New(core.ErrInvalidBars, err)
 	}
-	if srcVolume <= 0 {
-		return nil
-	}
 	dstVolume, valueErr := dst.VolumeValue()
 	if valueErr != nil {
 		return valueErr
 	}
-	if dstVolume == 0 {
+	// Open, high, low and close of a bar come from the source bars that traded, as venues publish them: a bar
+	// without a trade only repeats the previous close. A bucket without any trade keeps its source bars' prices.
+	traded := srcVolume > 0
+	if traded && dstVolume == 0 {
 		putFloat(dst.Values, src.Values, "open", srcOpen)
 		putFloat(dst.Values, src.Values, "high", srcHigh)
 		putFloat(dst.Values, src.Values, "low", srcLow)
-	} else {
+	} else if traded || dstVolume == 0 {
 		dstHigh, valueErr := dst.HighValue()
 		if valueErr != nil {
 			return valueErr
@@ -198,14 +200,21 @@ func mergeOHLCVCore(dst, src *DataSeries) error {
 		putFloat(dst.Values, src.Values, "high", max(dstHigh, srcHigh))
 		putFloat(dst.Values, src.Values, "low", min(dstLow, srcLow))
 	}
-	putFloat(dst.Values, src.Values, "close", srcClose)
-	dst.Values["volume"] = dstVolume + srcVolume
+	if traded || dstVolume == 0 {
+		putFloat(dst.Values, src.Values, "close", srcClose)
+	}
+	if traded {
+		dst.Values["volume"] = dstVolume + srcVolume
+	}
 	ins := dst.Ins
 	if ins == nil {
 		ins = src.Ins
 	}
 	for _, field := range ins.BarFamily().Extra {
-		mergeBarField(dst.Values, src.Values, field)
+		// a bar without a trade adds nothing to the sums but still carries states such as open interest
+		if traded || field.AggRuleOf != BarAggSum {
+			mergeBarField(dst.Values, src.Values, field)
+		}
 	}
 	return nil
 }

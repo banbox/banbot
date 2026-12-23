@@ -80,6 +80,11 @@ func BuildOHLCV(arr []*banexg.Kline, toTFMSecs int64, preFire float64, resOHLCV 
 				big.Quote += bar.Quote
 				big.BuyVolume += bar.BuyVolume
 				big.TradeNum += bar.TradeNum
+			} else if big.Volume == 0 {
+				// no trade so far: the bucket keeps the prices of its source bars
+				big.High = max(big.High, bar.High)
+				big.Low = min(big.Low, bar.Low)
+				big.Close = bar.Close
 			}
 			aggCnt += 1
 		} else {

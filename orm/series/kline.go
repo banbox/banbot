@@ -528,18 +528,23 @@ func calcUnfinishFromSubs(ctx context.Context, sess *storage.Queries, sid int32,
 		return nil, lastToMS, nil
 	}
 
-	res := &banexg.Kline{
-		Time:   startMS,
-		Open:   parts[0].Open,
-		High:   parts[0].High,
-		Low:    parts[0].Low,
-		Close:  parts[len(parts)-1].Close,
-		Volume: 0,
-		Quote:  0,
+	// prices come from the parts that traded (see orm.mergeOHLCVCore); all parts when none did
+	priced := parts
+	if slices.ContainsFunc(parts, func(p *banexg.Kline) bool { return p.Volume > 0 }) {
+		priced = slices.DeleteFunc(slices.Clone(parts), func(p *banexg.Kline) bool { return !(p.Volume > 0) })
 	}
-	for _, p := range parts {
+	res := &banexg.Kline{
+		Time:  startMS,
+		Open:  priced[0].Open,
+		High:  priced[0].High,
+		Low:   priced[0].Low,
+		Close: priced[len(priced)-1].Close,
+	}
+	for _, p := range priced {
 		res.High = max(res.High, p.High)
 		res.Low = min(res.Low, p.Low)
+	}
+	for _, p := range parts {
 		res.Volume += p.Volume
 		res.Quote += p.Quote
 		res.TradeNum += p.TradeNum

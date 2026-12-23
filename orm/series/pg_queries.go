@@ -155,6 +155,21 @@ func pgBarAggExpr(field *orm.BarField, core bool) (string, error) {
 	return "", fmt.Errorf("bar column %s has no SQL aggregate for rule %q", field.Name, field.Agg)
 }
 
+// pgTradedAggExpr restricts a price aggregate to the source bars that traded, as venues build their bars: a bar
+// without a trade only repeats the previous close. A bucket without any trade aggregates all its source bars
+// (same rule as the Go aggregation, orm.mergeOHLCVCore).
+func pgTradedAggExpr(expr string, field *orm.BarField) string {
+	traded := fmt.Sprintf(" FILTER (WHERE %s > 0)", storage.QuoteIdent(orm.KlineVolume))
+	col := storage.QuoteIdent(field.Name)
+	switch field.AggRuleOf {
+	case orm.BarAggFirst:
+		return fmt.Sprintf("COALESCE((array_agg(%s ORDER BY time)%s)[1], %s)", col, traded, expr)
+	case orm.BarAggLast:
+		return fmt.Sprintf("COALESCE((array_agg(%s ORDER BY time DESC)%s)[1], %s)", col, traded, expr)
+	}
+	return fmt.Sprintf("COALESCE(%s%s, %s)", expr, traded, expr)
+}
+
 // buildRefreshAggPgSQL is the in-database aggregation of one family table into a larger timeframe of the same
 // family on the fixed epoch grid: every family column is aggregated by its rule. Parameters: $1 sid, $2 start,
 // $3 end, $4 delist time.
@@ -168,6 +183,9 @@ func buildRefreshAggPgSQL(fam *orm.BarFamily, fromTF, toTF string, tfMSecs int64
 		expr, err := pgBarAggExpr(field, i < len(orm.OhlcvBarFields))
 		if err != nil {
 			return "", err
+		}
+		if i < len(orm.OhlcvBarFields) && field.AggRuleOf != orm.BarAggSum {
+			expr = pgTradedAggExpr(expr, field)
 		}
 		col := storage.QuoteIdent(field.Name)
 		aggs = append(aggs, fmt.Sprintf("       %s AS %s", expr, col))
