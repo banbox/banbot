@@ -123,14 +123,15 @@ function filter(ctx){ return ctx.pairs.filter(p => String(p.symbol||p).startsWit
 	add(SlotSpec{
 		Slot: SlotSignal, Entry: "onBar", Timeout: 2 * time.Second,
 		Allowed: []Capability{CapDataRead, CapQuery, CapNotify, CapTrade, CapKV},
-		InputDoc: ctxCommonDoc + `signal 入口（至少定义一个）：function onBar(ctx)（K 线收盘或 cron 触发）、onTick(ctx)（按激活配置的间隔触发，至少 1s）、onOrder(ctx)（订单成交触发）。定义了某个入口就必须为它配置触发器，否则激活被拒绝。
-- ctx.trigger 为 bar|cron|tick|order；ctx.symbol/ctx.tf/ctx.account 由宿主提供。ctx.bar/ctx.bars 只含已收盘数据（根数为 meta.warmup，<=1000；onTick/onOrder 仅在配置了 timeframes 时提供）。onOrder 另有 ctx.change（enter_fill|exit_fill）与 ctx.order（字段同 positions() 元素）。
+		InputDoc: ctxCommonDoc + `signal 入口（至少定义一个）：function onBar(ctx)（K 线收盘或 cron 触发）、onTick(ctx)（按激活配置的间隔触发，至少 1s）、onOrder(ctx)（订单成交或开仓被拒触发，按激活的 order_events 订阅）。定义了某个入口就必须为它配置触发器，否则激活被拒绝。
+- ctx.trigger 为 bar|cron|tick|order；ctx.symbol/ctx.tf/ctx.account 由宿主提供。ctx.bar/ctx.bars 只含已收盘数据（根数为 meta.warmup，<=1000；onTick/onOrder 仅在配置了 timeframes 时提供）。onOrder 另有 ctx.change（enter_fill|exit_fill|enter_rejected）与 ctx.order（字段同 positions() 元素；enter_rejected 时另有 reason，amount 为 0）。
 - ctx.state 按（脚本, 品种）持久化；本次调用有开仓/平仓意图未能执行（被拒绝、受限或失败）时，本次对 state/kv 的修改整体丢弃，下次触发时重试。
 - ctx.data.ticker(symbol?) → {last,bid,ask,ts}（公共行情快照）；ctx.data.funding(symbol?) → {rate,nextFundingMs}，无资金费率的品种（现货等）返回 null。二者能力为 data.read，缺省品种为 ctx.symbol。
 - ctx.notify(level, msg, fields?)：能力 notify。
-- ctx.enter({symbol?, side:'long'|'short', tag?, cost?, limit?, stopLoss?|stopLossPct?, takeProfit?|takeProfitPct?})：能力 trade；cost 不超过激活的 max_cost；Pct 是相对限价或现价的价格幅度（0~1）；不支持 leverage 等其他参数（意图被拒绝）；带止损的开仓成交后若止损缺失，宿主重设 3 次仍失败则平掉该单。
+- ctx.enter({symbol?, side:'long'|'short', tag?, cost?, limit?, stopLoss?|stopLossPct?, takeProfit?|takeProfitPct?})：能力 trade；cost 不超过激活的 max_cost；Pct 是相对限价或现价的价格幅度（0~1）；leverage 只能等于账户当前杠杆（机器人不按单改杠杆，不等则意图被拒绝，通常应省略），规则还受 limits.max_leverage 限制；其他参数一律拒绝；带止损的开仓成交后若止损缺失，宿主重设 3 次仍失败则平掉该单。
 - ctx.exit({orderId?} | {symbol?, side?}, tag?)：整单平仓。按 orderId 可平本账户任意受该规则可见的订单；按品种只平 carrier 策略的订单。
-- ctx.setStop({orderId, price})：仅 signal 槽；只在收紧时生效（多单更高、空单更低），不收紧则忽略。应在每次触发时按需重复调用，不要在 ctx.state 里记为“已设置”——以 positions()[].stopPrice 为准。止损是否挂在交易所取决于 bot 的执行配置；bot 本地止损在 bot 停止时失效。
+- ctx.enter 只是提交：提交后被拒绝或丢弃的开仓（低于最小下单量、余额不足、交易所拒单等）以 onOrder 的 ctx.change='enter_rejected' 通知账户内订阅了它的脚本。若开仓时记过状态，要在那里撤销：function onOrder(ctx){ if (ctx.change==='enter_rejected') { ctx.state.opened=false; ctx.notify('error', ctx.symbol+' 开仓被拒: '+ctx.order.reason); } }
+- ctx.setStop({orderId, price})：仅 signal 槽；只在收紧时生效（多单更高、空单更低），不收紧则忽略。应在每次触发时按需重复调用，不要在 ctx.state 里记为“已设置”——以 positions()[].stopPrice 为准。开仓的 stopLoss/stopLossPct 与 setStop 都是机器人进程内的软件止损，交易所没有挂单：机器人停机、崩溃或断网期间止损与规则都不运行、仓位不受保护。规则事件里停机时有 state=stopping、恢复后有 state=restarted（列出停机期间价格是否穿过止损），恢复后立即重新检查止损。
 - ctx.ta：方法与策略脚本相同（sma/ema/rsi/atr/macd/boll/cross/get…），在 ctx.bars 上计算末根的值，历史不足返回 NaN（按需调大 meta.warmup）。
 - ctx.query（能力 query，仅本账户，并受激活的 order_filter 过滤）：positions() → [{id,symbol,short,strategy,enterPrice,amount,enterAt,profitRate(含杠杆，未成交为 null),profit,leverage,stopPrice(0 表示无)}]；orders({...})（历史订单，不过滤）；balance() → {account,base,items:[{currency,total,free,used}]}。
 - ctx.kv（能力 kv）：按脚本持久化，热更新与重启后保留，停用脚本时删除；最多 1000 个键。

@@ -327,7 +327,7 @@ func (s *ScriptSignal) Generation(id string) int64 {
 func (s *ScriptSignal) infoOf(st scriptsignal.Status, act scriptsignal.Activation) control.RemoteScriptInfo {
 	return control.RemoteScriptInfo{
 		ID: st.ID, Hash: st.Hash, Version: st.Version, Account: s.accountOf(act), Pairs: st.Pairs, TimeFrames: st.TimeFrames,
-		Cron: st.Cron, Capabilities: slices.Clone(act.Capabilities), Carrier: act.Carrier, MaxCost: act.MaxCost, Confirmed: act.Confirmed, CanTrade: st.CanTrade,
+		Cron: st.Cron, TickMS: act.TickMS, OrderEvents: slices.Clone(act.OrderEvents), Capabilities: slices.Clone(act.Capabilities), Carrier: act.Carrier, MaxCost: act.MaxCost, Confirmed: act.Confirmed, CanTrade: st.CanTrade,
 		TradeNote: st.TradeNote, Runs: st.Runs, Failures: st.Failures, Notices: st.Notices, Intents: st.Intents,
 		Blocked: st.Blocked, LastRunMS: st.LastRunMS, LastOK: st.LastOK, LastErr: st.LastErr,
 	}
@@ -412,6 +412,7 @@ func (s *ScriptSignal) Activate(req control.RemoteScript, account, actor string,
 	act := scriptsignal.Activation{
 		Account: account, Pairs: req.Pairs, TimeFrames: req.TimeFrames, Cron: req.Cron, Capabilities: caps,
 		Carrier: req.Carrier, MaxCost: req.MaxCost, Confirmed: confirmed, Actor: actor,
+		TickMS: req.TickMS, OrderEvents: req.OrderEvents,
 		Source: "remote", UpdatedMS: time.Now().UnixMilli(),
 	}
 	if prog != nil {
@@ -611,7 +612,15 @@ func (k scriptIntentSink) SubmitIntent(_ context.Context, c scriptsignal.IntentC
 		Account: k.s.accountForCommand(c.Act.Account), Action: action, Idempotency: c.CommandID(),
 		Confirmed: c.Act.Confirmed, Script: sc,
 	})
-	return scriptsignal.IntentResult{Submitted: res != nil && (res.Submitted || res.CloseNum > 0)}, errToError(err)
+	out := scriptsignal.IntentResult{}
+	if res != nil {
+		out.Submitted, out.OrderIDs = res.Submitted || res.CloseNum > 0, res.OrderIDs
+	}
+	if err != nil {
+		// The text goes into the rule's events and notices: code and message only, never the stack with server paths.
+		return out, errors.New(err.Short())
+	}
+	return out, nil
 }
 
 // applyIntentArgs copies the arguments of an intent into the command. An argument that the live path cannot honour
@@ -621,7 +630,7 @@ func applyIntentArgs(sc *control.RemoteScript, in script.Intent) error {
 	cost := 0.0
 	if in.Action == "enter" {
 		fields = map[string]*float64{"cost": &cost, "limit": &sc.Limit, "stopLoss": &sc.StopLoss,
-			"stopLossPct": &sc.StopLossPct, "takeProfit": &sc.TakeProfit, "takeProfitPct": &sc.TakeProfitPct}
+			"stopLossPct": &sc.StopLossPct, "takeProfit": &sc.TakeProfit, "takeProfitPct": &sc.TakeProfitPct, "leverage": &sc.Leverage}
 	}
 	for _, key := range slices.Sorted(maps.Keys(in.Args)) {
 		if in.Args[key] == nil {

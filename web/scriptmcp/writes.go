@@ -232,6 +232,8 @@ type changeArgs struct {
 	Symbols            []string `json:"symbols,omitempty" jsonschema:"Trigger symbols for signal scripts"`
 	Timeframes         []string `json:"timeframes,omitempty" jsonschema:"Trigger timeframes for signal scripts"`
 	Cron               string   `json:"cron,omitempty"`
+	TickMS             int64    `json:"tick_ms,omitempty" validate:"gte=0" jsonschema:"onTick interval in ms (at least 1000) of a signal script"`
+	OrderEvents        []string `json:"order_events,omitempty" jsonschema:"onOrder changes of a signal script: enter_fill, exit_fill, enter_rejected"`
 	Carrier            string   `json:"carrier,omitempty" jsonschema:"Strategy job that carries the entries and exits of a trading signal script"`
 	MaxCost            float64  `json:"max_cost,omitempty" validate:"gte=0" jsonschema:"Per entry cost cap (quote currency) of a trading signal script"`
 	IdempotencyKey     string   `json:"idempotency_key"`
@@ -274,8 +276,10 @@ func Fingerprint(env, kind string, v Version, act Activation) string {
 		MaxCost               float64
 		PrevHash              string
 		PreAuthRules          []string
+		TickMS                int64    `json:",omitempty"`
+		OrderEvents           []string `json:",omitempty"`
 	}{env, kind, v.Name, v.Hash, v.Version, v.Slot, caps, v.Meta.Subs, v.Meta.TimeFrames, syms, tfs, act.Cron,
-		act.Account, act.Carrier, act.MaxCost, act.PrevHash, rules})
+		act.Account, act.Carrier, act.MaxCost, act.PrevHash, rules, act.TickMS, act.OrderEvents})
 	sum := sha256.Sum256(raw)
 	return hex.EncodeToString(sum[:])
 }
@@ -295,7 +299,8 @@ func (t toolset) activate(ctx context.Context, a changeArgs, _ *mcp.Source) (any
 	if err != nil {
 		return nil, storeErr(err, "name")
 	}
-	act := Activation{Symbols: a.Symbols, Timeframes: a.Timeframes, Cron: a.Cron, Carrier: a.Carrier, MaxCost: a.MaxCost}
+	act := Activation{Symbols: a.Symbols, Timeframes: a.Timeframes, Cron: a.Cron, TickMS: a.TickMS, OrderEvents: a.OrderEvents,
+		Carrier: a.Carrier, MaxCost: a.MaxCost}
 	return t.change(ctx, e, "activate_script", "activate", v, act, a.IdempotencyKey, a.ConfirmFingerprint, func(act Activation) error {
 		return e.Registry.Activate(ctx, v, act)
 	})
@@ -326,7 +331,7 @@ func (t toolset) rollback(ctx context.Context, a rollbackArgs, _ *mcp.Source) (a
 	if err != nil {
 		return nil, storeErr(err, "to_version")
 	}
-	act := Activation{Symbols: cur.Symbols, Timeframes: cur.Timeframes, Cron: cur.Cron}
+	act := Activation{Symbols: cur.Symbols, Timeframes: cur.Timeframes, Cron: cur.Cron, TickMS: cur.TickMS, OrderEvents: cur.OrderEvents}
 	return t.change(ctx, e, "rollback_script", "rollback", v, act, a.IdempotencyKey, a.ConfirmFP, func(Activation) error {
 		return e.Registry.Rollback(ctx, v)
 	})
@@ -346,7 +351,7 @@ func (t toolset) disable(ctx context.Context, a disableArgs, _ *mcp.Source) (any
 	}
 	v := Version{Name: cur.Name, Version: cur.Version, Hash: cur.Hash, Slot: cur.Slot}
 	v.Meta.Capabilities = cur.Capabilities
-	act := Activation{Symbols: cur.Symbols, Timeframes: cur.Timeframes, Cron: cur.Cron}
+	act := Activation{Symbols: cur.Symbols, Timeframes: cur.Timeframes, Cron: cur.Cron, TickMS: cur.TickMS, OrderEvents: cur.OrderEvents}
 	return t.change(ctx, e, "disable_script", "disable", v, act, a.IdempotencyKey, a.ConfirmFP, func(Activation) error {
 		return e.Registry.Disable(ctx, a.Name)
 	})
@@ -404,7 +409,7 @@ func (t toolset) change(ctx context.Context, e *Env, tool, kind string, v Versio
 	if dec.Required && !(e.Approver == nil && e.Kind != "live" && confirm == fp) {
 		preview := map[string]any{"status": "confirmation_required", "confirmation_required": true, "fingerprint": fp, "kind": kind,
 			"name": v.Name, "version": v.Version, "hash": v.Hash, "slot": v.Slot, "capabilities": caps,
-			"symbols": act.Symbols, "timeframes": act.Timeframes, "cron": act.Cron, "carrier": act.Carrier, "max_cost": act.MaxCost,
+			"symbols": act.Symbols, "timeframes": act.Timeframes, "cron": act.Cron, "tick_ms": act.TickMS, "order_events": act.OrderEvents, "carrier": act.Carrier, "max_cost": act.MaxCost,
 			"reasons": dec.Reasons, "preview_hints": dec.PreviewHints}
 		ev.Outcome, ev.Detail = "confirmation_required", strings.Join(dec.Reasons, "; ")
 		switch {

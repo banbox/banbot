@@ -11,11 +11,15 @@ function onTick(ctx) {
     if (!s.armed && dir * (s.best / od.enterPrice - 1) >= ctx.params.activate) s.armed = true;
     if (s.armed) {
       const stop = s.best * (1 - dir * ctx.params.callback);
-      ctx.setStop({orderId: od.id, price: stop});          // exchange-side backstop, tighten only
+      ctx.setStop({orderId: od.id, price: stop});          // the bot's software stop, tighten only
       if (dir * (price - stop) <= 0) ctx.exit({orderId: od.id, tag: 'trail'});
     }
     seen[od.id] = s;
   }
   for (const k of Object.keys(ctx.state)) delete ctx.state[k];
   Object.assign(ctx.state, seen);                          // forget closed orders
+}
+function onOrder(ctx) {
+  // an entry that ended without any fill never was a position: drop what was tracked for it
+  if (ctx.change === 'enter_rejected') delete ctx.state[ctx.order.id];
 }

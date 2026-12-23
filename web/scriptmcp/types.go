@@ -57,6 +57,8 @@ type Active struct {
 	Symbols      []string            `json:"symbols,omitempty"`
 	Timeframes   []string            `json:"timeframes,omitempty"`
 	Cron         string              `json:"cron,omitempty"`
+	TickMS       int64               `json:"tick_ms,omitempty"`
+	OrderEvents  []string            `json:"order_events,omitempty"`
 	ActivatedMS  int64               `json:"activated_ms"`
 }
 
@@ -84,6 +86,9 @@ type Activation struct {
 	Symbols    []string
 	Timeframes []string
 	Cron       string
+	// TickMS and OrderEvents start the onTick and onOrder entries of a signal script.
+	TickMS      int64
+	OrderEvents []string
 	// Fields below only bind a confirmation to its context; the registry
 	// ignores them. PrevHash is the hash of the version being replaced (the
 	// diff the reviewer saw), PreAuthRules the covering rule ids.

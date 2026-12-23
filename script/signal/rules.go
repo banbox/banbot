@@ -27,6 +27,9 @@ const PairsPositions = "$positions"
 const (
 	OrderEnterFill = "enter_fill"
 	OrderExitFill  = "exit_fill"
+	// OrderEnterRejected is an entry that ended without any fill: refused by the engine or the venue, expired or
+	// cancelled. ctx.order.reason says why.
+	OrderEnterRejected = "enter_rejected"
 )
 
 // OrderEvent is one order change offered to onOrder rules (ctx.change and ctx.order).

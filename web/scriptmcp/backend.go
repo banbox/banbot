@@ -145,7 +145,7 @@ func (b *Backend) Active(name string) (Active, bool) {
 	sc := b.scopes[name]
 	b.mu.Unlock()
 	return Active{Name: name, Version: ver, Hash: pi.hash, Slot: m.Slot, Capabilities: m.Capabilities,
-		Symbols: sc.act.Symbols, Timeframes: sc.act.Timeframes, Cron: sc.act.Cron, ActivatedMS: max(info.ActivatedMS, sc.at)}, true
+		Symbols: sc.act.Symbols, Timeframes: sc.act.Timeframes, Cron: sc.act.Cron, TickMS: sc.act.TickMS, OrderEvents: sc.act.OrderEvents, ActivatedMS: max(info.ActivatedMS, sc.at)}, true
 }
 
 func (b *Backend) ActiveAll() []Active {

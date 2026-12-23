@@ -37,6 +37,8 @@ function run(ctx) { /* ... */ }
 
 - 入口 `onBar` / `onTick` / `onOrder` 至少定义一个；定义了某个入口，启用配置就必须给它触发器（`timeframes` 或 `cron`、`tick_ms`、`order_events`），多给或少给都拒绝。
 - 仅 signal 槽有 `ctx.setStop({orderId,price})`、`ctx.exit({orderId})`；其他槽调用抛错。`ctx.data.ticker/funding` 属 `data.read`。
+- `onOrder` 的 `ctx.change` 为 `enter_fill`/`exit_fill`/`enter_rejected`。`ctx.enter` 只提交，之后被拒的开仓走 `enter_rejected`（`ctx.order.reason`），记过状态的脚本在此撤销。
+- 止损是 bot 进程内的软件止损，bot 停机期间不保护仓位。
 - 沙箱限制：单次调用时间预算（中断）；`repeat/padStart/padEnd/fill/join/Array.from` 有长度上限，删除了 `ArrayBuffer` 与全部类型化数组。**内存没有上限**：goja 不提供堆限额，脚本在时间预算内逐步分配仍可撑大进程；运行中的原生调用也无法中断。
 
 示例规则见 `signal/testdata/rules/`。

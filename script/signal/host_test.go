@@ -118,6 +118,7 @@ type sink struct {
 	mu    sync.Mutex
 	calls []signal.IntentCall
 	fail  func(signal.IntentCall) error
+	ids   []int64 // order ids returned for every submitted intent
 }
 
 func (s *sink) SubmitIntent(_ context.Context, c signal.IntentCall) (signal.IntentResult, error) {
@@ -129,7 +130,7 @@ func (s *sink) SubmitIntent(_ context.Context, c signal.IntentCall) (signal.Inte
 			return signal.IntentResult{}, err
 		}
 	}
-	return signal.IntentResult{Submitted: true}, nil
+	return signal.IntentResult{Submitted: true, OrderIDs: s.ids}, nil
 }
 
 func (s *sink) list() []signal.IntentCall {
@@ -330,6 +331,7 @@ func TestExampleRulesInADryRunRunner(t *testing.T) {
 		e.sync(ruleOf(t, "breakout_open", fixture(t, "breakout_open"), e.act(func(a *signal.Activation) {
 			bar(a)
 			a.Params = map[string]any{"n": 4, "volMult": 0.0}
+			a.OrderEvents = []string{signal.OrderEnterRejected}
 		})))
 		for i := 0; i < 80 && e.count(signal.EventWouldEnter) == 0; i++ {
 			e.bar(1)
@@ -342,7 +344,10 @@ func TestExampleRulesInADryRunRunner(t *testing.T) {
 	t.Run("trailing_stop", func(t *testing.T) {
 		e := newEnv(t)
 		e.book.set(position(9, 0.02, 44000, 0))
-		e.sync(ruleOf(t, "trailing_stop", fixture(t, "trailing_stop"), e.act(func(a *signal.Activation) { tick(a); a.Pairs = []string{signal.PairsPositions} })))
+		e.sync(ruleOf(t, "trailing_stop", fixture(t, "trailing_stop"), e.act(func(a *signal.Activation) {
+			tick(a)
+			a.Pairs, a.OrderEvents = []string{signal.PairsPositions}, []string{signal.OrderEnterRejected}
+		})))
 		e.market.set(45000)
 		e.step(1000, 1)
 		e.market.set(43000) // below 45000*0.98
@@ -405,7 +410,10 @@ func TestExampleRulesReplayOnRecordedKlines(t *testing.T) {
 	if res := replay("btc_price_rsi_alert", act("15m", func(a *signal.Activation) { a.Params = map[string]any{"level": entry} }), nil); res.Fires == 0 || !has(res, signal.EventNotice) {
 		t.Fatal("alert never fired", res)
 	}
-	if res := replay("breakout_open", act("1h", func(a *signal.Activation) { a.Params = map[string]any{"volMult": 1.0, "n": 12} }), nil); !has(res, signal.EventWouldEnter) {
+	if res := replay("breakout_open", act("1h", func(a *signal.Activation) {
+		a.Params = map[string]any{"volMult": 1.0, "n": 12}
+		a.OrderEvents = []string{signal.OrderEnterRejected}
+	}), nil); !has(res, signal.EventWouldEnter) {
 		t.Fatal("no breakout", res)
 	}
 	replay("funding_volume_watch", act("15m", nil), nil)
@@ -419,6 +427,7 @@ func TestExampleRulesReplayOnRecordedKlines(t *testing.T) {
 	res = replay("trailing_stop", act("", func(a *signal.Activation) {
 		a.Pairs, a.TickMS = []string{signal.PairsPositions}, 60_000
 		a.Params = map[string]any{"activate": 0.0, "callback": 0.005}
+		a.OrderEvents = []string{signal.OrderEnterRejected}
 	}), pos)
 	if !has(res, signal.EventWouldSetStop) || !has(res, signal.EventState) {
 		t.Fatal("trailing stop", res.Events)

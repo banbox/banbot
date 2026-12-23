@@ -321,6 +321,8 @@ func (v *evaluation) outOfBounds(in script.Intent, pos *script.Position, counted
 	switch {
 	case in.Action != script.ActionEnter && in.Action != script.ActionExit && in.Action != script.ActionSetStop:
 		return "unsupported action " + in.Action
+	case in.Action == script.ActionEnter && v.r.opt.Managed && leverageOf(in) > math.Max(1, act.Limits.MaxLeverage):
+		return fmt.Sprintf("leverage %v exceeds the rule's max_leverage %v", leverageOf(in), math.Max(1, act.Limits.MaxLeverage))
 	case in.Action == script.ActionSetStop && pos == nil:
 		return "set_stop needs an order id"
 	case in.Symbol == "":
@@ -337,6 +339,12 @@ func (v *evaluation) outOfBounds(in script.Intent, pos *script.Position, counted
 		return fmt.Sprintf("more than %d intents in one run", v.r.opt.MaxIntentsPerRun)
 	}
 	return ""
+}
+
+// leverageOf is the leverage an entry asks for; 0 when it names none.
+func leverageOf(in script.Intent) float64 {
+	v, _ := number(in.Args["leverage"])
+	return v
 }
 
 // dedupKey names what the intent does and how long that stays done (0: for good). ok is false for a stop that
@@ -422,7 +430,12 @@ func (v *evaluation) submit(in script.Intent, key string, cost float64, release 
 	v.rl.mark(key, v.now)
 	if in.Action == script.ActionEnter {
 		v.fired = true
-		r.guardEntry(spec, in, v.now)
+		var orderID int64
+		if len(res.OrderIDs) > 0 {
+			orderID = res.OrderIDs[0]
+			v.rl.opened(orderID, v.now)
+		}
+		r.guardEntry(spec, in, orderID, v.now)
 	}
 	if in.Action == script.ActionSetStop && !v.stopMoved(in) {
 		return

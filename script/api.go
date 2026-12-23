@@ -294,6 +294,8 @@ type Position struct {
 	Profit     float64  `json:"profit"`
 	Leverage   float64  `json:"leverage"`
 	StopPrice  float64  `json:"stopPrice"` // 0: no stop
+	// Reason is why an entry ended without a fill (ctx.order of onOrder with change enter_rejected); empty otherwise.
+	Reason string `json:"reason,omitempty"`
 }
 
 // Map is the script view of p, with the JSON field names.
@@ -302,9 +304,13 @@ func (p Position) Map() map[string]any {
 	if p.ProfitRate != nil {
 		rate = *p.ProfitRate
 	}
-	return map[string]any{"id": p.ID, "symbol": p.Symbol, "short": p.Short, "strategy": p.Strategy,
+	m := map[string]any{"id": p.ID, "symbol": p.Symbol, "short": p.Short, "strategy": p.Strategy,
 		"enterPrice": p.EnterPrice, "amount": p.Amount, "enterAt": p.EnterAt, "profitRate": rate,
 		"profit": p.Profit, "leverage": p.Leverage, "stopPrice": p.StopPrice}
+	if p.Reason != "" {
+		m["reason"] = p.Reason
+	}
+	return m
 }
 
 // ScriptError is a structured, Agent-friendly error.

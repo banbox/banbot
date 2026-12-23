@@ -9,6 +9,7 @@ import (
 	"slices"
 	"sort"
 	"sync"
+	"sync/atomic"
 
 	"github.com/banbox/banbot/script"
 	"github.com/banbox/banexg/log"
@@ -48,6 +49,15 @@ type RuleHost struct {
 	st       hostState
 	errs     map[string]string // rule id -> why it is not running
 	failures map[string]int
+
+	// the heartbeat of the run before this one and whether its restart still has to be reported
+	prev      aliveState
+	openedMS  int64
+	restarted bool // set only while the persisted rules are applied at open
+	reportDue atomic.Bool
+	reporting atomic.Bool
+	lastBeat  atomic.Int64
+	stopped   sync.Once
 }
 
 // OpenRuleHost restores the host of account in dir. base supplies the environment of the runner (readers, sink,
@@ -79,6 +89,10 @@ func OpenRuleHost(account, dir string, base Options) (*RuleHost, error) {
 	opt.Journal = journal
 	opt.Failures = h
 	opt.Managed = true
+	opt.CatchUp, opt.OnTick = h.catchUp, h.beat
+	h.prev, h.openedMS = h.readAlive(), base.Clock()
+	h.restarted = h.prev.MS > 0
+	h.reportDue.Store(h.restarted)
 	limits := accountLimits(h.st.Desired.AccountLimits)
 	opt.AccountLimits = &limits
 	opt.Paused = func() string {
@@ -99,6 +113,7 @@ func OpenRuleHost(account, dir string, base Options) (*RuleHost, error) {
 	h.sync.Lock()
 	defer h.sync.Unlock()
 	h.apply(h.st.Desired)
+	h.restarted = false
 	return h, nil
 }
 
@@ -289,8 +304,18 @@ func (h *RuleHost) OnOrder(ev OrderEvent) { h.runner.OnOrder(ev) }
 // Status returns the runner's per-rule counters.
 func (h *RuleHost) Status() []Status { return h.runner.Status() }
 
-// Stop waits for running calls to unwind.
-func (h *RuleHost) Stop() { h.runner.Stop() }
+// Stop waits for running calls to unwind, after saying what is left unprotected.
+func (h *RuleHost) Stop() {
+	h.stopped.Do(func() {
+		now := h.clock()
+		// stopping again before the last restart was reported keeps that heartbeat: the gap is still to be told
+		if !h.reportDue.Load() {
+			h.announceStop(now)
+			h.writeAlive(now, true)
+		}
+		h.runner.Stop()
+	})
+}
 
 // ReportSuccess and ReportFailure count consecutive failures (FailureReporter).
 func (h *RuleHost) ReportSuccess(id, _ string) {

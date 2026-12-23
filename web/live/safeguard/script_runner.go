@@ -32,6 +32,7 @@ func (r liveScriptRegistry) overlay(a scriptmcp.Active) scriptmcp.Active {
 	if a.Slot == script.SlotSignal {
 		if info, ok := r.signalInfo(a.Name); ok {
 			a.Symbols, a.Timeframes, a.Cron = info.Pairs, info.TimeFrames, info.Cron
+			a.TickMS, a.OrderEvents = info.TickMS, info.OrderEvents
 		}
 	}
 	return a
@@ -78,7 +79,7 @@ func (r liveScriptRegistry) Activate(ctx context.Context, v scriptmcp.Version, a
 		return r.Registry.Activate(ctx, v, act)
 	}
 	return r.start(v, act.Account, control.RemoteScript{Pairs: act.Symbols, TimeFrames: act.Timeframes,
-		Cron: act.Cron, Carrier: act.Carrier, MaxCost: act.MaxCost})
+		Cron: act.Cron, TickMS: act.TickMS, OrderEvents: act.OrderEvents, Carrier: act.Carrier, MaxCost: act.MaxCost})
 }
 
 // Rollback moves the running script to v, keeping its run configuration.
@@ -91,7 +92,7 @@ func (r liveScriptRegistry) Rollback(ctx context.Context, v scriptmcp.Version) e
 		return errors.New("script is not enabled for this account; use activate_script")
 	}
 	return r.start(v, info.Account, control.RemoteScript{Pairs: info.Pairs, TimeFrames: info.TimeFrames,
-		Cron: info.Cron, Carrier: info.Carrier, MaxCost: info.MaxCost})
+		Cron: info.Cron, TickMS: info.TickMS, OrderEvents: info.OrderEvents, Carrier: info.Carrier, MaxCost: info.MaxCost})
 }
 
 func (r liveScriptRegistry) Disable(ctx context.Context, name string) error {

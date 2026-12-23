@@ -174,6 +174,16 @@ func (m *TSOrderMgr) queueDropLocked(id string, od *ormo.InOutOrder) {
 		}
 	}
 	m.Journal.EntryDrops = append(m.Journal.EntryDrops, hubOrderDelivery{Order: od, Kind: strat.OdChgExitFill, ID: id})
+	if command, ok := strings.CutPrefix(id, "drop/"); ok && od != nil && od.IOrder != nil && od.ID != 0 {
+		// the outbox is emptied as soon as the callbacks ran; OrderIDByCommand still needs the answer
+		if len(m.dropped) > 200 {
+			clear(m.dropped)
+		}
+		if m.dropped == nil {
+			m.dropped = map[string]int64{}
+		}
+		m.dropped[command] = od.ID
+	}
 	if m.Deps.Strategies != nil && od != nil && od.IOrder != nil {
 		// the same typed refusal event and counter as the simulated ledger (the code is the owner's)
 		m.Deps.Strategies.NotifyOrderRejected(m.Deps.DefaultAccount, od, od.GetInfoString("reject_code"), true)
@@ -268,4 +278,18 @@ func (m *TSOrderMgr) deliverDropsOwned() {
 
 func hubEndDeliveryID(lot *HubProjectedLot) string {
 	return fmt.Sprintf("end/%s/%s", lot.Record.Strategy, lot.Record.Lot)
+}
+
+// OrderIDByCommand is the id of the order the entry command commandID created, including one that was dropped at
+// once; false while the request is still queued, or when it was refused before it got an order id.
+func (m *TSOrderMgr) OrderIDByCommand(commandID string) (int64, bool) {
+	m.Mu.LockClean()
+	defer m.Mu.Unlock()
+	for key, command := range m.Journal.Commands {
+		if command.OrderID > 0 && strings.HasSuffix(key, "/entry/"+commandID) {
+			return command.OrderID, true
+		}
+	}
+	id, ok := m.dropped[commandID]
+	return id, ok
 }

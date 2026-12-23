@@ -113,6 +113,12 @@ func (s *RemoteCommandService) runForceEnter(cmd RemoteCommand) (*RemoteCommandR
 	// Report submission here. A fill is only observable through the order view.
 	res := &RemoteCommandResult{Submitted: true}
 	_, _, err = mgr.ProcessOrders(job)
+	// The order exists only once the request was processed.
+	if ids, ok := mgr.(commandOrders); ok && req.CommandID != "" {
+		if id, found := ids.OrderIDByCommand(req.CommandID); found {
+			res.OrderIDs = []int64{id}
+		}
+	}
 	return res, err
 }
 
@@ -143,4 +149,9 @@ func (s *RemoteCommandService) runEntryPause(cmd RemoteCommand) (*RemoteCommandR
 		return s.runApprovedMCPEntryPause(cmd)
 	}
 	return s.runTradingSwitch(cmd)
+}
+
+// commandOrders is an order manager that knows which order an entry command created.
+type commandOrders interface {
+	OrderIDByCommand(commandID string) (int64, bool)
 }

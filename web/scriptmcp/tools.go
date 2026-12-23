@@ -39,7 +39,7 @@ func toolDefs() []toolDef {
 		{"get_script", "Read one stored script version with source and meta (latest when version is omitted)", mcp.Read},
 		{"list_scripts", "List stored scripts with latest version and active state", mcp.Read},
 		{"get_script_history", "List versions of a script newest first", mcp.Read},
-		{"activate_script", "Activate a stored script version. A signal script starts running: give symbols+timeframes or cron, and carrier+max_cost when it trades. May return confirmation_required (or be forbidden) depending on slot, capabilities and environment", mcp.Edit},
+		{"activate_script", "Activate a stored script version. A signal script starts running: give symbols+timeframes or cron (onBar), tick_ms with symbols (onTick) and/or order_events (onOrder), and carrier+max_cost when it trades. May return confirmation_required (or be forbidden) depending on slot, capabilities and environment", mcp.Edit},
 		{"rollback_script", "Re-activate an older version of an active script", mcp.Edit},
 		{"disable_script", "Deactivate a script", mcp.Edit},
 		{"get_script_runs", "Read recent script runs, logs and output previews, newest first with cursor paging", mcp.Read},

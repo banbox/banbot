@@ -31,7 +31,9 @@ type Options struct {
 	EnvFor func(Activation) Env
 	Clock  func() int64 // ms; required
 	Reader BarReader    // closed-bar source for bar triggers
-	Data   script.DataReader
+	// History reads a past window at once (no settling delay), for the downtime report of a rule host; nil: Reader.
+	History BarReader
+	Data    script.DataReader
 	// NewData, when set, builds a fresh reader per call (row budgets are per
 	// reader) and takes precedence over Data.
 	NewData func() script.DataReader
@@ -72,6 +74,11 @@ type Options struct {
 	AccountLimits *AccountLimits
 	// Managed runs site-managed rules: testnet counts as no real money and entries carry max_leverage.
 	Managed bool
+	// CatchUp, when true for a newly applied spec, makes its bar trigger also evaluate the bar that closed last,
+	// which was missed while the process was down.
+	CatchUp func(Spec) bool
+	// OnTick runs after every trigger check.
+	OnTick func(nowMS int64)
 
 	MaxConcurrent    int           // scripts running at the same time (4)
 	RunTimeout       time.Duration // budget of one script call (5s)
@@ -135,6 +142,7 @@ type job struct {
 	pair, tf  string
 	open, end int64
 	order     *OrderEvent // order trigger only
+	skipCall  bool        // only record the outcome of an entry this script submitted
 }
 
 type entry struct {
@@ -337,8 +345,8 @@ func checkActivation(spec Spec, pairs []string) error {
 		return fmt.Errorf("tick_ms needs symbols and an interval of at least %d", minTickMS)
 	}
 	for _, ev := range act.OrderEvents {
-		if ev != OrderEnterFill && ev != OrderExitFill {
-			return fmt.Errorf("unknown order event %q (enter_fill, exit_fill)", ev)
+		if ev != OrderEnterFill && ev != OrderExitFill && ev != OrderEnterRejected {
+			return fmt.Errorf("unknown order event %q (enter_fill, exit_fill, enter_rejected)", ev)
 		}
 	}
 	if f := act.OrderFilter; f != nil && f.Side != "" && f.Side != "long" && f.Side != "short" {
@@ -439,7 +447,7 @@ func (r *Runner) Apply(spec Spec) error {
 		e.mu.Lock()
 		defer e.mu.Unlock()
 		e.expired = false
-		return r.reconfigure(e, tfs, pairs, spec, now)
+		return r.reconfigure(e, tfs, pairs, spec, now, isNew && r.opt.CatchUp != nil && r.opt.CatchUp(spec))
 	}()
 	cp := spec
 	e.spec.Store(&cp)
@@ -450,11 +458,15 @@ func (r *Runner) Apply(spec Spec) error {
 	return cronErr
 }
 
-func (r *Runner) reconfigure(e *entry, tfs, pairs []string, spec Spec, now int64) error {
+func (r *Runner) reconfigure(e *entry, tfs, pairs []string, spec Spec, now int64, catchUp bool) error {
 	for _, tf := range tfs {
 		if _, ok := e.lastEnd[tf]; !ok {
 			// never fire for bars that closed before activation
-			e.lastEnd[tf] = alignTf(now-r.opt.DelayMS, int64(utils.TFToSecs(tf))*1000)
+			tfMS := int64(utils.TFToSecs(tf)) * 1000
+			e.lastEnd[tf] = alignTf(now-r.opt.DelayMS, tfMS)
+			if catchUp {
+				e.lastEnd[tf] -= tfMS
+			}
 		}
 	}
 	for tf := range e.lastEnd {
@@ -650,6 +662,9 @@ func (r *Runner) tick(nowMS int64) {
 		}
 	}
 	r.checkGuardsAsync(nowMS)
+	if r.opt.OnTick != nil {
+		r.opt.OnTick(nowMS)
+	}
 }
 
 func (r *Runner) list() []*entry {
@@ -699,19 +714,22 @@ func (r *Runner) symbols(spec *Spec, pairs []string) []string {
 	return out
 }
 
-// OnOrder offers one order change to the scripts triggered by it. It never blocks.
+// OnOrder offers one order change to the scripts triggered by it. It never blocks. A rejected entry also reaches
+// every script of the account, so that the one that submitted it records the outcome.
 func (r *Runner) OnOrder(ev OrderEvent) {
 	r.nextGuard.Store(0)
 	now := r.opt.Clock()
+	rejected := ev.Change == OrderEnterRejected
 	for _, e := range r.list() {
 		spec := e.spec.Load()
-		if spec == nil || spec.Act.Account != ev.Account || !contains(spec.Act.OrderEvents, ev.Change) ||
-			!spec.Act.OrderFilter.Match(ev.Order.Strategy, ev.Order.Short) || r.expire(e, spec, now) {
+		if spec == nil || spec.Act.Account != ev.Account || r.expire(e, spec, now) {
 			continue
 		}
-		key := fmt.Sprintf("%s|%d|%g", ev.Change, ev.Order.ID, ev.Order.Amount)
 		e.mu.Lock()
-		skip := e.seen[key] || len(e.pairs) > 0 && e.pairs[0] != PairsPositions && !contains(e.pairs, ev.Order.Symbol)
+		call := contains(spec.Act.OrderEvents, ev.Change) && spec.Act.OrderFilter.Match(ev.Order.Strategy, ev.Order.Short) &&
+			(len(e.pairs) == 0 || e.pairs[0] == PairsPositions || contains(e.pairs, ev.Order.Symbol))
+		key := fmt.Sprintf("%s|%d|%d|%g", ev.Change, ev.Order.ID, ev.Order.EnterAt, ev.Order.Amount)
+		skip := e.seen[key] || !call && !rejected
 		if !skip {
 			if len(e.seen) > 1000 {
 				clear(e.seen)
@@ -724,9 +742,27 @@ func (r *Runner) OnOrder(ev OrderEvent) {
 		}
 		e.mu.Unlock()
 		if !skip {
-			r.enqueue(e, job{kind: TriggerOrder, pair: ev.Order.Symbol, tf: tf, end: now, order: &ev})
+			r.enqueue(e, job{kind: TriggerOrder, pair: ev.Order.Symbol, tf: tf, end: now, order: &ev, skipCall: !call})
 		}
 	}
+}
+
+// noteRejected records that an entry this script submitted ended without a fill. It runs on the script's worker,
+// after the call that submitted the entry has saved its ledger.
+func (r *Runner) noteRejected(e *entry, spec *Spec, j job) {
+	od := j.order.Order
+	var rl ruleLedger
+	if err := r.opt.Ledger.Load(spec.ID, &rl); err != nil || rl.Opened[orderKey(od.ID)] == 0 {
+		return
+	}
+	delete(rl.Opened, orderKey(od.ID))
+	if err := r.opt.Ledger.Save(spec.ID, &rl); err != nil {
+		log.Warn("script signal: save ledger fail", zap.String("script", spec.ID), zap.Error(err))
+	}
+	text := "entry rejected after submission: " + od.Reason
+	r.record(spec, Event{Kind: EventFailed, Level: "error", Symbol: od.Symbol, OrderID: od.ID, Message: text,
+		Detail: map[string]any{"action": script.ActionEnter, "rejected": true, "reason": od.Reason}})
+	r.sendSystem(e, spec, j, "warn", text, "rejected")
 }
 
 func (r *Runner) fireCron(e *entry) {
@@ -805,6 +841,12 @@ func (r *Runner) exec(e *entry, j job) {
 	}
 	if expired(spec, r.opt.Clock()) {
 		return
+	}
+	if j.order != nil && j.order.Change == OrderEnterRejected {
+		r.noteRejected(e, spec, j)
+		if j.skipCall {
+			return
+		}
 	}
 	start := time.Now()
 	err := r.run(e, spec, j)

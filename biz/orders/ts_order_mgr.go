@@ -103,6 +103,7 @@ type TSOrderMgr struct {
 	Config   biz.HubOrderBridgeConfig
 	callback FnOdCb
 	Mu       tsMutex
+	dropped  map[string]int64 // entry command id -> order id of the drops seen by this process (guarded by Mu)
 	Journal  HubOrderJournal
 	// stamp mirrors Journal.Serial/Cursor and counts the sends in flight, so the account reader can read them without
 	// m.Mu: a poll holds Mu while it saves the journal (an fsync) on every tick, which must not look like a command.

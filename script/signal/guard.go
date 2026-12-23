@@ -33,6 +33,7 @@ type stopGuard struct {
 	Since   int64     `json:"since"`
 	Stop    float64   `json:"stop,omitempty"`     // price asked for
 	StopPct float64   `json:"stop_pct,omitempty"` // or distance from the entry price
+	OrderID int64     `json:"order_id,omitempty"` // the order of the entry when the sink knows it
 	// per order
 	Orders map[string]*guardOrder `json:"orders,omitempty"`
 }
@@ -55,14 +56,14 @@ func (g *stopGuard) spec() *Spec {
 }
 
 // guardEntry remembers a submitted entry that carries a stop.
-func (r *Runner) guardEntry(spec *Spec, in script.Intent, now int64) {
+func (r *Runner) guardEntry(spec *Spec, in script.Intent, orderID, now int64) {
 	stop, _ := number(in.Args["stopLoss"])
 	pct, _ := number(in.Args["stopLossPct"])
 	if stop <= 0 && pct <= 0 {
 		return
 	}
 	g := &stopGuard{Spec: guardSpec{spec.ID, spec.Hash, spec.Meta.Version, spec.Act}, Symbol: in.Symbol, Side: in.Side,
-		Since: now, Stop: stop, StopPct: pct}
+		Since: now, Stop: stop, StopPct: pct, OrderID: orderID}
 	r.lmu.Lock()
 	defer r.lmu.Unlock()
 	list, err := r.loadGuards()
@@ -140,7 +141,8 @@ func (r *Runner) checkGuard(ctx context.Context, g *stopGuard, now int64) bool {
 		return false
 	}
 	list = slices.DeleteFunc(list, func(p script.Position) bool {
-		return p.Symbol != g.Symbol || sideOf(p.Short) != g.Side || p.Strategy != g.Spec.Act.Carrier || p.EnterAt < g.Since-60_000
+		return p.Symbol != g.Symbol || sideOf(p.Short) != g.Side || p.Strategy != g.Spec.Act.Carrier || p.EnterAt < g.Since-60_000 ||
+			g.OrderID != 0 && p.ID != g.OrderID
 	})
 	if len(list) == 0 {
 		return len(g.Orders) > 0 || now-g.Since > guardWaitMS // closed, or never opened

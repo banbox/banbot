@@ -70,6 +70,8 @@ type RemoteCommandResult struct {
 	FailNum    int
 	UntilMS    int64
 	Submitted  bool
+	// OrderIDs are the orders a command created or changed, when the order manager knows them at once.
+	OrderIDs []int64
 	// PositionMode is the exchange account's mode after RemoteActionSetPositionMode, PositionModeBefore the mode before.
 	PositionMode, PositionModeBefore string
 	Notifications                    []notify.NotificationTestResult

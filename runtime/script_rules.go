@@ -1,6 +1,7 @@
 package runtime
 
 import (
+	"cmp"
 	"context"
 	"path/filepath"
 	"regexp"
@@ -40,6 +41,7 @@ func (s *ScriptSignal) startRules(dir string, base scriptsignal.Options, p scrip
 	if name == "" || name == "." || name == ".." {
 		name = "_"
 	}
+	opt.History = p.history
 	host, err := scriptsignal.OpenRuleHost(s.account, filepath.Join(dir, "rules", name), opt)
 	if err != nil {
 		return err
@@ -58,20 +60,33 @@ func (r *ruleRunner) stop() {
 	r.Stop()
 }
 
-// onOrder offers fills to the onOrder rules. It never blocks the order manager; a stopped host has no rules left.
+// onOrder offers fills and rejected entries to the onOrder rules. It never blocks the order manager; a stopped host
+// has no rules left.
 func (r *ruleRunner) onOrder(_ string, od *ormo.InOutOrder, evt int) {
-	var change string
-	switch evt {
-	case strat.OdChgEnterFill:
-		change = scriptsignal.OrderEnterFill
-	case strat.OdChgExitFill:
-		change = scriptsignal.OrderExitFill
-	default:
+	if od == nil || od.IOrder == nil {
 		return
 	}
-	if od != nil && od.IOrder != nil {
-		r.OnOrder(scriptsignal.OrderEvent{Account: r.account, Change: change, Order: scriptPosition(od)})
+	if change, pos := orderChange(od, evt); change != "" {
+		r.OnOrder(scriptsignal.OrderEvent{Account: r.account, Change: change, Order: pos})
 	}
+}
+
+// orderChange is what an order callback means to a script; "" for the callbacks scripts do not hear of. An exit of
+// an entry that never filled is the end of that entry, not an exit fill.
+func orderChange(od *ormo.InOutOrder, evt int) (string, script.Position) {
+	switch evt {
+	case strat.OdChgEnterFill:
+		return scriptsignal.OrderEnterFill, scriptPosition(od)
+	case strat.OdChgExitFill:
+		pos := scriptPosition(od)
+		if od.Enter != nil && od.Enter.Filled > 0 {
+			return scriptsignal.OrderExitFill, pos
+		}
+		pos.Amount = 0
+		pos.Reason = cmp.Or(od.GetInfoString("reject_code"), od.GetInfoString(ormo.KeyStatusMsg), od.ExitTag)
+		return scriptsignal.OrderEnterRejected, pos
+	}
+	return "", script.Position{}
 }
 
 func (r *ruleRunner) Account() string { return r.account }

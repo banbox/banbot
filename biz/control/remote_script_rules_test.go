@@ -149,6 +149,11 @@ func TestRuleEntryRefusedAboveItsMaxLeverage(t *testing.T) {
 	wantErr(t, f.run(RemoteActionScriptEnter, enter), "max_leverage")
 	enter.MaxLeverage = 5
 	wantErr(t, f.run(RemoteActionScriptEnter, enter), "strategy task") // past the leverage gate
+	// ctx.enter({leverage}) must be the account's: an order cannot have its own
+	enter.Leverage = 3
+	wantErr(t, f.run(RemoteActionScriptEnter, enter), "cannot be applied")
+	enter.Leverage = 5
+	wantErr(t, f.run(RemoteActionScriptEnter, enter), "strategy task")
 }
 
 func TestManagedRobotRefusesLocalScriptWrites(t *testing.T) {
@@ -165,5 +170,22 @@ func TestManagedRobotRefusesLocalScriptWrites(t *testing.T) {
 		Script: &RemoteScript{ID: "x"}})
 	if err != nil && strings.Contains(err.Error(), "managed") {
 		t.Fatalf("disable must stay possible: %v", err)
+	}
+}
+
+// Every live and dry_run robot trades through the execution Hub: its manager reports the Hub kind, and scripts
+// must be able to trade on it. Only an account without an order manager or with no_trade is read-only.
+type hubKindMgr struct{ ruleExitMgr }
+
+func (hubKindMgr) AccountKind() acct.AccountKind { return acct.AccountHub }
+
+func TestScriptsTradeOnExecutionHubAccounts(t *testing.T) {
+	f := newRuleFixture(t, core.EnvDryRun, 1)
+	f.deps.Trading.SetOrderManager("a", &hubKindMgr{})
+	if _, _, readOnly := f.svc.ScriptAccountMode("a"); readOnly {
+		t.Fatal("a Hub account with an order manager is not read-only")
+	}
+	if _, _, readOnly := f.svc.ScriptAccountMode("nobody"); !readOnly {
+		t.Fatal("an account without an order manager is read-only")
 	}
 }

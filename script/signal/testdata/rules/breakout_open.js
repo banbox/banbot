@@ -11,3 +11,8 @@ function onBar(ctx) {
   ctx.enter({side: 'long', tag: 'breakout', stopLossPct: ctx.params.stopPct});
   ctx.notify('info', `breakout ${ctx.symbol} > ${high}`);
 }
+function onOrder(ctx) {
+  // ctx.enter only submits: an entry refused or dropped afterwards arrives here
+  if (ctx.change !== 'enter_rejected') return;
+  ctx.notify('error', `breakout entry of ${ctx.symbol} rejected: ${ctx.order.reason}`);
+}

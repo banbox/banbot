@@ -37,6 +37,8 @@ type ruleLedger struct {
 	Done  map[string]int64 `json:"done,omitempty"`  // de-duplication key -> time
 	// Stops is the last stop reported per order, so that a trailing stop is not logged every tick.
 	Stops map[string]float64 `json:"stops,omitempty"`
+	// Opened are the order ids of submitted entries, so that a later rejection is recorded.
+	Opened map[string]int64 `json:"opened,omitempty"`
 }
 
 type accountLedger struct {
@@ -92,6 +94,19 @@ func (l *ruleLedger) fired(lim Limits, symbol string, now int64) {
 		l.Fires = append(l.Fires, now)
 		l.trim(lim, now)
 	}
+}
+
+// opened remembers the order of a submitted entry for a week.
+func (l *ruleLedger) opened(id, now int64) {
+	if l.Opened == nil {
+		l.Opened = map[string]int64{}
+	}
+	for k, at := range l.Opened {
+		if now-at > doneRetentionMS {
+			delete(l.Opened, k)
+		}
+	}
+	l.Opened[orderKey(id)] = now
 }
 
 // done reports whether key was recorded less than ttl ms ago (ttl 0: ever).
