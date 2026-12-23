@@ -8,7 +8,7 @@
 |---|---|
 | `api.go` | 导出类型与接口契约（只做向后兼容增补） |
 | `engine.go` | `Compile`、`(*Program).Call`、运行时池、错误转换、`DataMissing` |
-| `ctx.go` | `ctx.*` 模块绑定（data/query/notify/enter/exit/ui/kv/log）与 console |
+| `ctx.go` | `ctx.*` 模块绑定（data/query/notify/enter/exit/setStop/ui/kv/log）与 console |
 | `slots.go` | 7 个 `SlotSpec`（`Spec/Specs`）、输出规范化、写给 Agent 的 InputDoc/OutputDoc |
 | `confirm.go` | `Confirm(Operation)` 纯函数确认策略（真实账户含 trade：无 `PreAuthorized` 即 Blocked，有预授权规则则需确认并附规则摘要） |
 | `store.go` | `Store` 接口与 `NewFileStore`：追加版本 + `index.json`，原子写 |
@@ -17,8 +17,8 @@
 | `shared.go` | `SharedSet`：同一进程所有者的脚本目录共用一套 Store 与 Registry，激活/回滚对所有宿主生效 |
 | `kb_ref.go` | 把知识库 script 主题中的标记替换为由 `Specs` 生成的 API 参考 |
 | `hosts/` | `script.Providers` 在 Go 侧的实现（读行情/订单/账户；因子 runner 脚本钩子适配 `runner_hooks.go`） |
-| `rules.go` | 意图动作与 signal 入口名常量、`MarketReader`（行情/资金费率接口，尚未绑定到 ctx） |
-| `signal/` | 信号脚本 `Runner`：每个脚本串行、不同脚本并发，互不阻塞；`rules.go`/`botapi.go` 为规则的类型定义（运行器尚不支持的设置会被拒绝） |
+| `rules.go` | 意图动作与 signal 入口名常量、`MarketReader`（`ctx.data.ticker/funding` 的行情与资金费率接口） |
+| `signal/` | 信号脚本 `Runner`（每个脚本串行、不同脚本并发）与站点托管规则的 `RuleHost`、`Replay`、事件日志、止损守卫 |
 | `stratjs/` | `js:<name>` 脚本策略，把 `SlotSpec` 策略程序适配为 time_series `TradeStrat`；示例 `examples/ma_cross.js` |
 
 ## 脚本约定
@@ -33,6 +33,14 @@ function run(ctx) { /* ... */ }
 - `meta` 允许字段：name、version、stateVersion、slot、doc、capabilities、params、timeframes、warmup、subs。未知字段报 `meta` 错误。`meta.name` 为空时取 `Compile` 的 name 参数，须匹配 `[a-z0-9_\-]{1,64}`。
 - strategy 槽 `onBar` 与 `onData` 互斥，`onOrder` 可选（未定义时 `Call` 直接返回空 Result）。入口可以是函数声明或顶层 const 箭头函数。
 
+## signal 槽与规则
+
+- 入口 `onBar` / `onTick` / `onOrder` 至少定义一个；定义了某个入口，启用配置就必须给它触发器（`timeframes` 或 `cron`、`tick_ms`、`order_events`），多给或少给都拒绝。
+- 仅 signal 槽有 `ctx.setStop({orderId,price})`、`ctx.exit({orderId})`；其他槽调用抛错。`ctx.data.ticker/funding` 属 `data.read`。
+- 沙箱限制：单次调用时间预算（中断）；`repeat/padStart/padEnd/fill/join/Array.from` 有长度上限，删除了 `ArrayBuffer` 与全部类型化数组。**内存没有上限**：goja 不提供堆限额，脚本在时间预算内逐步分配仍可撑大进程；运行中的原生调用也无法中断。
+
+示例规则见 `signal/testdata/rules/`。
+
 ## 能力与确定性
 
 - 有效能力 = `CallInput.Granted ∩ SlotSpec.Allowed ∩ Meta.Capabilities`。未授予的模块访问抛 `capability not granted: xxx`（`kind=capability`，Hint 说明是 meta 未声明、slot 不允许还是宿主未授权）。非 dry-run 且缺少对应 Provider（Notify/Intents/UI/KV）同样视为不可用。
@@ -44,7 +52,7 @@ function run(ctx) { /* ... */ }
 
 ## 效应与失败语义
 
-- ctx.notify/enter/exit/ui/kv.set 只收集进 `Result`。`dryRun=false` 且调用成功后才按 KV → Notify → Intents → UI 顺序分发；失败/超时/limit 的调用不产生任何分发。`dryRun=true` 永不调用 Providers 的写接口。KV 在同一次调用内读自己的写入，捕获的写入同时列在 `Result.KV`。信号运行器用 `dryRun=true` 调用，成功后自行保存 `Result.KV` 并分发效应。
+- ctx.notify/enter/exit/setStop/ui/kv.set 只收集进 `Result`。`dryRun=false` 且调用成功后才按 KV → Notify → Intents → UI 顺序分发；失败/超时/limit 的调用不产生任何分发。`dryRun=true` 永不调用 Providers 的写接口。KV 在同一次调用内读自己的写入，捕获的写入同时列在 `Result.KV`。信号运行器用 `dryRun=true` 调用，成功后自行保存 `Result.KV` 并分发效应。
 - 限制：Notice/Intent/UI/KV 写各 100 条；日志 200 行/16KiB（Pure 槽丢弃日志）；输出 JSON ≤1MiB；调用栈深 1000；单次读取行数 50 万；源码 256KiB。超限为 `kind=limit`，且不可被脚本 try/catch 吞掉。
 - 超时用 `time.AfterFunc + vm.Interrupt`（`kind=timeout`，运行时实例被丢弃重建）；宿主 panic 被回收为 `kind=runtime`。
 - `ScriptError.Kind`：syntax / meta / capability / timeout / runtime / output / data_missing / limit，带行列与可操作 Hint。
