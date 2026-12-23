@@ -355,10 +355,10 @@ func verifyHubInstruments(ctx context.Context, exchange banexg.Venue, request hu
 			if errors.Is(err, ledger.ErrUnsupported) {
 				return nil, err
 			}
-			return nil, errors.New("hub: declared instrument disagrees with normalized exchange metadata")
+			return nil, fmt.Errorf("hub: declared instrument %s disagrees with normalized exchange metadata: %w", unit.Instrument.ID, err)
 		}
-		if !hubInstrumentMatches(unit.Instrument, expected) {
-			return nil, errors.New("hub: declared instrument disagrees with normalized exchange metadata")
+		if diff := hubInstrumentDiff(unit.Instrument, expected); diff != "" {
+			return nil, fmt.Errorf("hub: declared instrument %s disagrees with normalized exchange metadata: %s", unit.Instrument.ID, diff)
 		}
 		if unit.Instrument.RuleBound() {
 			// a rule-derived descriptor travels without its rule set: re-bind it by version
@@ -507,7 +507,28 @@ func (s *hubSession) runHubAccount(ctx context.Context, root string, request hub
 }
 
 func hubInstrumentMatches(declared, expected ledger.Instrument) bool {
-	return declared.ID == expected.ID && declared.Valuation == expected.Valuation && declared.SettlementCurrency == expected.SettlementCurrency && declared.QuantityStep.Equal(expected.QuantityStep) && declared.PriceTick.Equal(expected.PriceTick) && declared.ContractSize.Equal(expected.ContractSize) && declared.MoneyScale == expected.MoneyScale && declared.MinSteps >= expected.MinSteps && !declared.MinNotional.LessThan(expected.MinNotional)
+	return hubInstrumentDiff(declared, expected) == ""
+}
+
+// hubInstrumentDiff names the units of declared that disagree with expected ("" = none). A declaration may be
+// stricter than the venue in its minimums.
+func hubInstrumentDiff(declared, expected ledger.Instrument) string {
+	var diffs []string
+	check := func(name string, ok bool, got, want any) {
+		if !ok {
+			diffs = append(diffs, fmt.Sprintf("%s declared %v, exchange %v", name, got, want))
+		}
+	}
+	check("id", declared.ID == expected.ID, declared.ID, expected.ID)
+	check("valuation", declared.Valuation == expected.Valuation, declared.Valuation, expected.Valuation)
+	check("settlement_currency", declared.SettlementCurrency == expected.SettlementCurrency, declared.SettlementCurrency, expected.SettlementCurrency)
+	check("quantity_step", declared.QuantityStep.Equal(expected.QuantityStep), declared.QuantityStep, expected.QuantityStep)
+	check("price_tick", declared.PriceTick.Equal(expected.PriceTick), declared.PriceTick, expected.PriceTick)
+	check("contract_size", declared.ContractSize.Equal(expected.ContractSize), declared.ContractSize, expected.ContractSize)
+	check("money_scale", declared.MoneyScale == expected.MoneyScale, declared.MoneyScale, expected.MoneyScale)
+	check("min_steps", declared.MinSteps >= expected.MinSteps, declared.MinSteps, expected.MinSteps)
+	check("min_notional", !declared.MinNotional.LessThan(expected.MinNotional), declared.MinNotional, expected.MinNotional)
+	return strings.Join(diffs, "; ")
 }
 
 // envLabel names a real environment in refusals: "production" or "TESTNET".

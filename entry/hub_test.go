@@ -146,3 +146,16 @@ func TestHubAccountDeclaredLeverageMustFitMarginRate(t *testing.T) {
 		t.Fatalf("zero leverage must not change existing registration payloads: %s", body)
 	}
 }
+
+// The refusal names the differing units: "disagrees" alone cannot be told apart from one venue field to another.
+func TestHubInstrumentDiffNamesTheFields(t *testing.T) {
+	expected := ledger.Instrument{ID: "BTC/USDT", Valuation: ledger.ValuationSpot, SettlementCurrency: "USDT", MoneyScale: 14, MinSteps: 1}
+	declared := expected
+	if diff := hubInstrumentDiff(declared, expected); diff != "" {
+		t.Fatalf("equal instruments differ: %s", diff)
+	}
+	declared.MoneyScale = 11
+	if diff, want := hubInstrumentDiff(declared, expected), "money_scale declared 11, exchange 14"; diff != want {
+		t.Fatalf("diff = %q, want %q", diff, want)
+	}
+}

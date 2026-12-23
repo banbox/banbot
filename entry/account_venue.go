@@ -231,8 +231,8 @@ func accountUnits(venue *accountVenue, all *exgmarket.Markets, declared map[int3
 			if valErr := unit.Validate(); valErr != nil {
 				return nil, nil, fmt.Errorf("instrument %s (SID %d): %w", symbol, sid, valErr)
 			}
-			if !hubInstrumentMatches(unit, expected) {
-				return nil, nil, fmt.Errorf("instrument %s (SID %d): declared units disagree with the venue metadata of %s", symbol, sid, venue.VenueID)
+			if diff := hubInstrumentDiff(unit, expected); diff != "" {
+				return nil, nil, fmt.Errorf("instrument %s (SID %d): declared units disagree with the venue metadata of %s: %s", symbol, sid, venue.VenueID, diff)
 			}
 			if unit.RuleBound() {
 				if unit.Version != expected.Version {
