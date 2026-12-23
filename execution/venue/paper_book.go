@@ -115,10 +115,7 @@ func (a *PaperAdapter) absorbLocked(b *ledger.Book) {
 	for calendar, day := range b.Days {
 		a.days[calendar] = day
 	}
-	a.recv = make(map[string]ledger.Receivable, len(b.Recv))
-	for id, r := range b.Recv {
-		a.recv[id] = *r
-	}
+	a.absorbReceivablesLocked(b)
 }
 
 // bookFillLocked books one fill of a rule-bound order. venue relaxes the bucket and lock checks for markets
@@ -182,6 +179,46 @@ func (a *PaperAdapter) bookEventLocked(ev ledger.BookEvent) (ledger.EventResult,
 		a.addCashLocked(currency, res.Cash[currency])
 	}
 	return res, nil
+}
+
+// plainEventLocked applies an event to a holding the venue keeps as a net position (an instrument without a rule
+// set). The event runs on a scratch Book like the account ledger's, so both move by the same amounts; only the net
+// position, cash and receivables are taken back, the holding stays plain.
+func (a *PaperAdapter) plainEventLocked(ev ledger.BookEvent, p paperPosition) (ledger.EventResult, error) {
+	if p.steps == 0 {
+		return ledger.EventResult{}, nil
+	}
+	b, err := a.scratchLocked(p.instrument)
+	if err != nil {
+		return ledger.EventResult{}, err
+	}
+	held := ledger.Position{Instrument: ev.Instrument}
+	side := ledger.SidePosition{Yesterday: ledger.AbsSteps(p.steps), Cost: p.costBasis}
+	if p.steps > 0 {
+		held.Long = side
+	} else {
+		held.Short = side
+	}
+	b.Pos[ev.Instrument] = &held
+	res, err := b.Apply(ev)
+	if err != nil {
+		return res, err
+	}
+	now := b.Pos[ev.Instrument]
+	p.steps, p.costBasis = now.Net(), now.Long.Cost.Add(now.Short.Cost)
+	a.positions[ev.Instrument] = p
+	a.absorbReceivablesLocked(b)
+	for _, currency := range ledger.SortedKeys(res.Cash) {
+		a.addCashLocked(currency, res.Cash[currency])
+	}
+	return res, nil
+}
+
+func (a *PaperAdapter) absorbReceivablesLocked(b *ledger.Book) {
+	a.recv = make(map[string]ledger.Receivable, len(b.Recv))
+	for id, r := range b.Recv {
+		a.recv[id] = *r
+	}
 }
 
 // bucketsLocked reports both sides of every instrument whose market distinguishes them.
@@ -262,8 +299,8 @@ func (a *PaperAdapter) ApplyBookEvent(ctx context.Context, ev ledger.BookEvent) 
 	if _, done := a.events[ev.ID]; done {
 		return false, nil
 	}
-	err := a.mutatePaperLocked(ctx, paperOperation{Kind: "event", Event: &ev}, func(context.Context) error {
-		return a.applyBookEventLocked(ev)
+	err := a.mutatePaperLocked(ctx, paperOperation{Kind: "event", Event: &ev, BooksPlain: true}, func(context.Context) error {
+		return a.applyBookEventLocked(ev, true)
 	})
 	return err == nil, err
 }
@@ -294,7 +331,9 @@ func (a *PaperAdapter) checkBookEventLocked(ev ledger.BookEvent) error {
 	return nil
 }
 
-func (a *PaperAdapter) applyBookEventLocked(ev ledger.BookEvent) error {
+// applyBookEventLocked applies ev once; booksPlain also books it on holdings without a rule set (journal
+// operations written before the venue did so replay without it, to match their committed proof).
+func (a *PaperAdapter) applyBookEventLocked(ev ledger.BookEvent, booksPlain bool) error {
 	if _, done := a.events[ev.ID]; done {
 		return nil
 	}
@@ -302,7 +341,11 @@ func (a *PaperAdapter) applyBookEventLocked(ev ledger.BookEvent) error {
 	if err != nil {
 		return err
 	}
-	if _, err := a.bookEventLocked(ev); err != nil {
+	apply := a.bookEventLocked
+	if p, held := a.positions[ev.Instrument]; booksPlain && held && p.instrument.Rules == nil {
+		apply = func(ev ledger.BookEvent) (ledger.EventResult, error) { return a.plainEventLocked(ev, p) }
+	}
+	if _, err := apply(ev); err != nil {
 		return err
 	}
 	// copy on write: the journal's undo keeps the previous map
@@ -328,7 +371,7 @@ func (a *PaperAdapter) ApplyBookEventWith(ctx context.Context, ev ledger.BookEve
 	if err := a.checkBookEventLocked(venue); err != nil {
 		return false, err
 	}
-	operation := paperOperation{Kind: "event", Event: &venue}
+	operation := paperOperation{Kind: "event", Event: &venue, BooksPlain: true}
 	undo := a.paperUndoLocked(operation)
 	var applied bool
 	err := a.mutatePaperLocked(ctx, operation, func(ctx context.Context) error {
@@ -336,7 +379,7 @@ func (a *PaperAdapter) ApplyBookEventWith(ctx context.Context, ev ledger.BookEve
 		if applied, err = commit(ctx); err != nil || !applied {
 			return err
 		}
-		return a.applyBookEventLocked(venue)
+		return a.applyBookEventLocked(venue, true)
 	})
 	if err != nil && a.journal == nil {
 		undo.restore(a)
