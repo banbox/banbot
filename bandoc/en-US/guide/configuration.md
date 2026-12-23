@@ -305,6 +305,7 @@ rpc_channels:  # RPC channels for sending message notifications
 signal_push:  # Push filled live order legs to a bansite signal (copy trading); live only, see Notifications
   enable: false
   addr: www.banbot.site:6788  # optional
+  api_url: https://www.banbot.site  # optional; set together with addr for a self-hosted bansite
   secret: ""  # bansite signal secret; never logged, hidden in config views
   accounts: []  # empty = all accounts
   strategies: []  # empty = all strategies
@@ -1025,6 +1026,7 @@ The tables below are generated from the configuration struct tags (`config/types
 | --- | --- | --- | --- | --- |
 | `enable` | bool |  |  | Push filled order legs of a real-money live run to bansite signals for copy trading; needs secret, and is never active in backtests or dry_run. |
 | `addr` | string |  |  | BanConn address, default www.banbot.site:6788. |
+| `api_url` | string |  |  | Base URL of the bansite that issues BanConn keys, default https://www.banbot.site; set it together with addr. |
 | `secret` | string |  |  | Signal secret issued by bansite. |
 | `accounts` | list |  |  | Only push these accounts; empty = all. |
 | `strategies` | list |  |  | Only push these strategies; empty = all. |

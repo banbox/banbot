@@ -195,7 +195,8 @@ type BadParamError struct {
 // SignalPushConfig 把实盘订单成交腿推送到bansite信号（用于跟单）
 type SignalPushConfig struct {
 	Enable       bool     `yaml:"enable" mapstructure:"enable" doc:"Push filled order legs of a real-money live run to bansite signals for copy trading; needs secret, and is never active in backtests or dry_run." doc_zh:"把实盘（非回测、非 dry_run）订单成交腿推送到 bansite 信号用于跟单；需配置 secret"`
-	Addr         string   `yaml:"addr,omitempty" mapstructure:"addr" doc:"BanConn address, default www.banbot.site:6788." doc_zh:"BanConn 地址"`                                                                   // BanConn address, default www.banbot.site:6788
+	Addr         string   `yaml:"addr,omitempty" mapstructure:"addr" doc:"BanConn address, default www.banbot.site:6788." doc_zh:"BanConn 地址"` // BanConn address, default www.banbot.site:6788
+	APIURL       string   `yaml:"api_url,omitempty" mapstructure:"api_url" doc:"Base URL of the bansite that issues BanConn keys, default https://www.banbot.site; set it together with addr." doc_zh:"签发 BanConn 密钥的 bansite 地址，默认 https://www.banbot.site；需与 addr 一起设置"`
 	Secret       string   `yaml:"secret,omitempty" mapstructure:"secret" doc:"Signal secret issued by bansite." doc_zh:"bansite 签发的信号密钥"`                                                                        // signal secret issued by bansite
 	Accounts     []string `yaml:"accounts,omitempty,flow" mapstructure:"accounts" doc:"Only push these accounts; empty = all." doc_zh:"只推送这些账户；为空 = 全部"`                                                         // only push these accounts, empty=all
 	Strategies   []string `yaml:"strategies,omitempty,flow" mapstructure:"strategies" doc:"Only push these strategies; empty = all." doc_zh:"只推送这些策略；为空 = 全部"`                                                   // only push these strategies, empty=all

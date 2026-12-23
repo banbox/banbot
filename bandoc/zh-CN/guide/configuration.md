@@ -303,6 +303,7 @@ rpc_channels:  # 支持的全部rpc渠道
 signal_push:  # 把实盘订单成交腿推送到 bansite 信号（跟单）；仅实盘，详见消息通知
   enable: false
   addr: www.banbot.site:6788  # 可省略
+  api_url: https://www.banbot.site  # 可省略；自建 bansite 需与 addr 一起设置
   secret: ""  # bansite 信号密钥；不写日志，配置展示时屏蔽
   accounts: []  # 空表示全部账户
   strategies: []  # 空表示全部策略
@@ -1021,6 +1022,7 @@ accounts:
 | --- | --- | --- | --- | --- |
 | `enable` | bool |  |  | 把实盘（非回测、非 dry_run）订单成交腿推送到 bansite 信号用于跟单；需配置 secret |
 | `addr` | string |  |  | BanConn 地址 |
+| `api_url` | string |  |  | 签发 BanConn 密钥的 bansite 地址，默认 https://www.banbot.site；需与 addr 一起设置 |
 | `secret` | string |  |  | bansite 签发的信号密钥 |
 | `accounts` | list |  |  | 只推送这些账户；为空 = 全部 |
 | `strategies` | list |  |  | 只推送这些策略；为空 = 全部 |

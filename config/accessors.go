@@ -327,6 +327,6 @@ func (c *SignalPushConfig) String() string {
 	if c == nil {
 		return "signal_push<nil>"
 	}
-	return fmt.Sprintf("signal_push{enable:%v addr:%s accounts:%v strategies:%v max_delay_secs:%d}",
-		c.Enable, c.Addr, c.Accounts, c.Strategies, c.MaxDelaySecs)
+	return fmt.Sprintf("signal_push{enable:%v addr:%s api_url:%s accounts:%v strategies:%v max_delay_secs:%d}",
+		c.Enable, c.Addr, c.APIURL, c.Accounts, c.Strategies, c.MaxDelaySecs)
 }

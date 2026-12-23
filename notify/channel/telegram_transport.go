@@ -6,6 +6,7 @@ import (
 	"os"
 	"regexp"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/banbox/banbot/core"
@@ -45,6 +46,28 @@ type BotSecret struct {
 	Port   int    `json:"port"`
 }
 
+const (
+	// defaultDashAPIURL is the bansite whose HTTP API issues BanConn keys when a config names none.
+	defaultDashAPIURL = "https://www.banbot.site"
+	// defaultDashAddr is that bansite's BanConn address.
+	defaultDashAddr = "www.banbot.site:6788"
+)
+
+// dashEndpoints resolves the bansite a dashboard bot talks to. With neither value set it is the official site. A config
+// that names one of them must name both: filling the other in with the official site would send the bot's name and
+// secret to a deployment the config did not ask for.
+func dashEndpoints(apiURL, addr string) (string, string, *errs.Error) {
+	apiURL = strings.TrimRight(strings.TrimSpace(apiURL), "/")
+	addr = strings.TrimSpace(addr)
+	if apiURL == "" && addr == "" {
+		return defaultDashAPIURL, defaultDashAddr, nil
+	}
+	if apiURL == "" || addr == "" {
+		return "", "", errs.NewMsg(errs.CodeParamRequired, "api_url and dash_addr must be set together")
+	}
+	return apiURL, addr, nil
+}
+
 func initDashBot(res *Telegram, name string, item map[string]interface{}) *errs.Error {
 	currentBot := res.currentDashboard()
 	if currentBot != nil {
@@ -53,12 +76,16 @@ func initDashBot(res *Telegram, name string, item map[string]interface{}) *errs.
 		}
 		return nil
 	}
-	sessionSecret, err2 := getSessionSecretForName(res.Proxy, res.configView().Name)
+	apiURL, dashAddr, err2 := dashEndpoints(utils.GetMapVal(item, "api_url", ""), utils.GetMapVal(item, "dash_addr", ""))
+	if err2 != nil {
+		return err2
+	}
+	sessionSecret, err2 := getSessionSecret(apiURL, res.Proxy, res.configView().Name)
 	if err2 != nil {
 		return err2
 	}
 	// 创建ClientIO连接
-	ioClient, err2 := newDashboardClientIO(res.session, "www.banbot.site:6788", sessionSecret)
+	ioClient, err2 := newDashboardClientIO(res.session, dashAddr, sessionSecret)
 	if err2 != nil {
 		return err2
 	}
@@ -76,7 +103,7 @@ func initDashBot(res *Telegram, name string, item map[string]interface{}) *errs.
 	}
 	ioClient.SetData(res.secret, "secret")
 	ioClient.ReInitConn = func() {
-		sessionSecret, err2 = getSessionSecretForName(res.Proxy, res.configView().Name)
+		sessionSecret, err2 = getSessionSecret(apiURL, res.Proxy, res.configView().Name)
 		if err2 != nil {
 			log.Error("re-initDashBot fail, get sess secret fail", zap.Error(err2))
 			return
@@ -160,8 +187,9 @@ func newDashboardClientIO(session *Session, addr, aesKey string) (*banio.ClientI
 	return banio.NewClientIOWithState(state, addr, aesKey)
 }
 
-func getSessionSecretForName(proxy, name string) (string, *errs.Error) {
-	genUrl := "https://www.banbot.site/api/banconn/token"
+// getSessionSecret asks the bansite at apiURL for the BanConn key of the connection name.
+func getSessionSecret(apiURL, proxy, name string) (string, *errs.Error) {
+	genUrl := apiURL + "/api/banconn/token"
 
 	// 构建请求体
 	reqBody := map[string]string{

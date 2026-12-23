@@ -310,6 +310,9 @@ rpc_channels:  # 支持的全部rpc渠道
     min_intv_secs: 0 #  最小发送间隔(秒)
     # 以上是通用字段
     touser: 'example@abc.com'
+  # telegram 渠道未配置 token/chat_id 时使用 bansite 的官方机器人，默认连 www.banbot.site；
+  # 自建 bansite 需同时设置 api_url(HTTP 地址) 和 dash_addr(BanConn host:port)
+  # telegram_notify: {type: telegram, secret: uuid4, api_url: 'https://yoursite.com', dash_addr: 'yoursite.com:6788'}
   wx_notify:  # rpc的渠道名
     type: wework  # rpc类型
     disable: true  # 是否禁用
@@ -332,6 +335,7 @@ mail:  # 发送邮件配置
 signal_push:  # 信号推送：实盘订单成交后推送到 bansite 信号，供跟单使用（仅 env 为 prod/test 的实盘；dry_run/回测不推送）
   enable: false
   addr: www.banbot.site:6788  # bansite BanConn 地址，可省略
+  api_url: https://www.banbot.site  # 签发 BanConn 密钥的 bansite 地址，可省略；自建 bansite 需与 addr 一起设置
   secret: ""  # bansite 信号密钥，勿写入日志；配置展示时会被屏蔽
   accounts: []  # 只推送这些账户，空表示全部
   strategies: []  # 只推送这些策略，空表示全部

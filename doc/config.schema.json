@@ -5137,6 +5137,13 @@
           ],
           "description": "BanConn address, default www.banbot.site:6788."
         },
+        "api_url": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Base URL of the bansite that issues BanConn keys, default https://www.banbot.site; set it together with addr."
+        },
         "enable": {
           "type": [
             "boolean",

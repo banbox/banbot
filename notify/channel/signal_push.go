@@ -27,7 +27,7 @@ const (
 	// SignalOrderAction is the BanConn action bansite listens on.
 	SignalOrderAction = "signalOrder"
 	// DefaultSignalPushAddr is the bansite BanConn address.
-	DefaultSignalPushAddr = "www.banbot.site:6788"
+	DefaultSignalPushAddr = defaultDashAddr
 
 	signalQueueSize  = 1024
 	signalRecentSize = 32
@@ -247,6 +247,23 @@ func SignalPushName(botName string) string {
 	return strings.TrimSpace(botName) + "_signal"
 }
 
+// signalTokenFetcher asks for BanConn keys at cfg.api_url. Without it the official site is asked, whatever the address
+// is; with it the address must be set too, so that a self-hosted bansite is never paired with the official BanConn.
+func signalTokenFetcher(cfg *config.SignalPushConfig) SignalTokenFetcher {
+	return func(proxy, name string) (string, *errs.Error) {
+		apiURL := ""
+		if cfg != nil {
+			apiURL = strings.TrimRight(strings.TrimSpace(cfg.APIURL), "/")
+		}
+		if apiURL == "" {
+			apiURL = defaultDashAPIURL
+		} else if strings.TrimSpace(cfg.Addr) == "" {
+			return "", errs.NewMsg(errs.CodeParamRequired, "signal_push.api_url needs signal_push.addr")
+		}
+		return getSessionSecret(apiURL, proxy, name)
+	}
+}
+
 // SignalPushAddr returns the configured address or the default.
 func SignalPushAddr(cfg *config.SignalPushConfig) string {
 	if cfg != nil && strings.TrimSpace(cfg.Addr) != "" {
@@ -259,7 +276,7 @@ func SignalPushAddr(cfg *config.SignalPushConfig) string {
 // dialed lazily by the worker (never by the order path). The signal secret is
 // only carried inside the messages and is never logged.
 func StartSignalPush(state *core.State, cfg *config.SignalPushConfig, botName, proxy string, logger func() *zap.Logger) *SignalPusher {
-	return StartSignalPushWith(state, cfg, botName, proxy, logger, getSessionSecretForName)
+	return StartSignalPushWith(state, cfg, botName, proxy, logger, signalTokenFetcher(cfg))
 }
 
 // StartSignalPushWith is StartSignalPush with an explicit token fetcher.

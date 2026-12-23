@@ -335,7 +335,7 @@ banbot tool compare-backtests /path/to/left-run /path/to/right-run
 | `webhook.go` | `WebHook`：按 `msg_types`/`accounts`/`keywords` 过滤，队列发送，`min_intv_secs` 限速，`retry_delay` 重试，代理客户端缓存。 |
 | `wework.go`、`email.go` | 企业微信（access token 缓存、重试）与 SMTP 邮件（批量合并）。 |
 | `telegram.go`、`telegram_transport.go`、`telegram_commands.go`、`telegram_auth.go`、`telegram_script.go`、`telegram_runtime.go` | Telegram 拆为：渠道本体与发送（`telegram.go`）；传输（`telegram_transport.go`：`initDashBot` 经 banconn 仪表盘中转、`initCustomTgBot` 自建 bot、更新路由）；命令表（`telegram_commands.go`：`commandTable()` 列出斜杠命令、键盘按钮、回调与脚本命令，`/orders`、`/close`、`/status`、`/disable`、`/enable`、`/help`、`/menu`、`/account`、`/switch`、`/wallet`、`/scripts`、`/script_off` 等）；授权（`telegram_auth.go`：`isAuthorized`、chat id）；`telegram_runtime.go` 从所属 `Session` 取订单、钱包、配置、时钟，无会话时为空状态。 |
-| `signal_push.go` | 信号推送：`SignalOrderMsg`（`notify.SignalOrderMsg` 的别名，定义在 `notify/signal.go`，与 bansite `biz.SignalOrderMsg` 同构，action `signalOrder`；字段只追加，当前 `signal_version` 为 `notify.SignalVersion`=3，字段语义见 [05](05_biz_orders_live.md)）、`SignalPusher`（容量 1024 的有界队列，满则丢最旧；同 `local_id` 合并为最新；单 worker 发送，失败按 1~30 秒退避重试；重连后重放最近 32 条已写出消息，靠 bansite 按 `local_id` 幂等）、`StartSignalPush`/`StartSignalPushWith`（后者显式传入 `SignalTokenFetcher`，测试用本地 bansite 时替换；独立 `ClientIO`，worker 内惰性建连，`init` 名为 `<name>_signal`，收到 `getSecret` 后才发送）。密钥只在消息体内，日志不输出。 |
+| `signal_push.go` | 信号推送：`SignalOrderMsg`（`notify.SignalOrderMsg` 的别名，定义在 `notify/signal.go`，与 bansite `biz.SignalOrderMsg` 同构，action `signalOrder`；字段只追加，当前 `signal_version` 为 `notify.SignalVersion`=3，字段语义见 [05](05_biz_orders_live.md)）、`SignalPusher`（容量 1024 的有界队列，满则丢最旧；同 `local_id` 合并为最新；单 worker 发送，失败按 1~30 秒退避重试；重连后重放最近 32 条已写出消息，靠 bansite 按 `local_id` 幂等）、`StartSignalPush`/`StartSignalPushWith`（后者显式传入 `SignalTokenFetcher`，测试用本地 bansite 时替换；独立 `ClientIO`，worker 内惰性建连，`init` 名为 `<name>_signal`，收到 `getSecret` 后才发送）。密钥只在消息体内，日志不输出。取 BanConn 密钥的站点为 `signal_push.api_url`（默认官方站点），设置它时必须同时设置 `addr`。 |
 | `exc_notify.go` | zap core 异常通知：每个 core 持有实例聚合器（`scopedExceptionState`，按调用位置聚合、60 秒节流、计时器回收），无包级缓存；`NewExcNotifyWithSession` 把聚合结果交给所属 `Session`。 |
 | `exc_notify_sender.go` | `NewExcNotifyWithSender`：把聚合后的告警交给回调而非 `Session`（execution 机器人传入非阻塞队列，渠道故障不影响日志与交易）。 |
 | `lang.go` | `readLangFileFrom`：从数据目录旁的语言资源目录读取消息目录文件，缺失时回退 `en-US`。 |
@@ -1248,7 +1248,7 @@ binance,BTC/USDT:USDT,2022-01-01,5,0.001,0.0004
 
 1. 业务调用注入的 `notify.Notifier.Notify`（`RuntimeDeps.Notifications`，实现为 `channel.Session`，首次调用惰性 `Start`）。`Session` 用 `webhook[type]` 模板渲染 payload（`FormatWithMap`），并写入 `name`（配置名，带账户时为 `名称/账户`）；没有配置模板时 `script_notify` 与 `approval_notify` 使用内置模板（`DefaultWebhook`），其它类型记错误日志并丢弃。
 2. 每个渠道的 `WebHook.Send`（`notify/channel/webhook.go`）按禁用状态、`msg_types`、`accounts` 与 `keywords` 过滤后入队；`doSend` 按 `min_intv_secs` 节流，上一批全部失败时间隔取它与 `retry_delay` 的较大值，失败消息保留重试。
-3. Telegram（`newTelegram`，`notify/channel/telegram.go`）先按自建 bot 初始化（`initCustomTgBot`），缺少必填参数时改用仪表盘模式（`initDashBot`，通过 banconn 中转 `telegram_cmd`）；两者都在 `notify/channel/telegram_transport.go`。
+3. Telegram（`newTelegram`，`notify/channel/telegram.go`）先按自建 bot 初始化（`initCustomTgBot`），缺少必填参数时改用仪表盘模式（`initDashBot`，通过 banconn 中转 `telegram_cmd`）；两者都在 `notify/channel/telegram_transport.go`。仪表盘模式连接的 bansite 由渠道键 `api_url`（取密钥的 HTTP 基址）与 `dash_addr`（BanConn `host:port`）决定（`dashEndpoints`）：都不写用官方站点；只写其一则渠道初始化失败，不外连。
 4. 异常日志：`ExcNotify`（`notify/channel/exc_notify.go`）作为 zap core 挂接 ERROR 及以上日志，按调用位置聚合：首条延迟 1 秒发出，同一位置此后每 60 秒至多一条并带累计次数。
 5. Telegram 和异常通知的时间使用通知会话的展示时区。回测文字报告和订单导出使用运行时展示时区，供资产合并读取的无偏移图表标签按 UTC 编码。
 
@@ -1702,7 +1702,7 @@ binance,BTC/USDT:USDT,2022-01-01,5,0.001,0.0004
 子进程不经环境变量传递控制面设置：工作台 worker 的参数由 `sched.OptimizeArgv` 生成，设置写入任务目录的 `workbench.json` 并以 `--workbench-spec @<path>`（隐藏）传入；机器人生命周期日志默认开启，`--no-lifecycle`（隐藏）关闭；订单生命周期用 `backtest --order-lifecycle`。`entry` 不读取这类环境变量。
 
 ### 5.4 外部服务
-- banbot 官网 token 接口 `https://www.banbot.site/api/banconn/token`（`notify/channel/telegram_transport.go`），用于 Telegram 仪表盘模式。
+- bansite token 接口 `<api_url>/api/banconn/token`（`notify/channel/telegram_transport.go`），默认 `https://www.banbot.site`，用于 Telegram 仪表盘模式与信号推送（`signal_push.api_url`/`addr`）。
 - 发布资源 GitHub / Gitee `dist.zip`（`web/ui/run.go`）。
 - Telegram Bot API、企业微信 API、SMTP、通用 Webhook。
 - 交易所（经 banexg，间接经 biz/execution 使用）。
