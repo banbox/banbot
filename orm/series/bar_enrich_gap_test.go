@@ -2,6 +2,7 @@ package series
 
 import (
 	"context"
+	"fmt"
 	"reflect"
 	"strings"
 	"testing"
@@ -696,5 +697,35 @@ func TestRetryBarEnrichGapsClearsNonTradingTail(t *testing.T) {
 	last := store.cleared[len(store.cleared)-1]
 	if last.Start != at("2024-06-07 15:00") || last.Stop != at("2024-06-10 09:30") {
 		t.Fatalf("cleared = %+v", store.cleared)
+	}
+}
+
+// On a calendar with unknown holidays a missing daily bucket is a listed bar like any other: the part of a gap past
+// the coverage stays, and so does a gap whose coverage read is empty.
+func TestRetryBarEnrichGapsKeepsMissingDaysOnGuessCalendar(t *testing.T) {
+	const tz = "Asia/Shanghai"
+	cal := ormtest.TestTemplateCalendar(t, calendar.TemplateSpec{
+		Sessions: []calendar.Template{{Kind: calendar.KindRegular, Start: 570, End: 900}}, TZ: tz, From: 20240101, To: 20241231,
+	}, false)
+	if cal.HolidaysKnown() {
+		t.Fatal("want a calendar with unknown holidays")
+	}
+	day := func(d int) int64 {
+		return cal.Bind(86_400_000).First(ormtest.TestCalMS(t, tz, fmt.Sprintf("2024-06-%02d 00:00", d)))
+	}
+	venue := &ormtest.EnrichFlakyVenue{}
+	for name, cover := range map[string][]*orm.SRange{
+		"partly covered": {{StartMs: day(3), StopMs: day(4), HasData: true}},
+		"empty read":     nil,
+	} {
+		store := enrichStockStore(t, func(text string) int64 { return ormtest.TestCalMS(t, tz, text) })
+		store.pending[orm.BarEnrichLimit] = []orm.MSRange{{Start: day(3), Stop: day(5)}}
+		store.cover, store.hidden = cover, true
+		if _, err := retryBarEnrichGaps(context.Background(), store, venue, ormtest.EnrichStockIns(), "1d", cal, storagetest.EnrichRetryPage(t, 0)); err != nil {
+			t.Fatal(err)
+		}
+		if len(store.cleared) != 0 {
+			t.Fatalf("%s: cleared = %+v", name, store.cleared)
+		}
 	}
 }
