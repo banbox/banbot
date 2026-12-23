@@ -165,7 +165,9 @@ var pkg/stats.errNegativeValueOutOfRange internal
 var pkg/stats.errZeroValue internal
 var script.ErrNoPrevious internal
 var script.ErrNotFound internal
+var script/signal.ErrActivationOwned internal
 var script/signal.ErrDataNotReady internal
+var script/signal.ErrNotSupported internal
 var scripts/mcp-smoke.errSkip internal
 var strat.openDisabledErr internal
 var web/agent.errSteps internal
