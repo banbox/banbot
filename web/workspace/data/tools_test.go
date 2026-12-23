@@ -1,6 +1,7 @@
 package data
 
 import (
+	"github.com/banbox/banbot/pkg/cliui"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -55,6 +56,20 @@ func TestToolProgressStages(t *testing.T) {
 		names, weights := ToolProgress(action)
 		if len(names) == 0 || len(names) != len(weights) {
 			t.Errorf("%s: %v %v", action, names, weights)
+		}
+	}
+}
+
+// Every stage a maintenance action reports must be registered, StagedPrg panics on an unknown one.
+func TestToolProgressRegistersReportedStages(t *testing.T) {
+	reported := map[string][]string{
+		"download": {"downKline"}, "export": {"holes", "kline"}, "import": {"kline", "range"},
+		"correct": {"fixKInfoZeros", "syncTfRanges"},
+	}
+	for action, stages := range reported {
+		bar := cliui.NewStagedPrg(ToolProgress(action))
+		for _, stage := range stages {
+			bar.SetProgress(stage, 1)
 		}
 	}
 }

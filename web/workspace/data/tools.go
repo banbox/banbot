@@ -103,7 +103,8 @@ func ToolProgress(action string) ([]string, []float64) {
 	case "purge":
 		return []string{"purge"}, []float64{1}
 	default:
-		return []string{"syncTFs"}, []float64{1}
+		// the stages series.SyncKlineTFsWithDeps reports: a name missing here panics the task
+		return []string{"fixKInfoZeros", "syncTfRanges"}, []float64{1, 9}
 	}
 }
 
