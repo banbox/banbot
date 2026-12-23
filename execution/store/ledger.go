@@ -251,12 +251,19 @@ func (s *Store) applyFillIn(ctx context.Context, tx *StoreTxn, report ledger.Fil
 			return err
 		}
 		steps, fee, cost, mode := inc.Steps, inc.Fee, inc.Cost, inc.Mode
+		offCash, err := s.offCashIncrement(tx, report)
+		if err != nil {
+			return err
+		}
 		if inc.FeeOnly {
 			if !fee.IsZero() {
 				if err := s.feeCorrection(tx, order, report, fee); err != nil {
 					return err
 				}
 				applied = true
+			}
+			if err := s.returnOffCashFee(tx, report.EventID, currency, offCash, report.AtMS); err != nil {
+				return err
 			}
 			return tx.Repo.SetOrderReportMode(report.OrderID, mode)
 		}
@@ -301,6 +308,9 @@ func (s *Store) applyFillIn(ctx context.Context, tx *StoreTxn, report ledger.Fil
 			return err
 		}
 		if err := s.commitAccountFill(tx, currency, report.EventID, report.AtMS, account); err != nil {
+			return err
+		}
+		if err := s.returnOffCashFee(tx, report.EventID, currency, offCash, report.AtMS); err != nil {
 			return err
 		}
 		applied = true
@@ -463,6 +473,39 @@ func (s *Store) feeCorrection(tx *StoreTxn, order ledger.StoredOrder, report led
 		return err
 	}
 	return s.commitEventCash(tx, report.EventID, currency, fee.Neg(), nil)
+}
+
+// offCashIncrement is what the report adds to the order's fee paid in another asset. Cumulative totals keep a
+// highwater beside the Book records of the order.
+func (s *Store) offCashIncrement(tx *StoreTxn, report ledger.FillReport) (dnum.Dec, error) {
+	if !report.Cumulative {
+		return report.FeeOffCash, nil
+	}
+	k := &storeBookBackend{s: s, tx: tx}
+	var seen dnum.Dec
+	found, err := k.read(offCashPrefix+report.OrderID, &seen)
+	if err != nil || !found && report.FeeOffCash.IsZero() {
+		return dnum.Zero, err
+	}
+	return report.FeeOffCash.Sub(seen), k.write(offCashPrefix+report.OrderID, report.FeeOffCash)
+}
+
+const offCashPrefix = "feeoff/"
+
+// returnOffCashFee books back the part of a fee charged in another asset. The fill has already charged the whole
+// fee to the strategies and to the account cash, but the venue took no settlement currency for this part: the
+// account cash is restored and the unassigned balance, which holds the asset spent, is credited.
+func (s *Store) returnOffCashFee(tx *StoreTxn, eventID, currency string, amount dnum.Dec, atMS int64) error {
+	if amount.IsZero() {
+		return nil
+	}
+	if err := s.addCashIn(tx, currency, "", amount); err != nil {
+		return err
+	}
+	if err := s.Ledger(tx, ledger.LedgerEntry{EventID: eventID, Kind: "RealAccountFeeAsset", CashDelta: amount, AtMS: atMS}); err != nil {
+		return err
+	}
+	return s.commitEventCash(tx, eventID, currency, amount, nil)
 }
 
 func (s *Store) ApplyCashEvent(ctx context.Context, event ledger.CashEvent) (bool, error) {

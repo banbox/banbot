@@ -312,6 +312,10 @@ type FillReport struct {
 	// Fees itemises Fee (commission / tax / transfer / exchange) when the source knows the components. Its
 	// Total must equal the incremental fee; otherwise the fee is recorded as commission.
 	Fees *FeeBreakdown `json:",omitempty"`
+	// FeeOffCash is the part of Fee (same convention, incremental or total) the venue charged in another asset,
+	// e.g. a BNB discount, valued in the settlement currency: the order bears it as fee but the account's settled
+	// cash does not move by it.
+	FeeOffCash dnum.Dec `json:",omitzero"`
 	// Accrued is the interest of a bond fill the venue itself reported (incremental reports); zero lets the
 	// store compute it from the bond terms to the settlement date.
 	Accrued dnum.Dec `json:",omitzero"`
