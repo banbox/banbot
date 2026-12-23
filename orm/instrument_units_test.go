@@ -11,6 +11,7 @@ func TestNormalizeReadsBaseUnitMultiplier(t *testing.T) {
 		{Instrument{Kind: KindPerp, Multiplier: 0.01}, 1},
 		{Instrument{Kind: KindPerp, Inverse: true, Multiplier: 100}, 100},
 		{Instrument{Kind: KindFuture, Asset: "future", Multiplier: 10}, 10},
+		{Instrument{Kind: KindOption, Multiplier: 1000}, 1000},
 	} {
 		c.ins.Normalize()
 		if c.ins.Multiplier != c.want {

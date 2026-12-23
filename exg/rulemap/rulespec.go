@@ -24,9 +24,11 @@ func RuleScope(venueID string, market *banexg.Market) string {
 // banexg amounts of crypto markets (asset "" or "crypto") are base-asset units unless the contract is inverse (the
 // adapter converts from and to contracts with the contract size, see banexg.Order), so one unit is worth one base
 // asset and the contract size must not be applied again. Inverse contracts count contracts (their size is the face
-// value) and lot-quoted markets (any other asset) count lots: both keep the contract size. An unknown size stays 0.
-func QtyMultiplier(asset string, inverse bool, contractSize float64) float64 {
-	if contractSize > 0 && !inverse && (asset == "" || asset == banexg.AssetCrypto) {
+// value) and lot-quoted markets (any other asset) count lots: both keep the contract size. So do options: not
+// every adapter converts their amounts (an option quantity can stay in contracts of ContractSize units, e.g. a
+// unit of 1000 underlying). An unknown size stays 0.
+func QtyMultiplier(asset string, inverse, option bool, contractSize float64) float64 {
+	if contractSize > 0 && !inverse && !option && (asset == "" || asset == banexg.AssetCrypto) {
 		return 1
 	}
 	return contractSize
@@ -65,7 +67,7 @@ func RuleSpec(venueID string, market *banexg.Market) (rule.Spec, error) {
 	spec := rule.Spec{
 		Symbol: market.Symbol, Scope: scope, Asset: market.Asset, Kind: rule.KindSpot,
 		Base: market.Base, Quote: market.Quote, Settle: market.Settle, Inverse: market.Inverse,
-		Multiplier: QtyMultiplier(market.Asset, market.Inverse, market.ContractSize),
+		Multiplier: QtyMultiplier(market.Asset, market.Inverse, market.Option, market.ContractSize),
 		MinQty:     market.Limits.Amount.Min, MaxQty: market.Limits.Amount.Max,
 		MinNotional: market.Limits.Cost.Min, MaxLeverage: market.Limits.Leverage.Max,
 		MarginRate: market.MarginRate, Status: market.Status,

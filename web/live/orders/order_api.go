@@ -141,7 +141,7 @@ func (h *Orders) botCloseImpact(account string, id int64) ([]CloseImpact, error)
 				multiplier = 0
 				if venue := h.SymbolMarket(snapshot.impact.Symbol); venue != nil {
 					if market, err := venue.PaperExchange().GetMarket(snapshot.impact.Symbol); err == nil && market != nil {
-						multiplier = rulemap.QtyMultiplier(market.Asset, market.Inverse, market.ContractSize)
+						multiplier = rulemap.QtyMultiplier(market.Asset, market.Inverse, market.Option, market.ContractSize)
 					}
 				}
 			}
