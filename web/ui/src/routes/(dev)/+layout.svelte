@@ -10,7 +10,9 @@
 	import { initWsConn } from '$lib/dev/websocket';
 	import { alerts } from '$lib/stores/alerts';
 	import { getApi } from '$lib/netio';
-	import { getLocale, localizeHref } from '$lib/paraglide/runtime';
+	import { deLocalizeHref, getLocale, localizeHref } from '$lib/paraglide/runtime';
+	import SetupRequired from '$lib/dev/SetupRequired.svelte';
+	import { worksDuringSetup } from '$lib/dev/setup-pages';
 	import { clickCompile } from '$lib/dev/common';
 	import { onMount, setContext, tick, untrack } from 'svelte';
 	import AgentPanel from '$lib/agent/AgentPanel.svelte';
@@ -118,10 +120,15 @@
 		return s;
 	});
 
+	let setup = $state<'checking' | 'required' | 'done'>('checking');
+	const usable = $derived(worksDuringSetup(deLocalizeHref(page.url.pathname)));
+
 	onMount(() => {
 		let active = true;
 		void getApi('/dev/setup/mode').then((response) => {
-			if (active && response.code === 200 && response.setup_only === false) initWsConn();
+			if (!active) return;
+			setup = response.code === 200 && response.setup_only ? 'required' : 'done';
+			if (response.code === 200 && response.setup_only === false) initWsConn();
 		});
 		return () => {
 			active = false;
@@ -226,7 +233,11 @@
 
 	<div class="flex min-w-0 flex-1 flex-col-reverse lg:flex-row lg:items-start">
 		<main class="flex min-w-0 flex-1 flex-col self-stretch">
-			{@render children()}
+			{#if usable || setup === 'done'}
+				{@render children()}
+			{:else if setup === 'required'}
+				<SetupRequired />
+			{/if}
 		</main>
 		{#if showAgent}
 			<AgentPanel

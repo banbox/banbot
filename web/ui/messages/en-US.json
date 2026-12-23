@@ -3345,5 +3345,6 @@
 	"kline_date_incomplete": "Incomplete or invalid date; enter YYYYMMDD",
 	"kline_date_latest": "Latest",
 	"kline_date_end_hint": "End date (exclusive). Empty or today runs up to now",
-	"kline_range_cut": "The range exceeds {count} bars; loaded up to {end}"
+	"kline_range_cut": "The range exceeds {count} bars; loaded up to {end}",
+	"dev_setup_required": "Complete the setup first"
 }

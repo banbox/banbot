@@ -3345,5 +3345,6 @@
 	"kline_date_incomplete": "日期不完整或格式错误，请输入 YYYYMMDD",
 	"kline_date_latest": "最新",
 	"kline_date_end_hint": "结束日期（不含当天）。留空或填今天表示到当前时间",
-	"kline_range_cut": "范围超过 {count} 根K线，只加载到 {end}"
+	"kline_range_cut": "范围超过 {count} 根K线，只加载到 {end}",
+	"dev_setup_required": "请先完成配置"
 }
