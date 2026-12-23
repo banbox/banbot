@@ -101,8 +101,8 @@ func TestBanexgFeeInAnotherAssetKeepsCashReconciled(t *testing.T) {
 					t.Fatal(err)
 				}
 				fill := result.Receipt.Fills[0]
-				if fill.Fee.String() != tc.total || fill.FeeOffCash.String() != tc.offCash {
-					t.Fatalf("fee %s off cash %s", fill.Fee, fill.FeeOffCash)
+				if fill.Fee.String() != tc.total || fill.OffCash().String() != tc.offCash {
+					t.Fatalf("fee %s off cash %s", fill.Fee, fill.OffCash())
 				}
 				if _, err := s.ApplyFill(ctx, fill); err != nil {
 					t.Fatal(err)
@@ -142,7 +142,7 @@ func TestCumulativeOffCashFeeKeepsItsHighwater(t *testing.T) {
 			check := func(id string, steps int64, fee, off string) {
 				t.Helper()
 				fill := ledger.FillReport{EventID: id, OrderID: order.ID, Steps: steps, Price: intentPrice("100"), Cost: intentPrice("10").Mul(dnum.NewFromInt(steps)),
-					Fee: intentPrice(fee), FeeOffCash: intentPrice(off), Cumulative: true, AtMS: 12}
+					Fee: intentPrice(fee), FeeOffCash: ledger.OffCashFee(intentPrice(off)), Cumulative: true, AtMS: 12}
 				for range 2 { // replayed reports change nothing
 					if _, err := s.ApplyFill(ctx, fill); err != nil {
 						t.Fatal(err)

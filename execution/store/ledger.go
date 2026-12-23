@@ -479,15 +479,16 @@ func (s *Store) feeCorrection(tx *StoreTxn, order ledger.StoredOrder, report led
 // highwater beside the Book records of the order.
 func (s *Store) offCashIncrement(tx *StoreTxn, report ledger.FillReport) (dnum.Dec, error) {
 	// a cumulative total only grows, so a report without any has nothing to add and costs no read
-	if !report.Cumulative || report.FeeOffCash.IsZero() {
-		return report.FeeOffCash, nil
+	offCash := report.OffCash()
+	if !report.Cumulative || offCash.IsZero() {
+		return offCash, nil
 	}
 	k := &storeBookBackend{s: s, tx: tx}
 	var seen dnum.Dec
 	if _, err := k.read(offCashPrefix+report.OrderID, &seen); err != nil {
 		return dnum.Zero, err
 	}
-	return report.FeeOffCash.Sub(seen), k.write(offCashPrefix+report.OrderID, report.FeeOffCash)
+	return offCash.Sub(seen), k.write(offCashPrefix+report.OrderID, offCash)
 }
 
 const offCashPrefix = "feeoff/"

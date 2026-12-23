@@ -315,8 +315,8 @@ func encodeFillReport(f ledger.FillReport) string {
 	}
 	w.dec(f.Accrued)
 	// appended only when set, so that payloads without it stay byte identical
-	if !f.FeeOffCash.IsZero() {
-		w.dec(f.FeeOffCash)
+	if offCash := f.OffCash(); !offCash.IsZero() {
+		w.dec(offCash)
 	}
 	return string(w.b)
 }
@@ -345,7 +345,7 @@ func decodeFillReport(p string) (f ledger.FillReport, err error) {
 	}
 	f.Accrued = r.dec()
 	if r.err == nil && len(r.b) != 0 {
-		f.FeeOffCash = r.dec()
+		f.FeeOffCash = ledger.OffCashFee(r.dec())
 	}
 	if r.err == nil && len(r.b) != 0 {
 		r.fail()

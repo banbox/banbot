@@ -698,7 +698,7 @@ func (a *BanexgAdapter) orderSnapshot(ctx context.Context, raw *banexg.Order, or
 		tail = append(tail, "/", charged.offCash)
 	}
 	eventID := "snapshot-" + storepkg.SnapshotHashID(tail...)
-	fill := ledger.FillReport{EventID: eventID, OrderID: order.Intent.ID, Steps: filled, Price: price, Cost: cost, Fee: fee, FeeOffCash: charged.offCash, Cumulative: true, AuthoritativeSnapshot: true, AtMS: atMS}
+	fill := ledger.FillReport{EventID: eventID, OrderID: order.Intent.ID, Steps: filled, Price: price, Cost: cost, Fee: fee, FeeOffCash: ledger.OffCashFee(charged.offCash), Cumulative: true, AuthoritativeSnapshot: true, AtMS: atMS}
 	// The venue's own open/close flag is kept when it differs from the order's (a close the exchange booked
 	// against today's or yesterday's quantity). banexg reports one fee amount per order, so the fee reaches the
 	// ledger as a total: a rule-bound instrument's breakdown is the ledger's own computation, not the venue's.
