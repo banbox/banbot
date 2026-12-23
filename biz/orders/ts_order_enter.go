@@ -296,7 +296,7 @@ func (m *TSOrderMgr) buildEntryLocked(e *hubEntry) error {
 		// frozen command stops this robot. Size is a property of the request,
 		// not of the account, so it is checked here before anything is frozen.
 		steps := e.command.Create.QuantitySteps
-		if steps < e.instrument.MinSteps || e.instrument.BelowMinNotional(steps, c.ReferencePrice) {
+		if steps < e.instrument.MinSteps || e.instrument.BelowMinNotional(steps, c.sizingPrice(&e.req2)) {
 			err = errEntrySizeRejected
 		}
 	}

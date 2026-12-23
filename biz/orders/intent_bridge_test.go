@@ -158,3 +158,25 @@ func TestIntentBridgeInverseEntrySizing(t *testing.T) {
 		t.Fatal("allowance ignored", err)
 	}
 }
+
+// A cost-sized limit entry buys what the cost pays for at its limit price, as the simulated broker does; market
+// and already-crossing limit entries are sized at the reference price.
+func TestEntryCostIsSizedAtTheOrderPrice(t *testing.T) {
+	c := IntentBridgeContext{ReferencePrice: dnum.NewFromInt(100)}
+	for _, tc := range []struct {
+		req  strat.EnterReq
+		want float64
+	}{
+		{strat.EnterReq{}, 100},
+		{strat.EnterReq{Limit: 80}, 80},
+		{strat.EnterReq{Limit: 120}, 100},
+		{strat.EnterReq{Limit: 120, Short: true}, 120},
+		{strat.EnterReq{Limit: 80, Short: true}, 100},
+		{strat.EnterReq{Stop: 110}, 110},
+		{strat.EnterReq{Limit: 80, OrderType: core.OrderTypeMarket}, 100},
+	} {
+		if got := c.sizingPrice(&tc.req).InexactFloat64(); got != tc.want {
+			t.Errorf("%+v: sized at %v, want %v", tc.req, got, tc.want)
+		}
+	}
+}

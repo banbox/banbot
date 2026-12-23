@@ -91,7 +91,7 @@ func BridgeEntryReq(c IntentBridgeContext, req *strat.EnterReq) (*EntryIntentBri
 	if err != nil {
 		return nil, err
 	}
-	if steps <= 0 || c.terms().NotionalExceeds(steps, c.ReferencePrice, c.MaxNotional) {
+	if steps <= 0 || c.terms().NotionalExceeds(steps, c.sizingPrice(req), c.MaxNotional) {
 		return nil, errEntrySizeRejected
 	}
 	side := ledger.Buy
@@ -176,7 +176,21 @@ func entrySteps(c IntentBridgeContext, req *strat.EnterReq) (int64, error) {
 		}
 		cost = c.StrategyNAV.Mul(c.StakeNAVFraction).Mul(rate)
 	}
-	return c.terms().StepsForValue(cost, c.ReferencePrice)
+	return c.terms().StepsForValue(cost, c.sizingPrice(req))
+}
+
+// sizingPrice is the price an entry's cost and notional are counted at: the limit or trigger price it waits for,
+// else (market, or a limit that already crosses) the reference price; the same rule SimBroker fills at.
+func (c IntentBridgeContext) sizingPrice(req *strat.EnterReq) dnum.Dec {
+	limit := req.Limit
+	if req.OrderType == core.OrderTypeMarket {
+		limit = 0
+	}
+	ref := c.ReferencePrice.InexactFloat64()
+	if price := EntryInitPriceWith(req.Short, req.Stop, limit, ref, false); price != ref {
+		return dnum.NewFromFloat(price)
+	}
+	return c.ReferencePrice
 }
 
 // deferredEntryProtections names the protections of the request that the entry intent does not carry.
