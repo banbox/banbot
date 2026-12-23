@@ -188,8 +188,13 @@ func (pgSeries) DelistMS(ctx context.Context, q *storage.Queries, sid int32, _ *
 }
 
 func (pgSeries) AggregateBars(ctx context.Context, q *storage.Queries, job *aggJob) *errs.Error {
-	if !job.cal.Full() {
-		// time_bucket cannot express session-anchored bars: aggregate in Go, as on QuestDB.
+	extras, _, extraErr := On(q).pgKlineExtras(ctx, job.exs.BarFamily(), job.exs.BarFamily().Table(job.aggFrom))
+	if extraErr != nil {
+		return extraErr
+	}
+	if !job.cal.Full() || len(extras) > 0 {
+		// time_bucket cannot express session-anchored bars, and SQL cannot express the aggregation rules of
+		// arbitrary extension columns: aggregate in Go, as on QuestDB.
 		return On(q).refreshAggSessionPg(ctx, job.item, job.exs, job.cal, job.aggStart, job.endMS, job.aggFrom, job.delistMS)
 	}
 	// Only the buckets the source holds rows for are rebuilt. A bucket without any source row, or only partly
