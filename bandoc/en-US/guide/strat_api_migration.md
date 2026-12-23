@@ -240,3 +240,5 @@ Concurrency contract: the callbacks of one `StratJob` run serially, jobs of diff
 Complete runnable pattern examples are in `strat/examples`: `ma_cross`, `multi_tf`, `session_breakout`, `rank_pick`, `ws_flow`, `derived_spread`, `quality_stock`; the JS version is `script/stratjs/examples/ma_cross.js`.
 
 Read-only methods added to the `strat` and `orm` SDK surface (nothing removed or renamed): `TradeStrat.CandidateTimeFrames` (the timeframes the strategy may run on, from the strategy or `run_timeframes`), `TradeStrat.SoleTimeFrame` (the only candidate timeframe when there is one and no `PickTimeFrame`), `Instrument.MissingFacts` (which facts an identity-only instrument lacks) and `Instrument.CalendarUnresolved` (the calendar ID is empty or not loaded).
+
+With the dependency at banexg v1.0.3, the banexg types on the SDK surface gain `Asset.UsedFromTotal` (sets `Used` to `Total − Free`); nothing was removed or renamed.

@@ -240,3 +240,5 @@ SDK 拆分过程中搬走或消失的包级标识符。`tool migrate-strategy` �
 完整可运行的模式示例见 `strat/examples`：`ma_cross`、`multi_tf`、`session_breakout`、`rank_pick`、`ws_flow`、`derived_spread`、`quality_stock`，JS 版见 `script/stratjs/examples/ma_cross.js`。
 
 `strat` 与 `orm` 的 SDK 面新增的只读方法（没有移除或改名）：`TradeStrat.CandidateTimeFrames`（策略可运行的周期，来自策略/`run_timeframes`）、`TradeStrat.SoleTimeFrame`（只有一个候选周期且没有 `PickTimeFrame` 时返回它）、`Instrument.MissingFacts`（只有身份的品种缺哪些事实）、`Instrument.CalendarUnresolved`（日历 ID 为空或未装载）。
+
+依赖升级到 banexg v1.0.3 后，SDK 面的 banexg 类型新增 `Asset.UsedFromTotal`（按 `Total − Free` 设置 `Used`），没有移除或改名。
