@@ -44,16 +44,27 @@
 	<section class="bb-panel border-error" role="alert" aria-labelledby="risk-freeze-h">
 		<div class="flex flex-col gap-2 p-3 text-sm">
 			<h2 id="risk-freeze-h" class="font-semibold text-error">{m.risk_frozen_title()}</h2>
-			<p class="bb-muted">{m.risk_frozen_hint()}</p>
-			<dl class="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1">
-				<dt class="bb-muted">{m.risk_frozen_since()}</dt>
-				<dd>{freeze.since_ms ? fmtTime(freeze.since_ms, $displayTimezone) : m.live_unknown()}</dd>
-				<dt class="bb-muted">{m.risk_frozen_source()}</dt>
-				<dd class="break-all">{freeze.source || m.live_unknown()}</dd>
-				<dt class="bb-muted">{m.risk_frozen_reason()}</dt>
-				<dd class="break-all">{freeze.reason || m.risk_frozen_unknown()}</dd>
-			</dl>
-			{#if !freeze.can_unfreeze}
+			{#if freeze.in_progress}
+				<p class="flex items-center gap-2 font-semibold">
+					<span class="loading loading-spinner loading-xs" aria-hidden="true"></span>
+					{freeze.in_progress === 'align'
+						? m.risk_align_in_progress()
+						: m.risk_unfreeze_in_progress()}
+				</p>
+			{:else}
+				<p class="bb-muted">{m.risk_frozen_hint()}</p>
+				<dl class="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1">
+					<dt class="bb-muted">{m.risk_frozen_since()}</dt>
+					<dd>{freeze.since_ms ? fmtTime(freeze.since_ms, $displayTimezone) : m.live_unknown()}</dd>
+					<dt class="bb-muted">{m.risk_frozen_source()}</dt>
+					<dd class="break-all">{freeze.source || m.live_unknown()}</dd>
+					<dt class="bb-muted">{m.risk_frozen_reason()}</dt>
+					<dd class="break-all">{freeze.reason || m.risk_frozen_unknown()}</dd>
+				</dl>
+			{/if}
+			{#if freeze.in_progress}
+				<!-- the running repair owns the account until it ends -->
+			{:else if !freeze.can_unfreeze}
 				<p class="font-semibold">{m.risk_unfreeze_admin()}</p>
 			{:else if !open}
 				<div>

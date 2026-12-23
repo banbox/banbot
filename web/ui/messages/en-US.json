@@ -3335,6 +3335,8 @@
 	"sm_params_invalid": "Parameters are not valid JSON",
 	"risk_frozen_title": "The account is frozen by risk control",
 	"risk_frozen_hint": "New entries are refused while frozen. Lifting the freeze re-checks the account against the exchange; if the check fails it stays frozen.",
+	"risk_align_in_progress": "Alignment with the exchange in progress; this updates when it ends",
+	"risk_unfreeze_in_progress": "Unfreezing in progress; this updates when it ends",
 	"risk_frozen_since": "Since",
 	"risk_frozen_source": "Source",
 	"risk_frozen_reason": "Reason",

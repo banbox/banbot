@@ -1121,14 +1121,14 @@ export type LiveUpdateKillSwitchOutput = { approvals_enabled: boolean; at_ms: nu
 export interface LiveGetRiskFreezeInput {
 }
 
-export type LiveGetRiskFreezeOutput = { can_unfreeze: boolean; frozen: boolean; reason?: string; since_ms?: number; source?: string; };
+export type LiveGetRiskFreezeOutput = { can_unfreeze: boolean; frozen: boolean; in_progress?: string; reason?: string; since_ms?: number; source?: string; };
 
 export interface LiveUnfreezeRiskInput {
 	password?: string;
 	idempotency_key?: string;
 }
 
-export type LiveUnfreezeRiskOutput = { can_unfreeze: boolean; frozen: boolean; reason?: string; since_ms?: number; source?: string; };
+export type LiveUnfreezeRiskOutput = { can_unfreeze: boolean; frozen: boolean; in_progress?: string; reason?: string; since_ms?: number; source?: string; };
 
 export interface LiveGetExchangeAlignmentInput {
 }

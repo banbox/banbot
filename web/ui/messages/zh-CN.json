@@ -3335,6 +3335,8 @@
 	"sm_params_invalid": "参数不是合法的 JSON",
 	"risk_frozen_title": "账户已被风控冻结",
 	"risk_frozen_hint": "冻结期间拒绝新的开单。解除前会重新向交易所核对账户，核对不通过则保持冻结。",
+	"risk_align_in_progress": "对齐进行中，完成后自动刷新",
+	"risk_unfreeze_in_progress": "解除冻结进行中，完成后自动刷新",
 	"risk_frozen_since": "触发时间",
 	"risk_frozen_source": "来源",
 	"risk_frozen_reason": "原因",
