@@ -5,6 +5,7 @@ import (
 
 	"errors"
 	"fmt"
+	"hash/fnv"
 	"slices"
 
 	"github.com/banbox/banbot/execution/ledger"
@@ -252,19 +253,15 @@ func (m *TSOrderMgr) admitEntryLocked(e *hubEntry) error {
 	return nil
 }
 
-// hubFacadeOrderID draws a positive random facade order ID. Positive random IDs avoid collisions between robots
-// sharing an account; 52 bits keep them exact in JSON consumers that read numbers as float64 (browsers): a larger
-// ID is rounded there and no longer names the order.
-func hubFacadeOrderID() (int64, error) {
-	random, err := hubRandomID()
-	if err != nil {
-		return 0, err
-	}
-	var id int64
-	for _, c := range []byte(random[:13]) {
-		id = id*16 + int64(slices.Index([]byte("0123456789abcdef"), c))
-	}
-	return id + 1, nil
+// hubFacadeOrderID is the next order ID of a live journal: a four-digit prefix of the journal's session followed
+// by its own order number (e.g. 4821000017). Short enough to read and type, exact in JSON consumers that read
+// numbers as float64, above every database order ID, never reused within a journal; the prefix keeps the IDs of
+// robots sharing an account apart.
+func hubFacadeOrderID(journal *HubOrderJournal) int64 {
+	sum := fnv.New32a()
+	sum.Write([]byte(journal.Session))
+	journal.OrderSeq++
+	return (1000+int64(sum.Sum32()%9000))*1_000_000 + journal.OrderSeq
 }
 
 // buildEntryLocked allocates the command identity, sizes the order and builds the owner command. An order below
@@ -278,9 +275,7 @@ func (m *TSOrderMgr) buildEntryLocked(e *hubEntry) error {
 		e.req2.CommandID = e.commandID
 		e.key = string(e.binding.ID) + "/entry/" + e.commandID
 	}
-	if e.orderID, err = m.committer().facadeOrderID(m.Journal.Serial); err != nil {
-		return err
-	}
+	e.orderID = m.committer().facadeOrderID(&m.Journal)
 	e.lot = ledger.VirtualLotID("ts/" + m.Journal.Session + "/" + fmt.Sprint(m.Journal.Serial))
 	c := IntentBridgeContext{Account: m.Config.Account, Strategy: e.binding.ID, StrategyName: e.name, Lot: e.lot, Intent: ledger.VirtualIntentID(e.commandID), Instrument: e.instrument.ID, Valuation: e.instrument.Valuation, QuantityStep: e.instrument.QuantityStep, ContractSize: e.instrument.ContractSize, ReferencePrice: e.mid, StrategyNAV: e.nav, StakeNAVFraction: e.binding.StakeNAVFraction, MaxNotional: e.binding.MaxNotional, NowMS: m.Deps.Clock.TimeMS()}
 	info := map[string]any{}
