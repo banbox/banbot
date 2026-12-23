@@ -54,9 +54,18 @@ func view(path, content string) string {
 	return content
 }
 
-// IsConfigFile reports whether the file at path is a YAML document, which may hold credentials.
+// IsConfigFile reports whether the file at path is a YAML document, which may hold credentials; a backup copy of
+// one (`config.yml.bak`, `config.yml.pre-upgrade-<time>.bak`) counts.
 func IsConfigFile(path string) bool {
-	ext := strings.ToLower(filepath.Ext(path))
+	name := strings.ToLower(filepath.Base(path))
+	ext := filepath.Ext(name)
+	if ext == ".bak" {
+		name = strings.TrimSuffix(name, ext)
+		if i := strings.Index(name, ".pre-upgrade-"); i >= 0 {
+			name = name[:i]
+		}
+		ext = filepath.Ext(name)
+	}
 	return ext == ".yml" || ext == ".yaml"
 }
 
