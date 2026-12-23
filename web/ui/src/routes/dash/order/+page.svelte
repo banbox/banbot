@@ -679,6 +679,13 @@
 			stop();
 		};
 	});
+
+	// one-way accounts report no position side (or BOTH): a buy opens a long or closes a short
+	function exgOrderSide(order: { positionSide: string; side: string; reduceOnly: boolean }) {
+		const position = order.positionSide.toLowerCase();
+		if (position === 'long' || position === 'short') return position;
+		return (order.side.toLowerCase() === 'buy') !== order.reduceOnly ? 'long' : 'short';
+	}
 </script>
 
 {#snippet orderActions(order: InOutOrder)}
@@ -1135,12 +1142,7 @@
 								<td><Trunc text={order.clientOrderId} mono max="14rem" /></td>
 								<td class="font-medium whitespace-nowrap">{order.symbol}</td>
 								<td class="whitespace-nowrap">{fmtTime(order.timestamp)}</td>
-								<td
-									><SideTag
-										compact
-										side={order.positionSide.toLowerCase() === 'long' ? 'long' : 'short'}
-									/></td
-								>
+								<td><SideTag compact side={exgOrderSide(order)} /></td>
 								<td>{order.reduceOnly ? m.close_position() : m.open_position()}</td>
 								<td class="num">{fmtAmount(order.average || order.price || null)}</td>
 								<td class="num">{fmtAmount(order.amount)}</td>
