@@ -190,7 +190,7 @@ func (a *BanexgAdapter) ExternalFills(ctx context.Context, instruments []string,
 	}
 	sort.Strings(symbols)
 	// the history is read window by window: an account never reconciled would otherwise page from 1970
-	now := time.Now().UnixMilli()
+	now := wallNow().UnixMilli()
 	sinceMS = max(sinceMS, now-externalScanLookback.Milliseconds())
 	var result []account.ExternalOrderFills
 	for _, symbol := range symbols {
