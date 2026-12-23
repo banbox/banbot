@@ -59,7 +59,7 @@ func (p *venueProducer) Produce(deps *goods.FilterContext, _ int64) (*goods.Prod
 	var pairs []string
 	for _, symbol := range slices.Sorted(maps.Keys(table)) {
 		ins, err := orm.NewInstrument(exgvenue.VenueID(deps.Exchange), deps.Exchange.Info(), table[symbol])
-		if err == nil && deps.Market.Accepts(ins.Asset, ins.Kind, ins.Quote, ins.Settle) {
+		if err == nil && deps.Market.Accepts(ins.Asset, ins.Kind, ins.Inverse, ins.Quote, ins.Settle) {
 			pairs = append(pairs, symbol)
 		}
 	}

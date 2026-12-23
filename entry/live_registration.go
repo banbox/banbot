@@ -141,7 +141,7 @@ func staticHubDeclaration(spec *config.Spec, d *tsExecutionDecl, registered HubA
 		if id == "" {
 			id = p.ID()
 		}
-		declared.Capital[ledger.StrategyID(id)] = dnum.NewFromFloat(d.Capital * policyCapitalWeight(u, p, account))
+		declared.Capital[ledger.StrategyID(id)] = tsPolicyCapital(u, p, account, d.Capital)
 		declared.Risk.StrategyGrossLimits[ledger.StrategyID(id)] = e.StrategyGrossLimit
 		if u.TakeOverStrat != "" && (u.TakeOverStrat == p.ID() || u.TakeOverStrat == id) {
 			takeover = ledger.StrategyID(id)
@@ -176,21 +176,23 @@ func staticHubDeclaration(spec *config.Spec, d *tsExecutionDecl, registered HubA
 	}
 	declared.Instruments = nil
 	for _, unit := range d.Instruments {
-		old, ok := have[unit.ID]
-		if !ok {
+		matches := registeredNamed(registered.Instruments, have, unit.ID)
+		if len(matches) == 0 {
 			// a new instrument: only its name is known here
 			declared.Instruments = append(declared.Instruments, venue.BanexgInstrument{Symbol: unit.ID, Instrument: ledger.Instrument{ID: unit.ID}})
 			continue
 		}
-		if levErr == nil && !old.Instrument.IsSpot() {
-			old.Leverage = leverage
-			if modeSet {
-				old.MarginMode = mode
-			} else {
-				old.MarginMode = ""
+		for _, old := range matches {
+			if levErr == nil && !old.Instrument.IsSpot() {
+				old.Leverage = leverage
+				if modeSet {
+					old.MarginMode = mode
+				} else {
+					old.MarginMode = ""
+				}
 			}
+			declared.Instruments = append(declared.Instruments, old)
 		}
-		declared.Instruments = append(declared.Instruments, old)
 	}
 	if declared.PaperFunding == "" && !core.RealEnv(u.Env) {
 		// unset: venue-rate when an instrument pays funding, else explicit-zero (completeTimeSeriesAccount); an
@@ -241,4 +243,19 @@ func compareRegistration(registered, declared HubAccountConfig, external bool) [
 		same("paper_funding", "", effectivePaperFunding(registered.PaperFunding))
 	}
 	return out
+}
+
+// registeredNamed are the registered instruments a configured name stands for: the symbol itself, or for a short
+// name (`BTC`, which the start expands against the venue's market table) those with that base currency.
+func registeredNamed(registered []venue.BanexgInstrument, bySymbol map[string]venue.BanexgInstrument, name string) []venue.BanexgInstrument {
+	if unit, ok := bySymbol[name]; ok {
+		return []venue.BanexgInstrument{unit}
+	}
+	var found []venue.BanexgInstrument
+	for _, unit := range registered {
+		if base, quote, _, _ := core.SplitSymbol(unit.Symbol); base == name && quote != "" {
+			found = append(found, unit)
+		}
+	}
+	return found
 }

@@ -34,12 +34,15 @@ func (s *Scheduler) execute(task *ormu.Task) {
 		s.deps.Wg.Done()
 	}()
 
-	lease, err := s.Acquire(task.ID)
-	if err != nil {
-		if !errors.Is(err, ErrExecuting) {
-			s.logger().Error("lock backtest execution", zap.Int64("task_id", task.ID), zap.Error(err))
+	lease := s.takeHeld(task.ID)
+	if lease == nil {
+		var err error
+		if lease, err = s.Acquire(task.ID); err != nil {
+			if !errors.Is(err, ErrExecuting) {
+				s.logger().Error("lock backtest execution", zap.Int64("task_id", task.ID), zap.Error(err))
+			}
+			return
 		}
-		return
 	}
 	defer lease.Close()
 

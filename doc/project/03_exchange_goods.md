@@ -153,7 +153,7 @@ banexg 日历到 `calendar.Calendar` 的转换、持久化接口与同步/装载
 一个 Runtime 持有一组市场，没有“当前交易所”。`entry/runtime_entry.go` 用 `market.NewMarkets(cfg, MarketOptions{Env, RealAccounts, NetDisable, TradeOnly, New})`（`TradeOnly`：Hub 账户宿主只打开 broker 会话，不要求 K 线数据场所，没有 broker 的市场报 `CodeNotSupport`） 按规范化后的配置（`config.NormalizeMarkets`）创建，结果经 `runtime.Options.Markets` 传入并出现在各 `RuntimeDeps.Markets`；会话不缓存、不登记到任何包级变量，由创建它的入口用 `Markets.Close()` 关闭。
 
 - **`Venue{ID, Key, Type}`**：一个适配器会话，`Exchange()` 返回 `banexg.Venue` 核心接口（身份、市场/币种目录、精度与手续费、录制回放、关闭）。同一（场所 id、环境、参数含市场类型与合约类型）只创建一次（`venueKey` 指纹），由用到它的市场共享：一个市场从它读行情、另一个市场在它上面下单时持有同一个 `*Venue`。
-- **`MarketCtx`**：`Label`、`Profile`、`Type`、`Assets/Kinds/Quotes/Settles`（品种过滤；`Quotes` 同时是简写品种名展开的计价币优先顺序）、`Data *Venue`、`Trade *Venue`（nil = 无 broker）、`Accounts`（交易该市场的账户名，已排序）。方法：`DataExchange()`、`DataVenueID()`、`TradeVenueID()`、`CanTrade()`、`TradeExchange()`（无 broker 时返回 `CodeNotSupport` 类型错误）、`PaperExchange()`（模拟成交使用其品种规则的场所：有 broker 取 broker，否则行情场所）、`Params(p)`（附带市场类型的请求参数副本）、`Accepts(asset, kind, quote, settle)`（只按品种身份字段过滤，`settle` 为空的品种不受 `Settles` 限制；`Kinds` 为空时由 `Type` 给出可列出的契约形态：spot/margin→spot，linear/inverse→perp+future，option→option，无 `Type` 不限）、`TradedBy(account)`、`AddCalendar/Calendars()`。
+- **`MarketCtx`**：`Label`、`Profile`、`Type`、`Assets/Kinds/Quotes/Settles`（品种过滤；`Quotes` 同时是简写品种名展开的计价币优先顺序）、`Data *Venue`、`Trade *Venue`（nil = 无 broker）、`Accounts`（交易该市场的账户名，已排序）。方法：`DataExchange()`、`DataVenueID()`、`TradeVenueID()`、`CanTrade()`、`TradeExchange()`（无 broker 时返回 `CodeNotSupport` 类型错误）、`PaperExchange()`（模拟成交使用其品种规则的场所：有 broker 取 broker，否则行情场所）、`Params(p)`（附带市场类型的请求参数副本）、`Accepts(asset, kind, inverse, quote, settle)`（只按品种身份字段过滤，`Type` 为 linear/inverse 时只接受对应本位的合约（两者共用场所与契约形态），`settle` 为空的品种不受 `Settles` 限制；`Kinds` 为空时由 `Type` 给出可列出的契约形态：spot/margin→spot，linear/inverse→perp+future，option→option，无 `Type` 不限）、`TradedBy(account)`、`AddCalendar/Calendars()`。
 - **`Markets`**：按标签字典序的市场集合。`List()`、`Len()`、`Get(label)`、`Labels()`、`Select(labels...)`（未知标签报错）、`Venues()`/`DataVenues()`/`TradeVenues()`、`OnVenue(id)`、`TradeMarkets(id)`（以该场所为 broker 的市场）、`AccountMarkets(account)`（该账户交易的市场）、`AccountExchange(account)`（账户所交易市场的 broker；交易多个场所或没有场所时返回 `CodeNotSupport` 类型错误）、`Rebind(old, new)`（把某会话替换为包装后的会话，返回不拥有会话的副本）、`Refs()`（`[]core.MarketRef`）、`Close()`。`Pick(op, label, selector)`（给标签取该市场，未知标签 `CodeParamInvalid`；不给标签时取唯一市场，多市场报 `CodeNotSupport` 并列出标签与选择方式 `selector`，如 `--market <label>`）是需要一个市场的工具的入口；`First()` 与 `Sole(op)`（多市场时报错）只供“针对某一个场所”的工具与接口使用；手头有品种的代码一律用品种自己的市场（`catalog.Catalog.MarketOf`）。
 - 代码中直接组装：`market.MarketsOf(exchange...)`（每个已有会话一个市场，标签 `<场所 id>_<市场类型>`，场所不报市场类型时只用场所 id；行情与下单同一会话，绑定纸面账户 `default`，关闭集合不关闭会话；供单场所工具与使用假适配器的测试）与 `(&market.Markets{}).AddMarket(ctx, data, trade)`（`trade` 可为 nil；未设 `Profile` 且标签恰为内置 profile 名时取标签作 profile，与配置的省略规则一致）。
 
@@ -232,7 +232,7 @@ banexg 日历到 `calendar.Calendar` 的转换、持久化接口与同步/装载
 | `Exercise`/`Underlying`（期权） | `Market.Exercise`（映射为 rule 的行权方式写法）、`Market.Underlying` |
 | `QtyUnit`/`Accrued`（债券） | `Market.Bond`：`QtyUnit` 为 face/bonds（未给 `Multiplier` 时按每 100 面值报价换算）、`QuoteMode` 决定净价/全价（`Accrued`） |
 | `Base/Quote/Settle/Inverse` | 同名字段，原样取 banexg 上报的真实币种（合约总是同时带 `Quote` 与 `Settle`） |
-| `Multiplier` | `ContractSize` |
+| `Multiplier` | `rulemap.QtyMultiplier(Asset, Inverse, ContractSize)`：一个数量单位的价值。加密市场（`Asset` 空或 `crypto`）非反向合约的 banexg 数量是基础币（适配器用 `ContractSize` 与交易所的张互换，见 `banexg.Order`），乘数为 1；反向合约（数量为张）与按手计价市场（其它 `Asset`）取 `ContractSize`。`orm.Instrument.Normalize` 用同一函数读取已存行，所以旧行里的场所张面值不再生效。规则导入行给加密非反向品种写的 `multiplier` 同样按 1 读取；规则覆盖（`rule_overrides` / `markets.*.override`）里的 `multiplier` 是显式覆盖、原样生效，这类品种不要设置 |
 | `Lot`/`Fractional` | `Market.Stock.LotSize`（整手）/`Fractional` |
 | `QtyStep` | `Precision.Amount` 换成步长（tick size 取原值，小数位数 n 取 10^-n，有效数字与未设置视为未知）。股票在这里上报的是股数步长（1 或零股步长），不是整手；买入的最小量与递增量是下面的 `MinBuyQty/BuyQtyStep` |
 | `Tick`/`Ticks` | `Precision.Price` 换成步长；`Market.Ticks` 分段表 |
@@ -325,7 +325,7 @@ producer 种类（`config.UniverseConfig`，至多一个）：
 
 ### 10. 最小下单额过滤
 
-`filterByMinCostWithRuntime`（`filterByMinCostWithRuntime`，经 `download.LookupVenueMarket` 从场所的全量市场表取元数据）：取所有非 NoTrade 账户的 `stakeAmount` 最大值（若为 0 则用 default 账户的 stake），对每个标的 `minCost = max(Limits.Amount.Min * Price, Limits.Cost.Min)`（部分市场只给出最小名义价值，`Amount.Min` 为 0），超过则跳过并记录。`Limits` 是值类型，零值表示无限制（最小额按 0 处理）；无市场的标的不进入结果（`AllowRetiredPairs` 时库内有窗口内数据的由 `keepRetiredStaticPairs`（goods/biz.go） 放回）。
+`filterByMinCostWithRuntime`（`filterByMinCostWithRuntime`，经 `download.LookupVenueMarket` 从场所的全量市场表取元数据）：取所有非 NoTrade 账户的 `stakeAmount` 最大值（若为 0 则用 default 账户的 stake），对每个标的 `minCost = max(banexg.FillCost(market, Limits.Amount.Min, Price), Limits.Cost.Min)`（计价币；反向合约为面值 `Amount.Min × ContractSize`，线性为数量×价格；部分市场只给出最小名义价值，`Amount.Min` 为 0），超过则跳过并记录。`base_currency` 为反向合约的结算币时按 `minCost / Price` 换算，否则乘计价币汇率。`Limits` 是值类型，零值表示无限制（最小额按 0 处理）；无市场的标的不进入结果（`AllowRetiredPairs` 时库内有窗口内数据的由 `keepRetiredStaticPairs`（goods/biz.go） 放回）。
 
 ## 配置项与外部依赖
 
@@ -404,5 +404,5 @@ producer 种类（`config.UniverseConfig`，至多一个）：
 - `RuleSpec`：只映射 banexg 当前值，历史上的手数、费率、保证金由 `instrument` 版本表达；最小数量、最小金额、乘数等普通数值的零仍表示未知。保证金与费用的币种只是原样带出，`rule` 按结算币计算，不做折算；场所费用组件的币种与 profile 其余组件不一致时 `Resolve` 报错。
 - 归档 URL、账户导出、历史市场表（`MarketHistoryProvider`）是 banexg 的可选能力，当前没有适配器实现：`BuildArchiveURLForExchange` 恒返回 `CodeNotSupport`，除非预设 `WsSymbol.ArchiveURL`。
 - banexg 的 `china` 适配器是离线规则库（品种目录、乘数/保证金/费用/时段、`CalculateFee`、杠杆档位），没有行情/下单/查询能力（`Require[...]` 返回 `CodeNotSupport`），实盘不可用（行情与交易见 `tqsdk`）；`doc/cn_markets` 描述的 CTP、主力连续合约（888/88）与拼接复权在仓库中没有实现。
-- 最小下单额按 `Limits.Amount.Min * Price` 与 `Limits.Cost.Min` 的较大者计算，单位语义取决于 banexg 对 `Limits.Amount` 的归一化。
+- 最小下单额按 `Limits.Amount.Min * Price`（反向合约为面值）与 `Limits.Cost.Min` 的较大者计算，单位语义取决于 banexg 对 `Limits.Amount` 的归一化。
 - `rule.Spec` 与 `calendar_id` 推导（`CalendarRefOf`）不迁入 banexg：`rule.Spec`、`calendar.Template` 是 banbot 类型，banexg 以中性事实（`Market` 的 Limits/Precision/Rules/FeeSpec/MarginSpec/Sessions/Calendar/ExgReal）提供，`rulemap.RuleSpec`、`CalendarRefOf` 是唯一的映射层；若在 banexg 另造一套中性结构，只会在两侧各多一层字段映射。

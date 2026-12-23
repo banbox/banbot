@@ -67,7 +67,7 @@ func (d *RuntimeDeps) SeriesQueries(ctx context.Context, ins *orm.Instrument) (*
 	if err != nil {
 		return nil, nil, err
 	}
-	q = ormCatalog.On(q).WithSeriesCatalog(d.Symbols).WithExchange(d.For(ins).Exchange).WithKlineRuntimeOptions(d.KlineOptions())
+	q = ormCatalog.On(q).WithSeriesCatalog(d.Symbols).WithExchange(d.For(ins).Venue()).WithKlineRuntimeOptions(d.KlineOptions())
 	return q, conn.Release, nil
 }
 

@@ -3,6 +3,7 @@ package orders
 import (
 	"github.com/banbox/banbot/biz"
 	"github.com/banbox/banbot/execution/ledger"
+	"github.com/banbox/banbot/orm/odvalue"
 	"github.com/banbox/banbot/orm/ormo"
 	"go.uber.org/zap"
 )
@@ -67,7 +68,12 @@ func (a *orderArchiver) archive(deps *biz.RuntimeDeps, od *ormo.InOutOrder, key 
 	view := od.Clone()
 	view.TaskID, view.ExitAt = taskID, exitAt
 	// The projection carries realized profit but not its rate.
-	if notional := view.Enter.Average * view.Enter.Filled; notional > 0 && view.ProfitRate == 0 {
+	notional := view.Enter.Average * view.Enter.Filled
+	if l := view.Ledger(); l != nil && l.Multiplier > 0 {
+		notional *= l.Multiplier
+	}
+	notional = odvalue.Value(view, view.Enter.Average, view.Enter.Filled, notional)
+	if notional > 0 && view.ProfitRate == 0 {
 		view.ProfitRate = view.Profit / notional
 	}
 	if _, err := deps.Orders.ArchiveOrder(deps.Context(), view, key); err != nil {

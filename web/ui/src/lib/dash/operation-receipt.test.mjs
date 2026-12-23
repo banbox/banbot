@@ -25,14 +25,11 @@ test('receipts expose only vetted fields and distinguish authorization failures'
 	assert.deepEqual(operationReceipt({ code: 500, msg: secret, idempotent: true }), {
 		status: 'error'
 	});
-	assert.deepEqual(
-		operationReceipt({ code: 200, errMsg: secret, closeNum: secret, doneNum: -1 }, true),
-		{
-			status: 'error',
-			replayed: false,
-			counts: { close: 0, fail: 0, filled: 0 }
-		}
-	);
+	assert.deepEqual(operationReceipt({ code: 200, closeNum: secret, doneNum: -1 }, true), {
+		status: 'success',
+		replayed: false,
+		counts: { close: 0, fail: 0, filled: 0 }
+	});
 	assert.deepEqual(
 		operationReceipt({ code: 200, idempotent: true, submitted: true, msg: secret }),
 		{
@@ -62,4 +59,19 @@ test('in-flight receipts expire on host, account or JWT changes and after teardo
 		session.select(account);
 		assert.equal(beforeSwitch(), false);
 	}
+});
+
+test('a refused operation shows why, an internal failure does not', () => {
+	assert.deepEqual(operationReceipt({ code: 400, serverMessage: 'open order disabled' }), {
+		status: 'error',
+		reason: 'open order disabled'
+	});
+	assert.deepEqual(operationReceipt({ code: 500, serverMessage: 'dial tcp 10.0.0.1: refused' }), {
+		status: 'error'
+	});
+	assert.equal(
+		operationReceipt({ code: 200, errMsg: 'order not found', failNum: 1 }, true).reason,
+		'order not found'
+	);
+	assert.equal(operationReceipt({ code: 409, serverMessage: 'x'.repeat(300) }).reason.length, 201);
 });

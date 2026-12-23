@@ -2,6 +2,7 @@ package orders
 
 import (
 	exacct "github.com/banbox/banbot/execution/account"
+	"math"
 
 	"encoding/json"
 	"net"
@@ -288,6 +289,9 @@ func TestHubPollPublishesProfitFieldsAndKeepsStrategyInfo(t *testing.T) {
 	if od == nil || od.ProfitRate != 0.2 || od.MaxPftRate != 0.2 {
 		t.Fatal("registry view lacks live profit", od)
 	}
+	if od.Currency() == "" {
+		t.Fatal("a projected order states no settlement currency, so reports cannot compare or convert its profit")
+	}
 	mu.Lock()
 	page.Events = nil // the acknowledged event is not served again
 	mu.Unlock()
@@ -313,5 +317,102 @@ func TestHubPollPublishesProfitFieldsAndKeepsStrategyInfo(t *testing.T) {
 	}
 	if final := registry(); final.ProfitRate != 0.1 || final.MaxPftRate != 0.2 {
 		t.Fatal("closed registry view", final.ProfitRate, final.MaxPftRate)
+	}
+}
+
+// Quantities of a contract instrument are contracts: the profit rate is taken on the notional of the
+// underlying, not on price x contracts, or a 0.01 BTC contract reports a rate a hundred times too small.
+func TestHubViewProfitRateUsesContractSize(t *testing.T) {
+	m := hubProjectionTestManager(t)
+	instrument := m.Config.Bridge.Instruments["BTC"]
+	instrument.ContractSize = dnum.RequireFromString("0.01")
+	m.marks = map[string]float64{"BTC": 120}
+	lot := &HubProjectedLot{}
+	lot.Entered = 10
+	od := &ormo.InOutOrder{IOrder: &ormo.IOrder{Symbol: "BTC"}, Enter: &ormo.ExOrder{Average: 100, Filled: 1}}
+	m.applyProfitsLocked(lot, od, instrument)
+	if math.Abs(od.Profit-0.2) > 1e-12 || math.Abs(od.ProfitRate-0.2) > 1e-12 {
+		t.Fatalf("profit = %v, rate = %v, want 0.2 and 0.2", od.Profit, od.ProfitRate)
+	}
+}
+
+// An inverse lot: 5 contracts at 40000 (0.0125 BTC) and 5 at 50000 (0.01 BTC), 100 USD each.
+//   - average entry 1000/0.0225 = 44444.44 (also the ladder's reference);
+//   - mark 50000: long unrealized 0.0225 - 0.02 = 0.0025 BTC, rate 0.0025/0.0225 = 1/9;
+//   - exit 5 at 50000 (0.01 BTC, realized 0.01125 - 0.01 = 0.00125), remaining 5 marked at 40000:
+//     0.01125 - 0.0125 = -0.00125, total 0.
+func TestHubViewInverseLot(t *testing.T) {
+	m := hubProjectionTestManager(t)
+	i := m.Config.Bridge.Instruments["BTC"]
+	i.Valuation, i.SettlementCurrency, i.MoneyScale = ledger.ValuationInversePerpetual, "BTC", 8
+	i.QuantityStep, i.ContractSize = dnum.NewFromInt(1), dnum.NewFromInt(100)
+	m.Config.Bridge.Instruments["BTC"] = i
+	lot := hubViewTestLot(t, m, nil)
+	lot.EntryCost = dnum.RequireFromString("0.0225")
+	near := func(a, b float64) bool { return math.Abs(a-b) < 1e-9 }
+	if avg := m.lotAverage(lot).InexactFloat64(); !near(avg, 1000/0.0225) {
+		t.Fatal("ladder average", avg)
+	}
+	m.marks = map[string]float64{"BTC": 50000}
+	od, err := m.viewLocked(lot, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !near(od.Enter.Average, 1000/0.0225) || !near(od.Profit, 0.0025) || !near(od.ProfitRate, 1.0/9) || !near(od.EnterCost(), 0.0225) {
+		t.Fatal("open view", od.Enter.Average, od.Profit, od.ProfitRate, od.EnterCost())
+	}
+	lot.Exited, lot.ExitCost, lot.Realized = 5, dnum.RequireFromString("0.01"), dnum.RequireFromString("0.00125")
+	m.marks["BTC"] = 40000
+	if od, err = m.viewLocked(lot, true); err != nil {
+		t.Fatal(err)
+	}
+	if !near(od.Exit.Average, 50000) || !near(od.Profit, 0) {
+		t.Fatal("partial view", od.Exit.Average, od.Profit)
+	}
+}
+
+// An inverse view shows the fills' price: the booked notional is rounded to the coin's money scale, which moved the
+// average by parts in a million (10 contracts at 43210.5 read as 43210.505).
+func TestHubViewInverseAverageIsFillPrice(t *testing.T) {
+	m := hubProjectionTestManager(t)
+	i := m.Config.Bridge.Instruments["BTC"]
+	i.Valuation, i.SettlementCurrency, i.MoneyScale = ledger.ValuationInversePerpetual, "BTC", 8
+	i.QuantityStep, i.ContractSize = dnum.NewFromInt(1), dnum.NewFromInt(100)
+	m.Config.Bridge.Instruments["BTC"] = i
+	lot := hubViewTestLot(t, m, nil)
+	lot.LotTotals, lot.EntryCost = LotTotals{}, dnum.Zero
+	records := map[string]exacct.TimeSeriesProjectionRecord{hubLotKey("a", "lot"): lot.Record}
+	id := int64(0)
+	fill := func(report ledger.FillReport, delta int64) {
+		t.Helper()
+		id++
+		body, _ := json.Marshal(report)
+		event := exacct.CommittedEvent{Kind: "ExchangeFill", Payload: body, Ledger: []ledger.LedgerEntry{{ID: id, Strategy: "a", Lot: "lot", QuantityDelta: delta}}}
+		costs, err := m.eventCostsLocked(event, records)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err = m.foldLotLocked(event, lot.Record.TimeSeriesLotKey, lot.Record, exacct.StrategyAcceptedEvent{}, report.OrderID, costs, true); err != nil {
+			t.Fatal(err)
+		}
+	}
+	view := func() *ormo.InOutOrder {
+		t.Helper()
+		od, err := m.viewLocked(lot, true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return od
+	}
+	same := func(a, b float64) bool { return math.Abs(a/b-1) < 1e-12 }
+	// a cumulative venue report: 4, then 10 in total
+	fill(ledger.FillReport{OrderID: "in", Steps: 4, Cumulative: true, Price: dnum.RequireFromString("43210.5")}, 4)
+	fill(ledger.FillReport{OrderID: "in", Steps: 10, Cumulative: true, Price: dnum.RequireFromString("43210.5")}, 6)
+	if avg := view().Enter.Average; !same(avg, 43210.5) {
+		t.Fatalf("entry average = %v, want 43210.5", avg)
+	}
+	fill(ledger.FillReport{OrderID: "out", Steps: 3, Price: dnum.RequireFromString("44987.3")}, -3)
+	if avg := view().Exit.Average; !same(avg, 44987.3) {
+		t.Fatalf("exit average = %v, want 44987.3", avg)
 	}
 }

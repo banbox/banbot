@@ -354,8 +354,9 @@ func (h *Dashboard) readRiskSummaryWithContext(ctx context.Context, account stri
 			result.AccountDrawdown = common.FiniteNumber(max(0, 1-metrics.Equity/peak))
 		}
 	}
-	if gate, ok := ledger.EntryGate(ctx); ok && !gate.Open {
-		enabled = false
+	// The owner's gate answers for Hub robots too, which have no local owner to read the pause state from.
+	if gate, ok := ledger.EntryGate(ctx); ok {
+		enabled = enabled && gate.Open
 		result.EntryEnabled = &enabled
 	}
 	if ledger.Snapshot == nil {

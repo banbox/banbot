@@ -136,7 +136,7 @@ func (h *Safeguard) ScriptPreAuthOps() []op.Op {
 				if h.ApprovalDryRun() {
 					return control.ScriptPreAuth{}, conflictErr("paper/dry_run accounts need no pre-authorization")
 				}
-				if err := h.checkPassword(p.TokenExpiry, p.User, req.Password); err != nil {
+				if err := h.checkPassword(p, req.Password); err != nil {
 					return control.ScriptPreAuth{}, err
 				}
 				if !h.scriptHashKnown(ctx, req.Script, strings.TrimSpace(req.Hash)) {
@@ -205,7 +205,7 @@ func (h *Safeguard) ScriptPreAuthOps() []op.Op {
 				if g == nil {
 					return scriptPreAuthStatus{}, notFoundErr("script pre-authorization is not available")
 				}
-				if err := h.checkPassword(p.TokenExpiry, p.User, in.Password); err != nil {
+				if err := h.checkPassword(p, in.Password); err != nil {
 					return scriptPreAuthStatus{}, err
 				}
 				if rerr := g.Resume(p.User); rerr != nil {
@@ -283,7 +283,7 @@ func (h *Safeguard) decideScriptOp(name, summary, path string, approve bool) op.
 				if in.Password == "" {
 					return ScriptPending{}, op.Invalid("password", "password is required")
 				}
-				if err := h.checkPassword(p.TokenExpiry, p.User, in.Password); err != nil {
+				if err := h.checkPassword(p, in.Password); err != nil {
 					return ScriptPending{}, err
 				}
 			}

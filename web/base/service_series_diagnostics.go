@@ -131,10 +131,10 @@ func ReadDiagnosticSeriesValues(ctx context.Context, deps *data.RuntimeDeps, inf
 		defer conn.Release()
 		// The bars are read with the data venue of the instrument's market.
 		scoped := deps.For(target)
-		if scoped.Exchange == nil && deps.Symbols != nil {
+		if scoped.Venue() == nil && deps.Symbols != nil {
 			scoped = deps.ForMarket(deps.Symbols.MarketOf(target))
 		}
-		q = ormCatalog.On(q).WithSeriesCatalog(deps.Symbols).WithExchange(scoped.Exchange).
+		q = ormCatalog.On(q).WithSeriesCatalog(deps.Symbols).WithExchange(scoped.Venue()).
 			WithKlineRuntimeOptions(deps.KlineOptions()).WithReadContext(ctx)
 		rows, readErr := series.On(q).Read(ctx, series.ReadRequest{Ins: target, TimeFrame: info.TimeFrame, Fields: fields, StartMS: start, EndMS: end, Limit: limit, WithUnfinished: false})
 		if readErr != nil {

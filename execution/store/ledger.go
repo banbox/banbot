@@ -531,6 +531,11 @@ func (s *Store) ApplyCashEvent(ctx context.Context, event ledger.CashEvent) (boo
 				return err
 			}
 		}
+		if freeze != nil {
+			if err := noteRiskFreeze(tx, event.ID, event.Detail, event.AtMS); err != nil {
+				return err
+			}
+		}
 		if err := s.commitEventCash(tx, event.ID, currency, event.AccountDelta, freeze); err != nil {
 			return err
 		}

@@ -9,6 +9,7 @@
 	import { browser } from '$app/env';
 	import { getContext, onMount, untrack } from 'svelte';
 	import { replaceState } from '$app/navigation';
+	import { tabUrl } from '$lib/tab-url';
 	import { getApi } from '$lib/netio';
 	import { alerts } from '$lib/stores/alerts';
 	import CodeMirror from '$lib/dev/CodeMirror.svelte';
@@ -286,10 +287,9 @@
 		const tab = activeTab;
 		if (!tabSynced) return;
 		untrack(() => {
-			const url = new URL(page.url.href);
-			if ((url.searchParams.get('tab') ?? 'overview') === tab) return;
-			if (tab === 'overview') url.searchParams.delete('tab');
-			else url.searchParams.set('tab', tab);
+			// replaceState leaves page.url at the last navigation: read the address bar itself
+			const url = tabUrl(window.location.href, tab, 'overview');
+			if (!url) return;
 			try {
 				replaceState(url, page.state);
 			} catch {
@@ -402,6 +402,12 @@
 			resultIndex: rsp.result_indices?.[index]
 		}));
 		return { items, total: rsp.total as number, next: rsp.next_cursor as string | undefined };
+	}
+
+	// a new filter or page size restarts from the first page
+	function filterOrders() {
+		currentPage = 1;
+		void loadOrders();
 	}
 
 	async function loadOrders() {
@@ -883,7 +889,7 @@ ${m.holding()}: ${fmtDuration((td.exit_at - td.enter_at) / 1000)}`;
 
 	function handlePageSizeChange(newSize: number) {
 		pageSize = newSize;
-		loadOrders();
+		filterOrders();
 	}
 
 	// 处理排序变化
@@ -1046,7 +1052,9 @@ ${m.holding()}: ${fmtDuration((td.exit_at - td.enter_at) / 1000)}`;
 					label: m.total_invest(),
 					value: task?.walletAmount
 						? formatNumber(task.walletAmount)
-						: formatNumber(detail.totalInvest)
+						: detail.returnUnavailable
+							? m.return_unavailable_investment()
+							: formatNumber(detail.totalInvest)
 				},
 				{ label: m.final_balance(), value: formatNumber(detail.finBalance) },
 				{ label: m.total_withdraw(), value: formatNumber(detail.finWithdraw) },
@@ -1413,11 +1421,12 @@ ${m.holding()}: ${fmtDuration((td.exit_at - td.enter_at) / 1000)}`;
 				{#if task?.status == 3}
 					{@const annual = annualReturnView(detail)}
 					{@const metricRows = metricExportRows({
-						initial_equity: task?.walletAmount || detail.totalInvest,
+						initial_equity:
+							task?.walletAmount || (detail.returnUnavailable ? null : detail.totalInvest),
 						final_balance: detail.finBalance,
 						total_withdrawn: detail.finWithdraw,
 						total_profit: detail.totProfit,
-						total_return_pct: detail.totProfitPct,
+						total_return_pct: detail.returnUnavailable ? null : detail.totProfitPct,
 						annualized_return_pct: annual.status === 'ready' ? annual.pct : null,
 						annualized_return_days: annual.status === 'old' ? null : annual.days,
 						win_rate_pct: detail.winRatePct,
@@ -1437,9 +1446,11 @@ ${m.holding()}: ${fmtDuration((td.exit_at - td.enter_at) / 1000)}`;
 					<div class="bb-kpis kpi-grid">
 						<Kpi
 							label={m.profit_rate()}
-							value={formatPercent(detail.totProfitPct, 1)}
-							trend={detail.totProfitPct}
-							sub={`${m.tot_profit()} ${formatNumber(detail.totProfit, 2)}`}
+							value={detail.returnUnavailable ? '-' : formatPercent(detail.totProfitPct, 1)}
+							trend={detail.returnUnavailable ? undefined : detail.totProfitPct}
+							sub={detail.returnUnavailable
+								? m.return_unavailable_investment()
+								: `${m.tot_profit()} ${formatNumber(detail.totProfit, 2)}`}
 						/>
 						<Kpi
 							label={m.annualized_return()}
@@ -1489,10 +1500,7 @@ ${m.holding()}: ${fmtDuration((td.exit_at - td.enter_at) / 1000)}`;
 								.filter(Boolean)
 								.join(' · ') || undefined}
 						/>
-						<Kpi
-							label={m.ulcer_index()}
-							value={riskMetric(detail.ulcerIndex, '%')}
-						/>
+						<Kpi label={m.ulcer_index()} value={riskMetric(detail.ulcerIndex, '%')} />
 					</div>
 
 					{#if detail.fxUnavailable?.length}
@@ -1609,6 +1617,11 @@ ${m.holding()}: ${fmtDuration((td.exit_at - td.enter_at) / 1000)}`;
 								{/each}
 							</div>
 						</div>
+						{#if activeGroupTab === 'dates' && runInfo?.inputs?.displayTimezone && runInfo.inputs.displayTimezone !== $displayTimezone}
+							<p class="bb-muted px-3 py-1 text-xs">
+								{m.bt_date_groups_zone({ zone: String(runInfo.inputs.displayTimezone) })}
+							</p>
+						{/if}
 						{#if activeGroups.length}
 							<table class="table table-sm bb-table-sticky-first">
 								<thead>
@@ -1621,7 +1634,7 @@ ${m.holding()}: ${fmtDuration((td.exit_at - td.enter_at) / 1000)}`;
 										{#if groupHasRisk}
 											<th class="num">{m.sharpe_ratio()} / {m.sortino_ratio()}</th>
 											<th class="num">{m.ulcer_index()}</th>
-											{/if}
+										{/if}
 									</tr>
 								</thead>
 								<tbody>
@@ -1722,7 +1735,10 @@ ${m.holding()}: ${fmtDuration((td.exit_at - td.enter_at) / 1000)}`;
 					<ReturnAnalytics report={detail} />
 				</Panel>
 				<Panel title={m.bt_enters()} flush>
-					<FramePanel path={`/dev/bt_html?task_id=${id}&type=enters`} title={m.bt_enters()} />
+					<FramePanel
+						path={`/dev/bt_html?task_id=${id}&type=enters&timezone=${encodeURIComponent($displayTimezone)}`}
+						title={m.bt_enters()}
+					/>
 				</Panel>
 				<details
 					class="bb-panel"
@@ -1732,7 +1748,7 @@ ${m.holding()}: ${fmtDuration((td.exit_at - td.enter_at) / 1000)}`;
 						>{m.research_original_assets()}</summary
 					>
 					<FramePanel
-						path={`/dev/bt_html?task_id=${id}&type=assets`}
+						path={`/dev/bt_html?task_id=${id}&type=assets&timezone=${encodeURIComponent($displayTimezone)}`}
 						title={m.bt_assets()}
 						active={assetsOpen}
 						class="overflow-hidden rounded-b-md border-t border-base-300"
@@ -1775,8 +1791,8 @@ ${m.holding()}: ${fmtDuration((td.exit_at - td.enter_at) / 1000)}`;
 							aria-label={m.symbol()}
 							class="input input-sm w-32"
 							bind:value={symbol}
-							onchange={loadOrders}
-							onkeydown={(event) => event.key === 'Enter' && loadOrders()}
+							onchange={filterOrders}
+							onkeydown={(event) => event.key === 'Enter' && filterOrders()}
 						/>
 						<input
 							type="text"
@@ -1784,8 +1800,8 @@ ${m.holding()}: ${fmtDuration((td.exit_at - td.enter_at) / 1000)}`;
 							aria-label={m.strategy()}
 							class="input input-sm w-32"
 							bind:value={strategy}
-							onchange={loadOrders}
-							onkeydown={(event) => event.key === 'Enter' && loadOrders()}
+							onchange={filterOrders}
+							onkeydown={(event) => event.key === 'Enter' && filterOrders()}
 						/>
 						<input
 							type="text"
@@ -1793,8 +1809,8 @@ ${m.holding()}: ${fmtDuration((td.exit_at - td.enter_at) / 1000)}`;
 							aria-label={m.enter_tag()}
 							class="input input-sm w-28"
 							bind:value={enterTag}
-							onchange={loadOrders}
-							onkeydown={(event) => event.key === 'Enter' && loadOrders()}
+							onchange={filterOrders}
+							onkeydown={(event) => event.key === 'Enter' && filterOrders()}
 						/>
 						<input
 							type="text"
@@ -1802,8 +1818,8 @@ ${m.holding()}: ${fmtDuration((td.exit_at - td.enter_at) / 1000)}`;
 							aria-label={m.exit_tag()}
 							class="input input-sm w-28"
 							bind:value={exitTag}
-							onchange={loadOrders}
-							onkeydown={(event) => event.key === 'Enter' && loadOrders()}
+							onchange={filterOrders}
+							onkeydown={(event) => event.key === 'Enter' && filterOrders()}
 						/>
 						<input
 							type="date"
@@ -1812,7 +1828,7 @@ ${m.holding()}: ${fmtDuration((td.exit_at - td.enter_at) / 1000)}`;
 							title={m.start_time()}
 							bind:value={startDate}
 							disabled={!!selection}
-							onchange={loadOrders}
+							onchange={filterOrders}
 						/>
 						<span class="bb-subtle text-xs" aria-hidden="true">–</span>
 						<input
@@ -1822,13 +1838,13 @@ ${m.holding()}: ${fmtDuration((td.exit_at - td.enter_at) / 1000)}`;
 							title={m.end_time()}
 							bind:value={endDate}
 							disabled={!!selection}
-							onchange={loadOrders}
+							onchange={filterOrders}
 						/>
 						<button
 							class="btn btn-sm btn-ghost btn-square"
 							aria-label={m.refresh()}
 							title={m.refresh()}
-							onclick={loadOrders}
+							onclick={filterOrders}
 						>
 							<Icon name="refresh" class="size-4" />
 						</button>
@@ -1961,8 +1977,8 @@ ${m.holding()}: ${fmtDuration((td.exit_at - td.enter_at) / 1000)}`;
 							type="text"
 							class="input input-sm w-28"
 							bind:value={symbol}
-							onchange={loadOrders}
-							onkeydown={(event) => event.key === 'Enter' && loadOrders()}
+							onchange={filterOrders}
+							onkeydown={(event) => event.key === 'Enter' && filterOrders()}
 							placeholder={m.symbol()}
 							aria-label={m.symbol()}
 						/>
@@ -1971,8 +1987,8 @@ ${m.holding()}: ${fmtDuration((td.exit_at - td.enter_at) / 1000)}`;
 							type="text"
 							class="input input-sm w-28"
 							bind:value={strategy}
-							onchange={loadOrders}
-							onkeydown={(event) => event.key === 'Enter' && loadOrders()}
+							onchange={filterOrders}
+							onkeydown={(event) => event.key === 'Enter' && filterOrders()}
 							placeholder={m.strategy()}
 							aria-label={m.strategy()}
 						/>
@@ -1981,8 +1997,8 @@ ${m.holding()}: ${fmtDuration((td.exit_at - td.enter_at) / 1000)}`;
 							type="text"
 							class="input input-sm w-28"
 							bind:value={enterTag}
-							onchange={loadOrders}
-							onkeydown={(event) => event.key === 'Enter' && loadOrders()}
+							onchange={filterOrders}
+							onkeydown={(event) => event.key === 'Enter' && filterOrders()}
 							placeholder={m.enter_tag()}
 							aria-label={m.enter_tag()}
 						/>
@@ -1991,12 +2007,12 @@ ${m.holding()}: ${fmtDuration((td.exit_at - td.enter_at) / 1000)}`;
 							type="text"
 							class="input input-sm w-28"
 							bind:value={exitTag}
-							onchange={loadOrders}
-							onkeydown={(event) => event.key === 'Enter' && loadOrders()}
+							onchange={filterOrders}
+							onkeydown={(event) => event.key === 'Enter' && filterOrders()}
 							placeholder={m.exit_tag()}
 							aria-label={m.exit_tag()}
 						/>
-						<button class="btn btn-sm" onclick={loadOrders}>{m.load_orders()}</button>
+						<button class="btn btn-sm" onclick={filterOrders}>{m.load_orders()}</button>
 					{/snippet}
 					{#if orders.length}
 						<div class="max-h-[26rem] overflow-y-auto">

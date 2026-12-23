@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"sort"
@@ -13,6 +14,7 @@ import (
 
 	"github.com/banbox/banbot/biz/control"
 
+	"github.com/banbox/banbot/script"
 	"github.com/banbox/banbot/web/live/access"
 	"github.com/banbox/banbot/web/live/common"
 	"github.com/banbox/banbot/web/mcp"
@@ -50,6 +52,11 @@ type ScriptPending struct {
 	Reasons     []string `json:"reasons,omitempty"`
 	Hints       []string `json:"hints,omitempty"`
 	Note        string   `json:"note,omitempty"`
+	// Trigger and capabilities of an activate/rollback/disable change.
+	Symbols      []string            `json:"symbols,omitempty"`
+	Timeframes   []string            `json:"timeframes,omitempty"`
+	Cron         string              `json:"cron,omitempty"`
+	Capabilities []script.Capability `json:"capabilities,omitempty"`
 	// Rule is the proposed rule of a preauth proposal (window is set at approval).
 	Rule       *control.ScriptPreAuth `json:"rule,omitempty"`
 	ValidHours float64                `json:"valid_hours,omitempty"`
@@ -90,8 +97,21 @@ func (p *ScriptProposals) expireLocked() {
 	}
 }
 
-// add stores a new pending item; an identical open request of the same
-// applicant (same kind, script and idempotency key) returns the existing one.
+// request is what an idempotency key stands for: the parameters of a pending item. The client name of
+// the proposer is left out, so another session of the same applicant can repeat the request.
+func (it *ScriptPending) request() string {
+	var rule control.ScriptPreAuth
+	if it.Rule != nil {
+		rule = *it.Rule
+		rule.ProposedBy = ""
+	}
+	raw, _ := json.Marshal([]any{it.Version, it.Hash, it.Fingerprint, rule, it.ValidHours, it.Note})
+	return string(raw)
+}
+
+// add stores a new pending item; a repeated open request of the same applicant (same kind, script,
+// idempotency key and parameters) returns the existing one, and the same key with other parameters
+// is a conflict.
 func (p *ScriptProposals) add(it *ScriptPending, ttl time.Duration) (*ScriptPending, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -103,6 +123,9 @@ func (p *ScriptProposals) add(it *ScriptPending, ttl time.Duration) (*ScriptPend
 		}
 		open++
 		if it.idem != "" && old.idem == it.idem && old.Applicant == it.Applicant && old.Kind == it.Kind && old.Script == it.Script {
+			if old.request() != it.request() {
+				return nil, errScriptPendingKeyReused
+			}
 			return old, nil
 		}
 	}
@@ -173,9 +196,18 @@ func (p *ScriptProposals) finish(id, status, reason string, created *control.Scr
 }
 
 var (
-	errScriptPendingNotFound = errors.New("script approval not found")
-	errScriptPendingConflict = errors.New("script approval is not pending")
+	errScriptPendingNotFound  = errors.New("script approval not found")
+	errScriptPendingConflict  = errors.New("script approval is not pending")
+	errScriptPendingKeyReused = errors.New("key already used with different parameters")
 )
+
+// scriptPendingError maps a refused pending item to the tool error of the Agent entries.
+func scriptPendingError(err error) error {
+	if errors.Is(err, errScriptPendingKeyReused) {
+		return &mcp.ToolError{Code: mcp.CodeConflict, Stage: "conflict", Field: "idempotency_key", Reason: err.Error()}
+	}
+	return common.LiveToolError("confirmation", "approval", err.Error())
+}
 
 // liveScriptApprover turns confirmation-required script changes into pending
 // operator approvals decided on /script_approvals. An Agent can never decide.
@@ -192,11 +224,12 @@ func (a liveScriptApprover) Request(ctx context.Context, req scriptmcp.ApprovalR
 	it := &ScriptPending{
 		Kind: req.Kind, Account: identity.Account, Applicant: identity.User, Actor: identity.Actor,
 		Script: req.Name, Version: req.Version, Hash: req.Hash, Fingerprint: req.Fingerprint,
-		Reasons: req.Reasons, Hints: req.Hints, idem: req.Idempotency, apply: req.Apply, recheck: req.Recheck,
+		Reasons: req.Reasons, Hints: req.Hints, Symbols: req.Symbols, Timeframes: req.Timeframes, Cron: req.Cron,
+		Capabilities: req.Capabilities, idem: req.Idempotency, apply: req.Apply, recheck: req.Recheck,
 	}
 	got, err := a.h.scriptProposals().add(it, scriptProposalTTL)
 	if err != nil {
-		return nil, common.LiveToolError("confirmation", "approval", err.Error())
+		return nil, scriptPendingError(err)
 	}
 	snap := a.h.scriptProposals().snapshot(got.ID)
 	if got == it {
@@ -373,7 +406,7 @@ func (h *Safeguard) proposeScriptPreAuth(ctx context.Context, _ *Safeguard, a pr
 		Note: truncateRunes(a.Reason, 300), idem: a.IdempotencyKey,
 	}, scriptProposalTTL)
 	if err != nil {
-		return preAuthProposal{}, common.LiveToolError("confirmation", "approval", err.Error())
+		return preAuthProposal{}, scriptPendingError(err)
 	}
 	snap := h.scriptProposals().snapshot(it.ID)
 	control.NotifyApproval(h.Deps.Notifications, "script_preauth_proposed", identity.Account,

@@ -113,9 +113,8 @@ func dsnKey(key string) bool {
 // a DSN or webhook, a credential block, a channel credential or a database URL).
 func secretChild(path []string, key string) bool {
 	child := append(path[:len(path):len(path)], key)
-	inChannel := len(path) > 0 && pathIs(path[:len(path)-1], channelPaths)
 	return secretKeyName(key) || dsnKey(key) || pathIs(child, redactBlockPaths) ||
-		inChannel && channelSecretKey(key) ||
+		channelChild(path) && channelSecretKey(key) ||
 		len(child) == 2 && child[0] == "database" && (key == "url" || key == "sid_registry_url")
 }
 
@@ -176,6 +175,16 @@ func redactScalar(n *yaml.Node) {
 	}
 	n.Value = maskKeepingPlaceholders(n.Value)
 	n.Tag, n.Style = "!!str", 0
+}
+
+// RedactComments masks the commented-out credential lines attached to node and to its mapping keys.
+func RedactComments(node *yaml.Node) {
+	redactComments(node)
+	if node.Kind == yaml.MappingNode {
+		for i := 0; i < len(node.Content); i += 2 {
+			redactComments(node.Content[i])
+		}
+	}
 }
 
 // redactComments masks credential `key: value` lines inside the comments attached to n.

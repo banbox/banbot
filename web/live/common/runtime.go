@@ -130,7 +130,12 @@ func (h *Core) Price(pair string) float64 {
 		return 0
 	}
 	label, symbol := h.Deps.Symbols.SplitPairName(pair)
-	ins, err := h.Deps.Symbols.Lookup(symbol, label)
+	// Lookup treats a market argument, even "", as a filter: pass it only when the name states one
+	var market []string
+	if label != "" {
+		market = []string{label}
+	}
+	ins, err := h.Deps.Symbols.Lookup(symbol, market...)
 	if err != nil || ins == nil {
 		return 0
 	}

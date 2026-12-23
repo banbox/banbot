@@ -15,7 +15,14 @@
 	import { PageHeader, Panel, EmptyState, StatusBadge, Trunc, normalizeStatus } from '$lib/ui';
 
 	const sources = ['web', 'telegram', 'cli', 'mcp'];
-	const actions = ['close_order', 'trading_switch', ...liveActions];
+	const actions = [
+		'close_order',
+		'trading_switch',
+		...liveActions,
+		'set_position_mode',
+		'unfreeze_risk',
+		'kill_switch'
+	];
 	const sourceLabels: Record<string, () => string> = {
 		web: m.audit_src_web,
 		telegram: m.audit_src_telegram,
@@ -28,7 +35,18 @@
 		force_enter: m.approvals_action_enter,
 		set_job_params: m.approvals_action_params,
 		set_job_enabled: m.audit_act_set_job_enabled,
-		set_entry_pause: m.audit_act_set_entry_pause
+		set_entry_pause: m.audit_act_set_entry_pause,
+		set_position_mode: m.audit_act_set_position_mode,
+		unfreeze_risk: m.audit_act_unfreeze_risk,
+		kill_switch: m.audit_act_kill_switch
+	};
+	// Audit outcomes that no status badge knows.
+	const outcomeLabels: Record<string, () => string> = {
+		idempotent: m.audit_st_idempotent,
+		in_progress: m.audit_st_in_progress,
+		rate_limited: m.audit_st_rate_limited,
+		tripped: m.audit_st_tripped,
+		reset: m.audit_st_reset
 	};
 	const sourceLabel = (v: string) => sourceLabels[v]?.() ?? v;
 	const actionLabel = (v: string) => actionLabels[v]?.() ?? v;
@@ -293,7 +311,7 @@
 										<span
 											class="badge badge-soft badge-sm h-auto max-w-48 wrap-anywhere {statusTone(
 												record.status
-											)}">{record.status}</span
+											)}">{outcomeLabels[record.status]?.() ?? record.status}</span
 										>
 									{/if}
 								</td>

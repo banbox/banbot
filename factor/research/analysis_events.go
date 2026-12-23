@@ -20,6 +20,7 @@ var runCompletedEventPrefix = []byte(`{"Kind":"run-completed"`)
 func AnalyzeEvaluationEvents(r io.Reader) (*Analysis, error) {
 	reports := make(map[string][]Report)
 	issues := []Issue{}
+	var incomplete []StrategyIncomplete
 	reader := bufio.NewReaderSize(r, 1<<20)
 	for {
 		line, readErr := reader.ReadBytes('\n')
@@ -35,12 +36,15 @@ func AnalyzeEvaluationEvents(r io.Reader) (*Analysis, error) {
 		}
 		if bytes.HasPrefix(line, runCompletedEventPrefix) {
 			var event struct {
-				Result struct{ Issues []Issue }
+				Result completedResult
 			}
 			if err := json.Unmarshal(line, &event); err != nil {
 				return nil, err
 			}
 			issues = append(issues, event.Result.Issues...)
+			if event.Result.Incomplete > 0 {
+				incomplete = append(incomplete, event.Result.strategyIncomplete())
+			}
 		}
 		if readErr == io.EOF {
 			break
@@ -54,7 +58,7 @@ func AnalyzeEvaluationEvents(r io.Reader) (*Analysis, error) {
 		ids = append(ids, id)
 	}
 	sort.Strings(ids)
-	out := &Analysis{SchemaVersion: AnalysisSchemaVersion, Quantiles: AnalysisQuantiles, Strategies: []StrategyAnalysis{}, Issues: issues}
+	out := &Analysis{SchemaVersion: AnalysisSchemaVersion, Quantiles: AnalysisQuantiles, Strategies: []StrategyAnalysis{}, Issues: issues, Incomplete: incomplete}
 	for _, id := range ids {
 		analysis, err := BuildStrategyAnalysis(id, reports[id])
 		if err != nil {
@@ -67,4 +71,28 @@ func AnalyzeEvaluationEvents(r io.Reader) (*Analysis, error) {
 		}
 	}
 	return out, nil
+}
+
+// completedResult is the part of a run-completed event's result (factor/runner.Result) the analysis reads.
+type completedResult struct {
+	StrategyID            string
+	Decisions, Incomplete int
+	Issues                []Issue
+	IncompleteStreams     []struct {
+		SID                           int32
+		Source, TimeFrame             string
+		Missing, Invalid              int
+		FirstGridTime, LastGridTime   int64
+		FoundEventTime, WantEventTime int64
+	}
+}
+
+func (r completedResult) strategyIncomplete() StrategyIncomplete {
+	out := StrategyIncomplete{StrategyID: r.StrategyID, Decisions: r.Decisions, Incomplete: r.Incomplete, Streams: []IncompleteStream{}}
+	for _, s := range r.IncompleteStreams {
+		out.Streams = append(out.Streams, IncompleteStream{SID: s.SID, Source: s.Source, Timeframe: s.TimeFrame,
+			Missing: s.Missing, Invalid: s.Invalid, FirstGridMS: s.FirstGridTime, LastGridMS: s.LastGridTime,
+			FoundEventMS: s.FoundEventTime, WantEventMS: s.WantEventTime})
+	}
+	return out
 }

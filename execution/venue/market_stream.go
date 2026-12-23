@@ -6,6 +6,7 @@ import (
 	"fmt"
 
 	"sync"
+	"sync/atomic"
 	"time"
 
 	accountpkg "github.com/banbox/banbot/execution/account"
@@ -59,6 +60,21 @@ func indexMarketUnits(units []BanexgInstrument) (bySymbol map[string]ledger.Inst
 	return bySymbol, instruments, symbols, nil
 }
 
+// depthReadError keeps the venue's typed error reachable, so a rate limit or network failure stays a
+// transient read (account unready) instead of freezing the account; the text omits the venue error's stack.
+type depthReadError struct{ cause *errs.Error }
+
+func (e *depthReadError) Error() string {
+	return "execution: account depth snapshot unavailable: " + e.cause.Short()
+}
+
+func (e *depthReadError) Unwrap() error {
+	if cause := e.cause; cause != nil {
+		return cause
+	}
+	return nil
+}
+
 // readAccountDepthQuote reads one owned REST depth snapshot as a visible quote.
 // The SDK reuses websocket book pointers and mutates their timestamp without a snapshot lock. Use them
 // only as identity wake-ups; REST returns an owned normalized snapshot. Never read mutable websocket
@@ -77,7 +93,7 @@ func readAccountDepthQuote(ctx context.Context, exchange banexg.Venue, clock *ve
 	}
 	if err != nil {
 		// the depth endpoint is public: its failure text carries no credential and is what an operator needs
-		return ledger.VisibleQuote{}, fmt.Errorf("execution: account depth snapshot unavailable: %s", err.Short())
+		return ledger.VisibleQuote{}, &depthReadError{cause: err}
 	}
 	if book == nil || book.Symbol != symbol {
 		return ledger.VisibleQuote{}, errors.New("execution: account depth snapshot identity mismatch")
@@ -158,10 +174,12 @@ type marketRun struct {
 	quotes       map[string]ledger.VisibleQuote
 	sourceErrors map[string]error
 
-	clock   venueClock // the venue clock offset of this stream's exchange
-	stream  *AccountMarketStream
-	wake    map[string]chan struct{}
-	workers sync.WaitGroup
+	clock venueClock // the venue clock offset of this stream's exchange
+	// pausedUntil (host unix ms) holds every depth refresh back while the venue rate limits them.
+	pausedUntil atomic.Int64
+	stream      *AccountMarketStream
+	wake        map[string]chan struct{}
+	workers     sync.WaitGroup
 }
 
 func (r *marketRun) readQuote(symbol string) (ledger.VisibleQuote, error) {
@@ -173,7 +191,11 @@ func (r *marketRun) readQuote(symbol string) (ledger.VisibleQuote, error) {
 // the borrow and cancels on error.
 func (r *marketRun) start(instruments []ledger.Instrument, validate, activate func(*accountpkg.SharedAccountBorrow) error) (*AccountMarketStream, error) {
 	for _, unit := range r.units {
-		q, err := r.readQuote(unit.Symbol)
+		var q ledger.VisibleQuote
+		err := accountpkg.StartupRetry.Do(r.ctx, "account depth "+unit.Symbol, func() (err error) {
+			q, err = r.readQuote(unit.Symbol)
+			return err
+		})
 		if err != nil {
 			return nil, err
 		}
@@ -187,8 +209,15 @@ func (r *marketRun) start(instruments []ledger.Instrument, validate, activate fu
 			return nil, err
 		}
 	}
-	updates, watchErr := watchAccountDepth(r.exchange, r.symbols, r.ctx)
-	if watchErr != nil || updates == nil {
+	var updates chan *banexg.OrderBook
+	watchErr := accountpkg.StartupRetry.DoVenue(r.ctx, "account depth subscription", func() (err *errs.Error) {
+		updates, err = watchAccountDepth(r.exchange, r.symbols, r.ctx)
+		return err
+	})
+	if watchErr != nil {
+		return nil, fmt.Errorf("execution: account depth subscription unavailable: %w", watchErr)
+	}
+	if updates == nil {
 		return nil, errors.New("execution: account depth subscription unavailable")
 	}
 	if activate != nil {
@@ -255,6 +284,14 @@ func (r *marketRun) refreshLoop(symbol string) {
 			case <-time.After(wait):
 			}
 		}
+		// the limit is per host IP: the other symbols wait it out too
+		if wait := time.UnixMilli(r.pausedUntil.Load()).Sub(wallNow()); wait > 0 {
+			select {
+			case <-r.ctx.Done():
+				return
+			case <-time.After(wait):
+			}
+		}
 		lastRead = wallNow()
 		if !r.refreshQuote(symbol, unit) {
 			return
@@ -270,6 +307,9 @@ func (r *marketRun) refreshQuote(symbol string, unit ledger.Instrument) bool {
 	if err != nil {
 		if r.ctx.Err() != nil {
 			return false
+		}
+		if pause := accountpkg.RateLimitPause(err); pause > 0 {
+			r.pausedUntil.Store(wallNow().Add(pause).UnixMilli())
 		}
 		r.setFailure(unit.ID, err)
 		return true

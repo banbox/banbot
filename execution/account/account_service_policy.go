@@ -196,6 +196,10 @@ func (b *SharedAccountBorrow) RegisterAccountQuotes(instruments []ledger.Instrum
 		return errors.New("execution: account quote provider required")
 	}
 	return b.Use(func(s *SharedAccount) error {
+		// also the instruments the account was not opened with (SharedExecutionOptions.Instruments)
+		if err := s.AccountStore.CheckUnitMultipliers(s.Ctx, instruments); err != nil {
+			return err
+		}
 		for _, i := range instruments {
 			if err := i.Validate(); err != nil {
 				return err

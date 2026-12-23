@@ -111,6 +111,16 @@ Merge details:
 | `AdjustableLeverage`, `MaxLeverage` | Whether leverage is the caller's choice; the maximum leverage (0 = unknown) |
 | `PriceLimit`, `LimitUpPct`, `LimitDownPct` | Whether a daily limit locks the price; the regular band (0 = unknown) |
 
+Amounts of crypto spot and linear contracts (also on venues trading whole contracts such as OKX, Gate or MEXC) are base-asset units with `Multiplier` 1 (the `contract_size` of an explicitly declared instrument); inverse contracts count contracts and lot-quoted futures count lots.
+
+If you traded linear contracts live before this release on a venue whose contract size is not 1 (OKX, Gate, MEXC, HTX, KuCoin and others): older versions applied the contract size twice, so the quantity sent was 1/contract size times the intended one (tens to thousands of times too large for BTC and ETH, too small where the size is above 1), and the books were recorded the same way. The new version refuses such an account store (also one holding only unfilled targets or pending entries):
+
+1. stop the robots and the Hub;
+2. at the venue, cancel all open orders (including conditional ones), close positions by the quantity the venue shows, and check profit and fees against the venue statement;
+3. remove the account store: for a Hub account the whole directory `<data dir>/execution/<the directory named by the error>/`, for an embedded account the file named by the error. Strategy capital attribution goes with it: declare capital again from the actual balance;
+4. if the configuration declares `execution.instruments`, set `contract_size` of linear contracts to `1`;
+5. upgrade the Hub and all robots together, then start and check the quantity at the venue with a small amount first.
+
 Order amounts are base-currency amounts that the framework converts to a quantity through the FX rate, the multiplier, the margin and the lot; the minimum order is whatever the rule set says, and there is no global minimum amount. The sellable quantity is read from `s.Facts().Exposure()`: `Long.Sellable` already excludes the T+N lock and the quantity reserved by working orders. See [Strategies that run on every market](./strat_custom.md#multi_market).
 
 ## Rejected orders

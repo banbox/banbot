@@ -456,12 +456,27 @@ func TestBanexgConditionalCannotDegradeIntoMarketOrder(t *testing.T) {
 func TestVenueNotionalAppliesContractSize(t *testing.T) {
 	inst := ledgerInstrument()
 	inst.ContractSize = intentPrice("10")
-	if got := venueNotional(intentPrice("10200"), inst); !got.Equal(intentPrice("102000")) {
+	if got := venueNotional(intentPrice("10200"), intentPrice("0"), 1, inst); !got.Equal(intentPrice("102000")) {
 		t.Fatalf("lot-quoted notional: %s", got)
 	}
 	inst.ContractSize = intentPrice("1")
-	if got := venueNotional(intentPrice("20"), inst); !got.Equal(intentPrice("20")) {
+	if got := venueNotional(intentPrice("20"), intentPrice("0"), 1, inst); !got.Equal(intentPrice("20")) {
 		t.Fatalf("unit contract notional: %s", got)
+	}
+}
+
+// An inverse Cost is the face value in the quote currency (10 contracts x 100 USD = 1000); the ledger books coin:
+// 1000 USD / 50000 = 0.02 BTC, and the price is recovered as face / notional = 50000.
+func TestVenueNotionalInverseBooksCoin(t *testing.T) {
+	inst := ledgerInstrument()
+	inst.Valuation, inst.MoneyScale = ledger.ValuationInversePerpetual, 8
+	inst.QuantityStep, inst.ContractSize = intentPrice("1"), intentPrice("100")
+	got := venueNotional(intentPrice("1000"), intentPrice("50000"), 10, inst)
+	if !got.Equal(intentPrice("0.02")) {
+		t.Fatalf("inverse notional: %s BTC", got)
+	}
+	if price := inst.AveragePrice(10, got); !price.Equal(intentPrice("50000")) {
+		t.Fatalf("inverse price: %s", price)
 	}
 }
 

@@ -15,7 +15,7 @@
 	import { site } from '$lib/stores/site';
 	import { localizeHref } from '$lib/paraglide/runtime';
 	import { safeStrategyPath } from '../../../lib/palette/results';
-	import { findFolder, isUnder } from '../../../lib/dev/strategy_tree';
+	import { findFolder } from '../../../lib/dev/strategy_tree';
 
 	interface FileOp {
 		op: string;
@@ -207,39 +207,46 @@
 			}
 		}
 
+		// Rename, move and delete retire the old path: finish pending saves first, then close its tabs.
+		const retired = ['rename', 'cut', 'delete'].includes(data.op) ? data.path : '';
+		if (retired) {
+			editor?.flushChanges();
+			await Promise.all($tabs.map((tab) => tab.saveQueue));
+		}
+
 		let rsp = await postApi('/dev/file_op', data);
 		if (rsp.code != 200) {
 			alerts.error(rsp.msg || 'operation failed');
 			return;
+		} else {
+			if (retired) closeTabsUnder(retired);
+			await refreshTree();
 		}
-		// open tabs of a removed or moved entry would save to a path that no longer exists
-		if (['delete', 'rename', 'cut'].includes(data.op)) closeTabsUnder(data.path);
-		await refreshTree();
 	}
 
-	function closeTabsUnder(entry: string) {
-		const current = activePath;
-		const rest = $tabs.filter((tab) => !isUnder(tab.path, entry));
-		if (rest.length === $tabs.length) return;
-		editor?.flushChanges();
-		tabs.set(rest);
-		const index = rest.findIndex((tab) => tab.path === current);
-		$activeTab = index < 0 ? 0 : index;
-		if (index < 0 && rest.length) void openFile(rest[0].path);
+	function closeTabsUnder(path: string) {
+		const gone = (p: string) => (path.endsWith('/') ? p.startsWith(path) : p === path);
+		if (!$tabs.some((tab) => gone(tab.path))) return;
+		const active = $tabs[$activeTab]?.path;
+		const newTabs = $tabs.filter((tab) => !gone(tab.path));
+		const kept = newTabs.findIndex((tab) => tab.path === active);
+		$activeTab = kept >= 0 ? kept : Math.max(0, newTabs.length - 1);
+		tabs.set(newTabs);
+		if (kept < 0 && newTabs[$activeTab]) void openFile(newTabs[$activeTab].path);
 	}
 
-	onMount(async () => {
-		await refreshTree();
-		treeLoaded = true;
-	});
-
-	// edits save themselves; keep the browser from saving the page
+	// 添加 Ctrl+S 保存事件监听
 	function onSaveKey(e: KeyboardEvent) {
 		if ((e.ctrlKey || e.metaKey) && e.key === 's') {
 			e.preventDefault();
 			alerts.success(m.already_saved());
 		}
 	}
+
+	onMount(async () => {
+		await refreshTree();
+		treeLoaded = true;
+	});
 
 	$effect(() => {
 		const path = page.url.searchParams.get('path');
@@ -469,19 +476,13 @@
 	function closeTab(idx: number, event: MouseEvent) {
 		event.stopPropagation();
 		editor?.flushChanges();
-		tabs.update((tabs) => {
-			const newTabs = [...tabs];
-			newTabs.splice(idx, 1);
-			if ($activeTab === idx) {
-				$activeTab = Math.min($activeTab, newTabs.length - 1);
-				if (newTabs[$activeTab]) {
-					openFile(newTabs[$activeTab].path);
-				}
-			} else if ($activeTab > idx) {
-				$activeTab--;
-			}
-			return newTabs;
-		});
+		const newTabs = $tabs.toSpliced(idx, 1);
+		const reopen = $activeTab === idx;
+		if (reopen) $activeTab = Math.max(0, Math.min($activeTab, newTabs.length - 1));
+		else if ($activeTab > idx) $activeTab--;
+		tabs.set(newTabs);
+		// openFile reads $tabs, so the list must be updated first
+		if (reopen && newTabs[$activeTab]) void openFile(newTabs[$activeTab].path);
 	}
 
 	// 添加关闭所有标签页的函数
@@ -492,8 +493,9 @@
 	}
 </script>
 
-<svelte:head><title>{m.strategy()} · Banbot</title></svelte:head>
 <svelte:window onkeydown={onSaveKey} />
+
+<svelte:head><title>{m.strategy()} · Banbot</title></svelte:head>
 
 <div class="flex h-[calc(100dvh-var(--bb-topbar-h))] min-h-0 min-w-0 flex-col">
 	<!-- 工具条：文件路径、保存状态、编译、去回测 -->

@@ -37,11 +37,13 @@ type Summary struct {
 	UlcerIndex, UlcerPerformance    *float64
 	Steady                          *float64
 	// FundShortage is "rejects / reduced" text; empty hides the row.
-	FundShortage     string
-	Liquidated       bool
-	LiquidatedSymbol string
-	LiquidatedAt     string
-	AnnualDays       float64
+	FundShortage string
+	// ReturnUnavailable replaces the investment and the return rates with n/a and this reason.
+	ReturnUnavailable string
+	Liquidated        bool
+	LiquidatedSymbol  string
+	LiquidatedAt      string
+	AnnualDays        float64
 	// AnnualReturnPct is nil with AnnualReturnReason; AnnualReturnDays are the observation days it compounds over.
 	AnnualReturnPct    *float64
 	AnnualReturnDays   int
@@ -63,9 +65,17 @@ func (s Summary) annualReturn() string {
 
 // Table renders the Metric / Value table.
 func (s Summary) Table() string {
-	totProfitPct := strconv.FormatFloat(s.TotProfitPct, 'f', 1, 64)
-	avfProfit := strconv.FormatFloat(s.TotProfitPct*100/float64(s.Orders), 'f', 2, 64)
-	avgCost := s.TotCost / float64(s.Orders)
+	totalInvest := strconv.FormatFloat(s.TotalInvest, 'f', 0, 64)
+	totProfitPct := strconv.FormatFloat(s.TotProfitPct, 'f', 1, 64) + "%"
+	avfProfit, avgCost := "n/a", "n/a"
+	if s.Orders > 0 {
+		avfProfit = strconv.FormatFloat(s.TotProfitPct*100/float64(s.Orders), 'f', 2, 64) + "%%"
+		avgCost = strconv.FormatFloat(s.TotCost/float64(s.Orders), 'f', 2, 64)
+	}
+	if s.ReturnUnavailable != "" {
+		totalInvest, avfProfit = "n/a ("+s.ReturnUnavailable+")", "n/a"
+		totProfitPct = totalInvest
+	}
 	drawDownRate := strconv.FormatFloat(s.ShowDrawDownPct, 'f', 2, 64) + "%"
 	realDrawDown := strconv.FormatFloat(s.MaxDrawDownPct, 'f', 2, 64) + "%"
 	drawDownVal := strconv.FormatFloat(s.ShowDrawDownVal, 'f', 0, 64)
@@ -77,16 +87,16 @@ func (s Summary) Table() string {
 		{"Backtest To", s.To},
 		{"Max Open Orders", strconv.Itoa(s.MaxOpenOrders)},
 		{"Total Orders/BarNum", fmt.Sprintf("%v/%v", s.Orders, s.BarNum)},
-		{"Total Investment", strconv.FormatFloat(s.TotalInvest, 'f', 0, 64)},
+		{"Total Investment", totalInvest},
 		{"Final Balance", strconv.FormatFloat(s.FinBalance, 'f', 2, 64)},
 		{"Final WithDraw", strconv.FormatFloat(s.FinWithdraw, 'f', 2, 64)},
 		{"Absolute Profit", strconv.FormatFloat(s.TotProfit, 'f', 2, 64)},
-		{"Total Profit %", totProfitPct + "%"},
+		{"Total Profit %", totProfitPct},
 		{"Annual Return %", s.annualReturn()},
 		{"Total Fee", strconv.FormatFloat(s.TotFee, 'f', 2, 64)},
-		{"Avg Profit %%", avfProfit + "%%"},
+		{"Avg Profit %%", avfProfit},
 		{"Total Cost", strconv.FormatFloat(s.TotCost, 'f', 2, 64)},
-		{"Avg Cost", strconv.FormatFloat(avgCost, 'f', 2, 64)},
+		{"Avg Cost", avgCost},
 	}
 	rows2 := [][]string{
 		{"Max Assets", strconv.FormatFloat(s.MaxReal, 'f', 1, 64)},

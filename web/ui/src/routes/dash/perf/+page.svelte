@@ -9,7 +9,15 @@
 	import { parseInputTime } from '$lib/dateutil';
 	import { fmtAmount } from '$lib/common';
 	import { fmtNum, fmtPct } from '$lib/format';
-	import { fmtHold, fmtWinRate, perfDurations, perfTotals } from '$lib/dash/perf';
+	import {
+		MAX_PAIR_FILTER,
+		canCheckPair,
+		fmtHold,
+		fmtWinRate,
+		pairFilter,
+		perfDurations,
+		perfTotals
+	} from '$lib/dash/perf';
 	import type { OdGroup } from '$lib/order/types';
 	import { localizeHref } from '$lib/paraglide/runtime';
 	import Icon from '$lib/Icon.svelte';
@@ -127,19 +135,28 @@
 		const request = ++performanceRequest;
 		const times = timeFilters(timezone);
 		if (!times) return;
+		const filter = pairFilter(selectedPairs.length, allPairs.length);
 		const data = {
 			group_by: tabName,
-			pairs: selectedPairs,
+			pairs: filter === 'some' ? selectedPairs : undefined,
 			...times,
 			timezone
 		};
 
 		loading = true;
 		appliedRange = { start: times.start_ms, end: times.end_ms };
-		const rsp = await getAccApi('/performance', data);
+		// an empty or too long selection shows nothing; sending no pairs would show everything
+		const rsp =
+			filter === 'none' || filter === 'too_many'
+				? { code: 200 }
+				: await getAccApi('/performance', data);
 		if (request !== performanceRequest) return;
 		loading = false;
 		loaded = true;
+		if (rsp.code !== 200) {
+			alerts.error(rsp.msg || m.ui_load_failed());
+			return;
+		}
 		totals = perfTotals(rsp.total);
 		dataList.splice(0, dataList.length, ...(rsp.items ?? []));
 		exitTags.splice(0, exitTags.length, ...(rsp.exits ?? []));
@@ -347,6 +364,7 @@
 						aria-label={m.perf_pairs_search()}
 						bind:value={pairQuery}
 					/>
+					<p class="bb-subtle mb-1 text-xs">{m.perf_pairs_limit({ num: MAX_PAIR_FILTER })}</p>
 					<div class="flex max-h-72 flex-col overflow-y-auto">
 						{#each shownPairs as pair (pair)}
 							<label class="bb-check">
@@ -355,6 +373,8 @@
 									class="checkbox checkbox-primary checkbox-xs"
 									bind:group={selectedPairs}
 									value={pair}
+									disabled={!selectedPairs.includes(pair) &&
+										!canCheckPair(selectedPairs.length, allPairs.length)}
 									onchange={() => tick().then(loadData)}
 								/>
 								<span class="wrap-anywhere">{pair}</span>
@@ -378,6 +398,12 @@
 			{m.refresh()}
 		</button>
 	</div>
+
+	{#if pairFilter(selectedPairs.length, allPairs.length) === 'too_many'}
+		<div class="alert alert-warning alert-soft text-sm" role="alert">
+			{m.perf_pairs_too_many({ num: MAX_PAIR_FILTER, selected: selectedPairs.length })}
+		</div>
+	{/if}
 
 	<div class="bb-kpis">
 		<Kpi

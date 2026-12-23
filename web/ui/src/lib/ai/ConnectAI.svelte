@@ -7,6 +7,7 @@
 	import { Disclosure, Notice, PageHeader, Panel, Tip } from '$lib/ui';
 	import { aiApi } from './api';
 	import {
+		liveMcpOff,
 		connectErrorKind,
 		killSwitchOn,
 		statusOf,
@@ -56,7 +57,8 @@
 
 	const admin = $derived(!live || $acc.role === 'admin');
 	// 研究端没有开启 AI 连接时，服务端会拒绝（409）；提前说明并停用按钮
-	const modeOff = $derived(!live && mcpURL === '');
+	let liveOff = $state(false);
+	const modeOff = $derived(live ? liveOff : mcpURL === '');
 	const needAck = $derived(level === 'trade' && !ack);
 	const canGenerate = $derived(
 		admin && !modeOff && !busy && !needAck && (!live || password.length > 0)
@@ -78,12 +80,14 @@
 	async function loadTokens(quiet = false) {
 		if (!quiet) loading = true;
 		const res = await api.tokens();
+		liveOff = liveMcpOff(live, statusOf(res));
 		if (res.code === 200) {
 			rows = parseTokens(res);
 			if (!live) mcpURL = typeof res.mcp_url === 'string' ? res.mcp_url : undefined;
 			failed = false;
 		} else if (!quiet) {
-			failed = true;
+			// an empty list, not a load failure, when the robot serves no AI connections at all
+			failed = !liveOff;
 		}
 		loading = false;
 	}
@@ -251,7 +255,7 @@
 					<p class="text-[0.8125rem] font-medium" role="status">{m.ai_admin_required()}</p>
 				{:else if modeOff}
 					<p class="max-w-[72ch] text-[0.8125rem] font-medium" role="status">
-						{m.ai_err_off_dev()}
+						{live ? m.ai_err_off_live() : m.ai_err_off_dev()}
 					</p>
 				{/if}
 

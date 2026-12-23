@@ -61,6 +61,8 @@ type BackTestLite struct {
 	stoppedEarly bool
 	liquidation  *liquidationInfo // the account blew up (charge_on_bomb off): the run ends normally, see BTResult.applyLiquidation
 	eqDirty      bool             // the wallet or an open order changed since the last equity check, see checkEquityDepleted
+	// investPending: TotalInvest still has to be valued, see priceInvest
+	investPending bool
 }
 
 type BackTest struct {
@@ -236,6 +238,8 @@ func newBackTestLite(trader trd.Trader, symbols *ormCatalog.Catalog, mode Backte
 	}
 	wallets := biz.InitFakeWallets(deps)
 	b.TotalInvest = wallets.TotalLegal(nil, false)
+	// funds held in another currency than the base one have no rate before the first prices
+	b.investPending = len(wallets.Unpriced()) > 0
 	if onBar == nil {
 		onBar = func(evt *orm.DataSeries) {
 			b.FeedDataSeries(evt)
@@ -274,6 +278,24 @@ func newBackTestLite(trader trd.Trader, symbols *ormCatalog.Catalog, mode Backte
 	}
 	ords.InitSimOrderMgr(deps, b.orderCB, mode == ModeFull, stopBacktest)
 	return b
+}
+
+// priceInvest values the initial funds in the base currency at the first prices the run has, for funds whose rate
+// was unknown when the wallets were built. It does nothing once priced.
+func (b *BackTestLite) priceInvest() {
+	if !b.investPending {
+		return
+	}
+	deps := b.RuntimeDependencies()
+	if deps == nil || deps.Trading == nil {
+		return
+	}
+	wallets := b.reportWallet()
+	if wallets == nil || len(wallets.Unpriced()) > 0 {
+		return
+	}
+	b.TotalInvest = wallets.TotalLegal(nil, false)
+	b.investPending, b.investFXPriced = false, true
 }
 
 func backtestKlineDownloadAllowed(mode BacktestMode, deps *biz.RuntimeDeps) bool {
@@ -317,6 +339,9 @@ func (b *BackTestLite) FeedDataSeries(evt *orm.DataSeries) bool {
 		}
 		return true
 	}
+	if !evt.IsWarmUp {
+		b.priceInvest() // at the last warm-up price, before this bar trades
+	}
 	b.BarNum += 1
 	if curTime > b.lastTime {
 		b.lastTime = curTime
@@ -334,6 +359,9 @@ func (b *BackTestLite) FeedDataSeries(evt *orm.DataSeries) bool {
 			b.setRunError(errRun)
 		}
 		return false
+	}
+	if !evt.IsWarmUp {
+		b.priceInvest() // a run without warm-up has its first price only now
 	}
 	if !evt.IsWarmUp && b.eqDirty && b.checkEquityDepleted(evt.Symbol()) {
 		return false
@@ -872,6 +900,7 @@ func (b *BackTest) FeedDataSeries(evt *orm.DataSeries) {
 		}
 	}
 	if !evt.IsWarmUp {
+		b.priceInvest()
 		b.observeIntrabar(evt, seriesEndMS(evt))
 	}
 	if auxiliary {

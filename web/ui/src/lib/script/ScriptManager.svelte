@@ -226,6 +226,23 @@
 		void loadRuns();
 		void loadApprovals();
 		if (!current || !rows.some((r) => r.name === current)) await select(rows[0]?.name);
+		else await reloadVersions();
+	}
+
+	// A refresh picks up versions saved elsewhere (assistant, MCP). The view follows the newest version
+	// only when the newest was shown and not edited.
+	async function reloadVersions() {
+		const name = current;
+		if (!name) return;
+		const rsp = await api.history(name);
+		if (current !== name || rsp.code !== 200) return;
+		const previous = versions.at(-1)?.version;
+		versions = sortVersions((rsp.data ?? []) as HistoryVersion[]);
+		const last = versions.at(-1)?.version;
+		if (!last || last === previous) return;
+		diffB = last;
+		diffA = versions.at(-2)?.version ?? last;
+		if (!edited && (!shown || shown.version === previous)) await show(last);
 	}
 
 	async function loadRuns() {
@@ -261,6 +278,8 @@
 		diffFull = false;
 		if (!name) return;
 		const rsp = await api.history(name);
+		// The user may have picked another script while this one was loading.
+		if (current !== name) return;
 		if (rsp.code !== 200) {
 			failure = { code: rsp.code, msg: rsp.msg || '' };
 			return;
@@ -272,20 +291,29 @@
 		if (last) await show(last.version);
 	}
 
+	let showSeq = 0;
 	async function show(version: number) {
 		if (!current) return;
-		const rsp = await api.get(current, version);
+		const name = current,
+			seq = ++showSeq;
+		const rsp = await api.get(name, version);
+		if (seq !== showSeq || current !== name) return;
 		if (rsp.code !== 200) {
 			notice = { text: failText(rsp.code, rsp.msg), error: true };
 			return;
 		}
+		if (shown?.version !== version) runOut = runErr = undefined;
 		shown = rsp.data as ScriptVersion;
 		draft = shown.source ?? '';
 	}
 
 	async function compare() {
 		if (!current) return;
-		const [a, b] = await Promise.all([api.get(current, diffA), api.get(current, diffB)]);
+		const name = current,
+			va = diffA,
+			vb = diffB;
+		const [a, b] = await Promise.all([api.get(name, va), api.get(name, vb)]);
+		if (current !== name || diffA !== va || diffB !== vb) return;
 		diffSources = [
 			(a.data as ScriptVersion)?.source ?? '',
 			(b.data as ScriptVersion)?.source ?? ''
@@ -336,8 +364,11 @@
 		acked = false;
 		confirming = undefined;
 		previewing = true;
-		const rsp = await api.preview(action, current, version);
+		const name = current;
+		const rsp = await api.preview(action, name, version);
 		previewing = false;
+		// A preview must never open a confirmation under another script: apply() acts on the current one.
+		if (current !== name) return;
 		if (rsp.code !== 200) {
 			notice = { text: failText(rsp.code, rsp.msg), error: true };
 			return;
@@ -364,7 +395,10 @@
 		notice = { text: doneText(action, version), error: false };
 		const name = current;
 		await load(true);
-		if (name) await select(name);
+		if (!name) return;
+		await select(name);
+		// keep showing the version that was just turned on, not the newest one
+		if (action !== 'disable') await show(version);
 	}
 
 	async function copy(i: number, text: string) {

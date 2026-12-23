@@ -106,6 +106,17 @@ export function fmtMoney(value: unknown, opts: FmtMoneyOptions = {}): string {
 	return unit ? `${text} ${unit}` : text;
 }
 
+const CENT_CURRENCIES = new Set([
+	'USD', 'USDT', 'USDC', 'FDUSD', 'TUSD', 'BUSD', 'DAI', 'USDE', 'PYUSD',
+	'CNY', 'CNH', 'HKD', 'JPY', 'KRW', 'EUR', 'GBP', 'CHF', 'CAD', 'AUD', 'SGD', 'INR', 'BRL', 'TRY'
+]);
+
+/** 某结算币金额的小数位：法币与稳定币 2 位，币本位等其它币种 8 位；币种未知时按 2 位。 */
+export function moneyDigits(currency: unknown): number {
+	if (typeof currency !== 'string' || currency === '') return 2;
+	return CENT_CURRENCIES.has(currency.toUpperCase()) ? 2 : 8;
+}
+
 /** 盈亏：返回文本与涨跌色类（up / down / ''），只用于会涨跌的数值 */
 export function fmtPnl(value: unknown, digits = 2): { text: string; cls: string } {
 	const num = toFinite(value);
@@ -115,4 +126,14 @@ export function fmtPnl(value: unknown, digits = 2): { text: string; cls: string 
 		text,
 		cls: num > 0 && /[1-9]/.test(text) ? 'up' : num < 0 && /[1-9]/.test(text) ? 'down' : ''
 	};
+}
+
+/**
+ * 订单的 max_draw_down：默认口径是结算货币金额（≤0），bt_compat 旧口径是相对最大浮盈的回撤比例（≥0）。
+ * 按符号区分，金额不能按百分比显示。
+ */
+export function fmtOrderDrawdown(value: unknown, digits = 2): string {
+	const num = toFinite(value);
+	if (num !== null && num < 0) return fmtNum(num, { digits });
+	return fmtPct(value, digits);
 }

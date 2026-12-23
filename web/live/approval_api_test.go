@@ -734,3 +734,30 @@ func listApprovalPage(t *testing.T, app *fiber.App, query string) (int, []byte) 
 	}
 	return resp.StatusCode, raw
 }
+
+func TestLiveApprovalPasswordRecheckIsRateLimited(t *testing.T) {
+	app, h := liveMCPTestApp(t, liveApprovalTestConfig())
+	manager := &liveMCPOrderManager{}
+	seedLiveApprovalOrders(h, manager, 1)
+	session, ctx := liveMCPSession(t, app, "trader", "acc")
+	_, failed, raw := callLiveMCP(t, ctx, session, "close_order", map[string]any{"order_id": 1, "idempotency_key": "brute-force"})
+	if failed {
+		t.Fatal(raw)
+	}
+	id, _ := liveApprovalCreation(t, raw)
+	approve := func(password string) int {
+		status, _ := liveApprovalRequest(t, app, http.MethodPost, "/"+id+"/approve", "approver", "acc", password)
+		return status
+	}
+	for i := range 5 {
+		if status := approve("wrong-password"); status != http.StatusUnauthorized {
+			t.Fatalf("wrong password %d returned %d", i, status)
+		}
+	}
+	if status := approve(liveApprovalPassword); status != http.StatusTooManyRequests {
+		t.Fatalf("locked user was not refused: %d", status)
+	}
+	if record := getLiveApproval(t, app, id); record["status"] != "pending" || len(manager.exitIDs()) != 0 {
+		t.Fatalf("locked request changed state: %+v", record)
+	}
+}

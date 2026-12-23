@@ -87,6 +87,21 @@ func TestOpenGateAPIAndRestart(t *testing.T) {
 				}
 				return out
 			}
+			entryEnabled := func() *bool {
+				t.Helper()
+				code, body := doReq(t, app, http.MethodGet, "/api/bot/risk_summary", "")
+				var out struct {
+					EntryEnabled *bool `json:"entry_enabled"`
+				}
+				if code != http.StatusOK || json.Unmarshal([]byte(body), &out) != nil {
+					t.Fatalf("GET risk_summary %d: %s", code, body)
+				}
+				return out.EntryEnabled
+			}
+			// an open gate is a known answer, also for a Hub robot without a local ledger owner
+			if v := entryEnabled(); v == nil || !*v {
+				t.Fatalf("entry_enabled with an open gate = %v, want true", v)
+			}
 			if g := read("/api/bot/open_gate"); !g.AllowOpen || len(g.Reasons) != 0 {
 				t.Fatalf("a fresh account must be open: %+v", g)
 			}
@@ -99,6 +114,9 @@ func TestOpenGateAPIAndRestart(t *testing.T) {
 			g := read("/api/bot/open_gate")
 			if g.AllowOpen || len(g.Reasons) != 1 || g.Reasons[0].Code != "operator" {
 				t.Fatalf("closed gate: %+v", g)
+			}
+			if v := entryEnabled(); v == nil || *v {
+				t.Fatalf("entry_enabled with a closed gate = %v, want false", v)
 			}
 			var status struct {
 				EntryGate openGateView `json:"entry_gate"`

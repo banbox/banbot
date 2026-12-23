@@ -59,7 +59,7 @@ func (m *TSOrderMgr) lotAverage(lot *HubProjectedLot) dnum.Dec {
 	if !ok || lot.Entered <= 0 {
 		return dnum.Zero
 	}
-	return lot.EntryCost.Div(dnum.NewFromInt(lot.Entered).Mul(i.QuantityStep).Mul(i.ContractSize))
+	return i.AveragePrice(lot.Entered, lot.EntryCost)
 }
 
 // ladderStep advances a copy of the ladder from owner facts. It reports whether

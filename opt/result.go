@@ -33,60 +33,66 @@ import (
 
 type BTResult struct {
 	// SchemaVersion is the detail.json schema version (DetailSchemaVersion); 0 = a file written before versioning.
-	SchemaVersion         int                    `json:"schema_version"`
-	MaxOpenOrders         int                    `json:"maxOpenOrders"`
-	MinReal               float64                `json:"minReal"`
-	MaxReal               float64                `json:"maxReal"`         // Maximum Assets 最大资产
-	MaxDrawDownPct        float64                `json:"maxDrawDownPct"`  // Maximum drawdown percentage 最大回撤百分比
-	ShowDrawDownPct       float64                `json:"showDrawDownPct"` // Displays the maximum drawdown percentage 显示最大回撤百分比
-	MaxDrawDownVal        float64                `json:"maxDrawDownVal"`  // Maximum drawdown percentage 最大回撤金额
-	ShowDrawDownVal       float64                `json:"showDrawDownVal"` // Displays the maximum drawdown percentage 显示最大回撤金额
-	MaxFundOccup          float64                `json:"maxFundOccup"`
-	MaxOccupForPair       float64                `json:"maxOccupForPair"`
-	BarNum                int                    `json:"barNum"`
-	TimeNum               int                    `json:"timeNum"`
-	OrderNum              int                    `json:"orderNum"`
-	DelistExits           int                    `json:"delistExits"`        // orders force-closed at the last bar because the symbol's data ended early (exit tag delist)
-	GapExits              int                    `json:"gapExits"`           // 051: orders force-closed because of a kline hole (exit tag data_gap)
-	GapExitPnlShare       float64                `json:"gapExitPnlShare"`    // 071: sum|profit| of data_gap exits / sum|profit| of all orders
-	DelistExitPnlShare    float64                `json:"delistExitPnlShare"` // 071: same for delist exits
-	lastTime              int64                  // 上次bar的时间戳
-	lastPlotMS            int64                  // 上次资金曲线采样时间
-	histOdOff             int                    // 计算已完成订单利润的偏移
-	donePftLegal          float64                // 已完成订单利润
-	Plots                 *PlotData              `json:"plots"`
-	EntLabels             []string               `json:"entLabels"`
-	EntDatasets           []*report.ChartDs      `json:"entDatasets"`
-	CreateMS              int64                  `json:"createMS"`
-	StartMS               int64                  `json:"startMS"`
-	EndMS                 int64                  `json:"endMS"`
-	PlotEvery             int                    `json:"plotEvery"`
-	TotalInvest           float64                `json:"totalInvest"`
-	OutDir                string                 `json:"outDir"`
-	PairGrps              []*report.RowItem      `json:"pairGrps"`
-	DateGrps              []*report.RowItem      `json:"dateGrps"`
-	EnterGrps             []*report.RowItem      `json:"enterGrps"`
-	ExitGrps              []*report.RowItem      `json:"exitGrps"`
-	ProfitGrps            []*report.RowItem      `json:"profitGrps"`
-	MarketGrps            []*report.RowItem      `json:"marketGrps"` // contribution per market label
-	AssetGrps             []*report.RowItem      `json:"assetGrps"`  // contribution per asset class
-	SettleGrps            []*report.RowItem      `json:"settleGrps"` // contribution per settlement currency
-	PolicyGrps            []*report.RowItem      `json:"policyGrps"` // contribution per policy (strategy)
-	DrawDowns             []*core.TimeValueRange `json:"drawDowns"`
-	TmpDrawDown           *core.TimeValueRange   `json:"-"`
-	TotProfit             float64                `json:"totProfit"`
-	TotCost               float64                `json:"totCost"`
-	TotFee                float64                `json:"totFee"`
-	TotProfitPct          float64                `json:"totProfitPct"`
-	TfHits                map[string]int         `json:"tfHits"`
-	WinRatePct            float64                `json:"winRatePct"`
-	FinBalance            float64                `json:"finBalance"`
-	FinWithdraw           float64                `json:"finWithdraw"`
-	SharpeRatio           float64                `json:"sharpeRatio"`
-	SortinoRatio          float64                `json:"sortinoRatio"`
-	UlcerIndex            *float64               `json:"ulcerIndex"`
-	UlcerPerformanceIndex *float64               `json:"ulcerPerformanceIndex"`
-	UlcerSource           string                 `json:"ulcerSource,omitempty"`
+	SchemaVersion      int                    `json:"schema_version"`
+	MaxOpenOrders      int                    `json:"maxOpenOrders"`
+	MinReal            float64                `json:"minReal"`
+	MaxReal            float64                `json:"maxReal"`         // Maximum Assets 最大资产
+	MaxDrawDownPct     float64                `json:"maxDrawDownPct"`  // Maximum drawdown percentage 最大回撤百分比
+	ShowDrawDownPct    float64                `json:"showDrawDownPct"` // Displays the maximum drawdown percentage 显示最大回撤百分比
+	MaxDrawDownVal     float64                `json:"maxDrawDownVal"`  // Maximum drawdown percentage 最大回撤金额
+	ShowDrawDownVal    float64                `json:"showDrawDownVal"` // Displays the maximum drawdown percentage 显示最大回撤金额
+	MaxFundOccup       float64                `json:"maxFundOccup"`
+	MaxOccupForPair    float64                `json:"maxOccupForPair"`
+	BarNum             int                    `json:"barNum"`
+	TimeNum            int                    `json:"timeNum"`
+	OrderNum           int                    `json:"orderNum"`
+	DelistExits        int                    `json:"delistExits"`        // orders force-closed at the last bar because the symbol's data ended early (exit tag delist)
+	GapExits           int                    `json:"gapExits"`           // 051: orders force-closed because of a kline hole (exit tag data_gap)
+	GapExitPnlShare    float64                `json:"gapExitPnlShare"`    // 071: sum|profit| of data_gap exits / sum|profit| of all orders
+	DelistExitPnlShare float64                `json:"delistExitPnlShare"` // 071: same for delist exits
+	lastTime           int64                  // 上次bar的时间戳
+	lastPlotMS         int64                  // 上次资金曲线采样时间
+	histOdOff          int                    // 计算已完成订单利润的偏移
+	donePftLegal       float64                // 已完成订单利润
+	Plots              *PlotData              `json:"plots"`
+	EntLabels          []string               `json:"entLabels"`
+	EntDatasets        []*report.ChartDs      `json:"entDatasets"`
+	CreateMS           int64                  `json:"createMS"`
+	StartMS            int64                  `json:"startMS"`
+	EndMS              int64                  `json:"endMS"`
+	PlotEvery          int                    `json:"plotEvery"`
+	TotalInvest        float64                `json:"totalInvest"`
+	OutDir             string                 `json:"outDir"`
+	PairGrps           []*report.RowItem      `json:"pairGrps"`
+	DateGrps           []*report.RowItem      `json:"dateGrps"`
+	EnterGrps          []*report.RowItem      `json:"enterGrps"`
+	ExitGrps           []*report.RowItem      `json:"exitGrps"`
+	ProfitGrps         []*report.RowItem      `json:"profitGrps"`
+	MarketGrps         []*report.RowItem      `json:"marketGrps"` // contribution per market label
+	AssetGrps          []*report.RowItem      `json:"assetGrps"`  // contribution per asset class
+	SettleGrps         []*report.RowItem      `json:"settleGrps"` // contribution per settlement currency
+	PolicyGrps         []*report.RowItem      `json:"policyGrps"` // contribution per policy (strategy)
+	DrawDowns          []*core.TimeValueRange `json:"drawDowns"`
+	TmpDrawDown        *core.TimeValueRange   `json:"-"`
+	TotProfit          float64                `json:"totProfit"`
+	TotCost            float64                `json:"totCost"`
+	TotFee             float64                `json:"totFee"`
+	TotProfitPct       float64                `json:"totProfitPct"`
+	// ReturnUnavailable says why there is no return: TotalInvest is 0 because the funds never got a conversion rate
+	// to the base currency. TotProfitPct is then 0 and means nothing.
+	ReturnUnavailable string `json:"returnUnavailable,omitempty"`
+	// investFXPriced: the funds are in another currency than the base one, valued at the start price, so the final
+	// balance moves with their rate and need not equal investment plus profit.
+	investFXPriced        bool
+	TfHits                map[string]int `json:"tfHits"`
+	WinRatePct            float64        `json:"winRatePct"`
+	FinBalance            float64        `json:"finBalance"`
+	FinWithdraw           float64        `json:"finWithdraw"`
+	SharpeRatio           float64        `json:"sharpeRatio"`
+	SortinoRatio          float64        `json:"sortinoRatio"`
+	UlcerIndex            *float64       `json:"ulcerIndex"`
+	UlcerPerformanceIndex *float64       `json:"ulcerPerformanceIndex"`
+	UlcerSource           string         `json:"ulcerSource,omitempty"`
 	// Bar-level mark-to-market metrics (metrics.IntrabarEquity): equity sampled at the end of every bar of the finest
 	// bar timeframe of the run (EquitySamplingTF), open profit included. UpiIntrabar divides by max(ulcer, 0.5pp);
 	// UpiFloorApplied says the floor was used. UpiDaily / MaxDrawDownDailyPct repeat UlcerPerformanceIndex /
@@ -384,7 +390,7 @@ func (r *BTResult) collect() *errs.Error {
 	r.TotProfit = sumProfit
 	r.TotCost = stats.NanInfTo(sumCost, 0)
 	r.TotFee = sumFee
-	r.TotProfitPct = r.TotProfit * 100 / r.TotalInvest
+	r.setReturnPct()
 	if r.Liquidated {
 		// equity is 0 after the liquidation: the whole investment is lost
 		r.clampLiquidatedProfit(sumProfit)
@@ -442,7 +448,7 @@ func (r *BTResult) collect() *errs.Error {
 		return rate
 	})
 	r.collectStrategyEquity()
-	r.CalcDiff = math.Abs((r.FinBalance-r.TotProfit)/r.TotalInvest - 1)
+	r.CalcDiff = r.calcDiff()
 	if deps := r.reportRuntimeDeps(); deps != nil && deps.Config != nil && deps.Config.View().LegacyStability() {
 		r.Stability = stats.CalcAssetStabilityScoreV09(r.Plots.Real, 0)
 	} else {
@@ -583,10 +589,34 @@ func (r *BTResult) setAnnualDays(rdeps *ReportDeps, orders []*ormo.InOutOrder) {
 	}
 }
 
+// returnNoInvestment is the ReturnUnavailable reason of a run whose funds have no rate to the base currency.
+const returnNoInvestment = "investment_unpriced"
+
+// setReturnPct sets the return of TotProfit on the investment, or why there is none.
+func (r *BTResult) setReturnPct() {
+	if !(r.TotalInvest > 0) {
+		r.TotProfitPct, r.ReturnUnavailable = 0, returnNoInvestment
+		return
+	}
+	r.TotProfitPct, r.ReturnUnavailable = r.TotProfit*100/r.TotalInvest, ""
+}
+
+// calcDiff is the relative gap between the investment and final balance less profit; 0 without an investment or
+// when the funds' own exchange rate moves the balance.
+func (r *BTResult) calcDiff() float64 {
+	if !(r.TotalInvest > 0) || r.investFXPriced {
+		return 0
+	}
+	return math.Abs((r.FinBalance-r.TotProfit)/r.TotalInvest - 1)
+}
+
 // clampLiquidatedProfit applies the liquidation contract to the totals (profit -TotalInvest, -100%) and records the
 // residual of the order list, orderSum being the sum of the order profits.
 func (r *BTResult) clampLiquidatedProfit(orderSum float64) {
 	residual := r.TotalInvest + orderSum
+	if !(r.TotalInvest > 0) {
+		return
+	}
 	r.LiquidationResidual = &residual
 	r.TotProfit = -r.TotalInvest
 	r.TotProfitPct = -100

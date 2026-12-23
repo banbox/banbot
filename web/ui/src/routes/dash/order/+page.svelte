@@ -16,7 +16,7 @@
 	import type { InOutOrder, BanExgOrder, Position } from '$lib/order';
 	import TradeSummary from '$lib/order/TradeSummary.svelte';
 	import type { OrderEvent } from '$lib/order/lifecycle';
-	import { fmtAmount, getFirstValid } from '$lib/common';
+	import { fmtAmount, getFirstValid, moneyDigits } from '$lib/common';
 	import { fmtPct } from '$lib/format';
 	import Icon from '$lib/Icon.svelte';
 	import {
@@ -34,6 +34,9 @@
 		Disclosure
 	} from '$lib/ui';
 	import { acc } from '$lib/dash/store';
+	import { holdsRole } from '$lib/dash/roles';
+	import { closeAmount } from '$lib/dash/close-amount';
+	import { needsOrderRefresh, orderPageQuery, type OrderQuery } from '$lib/dash/order-query';
 	import { watchDashboard } from '$lib/dash/events';
 	import DiagnosticLinks from '$lib/dash/DiagnosticLinks.svelte';
 	import DiagnosticError from '$lib/dash/DiagnosticError.svelte';
@@ -106,13 +109,13 @@
 			quantity: number | null;
 			notional: number | null;
 			pnl: number | null;
+			currency?: string;
 		}[];
 		error?: string;
 	}>();
 	let privateData = $state<'loading' | 'hub' | 'ready' | 'error'>('loading');
 	let privateRetry = $state(0);
 	let detailExchange = $state('');
-	let exFilter = $state('');
 	let selectedOrder = $state<InOutOrder | null>(null);
 	const setAgentContext = getContext<SetAgentContext | undefined>(agentContext);
 	$effect(() => {
@@ -138,7 +141,6 @@
 	let pageCursors = $state.raw<string[]>(['']);
 	let orderRequest = 0;
 	let pendingOrders: Promise<unknown> | undefined;
-	type OrderQuery = Record<string, string | number | undefined>;
 	let botQuery: OrderQuery | undefined;
 	let dashboardAccount: typeof $acc | undefined;
 	const linked = $derived(readDiagnostics(page.url.searchParams));
@@ -174,6 +176,8 @@
 		stopMs: ''
 	});
 
+	// closing and repricing need the trade role; manual entry also needs the server's remote controls (can_write)
+	const canTrade = $derived(holdsRole($acc.role, 'trade'));
 	let canWrite = $state(false);
 	let entryJobs = $state<JobControl[]>([]);
 	let selectedJob = $state('');
@@ -224,7 +228,12 @@
 		if (Number.isNaN(startMs) || Number.isNaN(stopMs))
 			return { code: 400, msg: m.invalid_input_time() };
 		return getAccApi('/trade_summary', {
-			symbols: search.symbols || undefined,
+			symbols: search.symbols
+				? search.symbols
+						.split(',')
+						.map((symbol) => symbol.trim())
+						.filter(Boolean)
+				: undefined,
 			strategy: search.strategy || undefined,
 			side: search.dirt || undefined,
 			start_ms: startMs || undefined,
@@ -245,15 +254,14 @@
 		if (tabName === 'bot') {
 			const cursor = pageCursors[page - 1];
 			if (cursor === undefined) return;
-			data = {
+			const draft = {
 				...filter,
 				stop_ms: stopMs || undefined,
 				status: search.status || undefined,
 				symbol: search.symbols || undefined,
-				strategy: search.strategy || undefined,
-				limit: pageSize,
-				cursor: cursor || undefined
+				strategy: search.strategy || undefined
 			};
+			data = orderPageQuery(botQuery, draft, page, pageSize, cursor);
 		} else if (tabName === 'exchange') {
 			// exchange和position必须传symbols
 			if (!search.symbols) {
@@ -290,9 +298,12 @@
 			botOrderState = rsp.code === 200 ? 'ready' : 'error';
 			orderFailure = rsp.code === 200 ? undefined : diagnosticFailure(rsp.code, rsp.msg);
 		}
-		if (rsp.code !== 200) return;
+		if (rsp.code !== 200) {
+			// an empty exchange table must not read as "no positions" when the request failed
+			if (tab !== 'bot') alerts.error(rsp.msg || m.load_orders_failed());
+			return;
+		}
 		let res = rsp.items ?? [];
-		exFilter = '';
 
 		if (tabName === 'bot') {
 			if (res.length === 0 && page > currentPage) return;
@@ -301,11 +312,6 @@
 			banodList = res;
 			pageCursors = [...pageCursors.slice(0, page), ...(rsp.next_cursor ? [rsp.next_cursor] : [])];
 		} else if (tabName === 'exchange') {
-			if (search.status) {
-				const oldNum = res.length;
-				res = res.filter((od: BanExgOrder) => od.filled);
-				exFilter = m.dashm_filtered_count({ shown: res.length, total: oldNum });
-			}
 			exgodList = res;
 		} else {
 			exgposList = res;
@@ -323,7 +329,7 @@
 	}
 
 	async function previewClose(target: NonNullable<typeof closeReview>['target']) {
-		if (!canWrite || closeSubmitting) return;
+		if (!canTrade || closeSubmitting) return;
 		const account = $acc;
 		const isCurrent = receiptSession.capture();
 		const request = ++closeRequest;
@@ -353,7 +359,7 @@
 
 	async function submitClose() {
 		const review = closeReview;
-		if (!canWrite || closeSubmitting || !review?.items?.length || review.account !== $acc) return;
+		if (!canTrade || closeSubmitting || !review?.items?.length || review.account !== $acc) return;
 		const target = review.target;
 		const source = target.source;
 		const body =
@@ -384,7 +390,7 @@
 	}
 
 	function onPosAmountChg(percent: number) {
-		closeExgPos.amount = parseFloat(((closeExgPos.initAmount * percent) / 100).toFixed(5));
+		closeExgPos.amount = closeAmount(closeExgPos.initAmount, percent);
 	}
 
 	function showOrder(idx: number) {
@@ -620,6 +626,9 @@
 			closeReview = undefined;
 		});
 		const stop = watchDashboard(['orders', 'jobs'], async (changed, isCurrent) => {
+			// the first run only records the account: resetting there would drop the deep link's filtered request
+			const first = dashboardAccount === undefined;
+			if (first) dashboardAccount = $acc;
 			if (dashboardAccount !== $acc) {
 				dashboardAccount = $acc;
 				orderRequest++;
@@ -644,7 +653,9 @@
 						false;
 			}
 			await Promise.all([
-				changed.has('orders') ? refreshBotOrders(isCurrent) : undefined,
+				changed.has('orders') && needsOrderRefresh(first, !!pendingOrders || !!botQuery)
+					? refreshBotOrders(isCurrent)
+					: undefined,
 				changed.has('jobs')
 					? getOps().then((rsp) => {
 							if (!isCurrent()) return;
@@ -678,7 +689,7 @@
 			/>
 		</div>
 	{/if}
-	{#if canWrite && order.status < 4}
+	{#if canTrade && order.status < 4}
 		<button
 			type="button"
 			class="btn btn-sm btn-outline btn-error ml-auto"
@@ -704,7 +715,9 @@
 {/snippet}
 
 {#snippet pnlCell(order: InOutOrder)}
-	<div class={trend(order.profit)}>{fmtAmount(order.profit, 4, 2)}</div>
+	<div class={trend(order.profit)}>
+		{fmtAmount(order.profit, Math.max(4, moneyDigits(order.info?.Ledger?.currency)), 2)}
+	</div>
 	<div class="text-xs {trend(order.profit_rate)}">
 		{fmtPct(order.profit_rate, 2, { sign: true })}
 	</div>
@@ -715,7 +728,7 @@
 	<PageHeader title={m.order()}>
 		{#snippet actions()}
 			{#if tabName === 'bot' || privateData === 'ready'}
-				{#if tabName === 'bot' && canWrite}
+				{#if tabName === 'bot' && canTrade}
 					<button
 						type="button"
 						class="btn btn-sm btn-outline btn-error mr-3"
@@ -726,12 +739,12 @@
 					<button type="button" class="btn btn-sm" onclick={clickCalcProfits}>
 						{m.update_profits()}
 					</button>
-					{#if entryJobs.length > 0}
+					{#if canWrite && entryJobs.length > 0}
 						<button type="button" class="btn btn-sm btn-primary" onclick={openEntryForm}>
 							<Icon name="plus" class="size-4" />{m.open_order()}
 						</button>
 					{/if}
-				{:else if tabName === 'position' && canWrite}
+				{:else if tabName === 'position' && canTrade}
 					<button
 						type="button"
 						class="btn btn-sm btn-outline btn-error"
@@ -826,9 +839,12 @@
 
 	{#if tabName === 'bot'}
 		<Disclosure variant="panel" open storageKey="order-summary" title={m.order_diagnostics()}>
-			{#key JSON.stringify([$acc.account, $acc.url, summaryRev])}
-				<TradeSummary auto request={loadTradeSummary} />
-			{/key}
+			<!-- the summary follows page 1 loads (summaryRev): mounting it earlier would ask for it again -->
+			{#if summaryRev}
+				{#key JSON.stringify([$acc.account, $acc.url, summaryRev])}
+					<TradeSummary auto request={loadTradeSummary} />
+				{/key}
+			{/if}
 		</Disclosure>
 
 		<Panel title={m.bot_orders()} flush>
@@ -984,7 +1000,7 @@
 										<button type="button" class="btn btn-ghost btn-xs" onclick={() => showOrder(i)}>
 											{m.details()}
 										</button>
-										{#if canWrite && order.status < 4}
+										{#if canTrade && order.status < 4}
 											<button
 												type="button"
 												class="btn btn-ghost btn-xs text-error"
@@ -1054,7 +1070,6 @@
 						submitSearch();
 					}}
 				>
-					{#if exFilter}<span class="text-xs text-info">{exFilter}</span>{/if}
 					<select class="select select-sm w-28" aria-label={m.side()} bind:value={search.dirt}>
 						<option value="">{m.side()}: {m.all()}</option>
 						<option value="long">{m.long()}</option>
@@ -1224,7 +1239,7 @@
 										<button type="button" class="btn btn-ghost btn-xs" onclick={() => showOrder(i)}>
 											{m.details()}
 										</button>
-										{#if canWrite}
+										{#if canTrade}
 											<button
 												type="button"
 												class="btn btn-ghost btn-xs text-error"
@@ -1270,7 +1285,7 @@
 	lifecycleExchange={detailExchange}
 	{loadLifecycle}
 	actions={selectedOrder &&
-	((canWrite && selectedOrder.status < 4) || botCloseReceipt?.id === String(selectedOrder.id))
+	((canTrade && selectedOrder.status < 4) || botCloseReceipt?.id === String(selectedOrder.id))
 		? orderActions
 		: undefined}
 >
@@ -1283,7 +1298,7 @@
 	<ExgPositionDetail
 		bind:show={showExgPosDetail}
 		pos={selectedExgPos}
-		actions={canWrite ? positionActions : undefined}
+		actions={canTrade ? positionActions : undefined}
 	/>
 {/if}
 
@@ -1570,8 +1585,14 @@
 									</th>
 									<td><SideTag compact side={row.side === 'short' ? 'short' : 'long'} /></td>
 									<td class="num">{fmtAmount(row.quantity)}</td>
-									<td class="num">{fmtAmount(row.notional, 2, 2)}</td>
-									<td class="num {trend(row.pnl)}">{fmtAmount(row.pnl, 4, 2)}</td>
+									<td class="num">
+										{fmtAmount(row.notional, moneyDigits(row.currency), 2)}
+										{#if row.currency}<span class="bb-subtle">{row.currency}</span>{/if}
+									</td>
+									<td class="num {trend(row.pnl)}">
+										{fmtAmount(row.pnl, Math.max(4, moneyDigits(row.currency)), 2)}
+										{#if row.currency}<span class="bb-subtle">{row.currency}</span>{/if}
+									</td>
 								</tr>
 							{/each}
 						</tbody>
@@ -1587,7 +1608,7 @@
 				>
 				<button
 					class="btn btn-sm btn-error"
-					disabled={closeSubmitting || !canWrite || !closeReview.items?.length}
+					disabled={closeSubmitting || !canTrade || !closeReview.items?.length}
 					onclick={submitClose}
 				>
 					{#if closeSubmitting}<span class="loading loading-spinner loading-xs" aria-hidden="true"

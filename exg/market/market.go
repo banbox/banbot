@@ -166,7 +166,9 @@ func (m *MarketCtx) Params(params map[string]interface{}) map[string]interface{}
 // Accepts applies the market's instrument filter on the identity fields of an instrument. An empty Kinds list
 // falls back to the contract forms the venue market type (Type) can list: spot and margin list spot instruments,
 // linear and inverse list perps and dated futures, option lists options; no Type = every kind.
-func (m *MarketCtx) Accepts(asset, kind, quote, settle string) bool {
+// A linear or inverse Type also bounds the margining: the two share a venue and contract kinds, so without this an
+// instrument would be claimed by whichever of the two markets comes first.
+func (m *MarketCtx) Accepts(asset, kind string, inverse bool, quote, settle string) bool {
 	if m == nil {
 		return false
 	}
@@ -179,6 +181,11 @@ func (m *MarketCtx) Accepts(asset, kind, quote, settle string) bool {
 	}
 	if len(kinds) > 0 && !slices.Contains(kinds, kind) {
 		return false
+	}
+	if m.Type == banexg.MarketLinear || m.Type == banexg.MarketInverse {
+		if form := MarketTypeOf(kind, inverse); (form == banexg.MarketLinear || form == banexg.MarketInverse) && form != m.Type {
+			return false
+		}
 	}
 	if len(m.Quotes) > 0 && !slices.Contains(m.Quotes, quote) {
 		return false

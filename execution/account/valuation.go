@@ -64,9 +64,8 @@ func ValueSnapshot(snapshot ledger.AccountSnapshot, in ValuationInput) Valuation
 			absN = -absN
 		}
 		if absN > 0 && !inst.IsOption() && costBasis.IsPositive() {
-			denom := dnum.NewFromInt(absN).Mul(inst.QuantityStep).Mul(inst.ContractSize)
-			if denom.IsPositive() {
-				m := costBasis.Div(denom)
+			if inst.QuantityStep.IsPositive() && inst.ContractSize.IsPositive() {
+				m := inst.AveragePrice(absN, costBasis)
 				if inst.ValidMark(m) {
 					marks[inst.ID] = m
 					return m

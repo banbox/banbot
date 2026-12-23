@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { lifecycleText } from '$lib/dash/lifecycle-labels';
 	import { getContext, onMount } from 'svelte';
 	import { agentContext, type SetAgentContext } from '$lib/agent/api';
 	import { pageDraft } from '$lib/agent/context';
@@ -10,7 +11,7 @@
 	import { fmtTime, formatLogTimes } from '$lib/dateutil';
 	import { displayTimezone } from '$lib/stores/timezone';
 	import { getLocale, localizeHref } from '$lib/paraglide/runtime.js';
-	import { getApi, postApi, type ApiResult } from '$lib/netio';
+	import { getApi, postApi, withData, type ApiResult } from '$lib/netio';
 	import { getTrials, listTasks, type Task, type Trial } from '$lib/optimize/api';
 	import type { BtTask } from '$lib/dev/types';
 	import Icon from '$lib/Icon.svelte';
@@ -127,6 +128,14 @@
 					)
 				)
 			: undefined
+	);
+	// the account(s) the header and confirmations name; a multi-market deployment picks one per market
+	const paperNames = $derived(
+		multi
+			? [...new Set([paperPick?.account, ...Object.values(paperPick?.accounts ?? {})])]
+					.filter(Boolean)
+					.join(' + ')
+			: account
 	);
 	const request = $derived(
 		previewRequest(
@@ -291,7 +300,7 @@
 	async function loadOptions() {
 		loadingOptions = true;
 		optionsError = '';
-		const result = await getApi(`${api}/options`);
+		const result = await withData(getApi(`${api}/options`));
 		loadingOptions = false;
 		if (result.code !== 200 || !result.data) {
 			optionsError = errorText(result);
@@ -384,7 +393,7 @@
 		const key = requestKey;
 		clearPaper();
 		workingPaper = true;
-		const result = await postApi(`${api}/preview`, request);
+		const result = await withData(postApi(`${api}/preview`, request));
 		workingPaper = false;
 		if (key !== requestKey) return;
 		if (result.code === 200 && result.data) paperResult = { key, data: result.data };
@@ -402,12 +411,14 @@
 		const id = preview.id;
 		clearLive();
 		workingLive = true;
-		const result = await postApi(`${api}/live-preview`, {
-			id,
-			account: target.account,
-			...(target.accounts ? { accounts: target.accounts } : {}),
-			env
-		});
+		const result = await withData(
+			postApi(`${api}/live-preview`, {
+				id,
+				account: target.account,
+				...(target.accounts ? { accounts: target.accounts } : {}),
+				env
+			})
+		);
 		workingLive = false;
 		if (preview?.id !== id) return;
 		if (result.code === 200 && result.data) liveResult = result.data;
@@ -417,7 +428,7 @@
 	async function loadRuns(selectDefault = false) {
 		loadingRuns = true;
 		runsError = '';
-		const result = await getApi(`${api}/runs`);
+		const result = await withData(getApi(`${api}/runs`), (rsp) => rsp.items);
 		if (!mounted) return;
 		loadingRuns = false;
 		if (result.code !== 200 || !Array.isArray(result.data)) {
@@ -443,7 +454,7 @@
 		if (!id || (refreshing && !force)) return;
 		const pending = ++runRequest;
 		refreshing = true;
-		const result = await getApi(`${api}/run`, { id });
+		const result = await withData(getApi(`${api}/run`, { id }));
 		if (!mounted || pending !== runRequest || runId !== id) return;
 		refreshing = false;
 		if (result.code !== 200 || !result.data) {
@@ -475,7 +486,7 @@
 		actionError = '';
 		++runRequest;
 		refreshing = false;
-		const result = await postApi(`${api}/${kind}`, { id });
+		const result = await withData(postApi(`${api}/${kind}`, { id }));
 		if (!mounted) return;
 		action = undefined;
 		if (result.code !== 200) {
@@ -521,7 +532,7 @@
 		if (!preview?.can_start || action) return;
 		if (
 			!(await modals.confirm(
-				m.dev_deploy_confirm_start({ account, port: port ?? '' }),
+				m.dev_deploy_confirm_start({ account: paperNames, port: port ?? '' }),
 				m.deploy_start()
 			))
 		)
@@ -624,7 +635,7 @@
 		<div>
 			<dt>{m.account()}</dt>
 			<dd>
-				{#if account}<span class="font-medium wrap-anywhere">{account}</span>{:else}<span
+				{#if paperNames}<span class="font-medium wrap-anywhere">{paperNames}</span>{:else}<span
 						class="bb-subtle">{m.dev_deploy_not_selected()}</span
 					>{/if}
 			</dd>
@@ -998,7 +1009,7 @@
 						<a class="link link-primary" href="#runs-title">{m.deploy_runs()}</a>
 					{:else}
 						<p class="mr-auto min-w-0 flex-1 basis-64 bb-muted">
-							{m.dev_deploy_start_note({ account, port: port ?? '' })}
+							{m.dev_deploy_start_note({ account: paperNames, port: port ?? '' })}
 						</p>
 						<button
 							type="button"
@@ -1263,7 +1274,7 @@
 								<ul class="mt-2 space-y-1 text-[0.8125rem]">
 									{#each section.lifecycle.current.events as event, _i (_i)}
 										<li class="flex flex-wrap justify-between gap-x-3 wrap-anywhere">
-											<span>{event.kind} · {event.result}</span>
+											<span>{lifecycleText(event.kind, event.result)}</span>
 											{#if event.at_ms}<time class="num bb-subtle"
 													>{fmtTime(event.at_ms, $displayTimezone)}</time
 												>{/if}

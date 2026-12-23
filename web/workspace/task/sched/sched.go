@@ -6,6 +6,7 @@ package sched
 
 import (
 	"context"
+	"errors"
 
 	"os/exec"
 	"sync"
@@ -64,6 +65,7 @@ type Scheduler struct {
 	running map[int64]*exec.Cmd
 	cache   map[int64]*progressCache
 	cancels map[int64]context.CancelFunc
+	held    map[int64]*Lease // execution leases of the rows waiting in this process's queue
 	queue   chan *ormu.Task
 	maint   maintenanceHost
 }
@@ -76,21 +78,67 @@ type progressCache struct {
 // New creates a Scheduler. Start must be called to dispatch queued backtests.
 func New(deps Deps) *Scheduler {
 	return &Scheduler{deps: deps, running: map[int64]*exec.Cmd{}, cache: map[int64]*progressCache{}, cancels: map[int64]context.CancelFunc{},
-		queue: make(chan *ormu.Task, queueSize)}
+		held: map[int64]*Lease{}, queue: make(chan *ormu.Task, queueSize)}
 }
 
 // Queue is the channel of backtest rows waiting for a slot.
 func (s *Scheduler) Queue() chan *ormu.Task { return s.queue }
 
-// Enqueue offers a freshly stored backtest row to the scheduler. It returns false when the server
+// Enqueue offers a stored backtest row to the scheduler. The row's execution lease is held while it
+// waits, so another process sharing the data directory cannot take it over; a row whose lease is
+// already held belongs to that owner and is not queued again. It returns false when the server
 // is shutting down before the row could be queued; the row stays queued in the database and is
 // picked up by a later run.
 func (s *Scheduler) Enqueue(task *ormu.Task) bool {
+	lease, err := s.Acquire(task.ID)
+	if errors.Is(err, ErrExecuting) {
+		return true
+	}
+	if err != nil {
+		// The dispatcher takes the lease again before running and reports a persistent failure.
+		s.logger().Warn("lock queued backtest", zap.Int64("task_id", task.ID), zap.Error(err))
+	}
+	return s.push(task, lease)
+}
+
+// push sends a row to the dispatcher together with the lease (nil: none) that marks it as ours.
+func (s *Scheduler) push(task *ormu.Task, lease *Lease) bool {
+	if lease != nil {
+		s.mu.Lock()
+		s.held[task.ID] = lease
+		s.mu.Unlock()
+	}
 	select {
 	case <-s.deps.Ctx.Done():
+		s.release(task.ID)
 		return false
 	case s.queue <- task:
 		return true
+	}
+}
+
+// takeHeld removes and returns the queue lease of a task, or nil.
+func (s *Scheduler) takeHeld(id int64) *Lease {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	lease := s.held[id]
+	delete(s.held, id)
+	return lease
+}
+
+func (s *Scheduler) release(id int64) {
+	if lease := s.takeHeld(id); lease != nil {
+		lease.Close()
+	}
+}
+
+func (s *Scheduler) releaseAll() {
+	s.mu.Lock()
+	held := s.held
+	s.held = map[int64]*Lease{}
+	s.mu.Unlock()
+	for _, lease := range held {
+		lease.Close()
 	}
 }
 
@@ -126,6 +174,7 @@ func (s *Scheduler) Start() {
 	s.deps.Wg.Add(1)
 	goroutine.Detached("sched.Scheduler.Start", func() {
 		defer s.deps.Wg.Done()
+		defer s.releaseAll()
 		for {
 			var task *ormu.Task
 			select {
@@ -138,6 +187,7 @@ func (s *Scheduler) Start() {
 			}
 			// Only rows still waiting are started.
 			if task.Status != int64(ormu.BtStatusInit) {
+				s.release(task.ID)
 				continue
 			}
 			s.mu.Lock()

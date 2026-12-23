@@ -11,6 +11,7 @@ import (
 
 	"github.com/banbox/banbot/biz"
 	"github.com/banbox/banbot/orm"
+	ormFin "github.com/banbox/banbot/orm/fin"
 	"github.com/banbox/banbot/strat"
 	"github.com/banbox/banbot/strat/engine"
 )
@@ -36,6 +37,8 @@ func (r *Runtime) BindFactorTSJobs(jobs []*strat.StratJob, subs []*series.DataSu
 		}
 	}
 	groups := map[strat.EnvKey]map[string]*strat.StratJob{}
+	var plain []*strat.StratJob
+	claimed := map[string]bool{}
 	infos := map[string]map[strat.JobKey]*strat.StratJob{}
 	for _, job := range jobs {
 		if err := r.checkTSJob(job, subs, bridge); err != nil {
@@ -57,20 +60,47 @@ func (r *Runtime) BindFactorTSJobs(jobs []*strat.StratJob, subs []*series.DataSu
 		if job.DataHub == nil {
 			job.DataHub = strat.NewDataHub()
 		}
-		jobSubs := subs
-		if job.Strat.OnDataSubs != nil {
-			var err error
-			if jobSubs, err = expandTSJobSubs(job, &subs); err != nil {
-				return err
+		if job.Strat.OnDataSubs == nil {
+			plain = append(plain, job)
+			continue
+		}
+		jobSubs, err := expandTSJobSubs(job, &subs)
+		if err != nil {
+			return err
+		}
+		for _, sub := range jobSubs {
+			if sub != nil && sub.Ins != nil {
+				claimed[series.DataSubKey(sub.Source, sub.Ins.ID, sub.TimeFrame)] = true
 			}
 		}
-		if !engine.Of(job).Eng().HasDerivedSubscriptions() {
-			if err := r.Strategies.ConfigureDerivedJob(r.defaultAccount, job, jobSubs); err != nil {
-				return err
-			}
+		if err := r.configureTSJobData(job, jobSubs); err != nil {
+			return err
 		}
-		job.DataHub.Configure(jobSubs)
 		if err := registerTSJobSubs(infos, job, jobSubs, subs); err != nil {
+			return err
+		}
+	}
+	// Without OnDataSubs a job reads its own instrument only, as in a backtest: its K-line of the job
+	// timeframe (delivered through the job map, so it needs no side-input registration) plus the other
+	// streams an explicit binding lists for it that no job declared for itself.
+	for _, job := range plain {
+		var own, side []*series.DataSub
+		for _, sub := range subs {
+			if sub.Ins.ID != job.Ins.ID {
+				continue
+			}
+			if orm.NormalizeSeriesSource(sub.Source) == orm.SeriesSourceKline {
+				if sub.TimeFrame == job.TimeFrame {
+					own = append(own, sub)
+				}
+			} else if !claimed[series.DataSubKey(sub.Source, sub.Ins.ID, sub.TimeFrame)] {
+				own, side = append(own, sub), append(side, sub)
+			}
+		}
+		if err := r.configureTSJobData(job, own); err != nil {
+			return err
+		}
+		if err := registerTSJobSubs(infos, job, side, subs); err != nil {
 			return err
 		}
 	}
@@ -81,6 +111,17 @@ func (r *Runtime) BindFactorTSJobs(jobs []*strat.StratJob, subs []*series.DataSu
 		r.Strategies.SetInfoJobMap(r.defaultAccount, key, slices.Collect(maps.Values(jobs))...)
 	}
 	return r.activateTSManager(jobs, subs)
+}
+
+// configureTSJobData binds the derived declarations of a job and configures its data hub for them.
+func (r *Runtime) configureTSJobData(job *strat.StratJob, jobSubs []*series.DataSub) error {
+	if !engine.Of(job).Eng().HasDerivedSubscriptions() {
+		if err := r.Strategies.ConfigureDerivedJob(r.defaultAccount, job, jobSubs); err != nil {
+			return err
+		}
+	}
+	job.DataHub.Configure(jobSubs)
+	return nil
 }
 
 // checkTSJob validates one configured job against the runtime, its bridge and the live subscriptions.
@@ -103,23 +144,40 @@ func (r *Runtime) checkTSJob(job *strat.StratJob, subs []*series.DataSub, bridge
 	return nil
 }
 
-// expandTSJobSubs asks the strategy for its data subscriptions and binds derived ones; the legs of a
-// derived subscription are appended to the shared live subscriptions until the job holds derived ones.
+// expandTSJobSubs asks the strategy for its data subscriptions and normalizes them as a backtest does
+// (strat.CollectDataSubs): push streams and point-in-time views have no feed, and a subscription without
+// an instrument is of the job's own. Derived ones are bound; their legs are appended to the shared live
+// subscriptions until the job holds derived ones.
 func expandTSJobSubs(job *strat.StratJob, subs *[]*series.DataSub) ([]*series.DataSub, error) {
 	var expanded []*series.DataSub
 	for _, sub := range job.Strat.OnDataSubs(job) {
-		if sub == nil || sub.Source != orm.SeriesSourceDerived {
+		if sub == nil {
 			expanded = append(expanded, sub)
 			continue
 		}
-		bound, legs, err := engine.Of(job).Eng().ExpandDerivedSub(sub)
-		if err != nil {
-			return nil, err
+		if _, push := strat.WsSubKind(sub); push || ormFin.IsFinSource(sub.Source) {
+			continue
 		}
-		if !engine.Of(job).Eng().HasDerivedSubscriptions() {
-			*subs = append(*subs, legs...)
+		if sub.Source == orm.SeriesSourceDerived {
+			bound, legs, err := engine.Of(job).Eng().ExpandDerivedSub(sub)
+			if err != nil {
+				return nil, err
+			}
+			if !engine.Of(job).Eng().HasDerivedSubscriptions() {
+				*subs = append(*subs, legs...)
+			}
+			expanded = append(expanded, bound)
+			continue
 		}
-		expanded = append(expanded, bound)
+		if sub.Ins == nil || sub.Source == "" {
+			clone := *sub
+			if clone.Ins == nil {
+				clone.Ins = job.Ins
+			}
+			clone.Source = orm.NormalizeSeriesSource(clone.Source)
+			sub = &clone
+		}
+		expanded = append(expanded, sub)
 	}
 	return expanded, nil
 }

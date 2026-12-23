@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { registerHooks } from 'node:module';
 import test from 'node:test';
 import { get, writable } from 'svelte/store';
-import { canVerifyApproval } from '../src/lib/dash/approval-reconciliation.ts';
+import { canVerifyApproval, canRejectApproval } from '../src/lib/dash/approval-reconciliation.ts';
 
 const needsReview = {
 	conclusion: 'needs_review',
@@ -102,4 +102,17 @@ test('the approval API keeps verification available during a block and ignores s
 		hooks.deregister();
 		delete globalThis.approvalTestApi;
 	}
+});
+
+test('an administrator can still reject while approvals are blocked', () => {
+	// kill switch tripped: can_approve is false for everyone, can_verify still marks the administrator
+	const blocked = { can_approve: false, can_verify: true };
+	assert.equal(canRejectApproval(blocked, 'pending', 'ban', 'guest'), true);
+	assert.equal(canRejectApproval(blocked, 'pending', 'guest', 'guest'), false);
+	assert.equal(canRejectApproval(blocked, 'succeeded', 'ban', 'guest'), false);
+	assert.equal(
+		canRejectApproval({ can_approve: false, can_verify: false }, 'pending', 'trader', 'guest'),
+		false
+	);
+	assert.equal(canRejectApproval(undefined, 'pending', 'ban', 'guest'), false);
 });

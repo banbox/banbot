@@ -295,7 +295,9 @@ func contextualKlineOperationError(operation, pair, timeFrame string, startMS, e
 	if strings.TrimSpace(opErr.Message()) == "" {
 		return errs.NewMsg(core.ErrRunTime, "%s failed with empty error code=%d", context, opErr.Code)
 	}
-	return errs.NewFull(opErr.Code, opErr, "%s", context)
+	wrapped := errs.NewFull(opErr.Code, opErr, "%s", context)
+	wrapped.Data = opErr.Data // a rate limit's Retry-After
+	return wrapped
 }
 
 func nextFetchSince(curSince int64, curSize int, tfMSecs int64, clean []*banexg.Kline) int64 {

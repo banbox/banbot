@@ -279,8 +279,8 @@ func (t toolset) activate(ctx context.Context, a changeArgs, _ *mcp.Source) (any
 		return nil, storeErr(err, "name")
 	}
 	act := Activation{Symbols: a.Symbols, Timeframes: a.Timeframes, Cron: a.Cron}
-	return t.change(ctx, e, "activate_script", "activate", v, act, a.IdempotencyKey, a.ConfirmFingerprint, func() error {
-		return e.Registry.Activate(ctx, v, act)
+	return t.change(ctx, e, "activate_script", "activate", v, act, a.IdempotencyKey, a.ConfirmFingerprint, func(bound Activation) error {
+		return e.Registry.Activate(ctx, v, bound)
 	})
 }
 
@@ -307,7 +307,7 @@ func (t toolset) rollback(ctx context.Context, a rollbackArgs, _ *mcp.Source) (a
 		return nil, storeErr(err, "to_version")
 	}
 	act := Activation{Symbols: cur.Symbols, Timeframes: cur.Timeframes, Cron: cur.Cron}
-	return t.change(ctx, e, "rollback_script", "rollback", v, act, a.IdempotencyKey, a.ConfirmFP, func() error {
+	return t.change(ctx, e, "rollback_script", "rollback", v, act, a.IdempotencyKey, a.ConfirmFP, func(Activation) error {
 		return e.Registry.Rollback(ctx, v)
 	})
 }
@@ -327,12 +327,12 @@ func (t toolset) disable(ctx context.Context, a disableArgs, _ *mcp.Source) (any
 	v := Version{Name: cur.Name, Version: cur.Version, Hash: cur.Hash, Slot: cur.Slot}
 	v.Meta.Capabilities = cur.Capabilities
 	act := Activation{Symbols: cur.Symbols, Timeframes: cur.Timeframes, Cron: cur.Cron}
-	return t.change(ctx, e, "disable_script", "disable", v, act, a.IdempotencyKey, a.ConfirmFP, func() error {
+	return t.change(ctx, e, "disable_script", "disable", v, act, a.IdempotencyKey, a.ConfirmFP, func(Activation) error {
 		return e.Registry.Disable(ctx, a.Name)
 	})
 }
 
-func (t toolset) change(ctx context.Context, e *Env, tool, kind string, v Version, act Activation, key, confirm string, apply func() error) (any, error) {
+func (t toolset) change(ctx context.Context, e *Env, tool, kind string, v Version, act Activation, key, confirm string, apply func(Activation) error) (any, error) {
 	who, err := e.principal(ctx)
 	if err != nil {
 		return nil, err
@@ -391,7 +391,8 @@ func (t toolset) change(ctx context.Context, e *Env, tool, kind string, v Versio
 		case e.Approver != nil:
 			out, err := e.Approver.Request(ctx, ApprovalRequest{Kind: kind, Name: v.Name, Version: v.Version, Hash: v.Hash,
 				Fingerprint: fp, Reasons: dec.Reasons, Hints: dec.PreviewHints, Principal: who, Idempotency: key,
-				Account: act.Account, Apply: func(c context.Context) error { return apply() },
+				Symbols: act.Symbols, Timeframes: act.Timeframes, Cron: act.Cron, Capabilities: caps,
+				Account: act.Account, Apply: func(c context.Context) error { return apply(act) },
 				Recheck: func(context.Context) (string, error) {
 					return Fingerprint(e.Kind, kind, v, bind()), nil
 				}})
@@ -411,7 +412,7 @@ func (t toolset) change(ctx context.Context, e *Env, tool, kind string, v Versio
 		e.audit(ctx, ev)
 		return preview, nil
 	}
-	if err := apply(); err != nil {
+	if err := apply(act); err != nil {
 		ev.Outcome, ev.Detail = "error", boundedMsg(err.Error())
 		e.audit(ctx, ev)
 		return nil, storeErr(err, "name")

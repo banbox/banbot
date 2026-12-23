@@ -429,7 +429,7 @@ func (c *orderCheck) planOpen() (OrderPlan, error) {
 		return reject(rule.BelowMinQty)
 	}
 	plan.Steps, plan.Qty = steps, bi.Quantity(steps)
-	if rs == nil && price > 0 && bi.Notional(steps, dnum.NewFromFloat(price)).LessThan(bi.MinNotional) {
+	if rs == nil && price > 0 && bi.BelowMinNotional(steps, dnum.NewFromFloat(price)) {
 		return reject(rule.BelowMinNotional)
 	}
 	send := rule.OffsetNone

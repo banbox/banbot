@@ -128,3 +128,13 @@ func TestSummarizeTradesRequiresCommonQuoteCurrency(t *testing.T) {
 		}
 	}
 }
+
+// Orders stored without a ledger currency count as the base currency, as they do in the profit statistics.
+func TestSummarizeTradesInCountsUnrecordedCurrencyAsBase(t *testing.T) {
+	order := closedSummaryOrder(1000, 2000, -1)
+	order.ledger = nil
+	got := SummarizeTradesIn([]*InOutOrder{order}, &BaseConv{Base: "USDT"})
+	if len(got.Drawdowns) != 1 || got.Drawdowns[0].Depth != 1 || len(got.FXUnavailable) != 0 {
+		t.Fatalf("summary = %+v", got)
+	}
+}

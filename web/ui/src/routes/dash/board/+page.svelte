@@ -13,6 +13,7 @@
 	} from '$lib/dash/operation-receipt';
 	import { localizeHref } from '$lib/paraglide/runtime';
 	import { getExecutionStatus, watchDashboard, type ExecutionStatus } from '$lib/dash/events';
+	import { progressView } from '$lib/dash/progress-view';
 	import Lifecycle from '../../../lib/dash/Lifecycle.svelte';
 	import AccountSnapshotView from '$lib/dash/AccountSnapshot.svelte';
 	import PositionMode from '$lib/dash/PositionMode.svelte';
@@ -23,7 +24,7 @@
 		type AccountSnapshot
 	} from '$lib/dash/account-snapshot';
 	import { fmtTime, getUTCStamp } from '$lib/dateutil';
-	import { fmtAmount } from '$lib/common';
+	import { fmtAmount, moneyDigits } from '$lib/common';
 	import Icon from '$lib/Icon.svelte';
 	import ConnectHint from '$lib/ai/ConnectHint.svelte';
 	import { EmptyState, Kpi, PageHeader, Panel, PnlCurve, Skeleton } from '$lib/ui';
@@ -136,8 +137,12 @@
 	// Per-currency snapshot with positions; null while the back end has none (legacy per-coin rows then)
 	let snapshot = $state<AccountSnapshot | null>(null);
 	let execution = $state<ExecutionStatus | null>(null);
+	let executionFailed = $state(false);
+	const progress = $derived(progressView(execution, executionFailed));
 	const alerts = $derived(liveAlerts(execution));
 	const snapshotTotal = $derived(snapshot ? baseTotal(snapshot) : null);
+	// account money: coin-settled accounts need more than cents
+	const moneyMax = $derived(moneyDigits(execution?.currency ?? snapshot?.base));
 	const alertTitles = {
 		settlement: m.mm_alert_settlement,
 		order_halt: m.mm_alert_order_halt,
@@ -148,8 +153,10 @@
 		order_halt: (detail: string) => m.mm_alert_order_halt_hint({ detail }),
 		roll_failed: (detail: string) => m.mm_alert_roll_failed_hint({ detail })
 	};
+	// Date.now() is not reactive: tick so an expired pause stops reading as "no entries"
+	let now = $state(getUTCStamp());
 	let entryStatus = $derived(
-		data.allowTradeAt <= getUTCStamp()
+		data.allowTradeAt <= now
 			? m.allow_entry()
 			: m.no_entry_until({ date: fmtTime(data.allowTradeAt, $displayTimezone, true) })
 	);
@@ -159,6 +166,8 @@
 	const canRefreshWallet = $derived(holdsRole($acc.role, 'operate'));
 
 	async function saveAllowEntry() {
+		// a cleared field is null, which would post 0 and lift an existing pause
+		if (delayHours == null || !(delayHours >= 0)) return;
 		const secs = delayHours * 3600;
 		const isCurrent = receiptSession.capture();
 		const rsp = await postAccApi('/delay_entry', { secs });
@@ -182,6 +191,18 @@
 		await loadSnapshot();
 	}
 
+	async function loadExecution(isCurrent: () => boolean = () => true) {
+		const status = await getExecutionStatus();
+		if (!isCurrent()) return;
+		execution = status;
+		executionFailed = status === null;
+	}
+
+	function retryExecution() {
+		executionFailed = false;
+		void loadExecution(receiptSession.capture());
+	}
+
 	async function loadSnapshot(isCurrent: () => boolean = () => true) {
 		const response = await getAccApi('/account_snapshot');
 		if (!isCurrent()) return;
@@ -189,6 +210,7 @@
 	}
 
 	onMount(() => {
+		const clock = setInterval(() => (now = getUTCStamp()), 5000);
 		const unsubscribe = acc.subscribe((account) => {
 			if (receiptSession.select(account)) timingReceipt = walletReceipt = undefined;
 			selectCurveAccount(account.id);
@@ -196,6 +218,7 @@
 		return () => {
 			receiptSession.select();
 			unsubscribe();
+			clearInterval(clock);
 			clearTimeout(curveTimer);
 			curveRequest++;
 		};
@@ -229,7 +252,7 @@
 		resume_entries: m.approvals_action_resume
 	};
 
-	const entryAllowed = $derived(data.allowTradeAt <= getUTCStamp());
+	const entryAllowed = $derived(data.allowTradeAt <= now);
 	const envText = $derived(
 		data.env === 'dry_run'
 			? m.env_dry_run()
@@ -244,8 +267,8 @@
 		return markets.map((item) => `${item.trade_venue || item.data_venue}.${item.label}`).join(', ');
 	}
 
-	function signed(value: number, digits: number) {
-		return (value > 0 ? '+' : '') + fmtAmount(value, digits, digits);
+	function signed(value: number, digits: number, max: number = digits) {
+		return (value > 0 ? '+' : '') + fmtAmount(value, max, digits);
 	}
 	const signedPct = (value: number) => signed(value, 1) + '%';
 	/** CPU/RAM usage colouring: warn above 80%, error above 95% */
@@ -379,11 +402,7 @@
 				if (!isCurrent()) return;
 				const requests: Promise<void>[] = [];
 				if (changed.has('execution')) {
-					requests.push(
-						getExecutionStatus().then((status) => {
-							if (isCurrent()) execution = status;
-						})
-					);
+					requests.push(loadExecution(isCurrent));
 				}
 				if (changed.has('orders') || changed.has('balance')) {
 					requests.push(
@@ -489,9 +508,9 @@
 		{#if execution?.equity != null}
 			<Kpi
 				label={m.exec_equity()}
-				value={fmtAmount(execution.equity, 2, 2)}
+				value={fmtAmount(execution.equity, moneyMax, 2)}
 				sub={execution.available != null
-					? `${m.exec_available()} ${fmtAmount(execution.available, 2, 2)} ${execution.currency ?? ''}`
+					? `${m.exec_available()} ${fmtAmount(execution.available, moneyMax, 2)} ${execution.currency ?? ''}`
 					: execution.currency}
 			/>
 		{:else}
@@ -499,10 +518,10 @@
 				label={snapshot ? m.mm_base_total({ base: snapshot.base }) : m.wallet_total()}
 				value={snapshotTotal
 					? snapshotTotal.value != null
-						? fmtAmount(snapshotTotal.value, 2, 2)
+						? fmtAmount(snapshotTotal.value, moneyMax, 2)
 						: '-'
 					: balanceState === 'ready'
-						? fmtAmount(data.balanceTotal, 2, 2)
+						? fmtAmount(data.balanceTotal, moneyMax, 2)
 						: '-'}
 				sub={snapshotTotal?.missing.length
 					? m.mm_total_unavailable({ currencies: snapshotTotal.missing.join(', ') })
@@ -515,13 +534,13 @@
 		{/if}
 		<Kpi
 			label={m.dashm_kpi_total_pnl()}
-			value={statsLoaded ? signed(data.allProfitSum, 2) : null}
+			value={statsLoaded ? signed(data.allProfitSum, 2, moneyMax) : null}
 			trend={statsLoaded ? data.allProfitSum : null}
 			sub={statsLoaded ? `${m.total_profit_rate()} ${signedPct(data.allProfitPctSum)}` : undefined}
 		/>
 		<Kpi
 			label={m.dashm_kpi_closed_pnl()}
-			value={statsLoaded ? signed(data.doneProfitSum, 2) : null}
+			value={statsLoaded ? signed(data.doneProfitSum, 2, moneyMax) : null}
 			trend={statsLoaded ? data.doneProfitSum : null}
 			sub={statsLoaded ? `${m.total_profit_rate()} ${signedPct(data.doneProfitPctSum)}` : undefined}
 		/>
@@ -530,12 +549,12 @@
 			hint={m.board_max_dd_tip()}
 			value={statsLoaded ? `${fmtAmount(data.maxDrawdownPct, 1, 1)}%` : null}
 			tone={statsLoaded && data.maxDrawdownPct > 0 ? 'danger' : 'neutral'}
-			sub={statsLoaded ? fmtAmount(data.maxDrawdownVal, 2, 2) : undefined}
+			sub={statsLoaded ? fmtAmount(data.maxDrawdownVal, moneyMax, 2) : undefined}
 		/>
 		<Kpi
 			label={m.board_kpi_expectancy()}
 			hint={m.board_expectancy_tip()}
-			value={statsLoaded ? signed(data.expectancy, 2) : null}
+			value={statsLoaded ? signed(data.expectancy, 2, moneyMax) : null}
 			trend={statsLoaded ? data.expectancy : null}
 			sub={statsLoaded
 				? m.board_expectancy_ratio({ v: fmtAmount(data.expectancyRatio, 2, 2) })
@@ -697,7 +716,7 @@
 				count={execution?.strategy_jobs?.length || undefined}
 				flush
 			>
-				{#if execution?.strategy_jobs?.length}
+				{#if progress === 'list' && execution?.strategy_jobs}
 					<div class="bb-scroll-x max-h-[26rem] overflow-auto">
 						<table class="table table-sm table-pin-rows">
 							<thead>
@@ -748,8 +767,12 @@
 							</tbody>
 						</table>
 					</div>
-				{:else if execution == null}
+				{:else if progress === 'loading'}
 					<div class="p-4"><Skeleton lines={3} /></div>
+				{:else if progress === 'error'}
+					<EmptyState tone="error" icon="alert" title={m.ui_load_failed()}>
+						<button type="button" class="btn btn-sm" onclick={retryExecution}>{m.refresh()}</button>
+					</EmptyState>
 				{:else}
 					<EmptyState title={m.no_data()} description={m.dashm_progress_empty()}>
 						<a class="btn btn-sm" href={localizeHref('/dash/strat_job')}>{m.strat_job()}</a>
@@ -851,7 +874,7 @@
 									>{statsLoaded ? signedPct(row.pct) : '-'}</td
 								>
 								<td class="num" class:up={row.val > 0} class:down={row.val < 0}
-									>{statsLoaded ? signed(row.val, 2) : '-'}</td
+									>{statsLoaded ? signed(row.val, 2, moneyMax) : '-'}</td
 								>
 							</tr>
 						{/each}

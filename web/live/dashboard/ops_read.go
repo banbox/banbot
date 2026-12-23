@@ -48,7 +48,7 @@ func (h *Dashboard) RiskSummaryOp() op.Op {
 
 // botAccountOps are the operations bound to the account of the request.
 func (h *Dashboard) BotAccountOps() []op.Op {
-	return slices.Concat([]op.Op{h.RiskSummaryOp(), base.PaletteOp(h, "/palette", h.searchPalette)}, h.ApprovalOps(), h.KillSwitchOps())
+	return slices.Concat([]op.Op{h.RiskSummaryOp(), base.PaletteOp(h, "/palette", h.searchPalette)}, h.ApprovalOps(), h.KillSwitchOps(), h.RiskFreezeOps())
 }
 
 // mountBotOps registers the operation routes of the /api/bot group (and the series reads under kline).

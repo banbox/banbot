@@ -102,8 +102,8 @@ func TestEnsureListDatesSeparatesDefaultAndExplicitStates(t *testing.T) {
 	if err := EnsureListDatesWithStateAndOptions(context.Background(), sess, nil, exchange, map[int32]*orm.Instrument{sid: defaultInput}, nil, storagetest.TestKlineOptions(storage)); err == nil {
 		t.Fatal("listing-date discovery without a symbol state was accepted")
 	}
-	if got := exchange.Calls.Load(); got != 2 {
-		t.Fatalf("FetchOHLCV calls = %d, want one per state", got)
+	if got := exchange.Calls.Load(); got != 4 {
+		t.Fatalf("FetchOHLCV calls = %d, want one daily and one minute fetch per state", got)
 	}
 	if explicitInput.ListMs != 0 || defaultInput.ListMs != 0 {
 		t.Fatalf("caller inputs were mutated: explicit=%+v default=%+v", explicitInput, defaultInput)

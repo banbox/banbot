@@ -176,6 +176,12 @@ func paperFundingPolicy(policy string, allowEmpty bool) bool {
 	return policy == config.FundingVenueRate || policy == config.FundingExplicitZero || allowEmpty && policy == ""
 }
 
+// inverseBaseError refuses a coin-margined account whose base_currency is not its settlement currency. base_currency
+// is one value per configuration, so contracts settled in another coin need their own configuration and process.
+func inverseBaseError(account, settlement, base string) error {
+	return fmt.Errorf("time-series execution: account %s holds coin-margined contracts settled in %s: set base_currency: %s and write stake_amount and wallet_amounts in %s (base_currency %s amounts are not converted; contracts settled in another coin need their own configuration)", account, settlement, settlement, settlement, base)
+}
+
 // completeTimeSeriesAccount finishes a time-series account declaration once its instruments are resolved
 // (bindingUnits): the capital is the wallet amount in the account's settlement currency, and the funding policy is
 // decided from the account's own units when it is not written: required-stream for a real account holding
@@ -195,6 +201,11 @@ func completeTimeSeriesAccount(root *config.Config, c *runner.Config) error {
 	funding := false
 	for _, unit := range c.Execution.Instruments {
 		funding = funding || unit.HasPerpetualFunding()
+		// EnterReq amounts (stake_amount, LegalCost) are in base_currency, but the time-series owner sizes orders
+		// in the settlement currency without FX conversion: a coin-margined account quoted in USD would order in coin.
+		if unit.IsInverse() && root.BaseCurrency != "" && !strings.EqualFold(root.BaseCurrency, c.Manifest.Currency) {
+			return inverseBaseError(c.AccountID, c.Manifest.Currency, root.BaseCurrency)
+		}
 	}
 	policy := c.Manifest.Costs.FundingPolicy
 	switch {
@@ -417,13 +428,7 @@ func (a *timeSeriesExecutionAssembly) bringUp(ctx context.Context, rt *runtimepk
 			return err
 		}
 	}
-	if err := account.RecoverStartupOrders(ctx, journal); err != nil {
-		return err
-	}
-	if err := a.adapter.RecoverCash(ctx, account); err != nil {
-		return err
-	}
-	if err := account.ReconcileStartup("time-series-live-startup", rt.Clock.TimeMS(), journal); err != nil {
+	if err := startupAccountChecks(ctx, account, a.adapter.RecoverCash, "time-series-live-startup", rt.Clock.TimeMS, journal); err != nil {
 		return err
 	}
 	return account.StartObservedReports(ctx, journal)

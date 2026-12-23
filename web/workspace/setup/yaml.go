@@ -182,7 +182,8 @@ func ProjectYAML(node *yaml.Node, parent string) error {
 		*node = yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: value}
 		return nil
 	}
-	if node.Kind == yaml.ScalarNode && SensitiveValue(node.Value) {
+	if node.Kind == yaml.ScalarNode && (SensitiveValue(node.Value) ||
+		config.SecretScalar(strings.Split(strings.TrimPrefix(parent, "/"), "/"), node.Value)) {
 		node.Value, node.Tag, node.Style = Mask, "!!str", 0
 	}
 	if node.Kind == yaml.MappingNode {

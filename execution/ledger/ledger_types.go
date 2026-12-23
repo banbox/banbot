@@ -136,7 +136,7 @@ func CanonicalID(s string) bool { return s != "" && strings.TrimSpace(s) == s }
 // size × price, or quantity × contract size / price for an inverse contract (rounded half-up to the money
 // scale, because the quotient is not a finite decimal).
 func (i Instrument) Notional(steps int64, price dnum.Dec) dnum.Dec {
-	units := dnum.NewFromInt(steps).Mul(i.QuantityStep).Mul(i.ContractSize)
+	units := i.units(steps)
 	if i.IsInverse() {
 		if !price.IsPositive() {
 			return dnum.Zero
@@ -144,6 +144,74 @@ func (i Instrument) Notional(steps int64, price dnum.Dec) dnum.Dec {
 		return units.DivRound(price, i.MoneyScale)
 	}
 	return units.Mul(price)
+}
+
+// FundingCash is the cash one funding settlement moves for signed steps (positive long): rate x notional rounded
+// to MoneyScale, paid by longs and received by shorts at a positive rate. It is the one rounding rule of funding:
+// the simulated venue (per side) and the account ledger (per lot) both use it, so their cash agrees to the digit.
+func (i Instrument) FundingCash(steps int64, price, rate dnum.Dec) dnum.Dec {
+	return i.Notional(steps, price).Mul(rate).Neg().Round(i.MoneyScale)
+}
+
+// units is the quantity of steps times the contract size: base units of a linear or spot instrument, the face
+// value in the quote currency of an inverse contract.
+func (i Instrument) units(steps int64) dnum.Dec {
+	return dnum.NewFromInt(steps).Mul(i.QuantityStep).Mul(i.ContractSize)
+}
+
+// AveragePrice is the price at which steps cost basis (a sum of Notional values): basis / units, or units /
+// basis for an inverse contract. steps and basis must be positive.
+func (i Instrument) AveragePrice(steps int64, basis dnum.Dec) dnum.Dec {
+	if i.IsInverse() {
+		if !basis.IsPositive() {
+			return dnum.Zero
+		}
+		return i.units(steps).Div(basis)
+	}
+	return basis.Div(i.units(steps))
+}
+
+// StepsForValue is the whole number of steps (rounded toward zero) whose Notional at price does not exceed
+// value, an amount in the settlement currency.
+func (i Instrument) StepsForValue(value, price dnum.Dec) (int64, error) {
+	var units dnum.Dec
+	if i.IsInverse() {
+		units, _ = value.Mul(price).QuoRem(i.units(1), 0)
+	} else {
+		units, _ = value.QuoRem(i.units(1).Mul(price), 0)
+	}
+	return QuantitySteps(units, dnum.NewFromInt(1))
+}
+
+// NotionalExceeds reports whether the Notional of steps at price is above limit, without the rounding of an
+// inverse quotient.
+func (i Instrument) NotionalExceeds(steps int64, price, limit dnum.Dec) bool {
+	if i.IsInverse() {
+		return i.units(steps).GreaterThan(limit.Mul(price))
+	}
+	return i.units(steps).Mul(price).GreaterThan(limit)
+}
+
+// BelowMinNotional reports an order worth less than MinNotional, which is in the quote currency: the face value
+// of an inverse contract (see rule.RuleSet.QuoteValue), else its notional at price.
+func (i Instrument) BelowMinNotional(steps int64, price dnum.Dec) bool {
+	if i.IsInverse() {
+		return i.units(steps).LessThan(i.MinNotional)
+	}
+	return i.Notional(steps, price).LessThan(i.MinNotional)
+}
+
+// OpenPnL is the unrealized profit in the settlement currency of a long or short position of steps entered at
+// entry and marked at mark.
+func (i Instrument) OpenPnL(long bool, steps int64, entry, mark dnum.Dec) dnum.Dec {
+	if i.IsInverse() {
+		return i.Pnl(long, i.Notional(steps, entry), i.Notional(steps, mark))
+	}
+	pnl := i.units(steps).Mul(mark.Sub(entry))
+	if !long {
+		pnl = pnl.Neg()
+	}
+	return pnl
 }
 
 type Plan struct {
@@ -330,6 +398,8 @@ type CashEvent struct {
 	AccountDelta dnum.Dec
 	Postings     []CashPosting
 	AtMS         int64
+	// Detail says why a freezing event was recorded; it is kept with the account's risk-freeze record.
+	Detail string `json:",omitempty"`
 }
 
 type LedgerEntry struct {

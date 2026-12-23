@@ -19,6 +19,7 @@ import (
 	"github.com/banbox/banbot/execution/dnum"
 	"github.com/banbox/banbot/execution/hub"
 	"github.com/banbox/banbot/execution/ledger"
+	storepkg "github.com/banbox/banbot/execution/store"
 	"github.com/banbox/banbot/execution/venue"
 	exgmarket "github.com/banbox/banbot/exg/market"
 
@@ -214,6 +215,9 @@ func newHubAccountFactoryWith(root, leaseDir string, netDisabled, noLifecycle bo
 		}()
 		ruleBound, err := verifyHubInstruments(ctx, exchange, request, &c)
 		if err != nil {
+			if errors.Is(err, storepkg.ErrContractSizeUnits) {
+				err = fmt.Errorf("%w (account directory %s)", err, hubAccountDirectory(root, request.Account))
+			}
 			return binding, err
 		}
 		adapter, err := s.openHubAccount(ctx, root, leaseDir, request, c, exchange, ruleBound)
@@ -332,7 +336,7 @@ func (s *hubSession) shutdown() error {
 // verifyHubInstruments loads the markets and checks every declared instrument against the broker's metadata,
 // re-binding rule-derived descriptors in c; it returns the re-bound ones.
 func verifyHubInstruments(ctx context.Context, exchange banexg.Venue, request hub.HubAccountRegistration, c *HubAccountConfig) ([]ledger.Instrument, error) {
-	if _, err := exchange.LoadMarkets(false, map[string]any{banexg.ParamContext: ctx}); err != nil {
+	if err := loadMarketsAtStart(ctx, exchange); err != nil {
 		return nil, err
 	}
 	var ruleBound []ledger.Instrument
@@ -356,6 +360,10 @@ func verifyHubInstruments(ctx context.Context, exchange banexg.Venue, request hu
 				return nil, err
 			}
 			return nil, errors.New("hub: declared instrument disagrees with normalized exchange metadata")
+		}
+		if storepkg.OldContractUnits(expected, unit.Instrument) {
+			// registered (or declared by a robot not upgraded with the Hub) before amounts were valued as base units
+			return nil, fmt.Errorf("hub: instrument %s declares contract size %s: %w", unit.Instrument.ID, unit.Instrument.ContractSize, storepkg.ErrContractSizeUnits)
 		}
 		if !hubInstrumentMatches(unit.Instrument, expected) {
 			return nil, errors.New("hub: declared instrument disagrees with normalized exchange metadata")
@@ -429,18 +437,24 @@ func (s *hubSession) openHubAccount(ctx context.Context, root, leaseDir string, 
 // is amended after the recovery has brought the ledger to the venue's state (the rules decide against it) and before
 // the venue leverage is applied and the ledger is reconciled.
 func (s *hubSession) startupHubAccount(ctx context.Context, borrow *account.SharedAccountBorrow, adapter ledger.ExecutionAdapter, root string, request hub.HubAccountRegistration, plan hubPlan) error {
-	registered, revision, err := registerHubAccount(ctx, borrow, root, request, plan)
+	retry := func(stage string, op func() error) error { return account.StartupRetry.Do(ctx, stage, op) }
+	var registered *HubAccountConfig
+	var revision int64
+	err := retry("account registration", func() (err error) {
+		registered, revision, err = registerHubAccount(ctx, borrow, root, request, plan)
+		return err
+	})
 	if err != nil {
 		return err
 	}
 	// RegisterAccountQuotes is installed by the market stream below. Startup
 	// inventory recovery does not synthesize prices or adopt raw positions.
-	if err := borrow.RecoverStartupOrders(ctx, s.journal); err != nil {
+	if err := retry("order recovery", func() error { return borrow.RecoverStartupOrders(ctx, s.journal) }); err != nil {
 		return err
 	}
 	live, isLive := adapter.(*venue.BanexgAdapter)
 	if isLive {
-		if err := live.RecoverCash(ctx, borrow); err != nil {
+		if err := retry("cash recovery", func() error { return live.RecoverCash(ctx, borrow) }); err != nil {
 			return err
 		}
 	}
@@ -453,11 +467,13 @@ func (s *hubSession) startupHubAccount(ctx context.Context, borrow *account.Shar
 		return err
 	}
 	if isLive {
-		if err := live.ApplyLeverage(ctx); err != nil {
+		if err := retry("account leverage", func() error { return live.ApplyLeverage(ctx) }); err != nil {
 			return err
 		}
 	}
-	return borrow.ReconcileStartup("hub-startup", time.Now().UnixMilli(), s.journal)
+	return retry("account reconciliation", func() error {
+		return borrow.ReconcileStartup("hub-startup", time.Now().UnixMilli(), s.journal)
+	})
 }
 
 // runHubAccount starts the market stream, the additional registration and the settlement host.

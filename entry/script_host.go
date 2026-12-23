@@ -15,6 +15,7 @@ import (
 	runtimepkg "github.com/banbox/banbot/runtime"
 	"github.com/banbox/banbot/script"
 	"github.com/banbox/banbot/script/hosts"
+	scriptsignal "github.com/banbox/banbot/script/signal"
 	"github.com/banbox/banbot/script/stratjs"
 	"github.com/banbox/banbot/strat"
 	"github.com/banbox/banbot/web/scriptmcp"
@@ -161,13 +162,17 @@ func (r *Root) startScriptHost(trader *runtimepkg.LiveShell) error {
 	if err := installScriptPreAuth(r.kill, sh, deps, sh.host); err != nil {
 		return err
 	}
-	scriptmcp.BindLiveEnv(deps.Trading, &scriptmcp.Env{
-		Kind: "live", Store: sh.backend, Registry: sh.backend,
-		Providers: func(context.Context) script.Providers { return sh.readProviders(deps, 0) },
-	})
-	if _, sErr := runtimepkg.StartScriptSignal(trader, runtimepkg.ScriptSignalOptions{Registry: sh.reg, Store: sh.store}); sErr != nil {
+	// the run log the dashboard's script page reads; signal runs are recorded next to script_run ones
+	runs := scriptmcp.NewRunLog(500)
+	signal, sErr := runtimepkg.StartScriptSignal(trader, runtimepkg.ScriptSignalOptions{Registry: sh.reg, Store: sh.store,
+		Runner: scriptsignal.Options{OnRun: recordSignalRun(runs)}})
+	if sErr != nil {
 		return sErr
 	}
+	scriptmcp.BindLiveEnv(deps.Trading, &scriptmcp.Env{
+		Kind: "live", Runs: runs, Store: sh.backend, Registry: &signalRegistry{Registry: sh.backend, signal: signal},
+		Providers: func(context.Context) script.Providers { return sh.readProviders(deps, 0) },
+	})
 	return nil
 }
 
@@ -261,5 +266,11 @@ func scriptTradeAuthorizer(g *control.ScriptPreAuthGuard) func(stratjs.TradeRequ
 			return nil, err
 		}
 		return resv.Release, nil
+	}
+}
+
+func recordSignalRun(runs *scriptmcp.RunLog) func(scriptsignal.RunReport) {
+	return func(r scriptsignal.RunReport) {
+		runs.AppendRuntime(script.SlotSignal, r.Name, r.Hash, r.TimeMS, r.Duration, r.Result, r.Err)
 	}
 }

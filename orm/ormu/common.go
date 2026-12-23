@@ -9,7 +9,6 @@ func (t *Task) ToMap() map[string]interface{} {
 		"id":          t.ID,
 		"mode":        t.Mode,
 		"args":        t.Args,
-		"config":      t.Config,
 		"path":        t.Path,
 		"strats":      t.Strats,
 		"periods":     t.Periods,

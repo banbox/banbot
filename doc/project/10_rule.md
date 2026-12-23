@@ -30,7 +30,7 @@
 | 类别 | 字段 |
 |---|---|
 | 标识 | `Symbol`、`Scope`（上市交易所 MIC，场外与加密为场所 ID）、`Asset`、`Kind`（`spot/perp/future/option`）、`Product`（交易所写法的品种根）、`Base/Quote/Settle`、`Inverse`、`Status` |
-| 数量与价格 | `Multiplier`、`Lot`、`QtyStep`、`Fractional`、`MinQty/MaxQty/MinNotional`、`MinBuyQty/BuyQtyStep`（买入最小量与其上的递增量）、`OddLot`、`Tick`、`Ticks` |
+| 数量与价格 | `Multiplier`（一个数量单位的价值；加密非反向市场数量为基础币，取 1，见 [03](03_exchange_goods.md)）、`Lot`、`QtyStep`、`Fractional`、`MinQty/MaxQty/MinNotional`、`MinBuyQty/BuyQtyStep`（买入最小量与其上的递增量）、`OddLot`、`Tick`、`Ticks` |
 | 可交易性 | `SellLock`（`Count`，T+N）、`ShortSell`（`Tri`）、`PriceLimit`（`Tri`）、`LimitUpPct/LimitDownPct`（规则涨跌幅） |
 | 持仓与结算 | `Cover`（今/昨仓平仓方式，取值同 `position.cover`）、`CashDays`（`Count`，资金 T+N）、`Delivery`（`cash`/`physical`） |
 | 期权与债券 | `Exercise`（`european/american/bermudan`，空 = 未知）、`Underlying`（场所的标的原始 id，目录解析为 `underlying_sid`）、`Accrued`（`Tri`，`Yes` = 净价报价、买方另付应计利息）、`QtyUnit`（债券数量单位 `face`/`bonds`，空 = 数据源未声明） |

@@ -3,6 +3,7 @@ package entry
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"sort"
 	"strings"
@@ -14,6 +15,7 @@ import (
 	exgmarket "github.com/banbox/banbot/exg/market"
 	"github.com/banbox/banbot/factor/runner"
 	"github.com/banbox/banbot/orm"
+	ormCatalog "github.com/banbox/banbot/orm/catalog"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
 	"github.com/banbox/banexg/log"
@@ -202,7 +204,7 @@ func accountUnits(venue *accountVenue, all *exgmarket.Markets, declared map[int3
 		}
 		var owner *exgmarket.MarketCtx
 		for _, candidate := range venue.Markets {
-			if candidate.Accepts(ins.Asset, ins.Kind, ins.Quote, ins.Settle) {
+			if candidate.Accepts(ins.Asset, ins.Kind, ins.Inverse, ins.Quote, ins.Settle) {
 				owner = candidate
 				break
 			}
@@ -340,17 +342,78 @@ func logRefused(account string, refused map[string]error) {
 	}
 }
 
+// expandShortNames rewrites the name-only declarations written short (`BTC`) to the venue symbols the account's
+// markets give them, through the resolution `pairs` get everywhere else (Catalog.MarketSymbol: the market's quote,
+// then prefer). The instrument ID is the symbol, so both are rewritten. A name listed by several markets of the
+// account declares one instrument per market; a name no market lists stays and is refused by accountUnits.
+func expandShortNames(venue *accountVenue, c *runner.Config, prefer []string) error {
+	var symbols *ormCatalog.Catalog // the venue market tables alone resolve a name
+	sids := slices.Sorted(maps.Keys(c.Snapshot.SIDMap))
+	declared := make(map[string]bool, len(sids))
+	for _, sid := range sids {
+		declared[c.Snapshot.SIDMap[sid]] = true
+	}
+	next := derivedSIDBase
+	if len(sids) > 0 && sids[0] < 0 {
+		next = min(next, sids[0]-1)
+	}
+	for _, sid := range sids {
+		name := c.Snapshot.SIDMap[sid]
+		unit, hasUnit := c.Execution.Instruments[sid]
+		if _, quote, _, _ := core.SplitSymbol(name); quote != "" || strings.Contains(name, ".") || hasUnit && !derivedUnit(unit) {
+			continue
+		}
+		var found []string
+		for _, market := range venue.Markets {
+			symbol, err := symbols.MarketSymbol(market, name, prefer...)
+			if err != nil {
+				if err.Code == core.ErrInvalidSymbol && !strings.Contains(err.Short(), "ambiguous") {
+					continue
+				}
+				return err
+			}
+			if !slices.Contains(found, symbol) {
+				found = append(found, symbol)
+			}
+		}
+		if len(found) == 0 || len(found) == 1 && found[0] == name {
+			continue
+		}
+		delete(c.Snapshot.SIDMap, sid)
+		delete(c.Execution.Instruments, sid)
+		target := sid
+		for _, symbol := range found {
+			if declared[symbol] {
+				continue // also written in full
+			}
+			declared[symbol] = true
+			if target == 0 {
+				target, next = next, next-1
+			}
+			c.Snapshot.SIDMap[target] = symbol
+			if hasUnit {
+				c.Execution.Instruments[target] = ledger.Instrument{ID: symbol}
+			}
+			target = 0
+		}
+	}
+	return nil
+}
+
 // bindingUnits applies an account's resolved instruments to its declaration: c keeps the supported units only
 // (so every later consumer registers what the account really trades) and the result lists them with their
 // catalog identities.
-func bindingUnits(venue *accountVenue, all *exgmarket.Markets, c *runner.Config, base string) (symbols map[int32]*orm.Instrument, units []accountUnit, refused map[string]error, err error) {
+func bindingUnits(venue *accountVenue, all *exgmarket.Markets, c *runner.Config, cfg *config.Config) (symbols map[int32]*orm.Instrument, units []accountUnit, refused map[string]error, err error) {
+	if err = expandShortNames(venue, c, cfg.QuoteCurrencies()); err != nil {
+		return nil, nil, nil, fmt.Errorf("account %s: %w", c.AccountID, err)
+	}
 	units, refused, err = accountUnits(venue, all, c.Execution.Instruments, c.Snapshot.SIDMap, "")
 	if err != nil {
 		return nil, nil, nil, err
 	}
 	domain := c.Manifest.Currency
 	if domain == "" {
-		if domain, err = settlementDomain(units, base); err != nil {
+		if domain, err = settlementDomain(units, cfg.BaseCurrency); err != nil {
 			return nil, nil, nil, fmt.Errorf("account %s: %w", c.AccountID, err)
 		}
 	}
@@ -383,7 +446,7 @@ func (s *explicitEntrySession) resolveAccount(cfg *config.Config, c *runner.Conf
 	if venueErr != nil {
 		return nil, nil, nil, venueErr
 	}
-	symbols, _, refused, err := bindingUnits(venue, s.liveMarkets(), c, cfg.BaseCurrency)
+	symbols, _, refused, err := bindingUnits(venue, s.liveMarkets(), c, cfg)
 	if err != nil {
 		return nil, nil, nil, err
 	}

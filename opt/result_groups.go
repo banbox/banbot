@@ -31,6 +31,11 @@ func (r *BTResult) textMetrics(orders []*ormo.InOutOrder) string {
 		}
 		return cmp.Compare(a.ID, b.ID)
 	})
+	return r.summary(orders).Table()
+}
+
+// summary is the plain-value input of the metrics table; orders are sorted by profit ascending.
+func (r *BTResult) summary(orders []*ormo.InOutOrder) report.Summary {
 	sum := report.Summary{
 		From: r.dateStr(r.StartMS, ""), To: r.dateStr(r.EndMS, ""),
 		MaxOpenOrders: r.MaxOpenOrders, Orders: len(orders), BarNum: r.BarNum,
@@ -45,6 +50,7 @@ func (r *BTResult) textMetrics(orders []*ormo.InOutOrder) string {
 		Liquidated: r.Liquidated, LiquidatedSymbol: r.LiquidatedSymbol,
 		AnnualDays: r.AnnualDays, AnnualReturnPct: r.AnnualReturnPct, AnnualReturnDays: r.AnnualReturnDays,
 		AnnualReturnReason: r.AnnualReturnReason, FXUnavailable: r.FXUnavailable, RejectCounts: r.RejectCounts,
+		ReturnUnavailable: r.ReturnUnavailable,
 	}
 	if short := r.FundShortage; short != nil {
 		sum.FundShortage = fmt.Sprintf("%d / %d", short.EntryRejects, short.EntryReduced)
@@ -57,7 +63,7 @@ func (r *BTResult) textMetrics(orders []*ormo.InOutOrder) string {
 		sum.Worst = &report.OrderExtreme{Profit: worst.Profit, Rate: worst.ProfitRate}
 		sum.Best = &report.OrderExtreme{Profit: best.Profit, Rate: best.ProfitRate}
 	}
-	return sum.Table()
+	return sum
 }
 
 func (r *BTResult) groupByPairs(orders []*ormo.InOutOrder) *errs.Error {

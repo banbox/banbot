@@ -18,6 +18,7 @@
 		parseInputTime
 	} from '../dateutil';
 	import type { BarArr, Period, SymbolInfo } from './types';
+	import { barToKLine } from './bar';
 	import DrawBar from './DrawBar.svelte';
 	import { getApi } from '../netio';
 	import { makeCloudInds } from './indicators/cloudInds';
@@ -229,11 +230,12 @@
 		$ctx.loadingPairs = true;
 		const symbols = await datafeed.getSymbols();
 		$save.allSymbols = symbols;
-		// the built-in default symbol may not exist in this runtime (e.g. no crypto market): start from its first instrument
+		// the built-in default symbol may not exist in this runtime (e.g. no crypto market): start from its first
+		// instrument. A custom-load page keeps any symbol that was chosen; only the untouched default is replaced.
 		const cur = $save.symbol;
 		if (
 			symbols.length &&
-			!customLoad &&
+			(!customLoad || (!cur.sid && !cur.market)) &&
 			!symbols.some((s) =>
 				cur.sid
 					? s.sid === cur.sid
@@ -311,9 +313,8 @@
 							? [last.timestamp, last.open, last.high, last.low, last.close, last.volume ?? 0]
 							: null;
 					const ohlcvArr = build_ohlcvs(result.bars, result.secs * 1000, tf_msecs, lastBar);
-					// eslint-disable-next-line @typescript-eslint/no-explicit-any -- klinecharts overlay/indicator/event payloads are untyped at this boundary
-					const store = (chartObj as any).getChartStore();
-					store.addData(ohlcvArr, 'backward', { forward: true, backward: false });
+					// updateData appends a newer bar and replaces the bar of the same time
+					ohlcvArr.forEach((bar) => chartObj.updateData(barToKLine(bar)));
 				});
 			}
 		}
@@ -358,7 +359,7 @@
 	// 监听周期变化
 	const period = derived(save, ($save) => $save.period.timeframe);
 	const stopPeriod = period.subscribe(() => {
-		if ($ctx.loadingKLine) return;
+		// a switch during a load is honoured: the newer request supersedes the running one
 		if (customLoad) {
 			fireLoadBump();
 			return;
@@ -369,7 +370,7 @@
 	// 监听币种变化
 	const symbol = derived(save, ($save) => $save.symbol.ticker);
 	const stopSymbol = symbol.subscribe(() => {
-		if ($ctx.loadingKLine) return;
+		// a switch during a load is honoured: the newer request supersedes the running one
 		if (customLoad) {
 			fireLoadBump();
 			return;

@@ -61,6 +61,10 @@ func (s *Catalog) Lookup(symbol string, market ...string) (*orm.Instrument, *err
 	if s == nil {
 		return nil, errs.NewMsg(core.ErrBadConfig, "instrument catalog is required")
 	}
+	// SplitPairName gives an unlabelled name the label "": callers pass it through, so it means "no label".
+	if len(market) == 1 && market[0] == "" {
+		market = nil
+	}
 	markets := s.Markets()
 	if markets.Len() == 0 {
 		if len(market) > 0 {

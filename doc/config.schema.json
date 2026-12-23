@@ -1420,7 +1420,7 @@
                         "string",
                         "number"
                       ],
-                      "description": "Underlying units per contract (positive decimal; 1 for spot), the multiplier in notional and profit calculation. Nonnegative decimal; a string keeps full precision."
+                      "description": "Value of one ledger quantity unit (positive decimal), the multiplier in notional and profit calculation. Crypto spot and linear contracts count base units, so it is 1 (not the venue's contract size, also on OKX, Gate and the like); inverse contracts take the quote-currency face value per contract; lot-quoted futures and CFDs the underlying units per lot. Nonnegative decimal; a string keeps full precision."
                     },
                     "expiry_ms": {
                       "type": "integer",
@@ -1610,7 +1610,7 @@
                   "string",
                   "number"
                 ],
-                "description": "Underlying units per contract (positive decimal; 1 for spot), the multiplier in notional and profit calculation. Nonnegative decimal; a string keeps full precision."
+                "description": "Value of one ledger quantity unit (positive decimal), the multiplier in notional and profit calculation. Crypto spot and linear contracts count base units, so it is 1 (not the venue's contract size, also on OKX, Gate and the like); inverse contracts take the quote-currency face value per contract; lot-quoted futures and CFDs the underlying units per lot. Nonnegative decimal; a string keeps full precision."
               },
               "expiry_ms": {
                 "type": "integer",

@@ -72,9 +72,9 @@ func runWebWithFactory(ag *CmdArgs, factory ServerFactory) error {
 			cleanup()
 		}
 	}()
-	// A setup-only server has no runtime to derive its context from; the command context ends it on a signal.
-	if ag.Context != nil {
-		defer context.AfterFunc(ag.Context, server.Cancel)()
+	if ag.Ctx != nil {
+		// The server context only derives from the runtime's; the setup-only server has no runtime.
+		defer context.AfterFunc(ag.Ctx, server.Cancel)()
 	}
 	server.AgentWrite = ag.MCPWrite
 	server.WebBasic = ag.Password != ""
