@@ -445,7 +445,8 @@ export const REASON_CODES = [
 	'targets_unconfirmed',
 	'execution_unconfirmed',
 	'dispatch_interrupted',
-	'remote_command_limit'
+	'remote_command_limit',
+	'entry_rejected'
 ] as const;
 export type ReasonCode = (typeof REASON_CODES)[number];
 

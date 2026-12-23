@@ -1810,7 +1810,7 @@ binance,BTC/USDT:USDT,2022-01-01,5,0.001,0.0004
 
 - `rule_ref`：匹配规则 id，未匹配为 `null`；`daily_used{notional, calls}`：申请人当日已用；`daily_limit{notional, calls}`：规则未配置日限额时为 `null`。
 - `status`：`pending`、`rejected`、`expired`、`stale`、`dispatching`、`succeeded`、`failed`、`partial`、`unknown`。过期的 `pending` 读作 `expired`，没有本地执行者的 `dispatching` 读作 `unknown`。
-- `reason_code`（有 `reason` 时给出，`reason` 文本原样保留）：`kill_switch`、`principal_paused`、`daily_limit`、`rule_order_limit`、`rule_cumulative_limit`、`rule_reduce_only`、`rule_not_active`、`rule_symbol`、`rule_strategy`、`rule_param`、`rule_missing`、`preview_changed`、`approval_expired`、`authorization_changed`、`targets_unconfirmed`、`execution_unconfirmed`、`dispatch_interrupted`、`remote_command_limit`，其余为 `other`（`TestApprovalReasonCodes`）。
+- `reason_code`（有 `reason` 时给出，`reason` 文本原样保留）：`kill_switch`、`principal_paused`、`daily_limit`、`rule_order_limit`、`rule_cumulative_limit`、`rule_reduce_only`、`rule_not_active`、`rule_symbol`、`rule_strategy`、`rule_param`、`rule_missing`、`preview_changed`、`approval_expired`、`authorization_changed`、`targets_unconfirmed`、`execution_unconfirmed`、`dispatch_interrupted`、`remote_command_limit`、`entry_rejected`（订单管理器拒绝了已批准的开仓），其余为 `other`（`TestApprovalReasonCodes`）。
 - `result{submitted, close_count, failed_count, entry_until_ms, targets[]}`：平仓批次已提交部分目标时状态为 `partial`，回执保留逐目标结果；恢复开仓成功时用 `entry_until_ms: 0` 表示已允许开仓。
 - `reconciliation{conclusion, source, checked_at_ms, verified_by, verified_at_ms}`：`conclusion` 为 `executed`、`not_executed` 或 `needs_review`；人工核实后带 `verified_by` 和 `verified_at_ms`，状态保留 `unknown`、结论保留原值。已核实记录可查阅。
 - `evidence`：仅详情给出，派发结果为 `unknown`、`partial` 或由订单管理器结案时附本地 Hub 证据。

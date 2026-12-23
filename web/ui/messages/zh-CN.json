@@ -1292,6 +1292,7 @@
 	"approvals_execution_unconfirmed": "执行未确认",
 	"approvals_preview_changed": "影响预览已变更",
 	"approvals_remote_command_limit": "已达远程命令限额",
+	"approvals_entry_rejected": "订单管理器拒绝了开单",
 	"approvals_targets_unconfirmed": "部分目标未能确认",
 	"approvals_yes": "是",
 	"approvals_no": "否",

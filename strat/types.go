@@ -335,7 +335,8 @@ type EnterReq struct {
 	StopBars        int                // If the entry limit order exceeds how many bars and is not executed, it will be cancelled 入场限价单超过多少个bar未成交则取消
 	ClientID        string             // used as suffix of ClientOrderID to exchange
 	Infos           map[string]string
-	Log             bool // 是否自动记录错误日志
+	refusal         string // set when OpenOrder refuses the request without queuing it, see Refusal
+	Log             bool   // 是否自动记录错误日志
 	// DecisionTF is the timeframe of the auxiliary (Info) callback event the request is processed in; the order manager
 	// fills it when the requests are drained, a backtest matches such an order on bars of that timeframe. Empty for requests
 	// drained from the run timeframe callback. 请求被处理时所在辅助周期回调事件的周期，由订单管理器在取出请求时填写；回测按该周期的bar撮合

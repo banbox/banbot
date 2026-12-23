@@ -1239,6 +1239,7 @@
 	"approvals_execution_unconfirmed": "Execution unconfirmed",
 	"approvals_preview_changed": "Impact preview changed",
 	"approvals_remote_command_limit": "Remote command limit reached",
+	"approvals_entry_rejected": "Entry rejected by the order manager",
 	"approvals_targets_unconfirmed": "Some targets could not be confirmed",
 	"approvals_yes": "Yes",
 	"approvals_no": "No",

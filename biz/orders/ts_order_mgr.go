@@ -62,6 +62,8 @@ type HubFrozenCommand struct {
 	sendFails     int
 	retryAt       time.Time
 	prevAdmission *tsEntryAdmission
+	// requestID is the entry's CommandID while this process may still report its outcome (ts_entry_watch.go).
+	requestID string
 }
 
 type HubOrderJournal struct {
@@ -157,6 +159,8 @@ type TSOrderMgr struct {
 	unknownLots     map[int64]bool
 	UnknownSince    map[string]int64
 	UnknownNotified map[string]bool
+	// entryWatch are the callers waiting for the outcome of one entry, by CommandID (memory only).
+	entryWatch map[string]chan string
 }
 
 func hubRandomID() (string, error) {
@@ -603,6 +607,7 @@ func (m *TSOrderMgr) finishSendLocked(command *HubFrozenCommand, results []exacc
 	}
 	if errors.Is(err, ledger.ErrVenueMinimum) {
 		m.finishCommandLocked(command, true)
+		m.resolveEntryLocked(command.requestID, "venue_minimum")
 		m.Deps.Logger().Warn("hub rejected a command below the venue minimum; it is dropped, not retried", zap.Int64("order_id", command.OrderID), zap.Bool("exit", command.Exit != nil))
 		m.queueCommandDropLocked(command, "venue_minimum")
 		if saveErr := m.saveLocked(); saveErr != nil {
@@ -616,6 +621,7 @@ func (m *TSOrderMgr) finishSendLocked(command *HubFrozenCommand, results []exacc
 	// fail-closed; an edit is dropped below (refusal, or hubEditAttempts failed sends).
 	if code, ok := exacct.RejectionCode(err); ok && command.Pending != nil && command.Pending.Action == exacct.PendingCreate {
 		m.finishCommandLocked(command, true)
+		m.resolveEntryLocked(command.requestID, code)
 		m.Deps.Logger().Warn("hub rejected an entry; it is dropped, not retried", zap.String("reason", code), zap.Int64("order_id", command.OrderID), zap.String("lot", string(command.Pending.Lot)))
 		m.queueCommandDropLocked(command, code)
 		if saveErr := m.saveLocked(); saveErr != nil {
@@ -647,6 +653,9 @@ func (m *TSOrderMgr) finishSendLocked(command *HubFrozenCommand, results []exacc
 		return err
 	}
 	m.finishCommandLocked(command, false)
+	if command.Pending != nil && command.Pending.Action == exacct.PendingCreate {
+		m.resolveEntryLocked(command.requestID, "")
+	}
 	return m.saveLocked()
 }
 
@@ -755,6 +764,10 @@ func (m *TSOrderMgr) enter(exs *orm.Instrument, tf string, req *strat.EnterReq, 
 	m.started = true
 	id, err := m.enterLocked(exs, tf, req, source, relay)
 	m.MarkRollDoneLocked(req, err)
+	var refusal *tsRefusal
+	if errors.As(err, &refusal) {
+		m.resolveEntryLocked(req.CommandID, refusal.code)
+	}
 	m.Mu.Unlock()
 	// Callbacks of entries dropped by this request (or by an older frozen command
 	// resent on the way) run here, outside m.mu; requests they queue are flushed
@@ -1308,6 +1321,9 @@ func (m *TSOrderMgr) salvageQueued(job *strat.StratJob, ent []*strat.EnterReq, e
 		if r == nil {
 			continue
 		}
+		m.Mu.Lock()
+		m.resolveEntryLocked(r.CommandID, "order_processing_failed")
+		m.Mu.Unlock()
 		m.Deps.Logger().Warn("hub dropped a queued entry after an order processing failure",
 			zap.String("strategy", r.StratName), zap.String("tag", r.Tag), zap.String("command_id", r.CommandID))
 	}

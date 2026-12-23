@@ -62,7 +62,8 @@ func TestEnterReqCloneAndZapFieldsCompleteness(t *testing.T) {
 	rv := reflect.ValueOf(orig).Elem()
 	rt := rv.Type()
 	for i := 0; i < rv.NumField(); i++ {
-		if rv.Field(i).IsZero() {
+		// unexported fields are not request data (refusal is OpenOrder's answer) and are never cloned
+		if rt.Field(i).IsExported() && rv.Field(i).IsZero() {
 			t.Fatalf("test fixture left EnterReq.%s at zero value; populate every field to verify Clone completeness", rt.Field(i).Name)
 		}
 	}

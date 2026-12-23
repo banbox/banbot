@@ -70,6 +70,8 @@ type RemoteCommandResult struct {
 	FailNum    int
 	UntilMS    int64
 	Submitted  bool
+	// Rejected is the reason code of an entry the order manager dropped: nothing was placed.
+	Rejected string
 	// PositionMode is the exchange account's mode after RemoteActionSetPositionMode, PositionModeBefore the mode before.
 	PositionMode, PositionModeBefore string
 	Notifications                    []notify.NotificationTestResult

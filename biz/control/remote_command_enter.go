@@ -1,10 +1,12 @@
 package control
 
 import (
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"math"
+	"time"
 
 	"github.com/banbox/banbot/strat/engine"
 
@@ -65,6 +67,17 @@ func (s *RemoteCommandService) runForceEnter(cmd RemoteCommand) (*RemoteCommandR
 	if cmd.Approval != nil {
 		req.CommandID = "approval/" + cmd.Approval.Id
 	}
+	// The order manager reports what became of this one request: it is submitted through the job's queue, where a
+	// refusal (size, admission, account owner) would otherwise only reach the strategy and the log.
+	var outcome <-chan string
+	if watcher, ok := mgr.(entryWatcher); ok {
+		if req.CommandID == "" {
+			req.CommandID = "remote/" + rand.Text()
+		}
+		var stop func()
+		outcome, stop = watcher.WatchEntry(req.CommandID)
+		defer stop()
+	}
 	err = func() *errs.Error {
 		defer state.Mu.Unlock()
 		if cmd.Approval != nil {
@@ -78,11 +91,56 @@ func (s *RemoteCommandService) runForceEnter(cmd RemoteCommand) (*RemoteCommandR
 	if err != nil {
 		return nil, err
 	}
+	if reason := req.Refusal(); reason != "" {
+		return entryRejected(reason)
+	}
 	// Another dispatch may already be processing this job and drain the request.
 	// Report submission here. A fill is only observable through the order view.
 	res := &RemoteCommandResult{Submitted: true}
-	_, _, err = mgr.ProcessOrders(job)
-	return res, err
+	if _, _, err = mgr.ProcessOrders(job); err != nil || outcome == nil {
+		return res, err
+	}
+	// The account owner answers asynchronously; without an answer in time the request stays "submitted".
+	timer := time.NewTimer(entryOutcomeWait)
+	defer timer.Stop()
+	select {
+	case reason := <-outcome:
+		if reason != "" {
+			return entryRejected(reason)
+		}
+	case <-timer.C:
+	case <-s.Deps.Context().Done():
+	}
+	return res, nil
+}
+
+// entryWatcher is the order manager that can report what became of one entry request (orders.TSOrderMgr).
+type entryWatcher interface {
+	WatchEntry(commandID string) (<-chan string, func())
+}
+
+var entryOutcomeWait = 5 * time.Second
+
+// entryRefusalText explains the reason codes that need it; other codes are shown as they are.
+var entryRefusalText = map[string]string{
+	"size_rejected":               "the size is below the instrument's minimum quantity or notional, or above the strategy allowance",
+	"venue_minimum":               "the size is below the venue minimum",
+	"ladder_unsupported":          "the take-profit ladder cannot be expressed",
+	strat.RejectRoundsToZero:      "the quantity rounds to zero",
+	strat.RejectInsufficientFunds: "insufficient funds",
+	"risk_limit":                  "the account or strategy risk limit would be exceeded",
+	"admission_limit":             "the open-order limit of the account is reached",
+	"max_open_orders":             "the open-order limit of the account is reached",
+	"account_entry_disabled":      "new entries are disabled for the account",
+	"pair_banned":                 "the symbol is banned for new entries",
+}
+
+func entryRejected(reason string) (*RemoteCommandResult, *errs.Error) {
+	msg := "entry rejected: " + reason
+	if text := entryRefusalText[reason]; text != "" {
+		msg = "entry rejected: " + text + " (" + reason + ")"
+	}
+	return &RemoteCommandResult{Rejected: reason}, errs.NewMsg(errs.CodeParamInvalid, "%s", msg)
 }
 
 func remoteFinite(value float64) bool {

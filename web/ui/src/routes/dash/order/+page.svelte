@@ -451,6 +451,8 @@
 			const rsp = await runLiveAction('force_enter', data, entryAttempt.key);
 			if (!isCurrent()) return;
 			entryReceipt = { result: operationReceipt(rsp), target: `${pair} · ${tf} · ${strategy}` };
+			// a refusal placed nothing and its answer is kept under the key: the next submit is a new request
+			if (rsp.code === 400) entryAttempt = undefined;
 			if (rsp.code !== 200) return;
 			entryAttempt = undefined;
 			entryCost = undefined;

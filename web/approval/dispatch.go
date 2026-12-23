@@ -131,6 +131,8 @@ func (a *Service) dispatch(record Record, guard *os.File) {
 		record.Status, record.Reason = "expired", reason
 	case reason != "":
 		record.Status, record.Reason = "failed", reason
+	case result != nil && result.Rejected != "":
+		record.Status, record.Reason = "failed", "entry_rejected"
 	case err != nil && err.Code == core.ErrOutOfResource && result == nil:
 		record.Status, record.Reason = "failed", "remote_command_limit"
 	case err != nil:

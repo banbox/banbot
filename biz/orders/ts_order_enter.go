@@ -111,10 +111,14 @@ func (m *TSOrderMgr) replayedEntryLocked(e *hubEntry) (id int64, replayed bool, 
 				return 0, true, errors.New("biz: Hub command ID reused")
 			}
 			if !cmd.Done {
+				cmd.requestID = e.req.CommandID
 				err = m.submitLocked(cmd)
 			}
 			if cmd.Rejected {
-				return 0, true, errTSEntryRejected
+				return 0, true, tsRefused("rejected_before")
+			}
+			if cmd.Done {
+				m.resolveEntryLocked(e.req.CommandID, "")
 			}
 			return cmd.OrderID, true, err
 		}
@@ -224,7 +228,7 @@ func (m *TSOrderMgr) admitEntryLocked(e *hubEntry) error {
 		return err
 	}
 	if !allowed {
-		return errTSEntryRejected
+		return tsRefused(e.state.Refused)
 	}
 	// Ladder / OCO are orchestrated by the robot from the first rung and the
 	// group id; a request that cannot be expressed is refused, never dropped.
@@ -307,7 +311,7 @@ func (m *TSOrderMgr) buildEntryLocked(e *hubEntry) error {
 		if saveErr := m.queueRequestDropLocked(e.name, e.exs.Symbol, e.tf, int32(e.exs.ID), &e.req2, e.orderID, hubDropSize, "entry rejected: size below the tradable minimum or above the strategy allowance"); saveErr != nil {
 			return saveErr
 		}
-		return errTSEntryRejected
+		return tsRefused(hubDropSize)
 	}
 	if err != nil {
 		return err
@@ -318,7 +322,7 @@ func (m *TSOrderMgr) buildEntryLocked(e *hubEntry) error {
 
 // submitEntryLocked freezes the command in the journal (persist before send), then hands it to the sender.
 func (m *TSOrderMgr) submitEntryLocked(e *hubEntry) (int64, error) {
-	frozen := &HubFrozenCommand{Hash: e.hash, Pending: &e.command, OrderID: e.orderID}
+	frozen := &HubFrozenCommand{Hash: e.hash, Pending: &e.command, OrderID: e.orderID, requestID: e.req2.CommandID}
 	m.Journal.Commands[e.key] = frozen
 	if e.plan != nil {
 		if m.Journal.Plans == nil {

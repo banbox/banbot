@@ -39,7 +39,7 @@ func ReasonCode(reason string) string {
 	case "preview_changed":
 		return "preview_changed"
 	case "approval_expired", "authorization_changed", "targets_unconfirmed", "execution_unconfirmed",
-		"dispatch_interrupted", "remote_command_limit":
+		"dispatch_interrupted", "remote_command_limit", "entry_rejected":
 		return strings.TrimPrefix(reason, "rule_")
 	}
 	return "other"
