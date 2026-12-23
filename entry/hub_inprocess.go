@@ -114,7 +114,9 @@ func (e *LiveEnv) startInProcessHub(ctx context.Context, onExit func(error)) (*i
 		if serveErr != nil {
 			h.result = fmt.Errorf("%w", serveErr)
 		}
-		stopping := h.stopping
+		// A cancelled run (SIGINT/SIGTERM) stops every process of the root, the Hub's too, possibly before the run
+		// closes it: a clean end then is the requested stop.
+		stopping := h.stopping || serveErr == nil && ctx.Err() != nil
 		result := h.result
 		h.mu.Unlock()
 		close(h.done)

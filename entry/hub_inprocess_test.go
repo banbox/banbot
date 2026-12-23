@@ -500,3 +500,38 @@ func TestPlainTradeKeepsEachAccountOnItsOwnVenueCurrencyAndCapital(t *testing.T)
 		t.Fatalf("ledgers = %v (%v), want one per account", ledgers, globErr)
 	}
 }
+
+// SIGINT/SIGTERM cancel the run and then stop every process of the root, which ends the hosted Hub before the run
+// closes it: that is the requested stop, not a Hub that stopped on its own.
+func TestInProcessHubStoppedByShutdownIsNotAFailure(t *testing.T) {
+	r := newInprocRun(t, "dry_run", "")
+	env := r.env()
+	var hosted *explicitEntrySession
+	env.hubSeams.Session = func(parent context.Context, spec *config.Spec) (*explicitEntrySession, *config.Spec, *errs.Error) {
+		session, snapshot, err := r.session(parent, spec)
+		hosted = session
+		return session, snapshot, err
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	exit := make(chan error, 1)
+	hub, err := env.startInProcessHub(ctx, func(err error) { exit <- err })
+	if err != nil {
+		t.Fatal(err)
+	}
+	cancel()
+	hosted.root.StopAndWaitProcesses()
+	select {
+	case <-hub.done:
+	case <-time.After(20 * time.Second):
+		t.Fatal("the Hub did not stop with its process")
+	}
+	if err := hub.Close(); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case err := <-exit:
+		t.Fatalf("a requested shutdown was reported as a Hub failure: %v", err)
+	case <-time.After(200 * time.Millisecond):
+	}
+}
