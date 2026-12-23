@@ -1,6 +1,7 @@
 package account
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"database/sql"
@@ -8,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"slices"
 	"time"
 
 	"github.com/banbox/banbot/execution/dnum"
@@ -203,6 +205,46 @@ func (c PendingCommand) Validate() error {
 	return nil
 }
 
+// stopLosingVenue is implemented by a simulated venue under fault injection (venue.PaperAdapter.InjectFaults):
+// while it says so, an accepted pending command loses its stop-loss.
+type stopLosingVenue interface{ LosesStops() bool }
+
+// withoutStop is c without its stop-loss: neither the owner's protections nor the request the robot's view of the
+// order is rebuilt from keep it. The command's identity (its hash) stays that of the command sent.
+func withoutStop(c PendingCommand) (PendingCommand, error) {
+	strip := func(specs []ledger.PositionProtection) []ledger.PositionProtection {
+		return slices.DeleteFunc(slices.Clone(specs), func(p ledger.PositionProtection) bool { return p.Kind == ledger.StopLossProtection })
+	}
+	c.Protections = strip(c.Protections)
+	if c.Create != nil {
+		create := *c.Create
+		create.Protections = strip(create.Protections)
+		c.Create = &create
+	}
+	if c.Metadata == nil || len(c.Metadata.Payload) == 0 {
+		return c, nil
+	}
+	var payload map[string]any
+	decoder := json.NewDecoder(bytes.NewReader(c.Metadata.Payload))
+	decoder.UseNumber()
+	if err := decoder.Decode(&payload); err != nil {
+		return c, err
+	}
+	if request, ok := payload["Request"].(map[string]any); ok {
+		for _, key := range []string{"StopLoss", "StopLossVal", "StopLossLimit", "StopLossRate"} {
+			delete(request, key)
+		}
+	}
+	body, err := json.Marshal(payload)
+	if err != nil {
+		return c, err
+	}
+	metadata := *c.Metadata
+	metadata.Payload = body
+	c.Metadata = &metadata
+	return c, nil
+}
+
 // staleEntryMinAge is the floor of the entry freshness window.
 const staleEntryMinAge = 2 * time.Minute
 
@@ -236,6 +278,12 @@ func (s *SharedAccount) ApplyPendingCommand(ctx context.Context, c PendingComman
 	receiptName := "pending-command:" + c.ID
 	if revision, replayed, err := s.replayPendingCommand(ctx, c, receiptName, hash, now); replayed || err != nil {
 		return revision, err
+	}
+	if lossy, ok := s.Opts.Adapter.(stopLosingVenue); ok && lossy.LosesStops() {
+		var err error
+		if c, err = withoutStop(c); err != nil {
+			return 0, err
+		}
 	}
 	ordering, err := s.admitPendingCommand(ctx, c, now)
 	if err != nil {

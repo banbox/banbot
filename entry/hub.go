@@ -12,6 +12,7 @@ import (
 	"github.com/banbox/banbot/data"
 	dataspider "github.com/banbox/banbot/data/spider"
 	"github.com/banbox/banbot/execution/hub"
+	"github.com/banbox/banbot/execution/venue"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
 	"github.com/banbox/banexg/log"
@@ -71,6 +72,8 @@ type hubServe struct {
 	Ready func(socket, spiderAddr string)
 	// NewVenue replaces the broker registry of the account venues (tests).
 	NewVenue func(string, map[string]interface{}) (banexg.Venue, *errs.Error)
+	// OnPaper sees the paper venue of each dry_run account as it is built (tests inject faults into it).
+	OnPaper func(*venue.PaperAdapter)
 	// OnFailure receives the reason of every refused robot operation (besides the private log).
 	OnFailure func(operation string, err error)
 }
@@ -114,7 +117,7 @@ func serveHub(session *explicitEntrySession, original *config.Spec, opts hubServ
 		}
 	}
 	feeds := newHubFeedHost()
-	private, hubErr := hub.NewHubWithRecovery(feeds.factory(newHubAccountFactoryWith(root, leaseDir, session.netDisable, session.noLifecycle, opts.NewVenue), root), filepath.Join(root, "accounts.json"))
+	private, hubErr := hub.NewHubWithRecovery(feeds.factory(newHubAccountFactoryWith(root, leaseDir, session.netDisable, session.noLifecycle, opts.NewVenue, opts.OnPaper), root), filepath.Join(root, "accounts.json"))
 	if hubErr != nil {
 		return errs.New(core.ErrRunTime, hubErr)
 	}

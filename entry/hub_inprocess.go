@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/banbox/banbot/execution/venue"
 	"net"
 	"os"
 	"path/filepath"
@@ -29,6 +30,7 @@ import (
 type inProcessHubSeams struct {
 	Session func(ctx context.Context, spec *config.Spec) (*explicitEntrySession, *config.Spec, *errs.Error)
 	Venue   func(string, map[string]interface{}) (banexg.Venue, *errs.Error)
+	Paper   func(*venue.PaperAdapter)
 }
 
 // hubSocketConfigured reports whether any traded account names its Hub socket (execution.hub_socket or
@@ -100,6 +102,7 @@ func (e *LiveEnv) startInProcessHub(ctx context.Context, onExit func(error)) (*i
 		Socket:     filepath.Join(dir, "h.sock"),
 		SpiderAddr: spiderAddr,
 		NewVenue:   seams.Venue,
+		OnPaper:    seams.Paper,
 		Accounts:   append([]string{}, e.Plan.Accounts...),
 		Ready:      func(socket, bound string) { ready <- [2]string{socket, bound} },
 		OnFailure: func(operation string, cause error) {

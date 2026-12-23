@@ -8,6 +8,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 
 	"github.com/banbox/banbot/execution/account"
 	"github.com/banbox/banbot/execution/dnum"
@@ -52,6 +53,7 @@ func (o *paperOrder) Open() bool {
 
 type PaperAdapter struct {
 	journal             *paperJournal
+	faults              atomic.Pointer[PaperFaults] // test fault injection (InjectFaults)
 	mu                  sync.Mutex
 	cash, fee, slip     dnum.Dec
 	positions           map[string]paperPosition
@@ -690,6 +692,9 @@ func (a *PaperAdapter) ApplyCash(ctx context.Context, amount dnum.Dec) error {
 func (a *PaperAdapter) Submit(ctx context.Context, order ledger.OrderIntent, client string) (ledger.SubmitReceipt, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	if order.ReduceOnly && a.injected().RefuseExits {
+		return ledger.SubmitReceipt{ExchangeID: "paper:" + order.ID, Rejected: true}, nil
+	}
 	var receipt ledger.SubmitReceipt
 	err := a.mutatePaperLocked(ctx, paperOperation{Kind: "submit", Submit: &paperSubmitOperation{order, client, order.SubmitAtMS}}, func(ctx context.Context) error {
 		var err error

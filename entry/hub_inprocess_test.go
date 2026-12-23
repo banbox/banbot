@@ -71,6 +71,7 @@ func (e *inprocExchange) UnWatchOrderBooks([]string, map[string]interface{}) *er
 type inprocRun struct {
 	t        *testing.T
 	spec     *config.Spec
+	dataDir  string
 	exchange *inprocExchange // the linear session; spot is the spot session of the same venue
 	spot     *inprocExchange
 	byName   map[string]banexg.Venue // a fake per venue id, where a layout names venues the market type cannot tell apart
@@ -78,9 +79,11 @@ type inprocRun struct {
 	filled   atomic.Bool
 	bars     atomic.Int32
 	// want is the number of (account, instrument) jobs whose entry must fill before the run counts as done
-	want  int
-	jobs  sync.Map // "<account> <symbol>" -> *inprocJob
-	fills atomic.Int32
+	want int
+	// noEntry stops the run's strategy from entering on its own (it only carries orders of rules).
+	noEntry atomic.Bool
+	jobs    sync.Map // "<account> <symbol>" -> *inprocJob
+	fills   atomic.Int32
 }
 
 type inprocJob struct {
@@ -142,7 +145,7 @@ func newInprocRunOf(t *testing.T, env, extra string, layout inprocLayout) *inpro
 	if err != nil {
 		t.Fatal(err)
 	}
-	r.spec = spec
+	r.spec, r.dataDir = spec, dataDir
 	strat.RegisterStrategy(r.strategy, func(*config.RunPolicyConfig) *strat.TradeStrat {
 		return &strat.TradeStrat{
 			Spec: strat.Spec{RunTimeFrames: []string{"1m"}, WarmupNum: 1},
@@ -157,7 +160,7 @@ func newInprocRunOf(t *testing.T, env, extra string, layout inprocLayout) *inpro
 					r.bars.Add(1)
 					known, _ := r.jobs.LoadOrStore(job.Account+" "+job.Ins.Symbol, &inprocJob{})
 					one := known.(*inprocJob)
-					if one.bars.Add(1) == 1 {
+					if one.bars.Add(1) == 1 && !r.noEntry.Load() {
 						if err := engine.Of(job).SubmitEnter(&strat.EnterReq{Tag: "inproc", Amount: 1}); err != nil {
 							t.Error(err)
 						}

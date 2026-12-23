@@ -190,12 +190,12 @@ func checkHubAccountLeverage(c HubAccountConfig) error {
 
 // newHubAccountFactory creates no private clients until the first registration.
 func newHubAccountFactory(root, leaseDir string, netDisabled, noLifecycle bool) hub.HubAccountFactory {
-	return newHubAccountFactoryWith(root, leaseDir, netDisabled, noLifecycle, nil)
+	return newHubAccountFactoryWith(root, leaseDir, netDisabled, noLifecycle, nil, nil)
 }
 
 // newHubAccountFactoryWith is newHubAccountFactory with the venue constructor replaced (nil = the banexg
 // registry): how tests put fake brokers behind a Hub.
-func newHubAccountFactoryWith(root, leaseDir string, netDisabled, noLifecycle bool, newVenue func(string, map[string]interface{}) (banexg.Venue, *errs.Error)) hub.HubAccountFactory {
+func newHubAccountFactoryWith(root, leaseDir string, netDisabled, noLifecycle bool, newVenue func(string, map[string]interface{}) (banexg.Venue, *errs.Error), onPaper func(*venue.PaperAdapter)) hub.HubAccountFactory {
 	return func(ctx context.Context, request hub.HubAccountRegistration) (binding hub.HubAccountBinding, result error) {
 		plan, err := planHubAccount(ctx, root, leaseDir, newVenue != nil, request)
 		if err != nil {
@@ -206,7 +206,7 @@ func newHubAccountFactoryWith(root, leaseDir string, netDisabled, noLifecycle bo
 		if err != nil {
 			return binding, err
 		}
-		s := &hubSession{markets: markets, result: &result, noLifecycle: noLifecycle}
+		s := &hubSession{markets: markets, result: &result, noLifecycle: noLifecycle, onPaper: onPaper}
 		defer func() {
 			if result != nil {
 				result = errors.Join(result, s.shutdown())
@@ -307,6 +307,8 @@ type hubSession struct {
 	noLifecycle bool
 	stopLedger  func()
 	result      *error
+	// onPaper sees the paper venue of a dry_run account as it is built (tests inject faults into it).
+	onPaper func(*venue.PaperAdapter)
 }
 
 func (s *hubSession) shutdown() error {
@@ -405,6 +407,9 @@ func (s *hubSession) openHubAccount(ctx context.Context, root, leaseDir string, 
 		var paper *venue.PaperAdapter
 		if paper, err = venue.NewDurablePaperAdapter(c.PaperCash, c.PaperFee, c.PaperSlippage, venue.PaperBidAsk); err == nil {
 			adapter = paper.Amendable() // its cash and costs follow the registration's amendments
+			if s.onPaper != nil {
+				s.onPaper(paper)
+			}
 		}
 	} else {
 		adapter, err = venue.NewBanexgAdapter(ctx, exchange, venue.BanexgAdapterConfig{Account: request.Account, Instruments: c.Instruments, Transport: venue.NewBanexgTransport()})
