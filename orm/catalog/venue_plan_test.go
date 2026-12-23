@@ -1,6 +1,7 @@
 package catalog
 
 import (
+	"context"
 	"testing"
 
 	exgmarket "github.com/banbox/banbot/exg/market"
@@ -84,7 +85,7 @@ func TestPlanVenueCompletion(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	plan := cat.planVenueCompletion(market, "binance", venue, table, true)
+	plan := cat.planVenueCompletion(context.Background(), market, "binance", venue, table, true)
 	if len(plan.adds) != 1 || plan.adds[0].Symbol != "ETH/USDT:USDT" {
 		t.Fatalf("adds = %+v", plan.adds)
 	}
@@ -103,7 +104,7 @@ func TestPlanVenueCompletion(t *testing.T) {
 	}
 
 	// add=false (a live run: SyncVenue adds) plans the same fills and no additions
-	noAdd := cat.planVenueCompletion(market, "binance", venue, table, false)
+	noAdd := cat.planVenueCompletion(context.Background(), market, "binance", venue, table, false)
 	if len(noAdd.adds) != 0 || len(noAdd.fills) != 2 {
 		t.Fatalf("add=false plan = %+v", noAdd)
 	}

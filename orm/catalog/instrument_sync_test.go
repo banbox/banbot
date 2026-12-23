@@ -604,7 +604,7 @@ func TestMergeVenueFactsKeepsWhatTheMasterOwns(t *testing.T) {
 	cur := &orm.Instrument{ID: 3, Ver: 50, Scope: "binance", Symbol: "BTC/USDT", Tick: 0.01, ListMs: 100, DelistMs: 900,
 		AggRules: "agg", RuleOverrides: "ovr", UnderlyingSid: 4, CalendarID: "binance", TZ: "UTC"}
 	want := &orm.Instrument{Scope: "binance", Symbol: "BTC/USDT", Tick: 0.1, ListMs: 777}
-	got := mergeVenueFacts(cur, want)
+	got := mergeVenueFacts(cur, want, nil)
 	exp := &orm.Instrument{ID: 3, Ver: 50, Scope: "binance", Symbol: "BTC/USDT", Tick: 0.1, ListMs: 100, DelistMs: 900,
 		AggRules: "agg", RuleOverrides: "ovr", UnderlyingSid: 4, CalendarID: "binance", TZ: "UTC"}
 	if !reflect.DeepEqual(got, exp) {
@@ -616,7 +616,7 @@ func TestMergeVenueFactsKeepsWhatTheMasterOwns(t *testing.T) {
 	// the venue's values win where it reports them
 	want = &orm.Instrument{Scope: "XNAS", Symbol: "BTC/USDT", ListMs: 777, DelistMs: 1200, UnderlyingSid: 9, CalendarID: "XNAS", TZ: "America/New_York"}
 	cur.ListMs = 0
-	got = mergeVenueFacts(cur, want)
+	got = mergeVenueFacts(cur, want, nil)
 	if got.Scope != "XNAS" || got.ListMs != 777 || got.DelistMs != 1200 || got.UnderlyingSid != 9 || got.CalendarID != "XNAS" || got.TZ != "America/New_York" {
 		t.Fatalf("venue facts = %+v", got)
 	}

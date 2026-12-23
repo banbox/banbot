@@ -20,6 +20,11 @@ func (b questCatalog) InstrumentSelect() string {
 	return strings.Replace(orm.InstrumentColumns, "sid, ts,", "sid, cast(ts as long) ts,", 1)
 }
 
+func (questCatalog) SeriesCountSQL() string {
+	return `SELECT count(*) FROM (SELECT is_deleted FROM sranges_q LATEST BY sid, tbl, timeframe, start_ms
+WHERE sid = $1) WHERE coalesce(is_deleted, false) = false`
+}
+
 func (b questCatalog) ListScopesSQL() string {
 	return `SELECT DISTINCT scope
 FROM (SELECT * FROM instrument_q

@@ -601,7 +601,7 @@ func (s *Catalog) syncMarketVenueMemory(venueID string, all banexg.MarketMap, ac
 			cur = s.Get(want.Scope, want.Symbol)
 			report.Added++
 		} else if authority {
-			merged := mergeVenueFacts(cur, want)
+			merged := mergeVenueFacts(cur, want, nil) // no storage: no series to protect
 			if keepCalendar && cur.CalendarID != "" {
 				merged.CalendarID, merged.TZ = cur.CalendarID, cur.TZ
 			}

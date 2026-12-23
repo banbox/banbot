@@ -1,8 +1,10 @@
 package catalog
 
 import (
+	"cmp"
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/banbox/banbot/core"
@@ -95,8 +97,32 @@ func (q Store) loadExgSymbolsLocked(ctx context.Context, state *Catalog, venue s
 	return nil
 }
 
+// kindMismatch is 1 for a row whose market contradicts its symbol: spot under a contract symbol or the reverse.
+func kindMismatch(ins *orm.Instrument) int {
+	if (ins.Kind == orm.KindSpot) == strings.Contains(ins.Symbol, ":") {
+		return 1
+	}
+	return 0
+}
+
 // cacheExgSymbolsForState publishes stored rows in the catalog and advances the shared SID allocator past them.
 func cacheExgSymbolsForState(state *Catalog, exsList []*orm.Instrument) error {
+	// The first row of a (scope, symbol) owns the identity. A QuestDB carry-over of exsymbol can leave two rows of
+	// different markets under one: the row whose market matches its symbol (contracts carry ':') goes first.
+	exsList = slices.Clone(exsList)
+	slices.SortStableFunc(exsList, func(a, b *orm.Instrument) int {
+		return cmp.Compare(kindMismatch(a), kindMismatch(b))
+	})
+	owners := make(map[string]int32, len(exsList))
+	for _, exs := range exsList {
+		key := exs.Key()
+		if owner, ok := owners[key]; ok && owner != exs.ID {
+			log.Warn("two instruments share an identity, the later one is reachable by sid only", zap.String("key", key),
+				zap.Int32("owner", owner), zap.Int32("sid", exs.ID), zap.String("kind", exs.Kind))
+			continue
+		}
+		owners[key] = exs.ID
+	}
 	if state == nil {
 		return fmt.Errorf("instrument catalog is required")
 	}

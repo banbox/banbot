@@ -56,17 +56,20 @@ type SyncReport struct {
 // mergeVenueFacts returns cur updated with the facts a venue reports as want. Fields the master owns survive:
 // identity (ID, Ver), AggRules, RuleOverrides, a known list time, and the delist time when the venue reports no
 // expiry (clearing a stale delist time is listingEdits' decision).
-func mergeVenueFacts(cur, want *orm.Instrument) *orm.Instrument {
-	// The market type of a sid never changes: its stored history is of that market. Only a row without facts that
-	// defaulted to spot may become the contract its symbol names.
+func mergeVenueFacts(cur, want *orm.Instrument, stored func(sid int32) bool) *orm.Instrument {
+	next := want.Clone()
+	// The market type of a sid with stored series never changes: that history is of its market. A sid without any
+	// may be corrected, and so may a factless row that defaulted to spot under a contract's symbol.
 	if (cur.Kind != want.Kind || cur.Inverse != want.Inverse) &&
-		!(cur.Factless() && cur.Kind == orm.KindSpot && strings.Contains(cur.Symbol, ":")) {
-		log.Warn("venue reports another market type for a known instrument, stored facts kept",
+		!(cur.Factless() && cur.Kind == orm.KindSpot && strings.Contains(cur.Symbol, ":")) &&
+		stored != nil && stored(cur.ID) {
+		log.Warn("venue reports another market type for an instrument with stored series, type kept",
 			zap.Int32("sid", cur.ID), zap.String("key", cur.Key()), zap.String("kind", cur.Kind),
 			zap.String("venue_kind", want.Kind))
-		return cur.Clone()
+		// the contract terms belong to the type; the other facts follow the venue
+		next.Kind, next.Inverse, next.Settle, next.Multiplier = cur.Kind, cur.Inverse, cur.Settle, cur.Multiplier
+		next.Expiry, next.Strike, next.OptType = cur.Expiry, cur.Strike, cur.OptType
 	}
-	next := want.Clone()
 	next.ID, next.Ver = cur.ID, cur.Ver
 	next.AggRules, next.RuleOverrides = cur.AggRules, cur.RuleOverrides
 	if cur.ListMs > 0 {
@@ -82,6 +85,32 @@ func mergeVenueFacts(cur, want *orm.Instrument) *orm.Instrument {
 		next.CalendarID, next.TZ = cur.CalendarID, cur.TZ
 	}
 	return next
+}
+
+// storedSeries reports whether a sid has any recorded series coverage. Without storage nothing is stored; a
+// failed read counts as stored, so that a type never changes on doubt. q may be nil.
+func (s *Catalog) storedSeries(ctx context.Context, q *storage.Queries) func(sid int32) bool {
+	return func(sid int32) bool {
+		store := s.Storage()
+		if store == nil {
+			return false
+		}
+		if q == nil {
+			own, conn, err := s.Conn(ctx)
+			if err != nil {
+				log.Warn("cannot read stored series of an instrument", zap.Int32("sid", sid), zap.String("err", err.Short()))
+				return true
+			}
+			defer conn.Release()
+			q = own
+		}
+		var num int64
+		if err := q.DB.QueryRow(ctx, catalogBackendOf(store).SeriesCountSQL(), sid).Scan(&num); err != nil {
+			log.Warn("cannot read stored series of an instrument", zap.Int32("sid", sid), zap.Error(err))
+			return true
+		}
+		return num > 0
+	}
 }
 
 // listingEdits returns the catalog rows whose delist time no longer matches the
@@ -183,7 +212,7 @@ func (s *Catalog) EnsureVenueInstruments(ctx context.Context, venue string, want
 		if market := s.MarketOf(cur); market != nil && market.TradeVenueID() != "" && market.TradeVenueID() != venue {
 			authority = false
 		}
-		if merged := mergeVenueFacts(cur, want); authority && !merged.SameFacts(cur) {
+		if merged := mergeVenueFacts(cur, want, s.storedSeries(ctx, nil)); authority && !merged.SameFacts(cur) {
 			if err := s.publish(merged, nil); err != nil {
 				return errs.New(core.ErrBadConfig, err)
 			}
@@ -373,8 +402,8 @@ func (s *Catalog) registerUnknownVenueInstruments(ctx context.Context, venueID s
 
 // planVenueFacts is the instrument version a sync stores for a known instrument: the venue's facts merged over
 // cur, keeping the calendar of the master when asked to. ok is false when nothing persisted changed.
-func planVenueFacts(cur, want *orm.Instrument, opts SyncOptions) (merged *orm.Instrument, ok bool) {
-	merged = mergeVenueFacts(cur, want)
+func planVenueFacts(cur, want *orm.Instrument, opts SyncOptions, stored func(int32) bool) (merged *orm.Instrument, ok bool) {
+	merged = mergeVenueFacts(cur, want, stored)
 	if opts.KeepCalendar && cur.CalendarID != "" {
 		merged.CalendarID, merged.TZ = cur.CalendarID, cur.TZ
 	}
@@ -397,7 +426,7 @@ func (s *Catalog) writeVenueFacts(ctx context.Context, cq *CatalogQueries, venue
 		if opts.KeepFacts {
 			continue
 		}
-		if merged, changed := planVenueFacts(cur, want, opts); changed {
+		if merged, changed := planVenueFacts(cur, want, opts, s.storedSeries(ctx, cq.Queries)); changed {
 			written, err := cq.SaveInstrument(ctx, merged)
 			if err != nil {
 				return nil, storage.NewDbErr(core.ErrDbExecFail, err)
