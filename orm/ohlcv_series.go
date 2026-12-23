@@ -28,8 +28,9 @@ func resampleOHLCVSeries(state SymbolSource, exs *Instrument, tf string, rows, p
 		fromTFMS = rows[len(rows)-1].TimeMS - rows[len(rows)-2].TimeMS
 	}
 	cacheNum := 0
-	if fromTFMS > 0 {
-		cacheNum = len(rows)/max(int(toTFMS/fromTFMS), 1) + 3
+	if n := len(rows); fromTFMS > 0 && n > 0 && rows[0] != nil && rows[n-1] != nil {
+		// every bucket with a row is output, so sparse input needs room by its time span, not by its row count
+		cacheNum = min(n, int((rows[n-1].TimeMS-rows[0].TimeMS)/toTFMS)+2) + 1
 	}
 	result := make([]*DataSeries, 0, cacheNum+len(prev))
 	var big *DataSeries

@@ -42,8 +42,9 @@ func BuildOHLCV(arr []*banexg.Kline, toTFMSecs int64, preFire float64, resOHLCV 
 	}
 	var big *banexg.Kline
 	cacheNum := 0
-	if fromTFMS > 0 {
-		cacheNum = len(arr)/max(int(toTFMSecs/fromTFMS), 1) + 3
+	if fromTFMS > 0 && subNum > 0 {
+		// every bucket with a bar is output, so sparse input needs room by its time span, not by its bar count
+		cacheNum = min(subNum, int((arr[subNum-1].Time-arr[0].Time)/toTFMSecs)+2) + 1
 	}
 	if resOHLCV == nil {
 		resOHLCV = make([]*banexg.Kline, 0, cacheNum)
