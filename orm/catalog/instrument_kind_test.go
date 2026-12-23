@@ -16,14 +16,23 @@ func TestMergeVenueFactsKeepsMarketType(t *testing.T) {
 		{ID: 1309, Symbol: "XRP/USDT", Scope: "binance", Kind: orm.KindPerp, Settle: "USDT", Quote: "USDT", Tick: 0.001},
 	} {
 		got := mergeVenueFacts(cur, want, stored)
-		if got.ID != 1309 || got.Kind != orm.KindPerp || got.Settle != "USDT" || got.Tick != 0.0001 {
+		// no trading rule of the other market is taken; what is market independent fills the blanks
+		if got.ID != 1309 || got.Kind != orm.KindPerp || got.Settle != "USDT" || got.Tick != cur.Tick || got.Quote != "USDT" {
 			t.Fatalf("kind %s became %+v", cur.Kind, got)
 		}
+	}
+	perpCur := &orm.Instrument{ID: 1310, Symbol: "XRP/USDT", Scope: "binance", Kind: orm.KindPerp, Settle: "USDT", Quote: "USDT",
+		Tick: 0.001, Lot: 1, MinQty: 1, Maker: 0.0002, Product: "XRP", Status: "trading", CalendarID: "24x7", TZ: "UTC",
+		Rules: orm.InsRules{MinNotional: 5}}
+	spot := &orm.Instrument{Symbol: "XRP/USDT", Scope: "binance", Kind: orm.KindSpot, Quote: "USDT", Tick: 0.0001, Lot: 0.1,
+		MinQty: 0.1, Maker: 0.001, Status: "halt", CalendarID: "other", DelistMs: 1, Rules: orm.InsRules{MinNotional: 1}}
+	if got := mergeVenueFacts(perpCur, spot, stored); !got.SameFacts(perpCur) {
+		t.Fatalf("facts of the other market taken: %+v", got)
 	}
 	// a futures symbol carries no ':', so only its history can tell whether its type may be corrected
 	cur := &orm.Instrument{ID: 9, Symbol: "ESZ6", Scope: "cme", Kind: orm.KindSpot, Tick: 1}
 	future := &orm.Instrument{Symbol: "ESZ6", Scope: "cme", Kind: orm.KindFuture, Quote: "USD", Tick: 0.25, Multiplier: 50}
-	if got := mergeVenueFacts(cur, future, stored); got.Kind != orm.KindSpot || got.Tick != 0.25 {
+	if got := mergeVenueFacts(cur, future, stored); got.Kind != orm.KindSpot || got.Tick != 1 || got.Quote != "USD" {
 		t.Fatalf("stored history moved: %+v", got)
 	}
 	if got := mergeVenueFacts(cur, future, func(int32) bool { return false }); got.Kind != orm.KindFuture || got.Multiplier != 50 {

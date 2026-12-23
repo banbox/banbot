@@ -57,19 +57,17 @@ type SyncReport struct {
 // identity (ID, Ver), AggRules, RuleOverrides, a known list time, and the delist time when the venue reports no
 // expiry (clearing a stale delist time is listingEdits' decision).
 func mergeVenueFacts(cur, want *orm.Instrument, stored func(sid int32) bool) *orm.Instrument {
-	next := want.Clone()
 	// The market type of a sid with stored series never changes: that history is of its market. A sid without any
 	// may be corrected, and so may a factless row that defaulted to spot under a contract's symbol.
 	if (cur.Kind != want.Kind || cur.Inverse != want.Inverse) &&
 		!(cur.Factless() && cur.Kind == orm.KindSpot && strings.Contains(cur.Symbol, ":")) &&
 		stored != nil && stored(cur.ID) {
-		log.Warn("venue reports another market type for an instrument with stored series, type kept",
+		log.Warn("venue reports another market type for an instrument with stored series, its facts are ignored",
 			zap.Int32("sid", cur.ID), zap.String("key", cur.Key()), zap.String("kind", cur.Kind),
 			zap.String("venue_kind", want.Kind))
-		// the contract terms belong to the type; the other facts follow the venue
-		next.Kind, next.Inverse, next.Settle, next.Multiplier = cur.Kind, cur.Inverse, cur.Settle, cur.Multiplier
-		next.Expiry, next.Strike, next.OptType = cur.Expiry, cur.Strike, cur.OptType
+		return keepMarketFacts(cur, want)
 	}
+	next := want.Clone()
 	next.ID, next.Ver = cur.ID, cur.Ver
 	next.AggRules, next.RuleOverrides = cur.AggRules, cur.RuleOverrides
 	if cur.ListMs > 0 {
@@ -83,6 +81,26 @@ func mergeVenueFacts(cur, want *orm.Instrument, stored func(sid int32) bool) *or
 	}
 	if next.CalendarID == "" {
 		next.CalendarID, next.TZ = cur.CalendarID, cur.TZ
+	}
+	return next
+}
+
+// keepMarketFacts answers a venue that reports another market under cur's symbol: trading rules, fees, contract
+// terms, listing and status all belong to a market, so cur keeps them. Only what does not depend on the market type
+// is filled where cur has nothing.
+func keepMarketFacts(cur, want *orm.Instrument) *orm.Instrument {
+	next := cur.Clone()
+	if next.Asset == "" {
+		next.Asset = want.Asset
+	}
+	if next.Base == "" {
+		next.Base = want.Base
+	}
+	if next.Quote == "" {
+		next.Quote = want.Quote
+	}
+	if next.CalendarID == "" {
+		next.CalendarID, next.TZ = want.CalendarID, want.TZ
 	}
 	return next
 }
