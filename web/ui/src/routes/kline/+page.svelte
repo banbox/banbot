@@ -4,8 +4,9 @@
 	import { persisted } from 'svelte-persisted-store';
 	import { ChartCtx, ChartSave } from '$lib/kline/chart';
 	import { site } from '$lib/stores/site';
-	import { dev } from '$app/env';
-	import { derived } from 'svelte/store';
+	import { browser, dev } from '$app/env';
+	import { page } from '$app/state';
+	import { readDiagnostics } from '$lib/dash/diagnostics';
 
 	site.update((s) => {
 		if (dev) {
@@ -21,13 +22,10 @@
 	const kcSave = persisted(saveRaw.key, saveRaw);
 	let kc: Chart;
 
-	const klineLoad = derived(kcCtx, ($ctx) => $ctx.initDone);
-	klineLoad.subscribe(() => {
-		$kcCtx.fireOhlcv += 1;
-	});
+	const deepLink = browser ? readDiagnostics(page.url.searchParams) : undefined;
 </script>
 
 <!-- 独立 K 线页：没有外壳，图表工作区铺满整个视口 -->
 <div class="flex h-dvh min-h-80 flex-col bg-base-100">
-	<Chart bind:this={kc} ctx={kcCtx} save={kcSave} customLoad={true} homeLink={true} />
+	<Chart bind:this={kc} ctx={kcCtx} save={kcSave} autoLoad={true} {deepLink} homeLink={true} />
 </div>

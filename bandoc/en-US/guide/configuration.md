@@ -89,6 +89,8 @@ The server uses the host's local timezone for logs, reports, and notifications b
 
 The Web UI uses the browser's local timezone by default. Change it in Settings or on the K-line chart. The browser converts entered dates to instants before querying data. Command-line date range flags interpret times without an offset in the server's display timezone. YAML dates without an offset use UTC. Use RFC3339 with an offset to specify an exact instant.
 
+The K-line pages (`/kline` in the research UI and the dashboard chart) load the last symbol and timeframe as soon as they open, and reload when you change the symbol, timeframe or dates; the Load button refreshes. An empty start date means the latest 500 bars, and an empty end date (or today) means up to now with live updates. Nothing is requested while a date is incomplete or the start is not before the end. The research page can be opened with address parameters, for example `/kline?pair=ETH/USDT:USDT&tf=1h`.
+
 ## Complete Yaml configuration
 > You can use environment variables to replace sensitive content in the configuration, such as `${bnb_user1_key}`
 

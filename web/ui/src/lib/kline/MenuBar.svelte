@@ -21,12 +21,13 @@
 	import ModalScreenShot from './ModalScreenShot.svelte';
 	import ModalTimezone from './ModalTimezone.svelte';
 	// Props
-	let { customLoad = false, loadBump = 0, homeLink = false } = $props();
+	let { homeLink = false } = $props();
 
 	// Context
 	const chart = getContext('chart') as Writable<Nullable<Chart>>;
 	const ctx = getContext('ctx') as Writable<ChartCtx>;
 	const save = getContext('save') as Writable<ChartSave>;
+	const holdLoads = getContext('holdLoads') as () => void;
 
 	function isFullscreen() {
 		if (!browser) return false;
@@ -54,8 +55,6 @@
 
 	let fileRef = $state<HTMLInputElement>();
 	let periodBarRef: HTMLElement;
-	let loadBtnRef = $state<HTMLButtonElement>();
-	let loadBtnAnimating = $state(false);
 
 	const ticker = derived(save, ($save) => $save.symbol.ticker);
 	ticker.subscribe(() => {
@@ -85,7 +84,6 @@
 
 	function pickPeriod(timeframe: string) {
 		if (timeframe === $save.period.timeframe) return;
-		$ctx.clickSymbolPeriod += 1;
 		$save.period = makePeriod(timeframe);
 	}
 
@@ -93,6 +91,12 @@
 		$ctx.timeStart = 0;
 		$ctx.timeEnd = 0;
 		$ctx.fireOhlcv += 1;
+	}
+
+	// Enter or leaving a changed input commits it, including the short forms that are not acted on
+	// while being typed. A load already made for the same text is not repeated.
+	function commitDates() {
+		$ctx.commitDates += 1;
 	}
 
 	function loadDataFile(e: Event & { currentTarget: HTMLInputElement }) {
@@ -121,6 +125,8 @@
 					);
 					$save.period = makePeriod(secsToTF(min_intv / 1000));
 				}
+				// the file's bars must not be replaced by the reload its period change would start
+				holdLoads();
 				if (karr.length > 0) {
 					const pricePrec =
 						GetNumberDotOffset(Math.min(karr[0].low, karr[karr.length - 1].low)) + 3;
@@ -192,15 +198,6 @@
 			$chart?.resize();
 		}, 0);
 	}
-
-	$effect(() => {
-		if (loadBump > 0 && loadBtnRef) {
-			loadBtnAnimating = true;
-			setTimeout(() => {
-				loadBtnAnimating = false;
-			}, 700);
-		}
-	});
 </script>
 
 <svelte:document onfullscreenchange={syncFullscreen} />
@@ -257,18 +254,16 @@
 
 		<span class="kl-sep"></span>
 
-		{#if customLoad}
-			<input
-				type="file"
-				bind:this={fileRef}
-				class="hidden"
-				accept="text/csv"
-				onchange={loadDataFile}
-			/>
-			<button type="button" class="btn btn-ghost btn-sm" onclick={() => fileRef?.click()}
-				>{m.open()}</button
-			>
-		{/if}
+		<input
+			type="file"
+			bind:this={fileRef}
+			class="hidden"
+			accept="text/csv"
+			onchange={loadDataFile}
+		/>
+		<button type="button" class="btn btn-ghost btn-sm" onclick={() => fileRef?.click()}
+			>{m.open()}</button
+		>
 
 		<button
 			type="button"
@@ -308,35 +303,37 @@
 			<Icon name="chevron-down" class="size-3.5" />
 		</button>
 
-		{#if customLoad}
-			<span class="kl-sep"></span>
-			<div class="flex items-center gap-0.5">
-				<input
-					bind:value={$save.dateStart}
-					placeholder="YYYYMMDD"
-					aria-label={m.kline_date_start()}
-					title={m.kline_date_start()}
-					class="input input-sm w-26 tabular-nums"
-					inputmode="numeric"
-					autocomplete="off"
-				/>
-				<input
-					bind:value={$save.dateEnd}
-					placeholder="YYYYMMDD"
-					aria-label={m.kline_date_end()}
-					title={m.kline_date_end()}
-					class="input input-sm w-26 tabular-nums"
-					inputmode="numeric"
-					autocomplete="off"
-				/>
-				<button
-					type="button"
-					class="btn btn-primary btn-sm {loadBtnAnimating ? 'kl-nudge' : ''}"
-					bind:this={loadBtnRef}
-					onclick={clickLoadData}>{m.load()}</button
-				>
-			</div>
-		{/if}
+		<span class="kl-sep"></span>
+		<div class="flex items-center gap-0.5">
+			<input
+				bind:value={$save.dateStart}
+				onchange={commitDates}
+				placeholder="YYYYMMDD"
+				aria-label={m.kline_date_start()}
+				title={m.kline_date_start()}
+				aria-invalid={$ctx.rangeError ? 'true' : undefined}
+				class="input input-sm w-26 tabular-nums"
+				inputmode="numeric"
+				autocomplete="off"
+			/>
+			<input
+				bind:value={$save.dateEnd}
+				onchange={commitDates}
+				placeholder={m.kline_date_latest()}
+				aria-label={m.kline_date_end()}
+				title={m.kline_date_end_hint()}
+				aria-invalid={$ctx.rangeError ? 'true' : undefined}
+				class="input input-sm w-26 tabular-nums"
+				inputmode="numeric"
+				autocomplete="off"
+			/>
+			<button type="button" class="btn btn-primary btn-sm" onclick={clickLoadData}
+				>{m.load()}</button
+			>
+			{#if $ctx.rangeError}
+				<span class="px-1 text-xs text-error" role="alert">{$ctx.rangeError}</span>
+			{/if}
+		</div>
 
 		<span class="kl-sep"></span>
 
@@ -425,19 +422,6 @@
 		}
 		.kl-period-compact .kl-period-current {
 			display: none;
-		}
-	}
-
-	/* 切换品种或周期后提示需要重新加载：只变化光环颜色 */
-	.kl-nudge {
-		animation: kl-nudge 700ms var(--bb-ease) 1;
-	}
-	@keyframes kl-nudge {
-		from {
-			box-shadow: 0 0 0 0 color-mix(in oklab, var(--color-primary) 55%, transparent);
-		}
-		to {
-			box-shadow: 0 0 0 0.5rem transparent;
 		}
 	}
 </style>
