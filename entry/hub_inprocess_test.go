@@ -504,6 +504,13 @@ func TestPlainTradeKeepsEachAccountOnItsOwnVenueCurrencyAndCapital(t *testing.T)
 // SIGINT/SIGTERM cancel the run and then stop every process of the root, which ends the hosted Hub before the run
 // closes it: that is the requested stop, not a Hub that stopped on its own.
 func TestInProcessHubStoppedByShutdownIsNotAFailure(t *testing.T) {
+	// the Hub may be blocked anywhere when the root stops it: repeat to meet both of its ways of ending
+	for range 5 {
+		shutdownInProcessHub(t)
+	}
+}
+
+func shutdownInProcessHub(t *testing.T) {
 	r := newInprocRun(t, "dry_run", "")
 	env := r.env()
 	var hosted *explicitEntrySession
