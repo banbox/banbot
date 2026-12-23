@@ -174,7 +174,7 @@ banexg 日历到 `calendar.Calendar` 的转换、持久化接口与同步/装载
 
 ### 4. 精度换算
 
-价格与数量精度没有 `exg` 包装，execution 适配器直接调用 `exchange.PrecPrice`/`PrecAmount`。对 `amount`：若 `market.Contract && ContractSize != 1`，先除以合约乘数再 `PrecAmount`，结果再乘回。`source` 不在 cost/price/amount/fee 中会 `panic`。
+价格与数量精度没有 `exg` 包装，调用方直接用 `banexg.Venue` 的 `PrecPrice`/`PrecAmount`（`execution/sim/ohlc_profile.go` 的 `OHLCEntryPrice`/`OHLCEntryAmount`）。数量单位就是 banexg 的数量单位（见下文 `rulemap.QtyMultiplier`），调用方不按合约面值换算。
 
 ### 5. 符号解析
 
