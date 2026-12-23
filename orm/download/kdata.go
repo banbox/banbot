@@ -52,12 +52,13 @@ func FetchApiOHLCVWithOptions(ctx context.Context, exchange banexg.Venue, pair, 
 func fetchApiOHLCVWithOptions(ctx context.Context, exchange banexg.Venue, pair, timeFrame string, startMS, endMS int64,
 	out chan []*banexg.Kline, useArchive bool, options storage.KlineRuntimeOptions,
 ) *errs.Error {
-	return fetchApiOHLCVWithMarketOptions(ctx, exchange, pair, "", timeFrame, startMS, endMS, out, useArchive, options, nil)
+	return fetchApiOHLCVWithMarketOptions(ctx, exchange, pair, "", timeFrame, startMS, endMS, out, useArchive, options, nil, nil)
 }
 
 func fetchApiOHLCVWithMarketOptions(ctx context.Context, exchange banexg.Venue, pair, marketType, timeFrame string, startMS, endMS int64,
-	out chan []*banexg.Kline, useArchive bool, options storage.KlineRuntimeOptions, cal *calendar.Calendar,
+	out chan []*banexg.Kline, useArchive bool, options storage.KlineRuntimeOptions, cal *calendar.Calendar, onUnfetched func(orm.MSRange),
 ) *errs.Error {
+	// onUnfetched (optional) is told the ranges of an archive gap whose API request failed.
 	// cal is the instrument's calendar (nil: around the clock). On a session calendar the bars sent to out are
 	// labelled as calendar.Bucket labels them: vendor daily bars keyed by date are mapped onto the trading day's
 	// local midnight, and only bars labelled inside [startMS, endMS) that are closed are kept.
@@ -76,11 +77,12 @@ func fetchApiOHLCVWithMarketOptions(ctx context.Context, exchange banexg.Venue, 
 	}
 	if plan.archiveEnd > plan.curSince {
 		var err *errs.Error
-		if plan.curSince, ok, err = fetchArchiveBars(ctx, exchange, pair, timeFrame, plan, out, cal); err != nil || !ok {
+		if plan.curSince, ok, err = fetchArchiveBars(ctx, exchange, pair, timeFrame, plan, out, cal, onUnfetched); err != nil || !ok {
 			return err
 		}
 	}
-	return fetchBarBatches(ctx, exchange, pair, marketType, timeFrame, plan, out, cal)
+	_, err := fetchBarBatches(ctx, exchange, pair, marketType, timeFrame, plan, out, cal)
+	return err
 }
 
 // klineFetchPlan is the request grid of a venue download: the aligned window [startMS, endMS), the request size,
@@ -93,6 +95,7 @@ type klineFetchPlan struct {
 	archiveEnd     int64
 	sessionDaily   bool
 	crossMarket    bool
+	clip           bool // send only bars inside [curSince, endMS): a gap inside bars already delivered
 }
 
 // planKlineFetch derives the request grid of a download of [startMS, endMS) at runtime clock nowMS; ok=false when
@@ -139,7 +142,7 @@ func planKlineFetch(exchange banexg.Venue, marketType, timeFrame string, startMS
 // fetchArchiveBars serves the start of the window from the venue's bulk archive when it has one. It returns the
 // request start after the archive part; ok=false when the consumer stopped (ctx done) or the fetch failed.
 func fetchArchiveBars(ctx context.Context, exchange banexg.Venue, pair, timeFrame string, plan klineFetchPlan, out chan []*banexg.Kline,
-	cal *calendar.Calendar) (curSince int64, ok bool, err *errs.Error) {
+	cal *calendar.Calendar, onUnfetched func(orm.MSRange)) (curSince int64, ok bool, err *errs.Error) {
 	curSince = plan.curSince
 	archive, isArchive := exchange.(banexg.OHLCVArchiveFetcher)
 	if !isArchive {
@@ -158,42 +161,54 @@ func fetchArchiveBars(ctx context.Context, exchange banexg.Venue, pair, timeFram
 		return curSince, false, nil
 	}
 	// An archive file may lack bars the venue API still serves: an archive without any bar of the window leaves it
-	// all to the API, and every long gap between archived bars is asked there too.
+	// all to the API, and every missing bar before, between and after the archived ones is asked there too. A quiet
+	// gap is only one the API answered: the archive alone proves nothing about a missing bar.
 	if len(data) == 0 {
 		return curSince, true, nil
 	}
 	if cal == nil || cal.Full() {
-		for i := 1; i < len(data); i++ {
-			start := data[i-1].Time + plan.tfMSecs
-			if data[i].Time-start <= series.MaxQuietGapMSecs {
-				continue
+		next := curSince
+		for i := 0; i <= len(data); i++ {
+			stop := plan.archiveEnd
+			if i < len(data) {
+				stop = data[i].Time
 			}
-			gap := plan
-			gap.curSince, gap.endMS = start, data[i].Time
-			if gapErr := fetchBarBatches(ctx, exchange, pair, "", timeFrame, gap, out, cal); gapErr != nil {
-				if ctx.Err() != nil {
-					return curSince, false, gapErr
+			if stop-next >= plan.tfMSecs {
+				gap := plan
+				gap.curSince, gap.endMS, gap.clip = next, stop, true
+				reached, gapErr := fetchBarBatches(ctx, exchange, pair, "", timeFrame, gap, out, cal)
+				if gapErr != nil {
+					if ctx.Err() != nil {
+						return curSince, false, gapErr
+					}
+					// e.g. a delisted contract: publish the archive, the rest of the gap stays uncovered
+					log.Warn("fetch of an archive gap failed", zap.String("pair", pair), zap.String("tf", timeFrame),
+						zap.Int64("start", reached), zap.Int64("end", stop), zap.String("err", gapErr.Short()))
+					if onUnfetched != nil {
+						onUnfetched(orm.MSRange{Start: reached, Stop: stop})
+					}
 				}
-				// e.g. a delisted contract: publish the archive, the gap stays uncovered
-				log.Warn("fetch of an archive gap failed", zap.String("pair", pair), zap.String("tf", timeFrame),
-					zap.Int64("start", gap.curSince), zap.Int64("end", gap.endMS), zap.String("err", gapErr.Short()))
+			}
+			if i < len(data) {
+				next = max(next, data[i].Time+plan.tfMSecs)
 			}
 		}
 	}
 	return plan.archiveEnd, true, nil
 }
 
-// fetchBarBatches pages through the window with the venue's OHLCV API and sends the bars to out.
+// fetchBarBatches pages through the window with the venue's OHLCV API and sends the bars to out. reached is where
+// the next request would have started: on an error, the range from there on was not fetched.
 func fetchBarBatches(ctx context.Context, exchange banexg.Venue, pair, marketType, timeFrame string, plan klineFetchPlan,
-	out chan []*banexg.Kline, cal *calendar.Calendar) *errs.Error {
+	out chan []*banexg.Kline, cal *calendar.Calendar) (reached int64, err *errs.Error) {
 	curSince, endMS, tfMSecs, batchSize := plan.curSince, plan.endMS, plan.tfMSecs, plan.batchSize
 	fetcher, fetchErr := exgvenue.Require[banexg.OHLCVFetcher](exchange)
 	if fetchErr != nil {
-		return contextualKlineOperationError("fetch", pair, timeFrame, curSince, 0, 0, fetchErr)
+		return curSince, contextualKlineOperationError("fetch", pair, timeFrame, curSince, 0, 0, fetchErr)
 	}
 	for curSince < endMS {
 		if err := ctx.Err(); err != nil {
-			return errs.New(errs.CodeRunTime, err)
+			return curSince, errs.New(errs.CodeRunTime, err)
 		}
 		leftNum := (endMS - curSince) / tfMSecs
 		if leftNum <= 0 {
@@ -208,10 +223,10 @@ func fetchBarBatches(ctx context.Context, exchange banexg.Venue, pair, marketTyp
 		}
 		data, err := fetcher.FetchOHLCV(pair, timeFrame, curSince, curSize, params)
 		if err != nil {
-			return contextualKlineOperationError("fetch", pair, timeFrame, curSince, 0, curSize, err)
+			return curSince, contextualKlineOperationError("fetch", pair, timeFrame, curSince, 0, curSize, err)
 		}
 		if err := ctx.Err(); err != nil {
-			return errs.New(errs.CodeRunTime, err)
+			return curSince, errs.New(errs.CodeRunTime, err)
 		}
 		retSize := len(data)
 		lastRawMS := int64(0)
@@ -223,8 +238,12 @@ func fetchBarBatches(ctx context.Context, exchange banexg.Venue, pair, marketTyp
 		}
 		log.Debug("fetch kline", zap.String("pair", pair), zap.String("tf", timeFrame), zap.Int("curSize", curSize), zap.Int64("since", curSince),
 			zap.Int("rawSize", retSize), zap.Int("saveSize", len(data)))
-		if !sendKlineBatches(ctx, out, data, int(batchSize)) {
-			return nil
+		send := data
+		if plan.clip {
+			send = slices.DeleteFunc(slices.Clone(data), func(k *banexg.Kline) bool { return k.Time < plan.curSince || k.Time >= endMS })
+		}
+		if !sendKlineBatches(ctx, out, send, int(batchSize)) {
+			return curSince, nil
 		}
 		if cal.Full() {
 			curSince = nextFetchSince(curSince, curSize, tfMSecs, data)
@@ -238,7 +257,7 @@ func fetchBarBatches(ctx context.Context, exchange banexg.Venue, pair, marketTyp
 			curSince = nextFetchSince(curSince, curSize, tfMSecs, nil)
 		}
 	}
-	return nil
+	return curSince, nil
 }
 
 // downloadMarketType is the venue market type a download request of an instrument names: the type of the market
@@ -785,6 +804,7 @@ type pipelineResult struct {
 	writeAttempted bool
 	succDown       []orm.MSRange // ranges fetched completely
 	runs           []orm.MSRange // runs of stored bars without a missing bar between them
+	unfetched      []orm.MSRange // archive gaps the API request failed for: holes however short
 	realStart      int64         // first and last stored bar time
 	realEnd        int64
 	outErr         *errs.Error
@@ -871,7 +891,8 @@ func (p *pipeline) download(chanDown <-chan *core.DownRange, chanKline chan []*b
 			if job.Reverse {
 				start, stop = job.End, job.Start
 			}
-			err := fetchApiOHLCVWithMarketOptions(p.ctx, r.exchange, r.exs.Symbol, marketType, r.timeFrame, start, stop, chanKline, r.useArchive, r.options, catalog.On(r.sess).CalendarOf(r.exs))
+			err := fetchApiOHLCVWithMarketOptions(p.ctx, r.exchange, r.exs.Symbol, marketType, r.timeFrame, start, stop, chanKline, r.useArchive, r.options, catalog.On(r.sess).CalendarOf(r.exs),
+				func(item orm.MSRange) { p.res.unfetched = append(p.res.unfetched, item) })
 			if err != nil {
 				p.setOutErr(err)
 				p.cancel()
@@ -1066,6 +1087,8 @@ func (r *downloadRun) publishDownloaded(ops downloadWriteOps, marker *insMarker,
 		tfMSecs := int64(utils2.TFToSecs(timeFrame) * 1000)
 		var spans []orm.MSRange
 		spans, holes = planDownloadCoverage(cal, tfMSecs, res.succDown, res.runs)
+		// after the quiet gaps: marking them empty overrides any tolerance
+		holes = append(holes, res.unfetched...)
 		for _, span := range spans {
 			if updErr := ops.UpdateKRange(exs, timeFrame, span.Start, span.Stop); updErr != nil {
 				marker.retain()

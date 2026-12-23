@@ -102,7 +102,7 @@ func TestFetchApiOHLCVCrossMarketPassesExplicitMarketAndSkipsPrimaryArchive(t *t
 	}
 
 	spotOut := make(chan []*banexg.Kline, 4)
-	if err := fetchApiOHLCVWithMarketOptions(context.Background(), exchange, "BTC/USDT", banexg.MarketSpot, "1m", startMS, endMS, spotOut, true, options, nil); err != nil {
+	if err := fetchApiOHLCVWithMarketOptions(context.Background(), exchange, "BTC/USDT", banexg.MarketSpot, "1m", startMS, endMS, spotOut, true, options, nil, nil); err != nil {
 		t.Fatalf("spot cross-market fetch failed: %v", err)
 	}
 	close(spotOut)

@@ -184,3 +184,18 @@ func TestPlanDownloadCoverageSessionCalendar(t *testing.T) {
 		t.Fatalf("holes = %v, want %v", holes, want)
 	}
 }
+
+// A range the API request failed for is recorded as empty even when it is as short as a quiet gap.
+func TestPublishDownloadedMarksUnfetchedShortGaps(t *testing.T) {
+	const m = int64(60_000)
+	ops := &writeOpsStub{}
+	res := pipelineResult{saveNum: 3, realStart: m, realEnd: 5 * m, succDown: []orm.MSRange{{Start: m, Stop: 6 * m}},
+		runs: []orm.MSRange{{Start: m, Stop: 2 * m}, {Start: 3 * m, Stop: 6 * m}}, unfetched: []orm.MSRange{{Start: 2 * m, Stop: 3 * m}}}
+	run := &downloadRun{exs: &orm.Instrument{ID: 7}, timeFrame: "1m"}
+	if err := run.publishDownloaded(ops, &insMarker{}, res, nil); err != nil {
+		t.Fatal(err)
+	}
+	if last := ops.calls[len(ops.calls)-1]; last != "empty 2-3" {
+		t.Fatalf("calls = %v", ops.calls)
+	}
+}
