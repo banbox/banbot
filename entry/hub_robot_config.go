@@ -252,7 +252,7 @@ func applyHubExecutionMode(request *HubAccountConfig, cfg *config.Config, config
 			if feeRate, feeErr = configuredTakerFee(cfg, broker, marketType); feeErr != nil {
 				return feeErr
 			}
-			if feeRate == 0 {
+			if feeRate == 0 && chargesPaperFee(request.Instruments) {
 				log.Warn("dry_run fills are simulated without fees: set venues.<id>.fees.<type>.taker", zap.String("account", key.Account), zap.String("venue", broker), zap.String("market", label))
 			}
 		}
@@ -285,6 +285,17 @@ func declaredAccountLeverage(cfg *config.Config, account string) (int, error) {
 		return 0, fmt.Errorf("hub robot: account %s leverage %v must be a whole number between 1 and 125", account, value)
 	}
 	return int(value), nil
+}
+
+// chargesPaperFee reports whether fills of the account may be priced by the flat paper fee rate: rule-bound
+// instruments pay the itemised fees of their rule set instead, so a zero flat rate does not make them free.
+func chargesPaperFee(units []venue.BanexgInstrument) bool {
+	for _, unit := range units {
+		if unit.Instrument.Rules == nil && !unit.Instrument.RuleBound() {
+			return true
+		}
+	}
+	return len(units) == 0
 }
 
 // pureTimeSeriesAccount reports whether no factor strategy contributes to the
