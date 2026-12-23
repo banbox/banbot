@@ -142,7 +142,7 @@
 | `equity_replay.go` | 离线权益重放 `ReplayEquity`，见「离线权益重放」。 |
 | `tool_compare_orders.go` | 订单对比 `CompareExgBTOrders`：在回测品种所属市场的交易场所上对比，市场无经纪场所时返回错误。 |
 | `tool_btfactors.go` | `BtFactors(BtFactorsOptions, deps)`（命令定义在 `cli/opt`，`opt` 不依赖 cobra）、`FacArgs`/`FactorFunc` 因子注册；要求 `base_currency`，按品种所属市场的数据场所分组下载 K 线。 |
-| `tool_cut_orders.go`、`tool_build_result.go` | `cutOrdersInRange`；`BuildBtResult`（`tool bt-result`：由 `orders.gob` 与配置重建报告）。 |
+| `tool_cut_orders.go`、`tool_build_result.go` | `cutOrdersInRange`；`BuildBtResult`（`tool bt-result`：由 `orders.gob` 与配置重建报告；重放前以各品种首根 K 线开盘价定价，资金为非基础货币时可折算，仍无汇率则报缺少的币对与配置办法）。 |
 | `sim_bt.go` | `RunSimBT`（`tool sim-bt`）：从报告回放一段时间的回测。日志中的品种按“计价币(n): 代码…”记录，符号按唯一市场的类型重建，配置含多个市场时报 `errs.CodeNotSupport`。 |
 | `search/` | 采样器接口与注册表（`Sampler`：`Ask(n)`/`Tell`，内置 bayes/random/tpe/cmaes/ipop-cmaes/bipop-cmaes/grid）和泛型选择器注册表 `Pickers[T]`。 |
 | `metrics/` | 纯指标（`internal/archtest` 的 L2 包，不依赖 biz/runtime）：`AnnualFactor(endMS, cals...)`（唯一的年化因子入口，包装 `calendar.DaysPerYear`）、`FactorPeriods`、`HasCalendarDays`、`CalcMeasures`/`CalcMeasuresByReal`/`MeasuresByCurve`（Sharpe/Sortino，复用 `stats`）、`MeasuresByReturns`（返回 `ReturnMeasures{Sharpe, Sortino, AnnualReturn}`）、`AnnualReturnOf`（`annual_return.go`：年化收益的唯一定义）、`SampleOdNums`、`TopDrawdowns`，以及 `DailyUlcer`（UTC 日收盘记录、交易日历观察日重建、爆仓钳零、`Summary` 产出 Ulcer/UPI 与 `dailyEquity` 行、`ObservationReturns`；`BTResult` 内嵌它，`ReplayEquity` 直接使用）。 |
