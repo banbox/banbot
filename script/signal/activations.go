@@ -3,6 +3,7 @@ package signal
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"maps"
 	"os"
 	"path/filepath"
@@ -11,12 +12,16 @@ import (
 
 // ActivationStore persists which scripts are enabled with which run
 // configuration, so a restart restores them. The script source itself lives in
-// the script store; only the activation is kept here.
+// the script store; only the activation is kept here. A script has one activation, owned by one account. The
+// runtimes of a multi-account process share one store, so none of them overwrites another's entries.
 type ActivationStore struct {
 	path string
 	mu   sync.Mutex
 	m    map[string]Activation
 }
+
+// ErrActivationOwned reports that the script is enabled for another account.
+var ErrActivationOwned = errors.New("script is enabled for another account; disable it there first")
 
 // OpenActivationStore loads path (a missing file is an empty store).
 func OpenActivationStore(path string) (*ActivationStore, error) {
@@ -50,10 +55,14 @@ func (s *ActivationStore) Get(id string) (Activation, bool) {
 	return a, ok
 }
 
+// Put stores the activation of id. It fails with ErrActivationOwned when id is enabled for another account.
 func (s *ActivationStore) Put(id string, a Activation) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	old, had := s.m[id]
+	if had && old.Account != a.Account {
+		return fmt.Errorf("%w (account %q)", ErrActivationOwned, old.Account)
+	}
 	s.m[id] = a
 	if err := s.flushLocked(); err != nil {
 		if had {

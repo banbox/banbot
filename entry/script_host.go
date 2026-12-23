@@ -16,6 +16,7 @@ import (
 	runtimepkg "github.com/banbox/banbot/runtime"
 	"github.com/banbox/banbot/script"
 	"github.com/banbox/banbot/script/hosts"
+	scriptsignal "github.com/banbox/banbot/script/signal"
 	"github.com/banbox/banbot/script/stratjs"
 	"github.com/banbox/banbot/strat"
 	"github.com/banbox/banbot/web/scriptmcp"
@@ -37,6 +38,8 @@ type scriptShared struct {
 	// to every runtime's TradingState (nil until then). Guarded by preauthMu.
 	preauth   *control.ScriptPreAuthGuard
 	preauthMu sync.Mutex
+	// activations is the signal runners' enabled set, one store for every account of the process. Guarded by preauthMu.
+	activations *scriptsignal.ActivationStore
 	// Live processes run one runtime per account. runtimes holds each by account name, so everything a script does
 	// for an account (notices, pre-authorization messages, MCP reads) goes through that account's own runtime and
 	// notification channels, never through the one that started last. latest only serves reads that name no account
@@ -166,10 +169,29 @@ func (r *Root) startScriptHost(trader *runtimepkg.LiveShell) error {
 		Kind: "live", Store: sh.backend, Registry: sh.backend,
 		Providers: func(context.Context) script.Providers { return sh.readProviders(deps, 0) },
 	})
-	if _, sErr := runtimepkg.StartScriptSignal(trader, runtimepkg.ScriptSignalOptions{Registry: sh.reg, Store: sh.store}); sErr != nil {
+	acts, err := sh.activationStore()
+	if err != nil {
+		return err
+	}
+	if _, sErr := runtimepkg.StartScriptSignal(trader, runtimepkg.ScriptSignalOptions{Registry: sh.reg, Store: sh.store,
+		Dir: filepath.Join(sh.dir, "signal"), Activations: acts}); sErr != nil {
 		return sErr
 	}
 	return nil
+}
+
+// activationStore opens the signal runners' enabled set once per process.
+func (sh *scriptShared) activationStore() (*scriptsignal.ActivationStore, error) {
+	sh.preauthMu.Lock()
+	defer sh.preauthMu.Unlock()
+	if sh.activations == nil {
+		acts, err := scriptsignal.OpenActivationStore(filepath.Join(sh.dir, "signal", "activations.json"))
+		if err != nil {
+			return nil, err
+		}
+		sh.activations = acts
+	}
+	return sh.activations, nil
 }
 
 // stratNotifier delivers ctx.notify of strategy-slot scripts through the

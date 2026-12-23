@@ -37,6 +37,9 @@ type ScriptSignalOptions struct {
 	Store script.Store
 	// Dir keeps activations and ctx.state; default signal/ under config.ResolveScriptDir.
 	Dir string
+	// Activations, when set, is the store the runtimes of one process share; nil opens Dir/activations.json,
+	// which is only right for a single account.
+	Activations *scriptsignal.ActivationStore
 	// Query is the read-only account/order face bound into ctx.query (optional).
 	Query script.Querier
 	// Send overrides notification delivery (default: the runtime session).
@@ -108,9 +111,12 @@ func newScriptSignal(deps *biz.RuntimeDeps, opts ScriptSignalOptions, p scriptSi
 	if dir == "" {
 		dir = filepath.Join(config.ResolveScriptDir(deps.Config.DataDir()), "signal")
 	}
-	acts, err := scriptsignal.OpenActivationStore(filepath.Join(dir, "activations.json"))
-	if err != nil {
-		return nil, err
+	acts := opts.Activations
+	if acts == nil {
+		var err error
+		if acts, err = scriptsignal.OpenActivationStore(filepath.Join(dir, "activations.json")); err != nil {
+			return nil, err
+		}
 	}
 	s := &ScriptSignal{
 		deps: deps, reg: opts.Registry, store: opts.Store, acts: acts, gen: map[string]int64{},
@@ -192,6 +198,19 @@ func (s *ScriptSignal) accountOf(a scriptsignal.Activation) string {
 	return s.account
 }
 
+// own returns the activation of id when this runtime's account owns it. Every runtime of a multi-account process
+// shares the registry and the activation file, and each activation runs in its own account's runtime only.
+func (s *ScriptSignal) own(id string) (scriptsignal.Activation, bool) {
+	a, ok := s.acts.Get(id)
+	return a, ok && a.Account == s.account
+}
+
+func (s *ScriptSignal) ownAll() map[string]scriptsignal.Activation {
+	all := s.acts.All()
+	maps.DeleteFunc(all, func(_ string, a scriptsignal.Activation) bool { return a.Account != s.account })
+	return all
+}
+
 func (s *ScriptSignal) envFor(a scriptsignal.Activation) scriptsignal.Env {
 	real, dry, readOnly := s.svc.ScriptAccountMode(s.accountOf(a))
 	return scriptsignal.Env{Real: real, DryRun: dry, ReadOnly: readOnly}
@@ -213,7 +232,7 @@ func (s *ScriptSignal) preAuthorized(spec scriptsignal.Spec) (bool, string) {
 
 // restore re-enables every persisted activation whose script is still live.
 func (s *ScriptSignal) restore() {
-	for id, act := range s.acts.All() {
+	for id, act := range s.ownAll() {
 		p := s.reg.Get(id)
 		if p == nil {
 			var err error
@@ -234,19 +253,23 @@ func (s *ScriptSignal) restore() {
 // onSwap follows registry swaps (activate, rollback, auto rollback, disable).
 // It runs under the registry mutex, so it never waits for a running script.
 func (s *ScriptSignal) onSwap(name string, _, now *script.Program) {
-	act, ok := s.acts.Get(name)
+	act, ok := s.own(name)
+	if now == nil || now.Meta.Slot != script.SlotSignal {
+		// disabled: stop it here whoever owns the entry now, and forget our own activation so that nothing
+		// resumes it with the old run configuration
+		if ok {
+			s.bump(name)
+			if err := s.acts.Remove(name); err != nil {
+				log.Warn("script signal: remove activation fail", zap.String("script", name), zap.Error(err))
+			}
+		}
+		s.spawn(func() { s.runner.Remove(name) })
+		return
+	}
 	if !ok {
 		return
 	}
 	s.bump(name)
-	if now == nil {
-		s.spawn(func() { s.runner.Remove(name) })
-		return
-	}
-	if now.Meta.Slot != script.SlotSignal {
-		s.spawn(func() { s.runner.Remove(name) })
-		return
-	}
 	if err := s.runner.Apply(scriptsignal.SpecFromProgram(now, act)); err != nil {
 		log.Warn("script signal: apply after swap fail", zap.String("script", name), zap.Error(err))
 	}
@@ -254,7 +277,7 @@ func (s *ScriptSignal) onSwap(name string, _, now *script.Program) {
 
 // syncAll re-reads the registry for every activation (after a rollback).
 func (s *ScriptSignal) syncAll() {
-	for id, act := range s.acts.All() {
+	for id, act := range s.ownAll() {
 		if p := s.reg.Get(id); p != nil && p.Meta.Slot == script.SlotSignal {
 			_ = s.runner.Apply(scriptsignal.SpecFromProgram(p, act))
 		} else {
@@ -287,7 +310,7 @@ func (s *ScriptSignal) infoOf(st scriptsignal.Status, act scriptsignal.Activatio
 }
 
 func (s *ScriptSignal) List() []control.RemoteScriptInfo {
-	all := s.acts.All()
+	all := s.ownAll()
 	var out []control.RemoteScriptInfo
 	for _, st := range s.runner.Status() {
 		out = append(out, s.infoOf(st, all[st.ID]))
@@ -337,6 +360,12 @@ func (s *ScriptSignal) resolveVersion(id, hash string) (int, error) {
 }
 
 func (s *ScriptSignal) Activate(req control.RemoteScript, account, actor string, confirmed bool) (control.RemoteScriptInfo, error) {
+	if account == "" {
+		account = s.account
+	}
+	if account != s.account {
+		return control.RemoteScriptInfo{}, fmt.Errorf("account %q is not served by this runtime (%q)", account, s.account)
+	}
 	ver, err := s.resolveVersion(req.ID, req.Hash)
 	if err != nil {
 		return control.RemoteScriptInfo{}, err
@@ -439,7 +468,7 @@ func (s *ScriptSignal) Disable(id string) error {
 }
 
 func (s *ScriptSignal) Rollback(id string) (control.RemoteScriptInfo, error) {
-	if _, ok := s.acts.Get(id); !ok {
+	if _, ok := s.own(id); !ok {
 		return control.RemoteScriptInfo{}, fmt.Errorf("script is not enabled: %s", id)
 	}
 	if _, err := s.reg.Rollback(id); err != nil {
