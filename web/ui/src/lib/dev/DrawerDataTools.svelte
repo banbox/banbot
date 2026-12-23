@@ -177,6 +177,8 @@
 		};
 
 		if (activeTab === 'export') {
+			// the editor reports changes debounced; take what is on screen now
+			editor?.flushChanges();
 			params.config = form.yamlConfig;
 		}
 
