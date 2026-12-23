@@ -7,8 +7,8 @@ import (
 )
 
 var (
-	Version   = "v1.0.14"
-	UIVersion = "v1.0.12"
+	Version   = "v1.0.15"
+	UIVersion = "v1.0.15"
 	SysLang   string // language code for current system 当前系统语言设置
 )
 
