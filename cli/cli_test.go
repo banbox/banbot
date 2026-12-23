@@ -174,7 +174,7 @@ func TestAddCommandCanInvokePublicRuntimeEntry(t *testing.T) {
 	command := &cobra.Command{
 		Use: "nested-runtime-entry",
 		RunE: func(_ *cobra.Command, _ []string) error {
-			return cmdkit.Err(entry.RunSeriesDown(entry.Process{Load: config.LoadOptions{DataDir: t.TempDir(), NoDefault: true, ConfigData: "invalid: ["}}, nil))
+			return cmdkit.Err(entry.RunSeriesDown(entry.Process{Load: config.LoadOptions{DataDir: t.TempDir(), NoDefault: true, ConfigData: "invalid: ["}}, nil, nil))
 		},
 	}
 	app.AddCommand("", command)

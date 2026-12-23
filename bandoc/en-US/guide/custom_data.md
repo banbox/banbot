@@ -99,7 +99,7 @@ Backtests backfill subscribed data automatically by gap and write it to the data
 bot series down --tables funding_rate,open_interest --pairs BTC --timerange 20240101-20250101
 ```
 
-`series down` downloads each source only at its default timeframe (`funding_rate` 8h, `open_interest` 5m, price K-lines 1m, reference series 1d). Omitting `--tables` processes every registered source, including all built-in ones. Other timeframes are backfilled when a strategy subscribes to them.
+By default `series down` downloads each source only at its default timeframe (`funding_rate` 8h, `open_interest` 5m, price K-lines 1m, reference series 1d); pass `--timeframes 15m,1h,1d` for others. Omitting `--tables` processes every registered source, including all built-in ones. Other timeframes are backfilled when a strategy subscribes to them.
 
 ### Backtest Funding Settlement
 
@@ -242,7 +242,7 @@ bot series list
 bot series down --tables funding_rate,open_interest --pairs BTC --timerange 20240101-20250101
 ```
 
-First check that the JSON from `list` contains your source definition. It lists compiled-in sources without scanning the database. `down --tables` selects source names (comma-separated), not physical tables such as `funding_rate_8h`; omitting it selects all registered sources, including the built-in `funding_rate`, `open_interest`, `mark_kline`, `index_kline`, `premium_kline`, `yield_curve`, `swap_rate`, and `fx_rate`, so pass `--tables` to limit the scope. Each source is downloaded at its default timeframe only. The current CLI supports regular periods only and clips the end to a closed boundary no later than now. Use a capable source/runtime interface for `event` streams.
+First check that the JSON from `list` contains your source definition. It lists compiled-in sources without scanning the database. `down --tables` selects source names (comma-separated), not physical tables such as `funding_rate_8h`; omitting it selects all registered sources, including the built-in `funding_rate`, `open_interest`, `mark_kline`, `index_kline`, `premium_kline`, `yield_curve`, `swap_rate`, and `fx_rate`, so pass `--tables` to limit the scope. Each source is downloaded at its default timeframe unless `--timeframes` names others. The current CLI supports regular periods only and clips the end to a closed boundary no later than now. Use a capable source/runtime interface for `event` streams.
 
 ## Viewing Data
 

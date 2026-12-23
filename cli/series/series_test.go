@@ -44,7 +44,7 @@ func TestSeriesCommandsExposeExpectedFlags(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, name := range []string{"pairs", "tables", "timerange", "timestart", "timeend"} {
+	for _, name := range []string{"pairs", "tables", "timeframes", "timerange", "timestart", "timeend"} {
 		if down.Flags().Lookup(name) == nil {
 			t.Fatalf("series down missing --%s", name)
 		}

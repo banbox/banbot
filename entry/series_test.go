@@ -73,7 +73,7 @@ func TestEnsureSeriesRangesClampsToLastClosedIntervalForEveryPair(t *testing.T) 
 	repo := &entrySeriesRepo{}
 	targets := []*orm.Instrument{{ID: 1, Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT"}, {ID: 2, Symbol: "ETH/USDT", Base: "ETH", Quote: "USDT"}}
 
-	if err := ensureSeriesRanges(context.Background(), datasource.NewDataSourceCatalog(), repo, []datasource.DataSource{source}, targets, startMS, nowMS+hour, nowMS); err != nil {
+	if err := ensureSeriesRanges(context.Background(), datasource.NewDataSourceCatalog(), repo, []datasource.DataSource{source}, targets, nil, false, startMS, nowMS+hour, nowMS); err != nil {
 		t.Fatal(err)
 	}
 	if len(source.fetches) != 2 || len(repo.coverage) != 2 {

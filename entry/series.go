@@ -17,8 +17,10 @@ import (
 	utils2 "github.com/banbox/banexg/utils"
 )
 
-// RunSeriesDown downloads the registered custom series named by names (empty = every registered source).
-func RunSeriesDown(p Process, names []string) *errs.Error {
+// RunSeriesDown downloads the registered custom series named by names (empty = every registered source), in the
+// bar periods timeFrames (empty = each source's default period). A source without a requested period is an error
+// when it was named, and skipped otherwise.
+func RunSeriesDown(p Process, names, timeFrames []string) *errs.Error {
 	session, snapshot, err := openExplicitEntrySession(p)
 	if err != nil {
 		return err
@@ -49,7 +51,7 @@ func RunSeriesDown(p Process, names []string) *errs.Error {
 		startMS, endMS = cfg.TimeRange.StartMS, cfg.TimeRange.EndMS
 	}
 	return ensureSeriesRanges(rt.Context(), rt.Catalog, ormSeries.NewSeriesRepo(rt.Storage), sources, targets,
-		startMS, endMS, rt.Clock.TimeMS())
+		timeFrames, len(names) > 0, startMS, endMS, rt.Clock.TimeMS())
 }
 
 func resolveSeriesSourcesWithCatalog(catalog *datasource.DataSourceCatalog, names []string) ([]datasource.DataSource, *errs.Error) {
@@ -100,9 +102,13 @@ func registeredSeriesSourcesWithCatalog(catalog *datasource.DataSourceCatalog) [
 }
 
 func ensureSeriesRanges(ctx context.Context, catalog *datasource.DataSourceCatalog, repo ormSeries.SeriesRepo, sources []datasource.DataSource, targets []*orm.Instrument,
-	startMS, endMS, nowMS int64) *errs.Error {
-	for _, source := range sources {
-		info := source.Info()
+	timeFrames []string, strict bool, startMS, endMS, nowMS int64) *errs.Error {
+	jobs, jobErr := seriesDownJobs(sources, timeFrames, strict)
+	if jobErr != nil {
+		return jobErr
+	}
+	for _, job := range jobs {
+		source, info := job.source, job.info
 		closedEnd, err := lastClosedSeriesEnd(info.TimeFrame, endMS, nowMS)
 		if err != nil {
 			return errs.NewMsg(core.ErrBadConfig, "custom series source=%s: %v", info.Name, err)
@@ -121,6 +127,36 @@ func ensureSeriesRanges(ctx context.Context, catalog *datasource.DataSourceCatal
 		}
 	}
 	return nil
+}
+
+type seriesDownJob struct {
+	source datasource.DataSource
+	info   *orm.SeriesInfo
+}
+
+// seriesDownJobs pairs every source with the series definition of each requested bar period.
+func seriesDownJobs(sources []datasource.DataSource, timeFrames []string, strict bool) ([]seriesDownJob, *errs.Error) {
+	jobs := make([]seriesDownJob, 0, len(sources)*max(len(timeFrames), 1))
+	for _, source := range sources {
+		if len(timeFrames) == 0 {
+			jobs = append(jobs, seriesDownJob{source: source, info: source.Info()})
+			continue
+		}
+		for _, tf := range timeFrames {
+			info, err := datasource.ResolveSourceSeriesInfo(source, tf)
+			if err != nil {
+				if strict {
+					return nil, errs.NewMsg(core.ErrBadConfig, "custom series source=%s: %s", source.Info().Name, err.Short())
+				}
+				continue
+			}
+			jobs = append(jobs, seriesDownJob{source: source, info: info})
+		}
+	}
+	if len(jobs) == 0 {
+		return nil, errs.NewMsg(core.ErrBadConfig, "no custom series source has the periods %v", timeFrames)
+	}
+	return jobs, nil
 }
 
 func lastClosedSeriesEnd(timeFrame string, requestedEndMS, nowMS int64) (int64, error) {

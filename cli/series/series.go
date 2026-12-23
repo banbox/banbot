@@ -22,6 +22,7 @@ type DownOptions struct {
 	cmdkit.Deadlock
 	cmdkit.TimeRangeFlags
 	cmdkit.PairFlags
+	cmdkit.TimeFrameFlags
 	Tables string
 }
 
@@ -30,6 +31,7 @@ func (o *DownOptions) Bind(fs *pflag.FlagSet) {
 	o.Deadlock.Bind(fs)
 	o.TimeRangeFlags.Bind(fs)
 	o.PairFlags.Bind(fs)
+	o.TimeFrameFlags.Bind(fs)
 	fs.StringVar(&o.Tables, "tables", "", "comma-separated registered source names")
 }
 
@@ -43,7 +45,7 @@ func (o *DownOptions) Process() entry.Process {
 func NewDown() *cobra.Command {
 	return cmdkit.Command("down", "download registered custom series", &DownOptions{},
 		func(_ context.Context, o *DownOptions) error {
-			return cmdkit.Err(entry.RunSeriesDown(o.Process(), cmdkit.Split(o.Tables)))
+			return cmdkit.Err(entry.RunSeriesDown(o.Process(), cmdkit.Split(o.Tables), o.TimeFrameFlags.List()))
 		})
 }
 

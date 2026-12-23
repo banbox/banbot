@@ -99,7 +99,7 @@ OnData: strat.RouteData(strat.DataHandlers{
 bot series down --tables funding_rate,open_interest --pairs BTC --timerange 20240101-20250101
 ```
 
-`series down` 对每个源只下载其默认周期（`funding_rate` 8h、`open_interest` 5m、价格 K 线 1m、参考序列 1d）；省略 `--tables` 会处理所有已注册源，包括全部内置源。其他周期在策略订阅时回填。
+`series down` 默认只下载每个源的默认周期（`funding_rate` 8h、`open_interest` 5m、价格 K 线 1m、参考序列 1d），其他周期用 `--timeframes 15m,1h,1d` 指定；省略 `--tables` 会处理所有已注册源，包括全部内置源。其他周期在策略订阅时回填。
 
 ### 回测资金费结算
 
