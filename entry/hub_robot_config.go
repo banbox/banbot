@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"math"
 	"path/filepath"
+	"slices"
 	"sort"
 
 	"github.com/banbox/banbot/config"
@@ -252,7 +253,7 @@ func applyHubExecutionMode(request *HubAccountConfig, cfg *config.Config, config
 			if feeRate, feeErr = configuredTakerFee(cfg, broker, marketType); feeErr != nil {
 				return feeErr
 			}
-			if feeRate == 0 {
+			if feeRate == 0 && hasPlainInstrument(request.Instruments) {
 				log.Warn("dry_run fills are simulated without fees: set venues.<id>.fees.<type>.taker", zap.String("account", key.Account), zap.String("venue", broker), zap.String("market", label))
 			}
 		}
@@ -312,6 +313,12 @@ func registrationVenue(cfg *config.Config, binding FactorLiveBinding, account st
 		return "", "", "", bindErr
 	}
 	return bound.Venue, bound.Type, bound.Labels[0], nil
+}
+
+// hasPlainInstrument reports whether some instrument is priced by the account's fee rate: rule-bound ones pay the
+// fees of their rule set.
+func hasPlainInstrument(units []venue.BanexgInstrument) bool {
+	return slices.ContainsFunc(units, func(u venue.BanexgInstrument) bool { return !u.Instrument.RuleBound() })
 }
 
 // configuredTakerFee reads venues.<venue>.fees.<type>.taker for the broker session of an account (overlaid with
