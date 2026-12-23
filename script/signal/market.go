@@ -7,17 +7,10 @@ import (
 	"sync"
 	"time"
 
+	exgvenue "github.com/banbox/banbot/exg/venue"
 	"github.com/banbox/banbot/script"
 	"github.com/banbox/banexg"
-	"github.com/banbox/banexg/errs"
 )
-
-// TickerVenue is the part of an exchange venue the market reader uses.
-type TickerVenue interface {
-	GetMarket(symbol string) (*banexg.Market, *errs.Error)
-	FetchTicker(symbol string, params map[string]interface{}) (*banexg.Ticker, *errs.Error)
-	FetchFundingRate(symbol string, params map[string]interface{}) (*banexg.FundingRateCur, *errs.Error)
-}
 
 const (
 	tickerTTL  = 2 * time.Second
@@ -25,7 +18,7 @@ const (
 )
 
 type venueReader struct {
-	venueOf func(q script.MarketQuery) TickerVenue
+	venueOf func(q script.MarketQuery) banexg.Venue
 	now     func() time.Time
 
 	mu    sync.Mutex
@@ -40,7 +33,7 @@ type cachedQuote struct {
 
 // NewMarketReader serves public quotes of the venue venueOf returns (nil: the instrument is not served), cached
 // briefly so that many rules and ticks share one request. Requests go through the venue's own rate limiter.
-func NewMarketReader(venueOf func(q script.MarketQuery) TickerVenue) script.MarketReader {
+func NewMarketReader(venueOf func(q script.MarketQuery) banexg.Venue) script.MarketReader {
 	return &venueReader{venueOf: venueOf, now: time.Now, cache: map[string]cachedQuote{}}
 }
 
@@ -61,7 +54,7 @@ func (r *venueReader) store(key string, c cachedQuote) {
 	r.cache[key] = c
 }
 
-func (r *venueReader) venue(q script.MarketQuery) (TickerVenue, error) {
+func (r *venueReader) venue(q script.MarketQuery) (banexg.Venue, error) {
 	if ex := r.venueOf(q); ex != nil {
 		return ex, nil
 	}
@@ -81,7 +74,11 @@ func (r *venueReader) Ticker(ctx context.Context, q script.MarketQuery) (script.
 	if err != nil {
 		return script.Ticker{}, err
 	}
-	t, e := ex.FetchTicker(q.Symbol, map[string]interface{}{banexg.ParamContext: ctx})
+	fetcher, ok := exgvenue.Capability[banexg.TickerFetcher](ex)
+	if !ok {
+		return script.Ticker{}, marketErr("ticker", q.Symbol, errors.New("the venue serves no tickers"))
+	}
+	t, e := fetcher.FetchTicker(q.Symbol, map[string]interface{}{banexg.ParamContext: ctx})
 	if e != nil {
 		return script.Ticker{}, marketErr("ticker", q.Symbol, e)
 	}
@@ -108,7 +105,11 @@ func (r *venueReader) Funding(ctx context.Context, q script.MarketQuery) (*scrip
 	}
 	var res *script.Funding
 	if market.Swap {
-		rate, e := ex.FetchFundingRate(q.Symbol, map[string]interface{}{banexg.ParamContext: ctx})
+		fetcher, ok := exgvenue.Capability[banexg.FundingFetcher](ex)
+		if !ok {
+			return nil, marketErr("funding", q.Symbol, errors.New("the venue serves no funding rates"))
+		}
+		rate, e := fetcher.FetchFundingRate(q.Symbol, map[string]interface{}{banexg.ParamContext: ctx})
 		if e != nil {
 			return nil, marketErr("funding", q.Symbol, e)
 		}

@@ -214,7 +214,7 @@ func newRemoteActionTable() *registry.Registry[string, remoteAction] {
 	for _, name := range []string{RemoteActionScriptActivate, RemoteActionScriptDisable, RemoteActionScriptRollback} {
 		t.MustRegister(name, remoteAction{run: plain((*RemoteCommandService).runScriptControl), digest: scriptDigest})
 	}
-	for _, name := range []string{RemoteActionScriptEnter, RemoteActionScriptExit} {
+	for _, name := range []string{RemoteActionScriptEnter, RemoteActionScriptExit, RemoteActionScriptSetStop} {
 		t.MustRegister(name, remoteAction{run: plain((*RemoteCommandService).runScriptIntent), digest: scriptDigest})
 	}
 	t.Freeze()

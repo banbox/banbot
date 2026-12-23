@@ -362,6 +362,7 @@ func guarded(t *testing.T, stop float64) *env {
 	e := newEnv(t)
 	e.one("g", enterOnTick, func(a *signal.Activation) { a.TickMS = 3_600_000 })
 	e.step(1000, 1)
+	wait(t, "guard idle", e.h.GuardIdle)
 	p := position(11, 0, 45000, stop)
 	p.EnterAt = e.clk.Load()
 	e.book.set(p)
@@ -370,12 +371,12 @@ func guarded(t *testing.T, stop float64) *env {
 
 func (e *env) guardStep(ms int64, calls int) {
 	e.t.Helper()
+	wait(e.t, "guard idle", e.h.GuardIdle)
 	e.clk.Add(ms)
 	e.h.Tick()
-	wait(e.t, "guard intents "+strings.Join(e.sinkActions(), ","), func() bool { return len(e.sink.list()) >= calls })
-	time.Sleep(10 * time.Millisecond)
+	wait(e.t, "guard round", e.h.GuardIdle)
 	if len(e.sink.list()) != calls {
-		e.t.Fatal("too many intents", e.sinkActions())
+		e.t.Fatalf("want %d intents: %v", calls, e.sinkActions())
 	}
 }
 

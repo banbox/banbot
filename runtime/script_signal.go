@@ -26,6 +26,7 @@ import (
 	"github.com/banbox/banbot/script/hosts"
 	scriptsignal "github.com/banbox/banbot/script/signal"
 	"github.com/banbox/banbot/script/stratjs"
+	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
 	"github.com/banbox/banexg/log"
 	"go.uber.org/zap"
@@ -58,6 +59,7 @@ type ScriptSignal struct {
 	reg     *script.Registry
 	store   script.Store
 	runner  *scriptsignal.Runner
+	rules   *ruleRunner
 	acts    *scriptsignal.ActivationStore
 	svc     *control.RemoteCommandService
 	account string
@@ -84,13 +86,17 @@ func StartScriptSignal(trader *LiveShell, opts ScriptSignalOptions) (*ScriptSign
 		return nil, errs.NewMsg(core.ErrBadConfig, "script signal requires a runtime-bound trader")
 	}
 	dataDeps := deps.DataDeps()
+	rest := exchangeRest(deps.Symbols.SymbolExchange, dataDeps.KlineOptions)
 	newReader := func() script.DataReader {
 		return hosts.NewDataReader(hosts.DataDeps{Runtime: dataDeps}, hosts.DataOptions{})
 	}
 	s, err := newScriptSignal(deps, opts, scriptSignalParts{
 		clock: trader.currentTimeMS, scheduler: trader.schedulerForRun(),
-		reader:  scriptsignal.NewBarReader(newReader, exchangeRest(deps.Symbols.SymbolExchange, dataDeps.KlineOptions)),
+		reader:  scriptsignal.NewBarReader(newReader, rest),
+		history: scriptsignal.NewHistoryReader(newReader, rest),
 		newData: newReader,
+		// only the markets this runtime trades are served
+		market: scriptsignal.NewMarketReader(func(q script.MarketQuery) banexg.Venue { return deps.Symbols.SymbolExchange(q.Symbol) }),
 	})
 	if err != nil {
 		return nil, errs.New(core.ErrRunTime, err)
@@ -106,6 +112,8 @@ type scriptSignalParts struct {
 	scheduler sched.Scheduler
 	reader    scriptsignal.BarReader
 	newData   func() script.DataReader
+	history   scriptsignal.BarReader // past windows for replay; nil: reader
+	market    script.MarketReader    // nil: ctx.data.ticker/funding are unavailable
 }
 
 func newScriptSignal(deps *biz.RuntimeDeps, opts ScriptSignalOptions, p scriptSignalParts) (*ScriptSignal, error) {
@@ -152,6 +160,7 @@ func newScriptSignal(deps *biz.RuntimeDeps, opts ScriptSignalOptions, p scriptSi
 		ropt.Paused = func() string { return control.ScriptPreAuthOf(deps.Trading).KillSwitchPaused() }
 	}
 	ropt.OnRollback = s.syncAll
+	ropt.Market = p.market
 	runner, err := scriptsignal.New(ropt)
 	if err != nil {
 		return nil, err
@@ -163,6 +172,10 @@ func newScriptSignal(deps *biz.RuntimeDeps, opts ScriptSignalOptions, p scriptSi
 		deps.ScriptCommands.SetScripts(s)
 	}
 	s.restore()
+	// a broken rule directory must not stop trading: no rule runs and the rule API reports them unavailable
+	if err := s.startRules(dir, opts.Runner, p); err != nil {
+		log.Error("script rules: cannot start the rule host", zap.String("account", s.account), zap.Error(err))
+	}
 	return s, nil
 }
 
@@ -181,6 +194,9 @@ func (s *ScriptSignal) Stop() {
 		s.deps.ScriptCommands.SetScripts(nil)
 	}
 	s.runner.Stop()
+	if s.rules != nil {
+		s.rules.stop()
+	}
 	s.wg.Wait()
 }
 
@@ -220,7 +236,8 @@ func (s *ScriptSignal) ownAll() map[string]scriptsignal.Activation {
 
 func (s *ScriptSignal) envFor(a scriptsignal.Activation) scriptsignal.Env {
 	real, dry, readOnly := s.svc.ScriptAccountMode(s.accountOf(a))
-	return scriptsignal.Env{Real: real, DryRun: dry, ReadOnly: readOnly}
+	testnet := s.deps.Core != nil && s.deps.Core.EnvKind() == core.EnvTest
+	return scriptsignal.Env{Real: real, DryRun: dry, ReadOnly: readOnly, Testnet: testnet}
 }
 
 // preAuthorized reports whether a valid pre-authorization rule covers spec on
@@ -573,12 +590,18 @@ func (k scriptIntentSink) SubmitIntent(_ context.Context, c scriptsignal.IntentC
 		action = control.RemoteActionScriptEnter
 	case script.ActionExit:
 		action = control.RemoteActionScriptExit
+	case script.ActionSetStop:
+		action = control.RemoteActionScriptSetStop
 	default:
 		return none, fmt.Errorf("unsupported intent %q", c.Intent.Action)
 	}
 	sc := &control.RemoteScript{
 		ID: c.Script, Hash: c.Hash, Carrier: c.Act.Carrier, MaxCost: c.Act.MaxCost, Event: c.Event, Seq: c.Seq,
 		Symbol: c.Symbol, Side: c.Intent.Side, Cost: c.Act.MaxCost, CommandID: c.CommandID(),
+		OrderID: c.Intent.OrderID, StopPrice: c.Intent.Price, Rule: c.Managed, MaxLeverage: c.Act.Limits.MaxLeverage,
+	}
+	if c.Intent.Action != script.ActionEnter {
+		sc.Tag = c.Intent.Tag
 	}
 	if err := applyIntentArgs(sc, c.Intent); err != nil {
 		return none, err

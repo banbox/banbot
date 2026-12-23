@@ -13,5 +13,5 @@ func (h *Safeguard) ScriptReadOps() []op.Op {
 }
 
 func (h *Safeguard) RegScriptAPI(api fiber.Router) {
-	op.Fiber(api, op.FiberOptions{Principal: h.AccountPrincipal}, append(h.ScriptReadOps(), h.ScriptPreAuthOps()...)...)
+	op.Fiber(api, op.FiberOptions{Principal: h.AccountPrincipal}, append(append(h.ScriptReadOps(), h.ScriptPreAuthOps()...), h.RuleOps()...)...)
 }

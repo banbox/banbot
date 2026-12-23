@@ -192,7 +192,7 @@ func (s *RemoteCommandService) AppendRemoteAudit(cmd RemoteCommand, status strin
 			item.Cost = cmd.Entry.Cost
 		}
 	case RemoteActionScriptActivate, RemoteActionScriptDisable, RemoteActionScriptRollback,
-		RemoteActionScriptEnter, RemoteActionScriptExit:
+		RemoteActionScriptEnter, RemoteActionScriptExit, RemoteActionScriptSetStop:
 		if sc := cmd.Script; sc != nil {
 			item.Script, item.ScriptHash, item.ScriptSymbol, item.ScriptCommandID = sc.ID, sc.Hash, sc.Symbol, sc.CommandID
 			item.Side = sc.Side

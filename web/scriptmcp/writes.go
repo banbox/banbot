@@ -10,9 +10,18 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/script"
 	"github.com/banbox/banbot/web/mcp"
 )
+
+// refuseManaged stops every write but disable on a robot whose scripts a site manages.
+func refuseManaged() error {
+	if !config.ScriptManaged() {
+		return nil
+	}
+	return terr(mcp.CodeForbidden, "authorization", "", "scripts of this robot are managed by its site: change them there (only disable_script works here)")
+}
 
 // ---- put_script ----
 
@@ -25,6 +34,9 @@ type putArgs struct {
 }
 
 func (t toolset) put(ctx context.Context, a putArgs, _ *mcp.Source) (any, error) {
+	if err := refuseManaged(); err != nil {
+		return nil, err
+	}
 	e, err := t.env()
 	if err != nil {
 		return nil, err
@@ -269,6 +281,9 @@ func Fingerprint(env, kind string, v Version, act Activation) string {
 }
 
 func (t toolset) activate(ctx context.Context, a changeArgs, _ *mcp.Source) (any, error) {
+	if err := refuseManaged(); err != nil {
+		return nil, err
+	}
 	e, err := t.env()
 	if err != nil {
 		return nil, err
@@ -287,6 +302,9 @@ func (t toolset) activate(ctx context.Context, a changeArgs, _ *mcp.Source) (any
 }
 
 func (t toolset) rollback(ctx context.Context, a rollbackArgs, _ *mcp.Source) (any, error) {
+	if err := refuseManaged(); err != nil {
+		return nil, err
+	}
 	e, err := t.env()
 	if err != nil {
 		return nil, err

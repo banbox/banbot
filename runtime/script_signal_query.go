@@ -63,19 +63,7 @@ func (a scriptAccount) Positions(_ context.Context, account string) ([]map[strin
 		if od == nil || od.IOrder == nil || od.Status >= ormo.InOutStatusFullExit {
 			continue
 		}
-		p := script.Position{ID: od.ID, Symbol: od.Symbol, Short: od.Short, Strategy: od.Strategy, EnterPrice: od.InitPrice,
-			Amount: od.HoldAmount(), EnterAt: od.EnterAt, Profit: od.Profit, Leverage: od.Leverage}
-		if od.Enter != nil && od.Enter.Filled > 0 {
-			rate := od.ProfitRate
-			p.ProfitRate = &rate
-			if od.Enter.Average > 0 {
-				p.EnterPrice = od.Enter.Average
-			}
-		}
-		if sl := od.GetStopLoss(); sl != nil && sl.ExitTrigger != nil {
-			p.StopPrice = sl.Price
-		}
-		list = append(list, p)
+		list = append(list, scriptPosition(od))
 	}
 	slices.SortFunc(list, func(x, y script.Position) int { return cmp.Compare(x.ID, y.ID) })
 	out := make([]map[string]any, len(list))
@@ -83,6 +71,23 @@ func (a scriptAccount) Positions(_ context.Context, account string) ([]map[strin
 		out[i] = p.Map()
 	}
 	return out, nil
+}
+
+// scriptPosition is the script view of one open order.
+func scriptPosition(od *ormo.InOutOrder) script.Position {
+	p := script.Position{ID: od.ID, Symbol: od.Symbol, Short: od.Short, Strategy: od.Strategy, EnterPrice: od.InitPrice,
+		Amount: od.HoldAmount(), EnterAt: od.EnterAt, Profit: od.Profit, Leverage: od.Leverage}
+	if od.Enter != nil && od.Enter.Filled > 0 {
+		rate := od.ProfitRate
+		p.ProfitRate = &rate
+		if od.Enter.Average > 0 {
+			p.EnterPrice = od.Enter.Average
+		}
+	}
+	if sl := od.GetStopLoss(); sl != nil && sl.ExitTrigger != nil {
+		p.StopPrice = sl.Price
+	}
+	return p
 }
 
 // Balance is {account, base, items:[{currency,total,free,used}]} of the account's venue or simulated wallet.

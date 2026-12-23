@@ -127,7 +127,11 @@ func (c IntentCall) CommandID() string {
 	if len(h) > 12 {
 		h = h[:12]
 	}
-	return "script/" + c.Script + "/" + h + "/" + c.Event + "/" + strconv.Itoa(c.Seq) + "/" + c.Symbol
+	prefix := "script/"
+	if c.Managed {
+		prefix = "rule/" // a rule and a local script may share a name
+	}
+	return prefix + c.Script + "/" + h + "/" + c.Event + "/" + strconv.Itoa(c.Seq) + "/" + c.Symbol
 }
 
 // IntentSink executes (or queues) an authorized intent.

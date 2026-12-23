@@ -12,11 +12,13 @@ import (
 
 	"github.com/banbox/banbot/biz"
 	accountpkg "github.com/banbox/banbot/biz/account"
+	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/notify"
 	"github.com/banbox/banbot/orm/ormo"
 	"github.com/banbox/banbot/script"
 	"github.com/banbox/banbot/strat"
+	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
 )
 
@@ -30,7 +32,7 @@ const (
 	RemoteActionScriptRollback = "script_rollback"
 	RemoteActionScriptEnter    = "script_enter"
 	RemoteActionScriptExit     = "script_exit"
-	RemoteActionScriptSetStop  = "script_set_stop" // not served yet
+	RemoteActionScriptSetStop  = "script_set_stop" // move the stop of one order, tighten only
 
 	// RemoteSourceScript marks commands emitted by the signal runner itself.
 	RemoteSourceScript = "script"
@@ -63,11 +65,16 @@ type RemoteScript struct {
 	StopLossPct   float64 `json:"stop_loss_pct,omitempty"`
 	TakeProfit    float64 `json:"take_profit,omitempty"`
 	TakeProfitPct float64 `json:"take_profit_pct,omitempty"`
-	// not served yet: an intent that sets one of these is refused
-	OrderID   int64   `json:"order_id,omitempty,string"`
-	StopPrice float64 `json:"stop_price,omitempty"`
-	Leverage  float64 `json:"leverage,omitempty"`
-	CommandID string  `json:"command_id,omitempty"`
+	OrderID       int64   `json:"order_id,omitempty,string"` // exit and set_stop of one order
+	StopPrice     float64 `json:"stop_price,omitempty"`      // set_stop
+	Leverage      float64 `json:"leverage,omitempty"`        // not served yet: an intent that sets it is refused
+	Tag           string  `json:"tag,omitempty"`             // exit tag; default user_exit
+	CommandID     string  `json:"command_id,omitempty"`
+
+	// Rule marks intents of site-managed rules: testnet needs no pre-authorization and an entry is refused when
+	// the account's leverage exceeds max(1, MaxLeverage).
+	Rule        bool    `json:"rule,omitempty"`
+	MaxLeverage float64 `json:"max_leverage,omitempty"`
 }
 
 // RemoteScriptInfo describes one enabled script for Telegram/Web/MCP.
@@ -169,7 +176,7 @@ func (s *RemoteCommandService) ScriptController() RemoteScriptController {
 func isScriptAction(action string) bool {
 	switch action {
 	case RemoteActionScriptActivate, RemoteActionScriptDisable, RemoteActionScriptRollback,
-		RemoteActionScriptEnter, RemoteActionScriptExit:
+		RemoteActionScriptEnter, RemoteActionScriptExit, RemoteActionScriptSetStop:
 		return true
 	}
 	return false
@@ -184,7 +191,7 @@ func (cmd RemoteCommand) rateLimit() (string, time.Duration) {
 		return base, time.Second
 	}
 	switch cmd.Action {
-	case RemoteActionScriptEnter, RemoteActionScriptExit:
+	case RemoteActionScriptEnter, RemoteActionScriptExit, RemoteActionScriptSetStop:
 		return base, 0
 	}
 	id := ""
@@ -211,7 +218,7 @@ func (s *RemoteCommandService) ScriptDefaultKey(cmd RemoteCommand) string {
 		return ""
 	}
 	switch cmd.Action {
-	case RemoteActionScriptEnter, RemoteActionScriptExit:
+	case RemoteActionScriptEnter, RemoteActionScriptExit, RemoteActionScriptSetStop:
 		return sc.CommandID
 	}
 	var gen int64
@@ -248,7 +255,12 @@ func (s *RemoteCommandService) scriptEnvFlags(account string) (real, dry bool) {
 // guard decides (allow_real_account, kill switch, a valid rule for hash);
 // per-intent limits are checked again for every intent in runScriptIntent.
 func (s *RemoteCommandService) scriptTradeBlock(account, scriptName, hash string) string {
-	real, dry, readOnly := s.ScriptAccountMode(account)
+	real, _, _ := s.ScriptAccountMode(account)
+	return s.scriptTradeBlockFor(real, account, scriptName, hash)
+}
+
+func (s *RemoteCommandService) scriptTradeBlockFor(real bool, account, scriptName, hash string) string {
+	_, dry, readOnly := s.ScriptAccountMode(account)
 	if readOnly {
 		return "read-only, takeover or no-trade account"
 	}
@@ -269,6 +281,9 @@ func (s *RemoteCommandService) runScriptControl(cmd RemoteCommand) (*RemoteComma
 	sc := cmd.Script
 	if sc == nil || sc.ID == "" {
 		return nil, errs.NewMsg(errs.CodeParamRequired, "script id required")
+	}
+	if cmd.Action != RemoteActionScriptDisable && config.ScriptManaged() {
+		return nil, errs.NewMsg(errs.CodeNotSupport, "scripts of this robot are managed by its site (%s): only disable is allowed here", config.ScriptManagedEnv)
 	}
 	ctl := s.ScriptController()
 	if ctl == nil {
@@ -328,6 +343,9 @@ func (s *RemoteCommandService) scriptConfirm(cmd RemoteCommand, kind string, cap
 // pre-authorization rule for hash turns "blocked" into "needs confirmation".
 func (s *RemoteCommandService) scriptConfirmFor(cmd RemoteCommand, kind string, caps []script.Capability, replacing bool, hash string) *errs.Error {
 	real, dry := s.scriptEnvFlags(cmd.Account)
+	if cmd.Script != nil && s.ruleOnTestnet(cmd.Script) {
+		real = false
+	}
 	op := script.Operation{
 		Kind: kind, Slot: script.SlotSignal, Capabilities: caps, LiveAccount: real, DryRunEnv: dry, Replacing: replacing,
 	}
@@ -374,6 +392,32 @@ func (s *RemoteCommandService) sendScriptPreview(cmd RemoteCommand, kind string,
 	notify.SendMap(s.Deps.Context(), s.Deps.Notifications, msg)
 }
 
+// ruleOnTestnet is true for the intents of a rule on an exchange test network, which risk no real money.
+func (s *RemoteCommandService) ruleOnTestnet(sc *RemoteScript) bool {
+	return sc.Rule && s.Deps.Core != nil && s.Deps.Core.EnvKind() == core.EnvTest
+}
+
+// checkScriptIntent refuses payloads an action cannot honour completely.
+func checkScriptIntent(action string, sc *RemoteScript) *errs.Error {
+	refuse := func(text string) *errs.Error { return errs.NewMsg(errs.CodeNotSupport, "%s", text) }
+	switch {
+	case sc.Leverage != 0:
+		return refuse("script intents do not support leverage yet")
+	case action == RemoteActionScriptSetStop:
+		if sc.OrderID <= 0 || sc.StopPrice <= 0 {
+			return errs.NewMsg(errs.CodeParamRequired, "set_stop needs order_id and stop_price")
+		}
+	case sc.StopPrice != 0:
+		return refuse("stop_price belongs to set_stop")
+	case action == RemoteActionScriptEnter && sc.OrderID != 0:
+		return refuse("an entry has no order_id")
+	}
+	if sc.Carrier == "" && (action == RemoteActionScriptEnter || action == RemoteActionScriptExit && sc.OrderID == 0) {
+		return errs.NewMsg(errs.CodeParamRequired, "carrier strategy required")
+	}
+	return nil
+}
+
 func (s *RemoteCommandService) runScriptIntent(cmd RemoteCommand) (*RemoteCommandResult, *errs.Error) {
 	sc := cmd.Script
 	if sc == nil || sc.ID == "" || sc.Symbol == "" {
@@ -382,14 +426,12 @@ func (s *RemoteCommandService) runScriptIntent(cmd RemoteCommand) (*RemoteComman
 	if cmd.Source != RemoteSourceScript {
 		return nil, errs.NewMsg(errs.CodeParamInvalid, "script intents can only come from the signal runner")
 	}
-	if sc.Carrier == "" {
-		return nil, errs.NewMsg(errs.CodeParamRequired, "carrier strategy required")
-	}
-	if sc.OrderID != 0 || sc.StopPrice != 0 || sc.Leverage != 0 {
-		return nil, errs.NewMsg(errs.CodeNotSupport, "script intents do not support order_id, stop_price or leverage yet")
+	if err := checkScriptIntent(cmd.Action, sc); err != nil {
+		return nil, err
 	}
 	real, _ := s.scriptEnvFlags(cmd.Account)
-	if reason := s.scriptTradeBlock(cmd.Account, sc.ID, sc.Hash); reason != "" {
+	real = real && !s.ruleOnTestnet(sc)
+	if reason := s.scriptTradeBlockFor(real, cmd.Account, sc.ID, sc.Hash); reason != "" {
 		s.noteScriptDenied(cmd, "script trade blocked: "+reason)
 		return nil, errs.NewMsg(errs.CodeParamInvalid, "script trade blocked: %s", reason)
 	}
@@ -398,13 +440,18 @@ func (s *RemoteCommandService) runScriptIntent(cmd RemoteCommand) (*RemoteComman
 	if err := s.scriptConfirmFor(cmd, script.OpRunEffects, []script.Capability{script.CapTrade}, false, sc.Hash); err != nil {
 		return nil, err
 	}
+	if sc.Rule && cmd.Action == RemoteActionScriptEnter {
+		if lev, limit := s.accountLeverage(cmd.Account), max(1, sc.MaxLeverage); lev > limit {
+			return nil, errs.NewMsg(errs.CodeParamInvalid, "account leverage %v exceeds the rule's max_leverage %v", lev, limit)
+		}
+	}
 	var resv *ScriptReservation
 	if real {
 		// Every intent is checked against the rule limits; the quota is
 		// reserved here and released if the order is not queued.
-		intent := script.Intent{Action: "enter", Symbol: sc.Symbol, Side: sc.Side}
-		if cmd.Action == RemoteActionScriptExit {
-			intent.Action = "exit"
+		intent := script.Intent{Action: script.ActionEnter, Symbol: sc.Symbol, Side: sc.Side}
+		if cmd.Action != RemoteActionScriptEnter {
+			intent.Action = script.ActionExit
 		}
 		var derr error
 		resv, derr = ScriptPreAuthOf(s.Deps.Trading).CheckIntent(intent, cmd.Account, sc.ID, sc.Hash, sc.Cost, sc.Carrier)
@@ -413,10 +460,65 @@ func (s *RemoteCommandService) runScriptIntent(cmd RemoteCommand) (*RemoteComman
 		}
 	}
 	res, err := s.runScriptIntentChecked(cmd)
-	if err != nil || res == nil || !res.Submitted && cmd.Action != RemoteActionScriptExit {
+	if err != nil || res == nil || !res.Submitted && cmd.Action == RemoteActionScriptEnter {
 		resv.Release()
 	}
 	return res, err
+}
+
+// accountLeverage is the leverage an order of account gets when it names none (see the order managers).
+func (s *RemoteCommandService) accountLeverage(account string) float64 {
+	cfg := s.Deps.ConfigView()
+	if cfg == nil {
+		return 1
+	}
+	if binding, issue := cfg.BindAccount(account); issue == nil && binding.Type == banexg.MarketSpot {
+		return 1
+	}
+	if acc := cfg.Accounts[account]; acc != nil && acc.Leverage > 0 {
+		return acc.Leverage
+	}
+	return cfg.Leverage
+}
+
+// openScriptOrder is the open order of account with this id and symbol.
+func (s *RemoteCommandService) openScriptOrder(account, symbol string, id int64) (*ormo.InOutOrder, *errs.Error) {
+	if s.Deps.Orders == nil {
+		return nil, errs.NewMsg(core.ErrBadConfig, "runtime orders are required")
+	}
+	open, lock := s.Deps.Orders.GetOpenODs(account)
+	lock.Lock()
+	defer lock.Unlock()
+	for _, od := range open {
+		if od != nil && od.IOrder != nil && od.ID == id && od.Status < ormo.InOutStatusFullExit {
+			if od.Symbol != symbol {
+				break
+			}
+			return od, nil
+		}
+	}
+	return nil, errs.NewMsg(errs.CodeParamInvalid, "no open order %d of %s", id, symbol)
+}
+
+// runScriptSetStop moves the stop of one order when that reduces its risk; a price that would loosen it is
+// accepted and ignored.
+func (s *RemoteCommandService) runScriptSetStop(cmd RemoteCommand) (*RemoteCommandResult, *errs.Error) {
+	sc := cmd.Script
+	od, err := s.openScriptOrder(cmd.Account, sc.Symbol, sc.OrderID)
+	if err != nil {
+		return nil, err
+	}
+	tag := cmp.Or(sc.Tag, "script_stop")
+	if old := od.GetStopLoss(); old != nil && old.ExitTrigger != nil && old.Price > 0 {
+		if od.Short && sc.StopPrice >= old.Price || !od.Short && sc.StopPrice <= old.Price {
+			return &RemoteCommandResult{Submitted: true}, nil
+		}
+		tag = cmp.Or(sc.Tag, old.Tag, "script_stop")
+	}
+	if err = od.SetStopLoss(&ormo.ExitTrigger{Price: sc.StopPrice, Tag: tag}); err != nil {
+		return nil, err
+	}
+	return &RemoteCommandResult{Submitted: true}, nil
 }
 
 // noteScriptDenied tells the owner a script intent was refused.
@@ -433,8 +535,11 @@ func (s *RemoteCommandService) noteScriptDenied(cmd RemoteCommand, text string) 
 
 func (s *RemoteCommandService) runScriptIntentChecked(cmd RemoteCommand) (*RemoteCommandResult, *errs.Error) {
 	sc := cmd.Script
-	if cmd.Action == RemoteActionScriptExit {
+	switch cmd.Action {
+	case RemoteActionScriptExit:
 		return s.runScriptExit(cmd)
+	case RemoteActionScriptSetStop:
+		return s.runScriptSetStop(cmd)
 	}
 	if sc.Side != "long" && sc.Side != "short" {
 		return nil, errs.NewMsg(errs.CodeParamInvalid, "side must be long or short")
@@ -479,14 +584,22 @@ func (s *RemoteCommandService) scriptCarrierJob(account, symbol, strategy string
 
 func (s *RemoteCommandService) runScriptExit(cmd RemoteCommand) (*RemoteCommandResult, *errs.Error) {
 	sc := cmd.Script
-	ids, err := s.scriptOpenOrderIDs(cmd.Account, sc.Symbol, sc.Carrier, sc.Side)
+	var ids []int64
+	var err *errs.Error
+	if sc.OrderID != 0 {
+		if _, err = s.openScriptOrder(cmd.Account, sc.Symbol, sc.OrderID); err == nil {
+			ids = []int64{sc.OrderID}
+		}
+	} else {
+		ids, err = s.scriptOpenOrderIDs(cmd.Account, sc.Symbol, sc.Carrier, sc.Side)
+	}
 	if err != nil {
 		return nil, err
 	}
 	res := &RemoteCommandResult{}
 	var lastErr *errs.Error
 	for _, id := range ids {
-		exec, perr := s.prepareBotClose(RemoteCommand{Account: cmd.Account, OrderID: id, ExitTag: core.ExitTagUserExit})
+		exec, perr := s.prepareBotClose(RemoteCommand{Account: cmd.Account, OrderID: id, ExitTag: cmp.Or(sc.Tag, core.ExitTagUserExit)})
 		if perr != nil {
 			res.FailNum++
 			lastErr = perr

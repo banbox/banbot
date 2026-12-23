@@ -3,6 +3,7 @@ package config
 import (
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 )
 
@@ -26,6 +27,17 @@ func ResolveDataDir(explicit string) string {
 
 // ScriptDirEnv names the environment variable that gives one robot its own script directory.
 const ScriptDirEnv = "BanScriptDir"
+
+// ScriptManagedEnv marks a robot whose scripts are written by a managing site.
+const ScriptManagedEnv = "BanScriptManaged"
+
+// ScriptManaged reports whether a managing site is the only writer of this robot's scripts: its own MCP, Web and
+// Telegram entry points then refuse to save, activate or roll back scripts (disabling stays possible). It is an
+// environment variable so that the robot's own configuration cannot switch it off. Default off.
+func ScriptManaged() bool {
+	on, _ := strconv.ParseBool(strings.TrimSpace(os.Getenv(ScriptManagedEnv)))
+	return on
+}
 
 // ResolveScriptDir is the directory of the script store, activations, ctx.state and pre-authorization rules:
 // BanScriptDir when set, else <dataDir>/scripts. A host that runs robots of different owners on one data dir must
