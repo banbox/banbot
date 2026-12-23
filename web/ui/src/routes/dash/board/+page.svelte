@@ -25,6 +25,7 @@
 	} from '$lib/dash/account-snapshot';
 	import { fmtTime, getUTCStamp } from '$lib/dateutil';
 	import { fmtAmount, moneyDigits } from '$lib/common';
+	import { fmtProfitFactor } from '$lib/dash/perf';
 	import Icon from '$lib/Icon.svelte';
 	import ConnectHint from '$lib/ai/ConnectHint.svelte';
 	import { EmptyState, Kpi, PageHeader, Panel, PnlCurve, Skeleton } from '$lib/ui';
@@ -73,7 +74,7 @@
 		bestProfitPct: number;
 		winNum: number;
 		lossNum: number;
-		profitFactor: number;
+		profitFactor: number | null;
 		winRate: number;
 		expectancy: number;
 		expectancyRatio: number;
@@ -568,7 +569,9 @@
 		<Kpi
 			label={m.board_kpi_wlr()}
 			hint={m.board_wlr_tip()}
-			sub={statsLoaded ? `${m.profit_factor()} ${fmtAmount(data.profitFactor, 2, 2)}` : undefined}
+			sub={statsLoaded
+					? `${m.profit_factor()} ${fmtProfitFactor(data.profitFactor, data.winNum)}`
+					: undefined}
 		>
 			{#if statsLoaded}
 				<span class="up">{data.winNum}</span><span class="mx-1 bb-subtle font-normal">/</span><span

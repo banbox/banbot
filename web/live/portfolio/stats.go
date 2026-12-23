@@ -184,7 +184,7 @@ type accountStatistics struct {
 	BestProfitPct     float64          `json:"bestProfitPct"`
 	WinNum            int              `json:"winNum"`
 	LossNum           int              `json:"lossNum"`
-	ProfitFactor      float64          `json:"profitFactor"`
+	ProfitFactor      *float64         `json:"profitFactor"` // null without a loss: the ratio has no value
 	WinRate           float64          `json:"winRate"`
 	Expectancy        float64          `json:"expectancy"`
 	ExpectancyRatio   float64          `json:"expectancyRatio"`
@@ -304,7 +304,7 @@ func (h *Portfolio) statisticsCore(ctx context.Context, acc string) (*accountSta
 	dayProfits := dayPft.series() // Daily Profit 每日利润
 	doneProfitMean := doneProfitSum / float64(max(1, doneNum))
 	profitMean := profitSum / float64(max(1, odNum))
-	profitFactor := winValue / max(1e-6, math.Abs(lossValue))
+	profitFactor := ratioToLoss(winValue, lossValue)
 	winRate := float64(winNum) / float64(max(1, doneNum))
 
 	// the database returns orders by ID, not by entry time
@@ -610,4 +610,13 @@ func (h *Portfolio) groupStaCore(ctx context.Context, acc string, data groupStat
 func accountDrawdown(dayProfits []float64, initBalance float64) (float64, float64) {
 	pct, val, _, _, _, _ := stats.CalcMaxDrawDown(append([]float64{0}, dayProfits...), initBalance)
 	return pct, val
+}
+
+// ratioToLoss is gross profit over gross loss. Without a loss there is no finite ratio and none is invented.
+func ratioToLoss(win, loss float64) *float64 {
+	if loss = math.Abs(loss); loss == 0 {
+		return nil
+	}
+	ratio := win / loss
+	return &ratio
 }

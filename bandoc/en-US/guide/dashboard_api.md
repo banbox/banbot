@@ -124,7 +124,7 @@ The endpoint the site reads. Profits are in the base currency; "today" is the tr
 | `firstOdTs`, `lastOdTs` | Entry time (seconds) of the first and last order |
 | `avgDuration` | Mean holding time in seconds |
 | `bestPair`, `bestProfitPct` | Symbol and return (a fraction, 0.1 is 10%) of the best closed order |
-| `winNum`, `lossNum`, `winRate`, `profitFactor` | Winning/losing orders, win rate (0-1), profit factor |
+| `winNum`, `lossNum`, `winRate`, `profitFactor` | Winning/losing orders, win rate (0-1), profit factor (gross profit / gross loss; `null` without a loss) |
 | `expectancy`, `expectancyRatio` | Expectancy and expectancy ratio over daily profits |
 | `maxDrawdownPct`, `maxDrawdownVal` | Maximum drawdown of daily profits (%, amount) |
 | `totalCost` | Sum of the entry cost of all orders |

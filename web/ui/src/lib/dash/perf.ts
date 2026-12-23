@@ -70,3 +70,9 @@ export function pairFilter(selected: number, total: number): PairFilter {
 export function canCheckPair(selected: number, total: number): boolean {
 	return selected < MAX_PAIR_FILTER || selected + 1 >= total;
 }
+
+/** The backend profit factor as text. null means no closed order lost: "∞" when some won, "-" otherwise. */
+export function fmtProfitFactor(value: number | null | undefined, winNum: number): string {
+	if (value === null || value === undefined) return winNum > 0 ? '∞' : '-';
+	return value.toFixed(2);
+}

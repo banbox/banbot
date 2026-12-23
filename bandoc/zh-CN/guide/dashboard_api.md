@@ -124,7 +124,7 @@ title: "Dashboard 与统计 API 载荷"
 | `firstOdTs`、`lastOdTs` | 首/末笔订单入场时间（秒） |
 | `avgDuration` | 平均持仓秒数 |
 | `bestPair`、`bestProfitPct` | 收益率最高的已平订单的品种与收益率（小数，0.1 即 10%） |
-| `winNum`、`lossNum`、`winRate`、`profitFactor` | 盈亏单数、胜率（0–1）、盈亏比 |
+| `winNum`、`lossNum`、`winRate`、`profitFactor` | 盈亏单数、胜率（0–1）、盈亏比（总盈利/总亏损；没有亏损时为 `null`） |
 | `expectancy`、`expectancyRatio` | 按日盈亏计的期望与期望比 |
 | `maxDrawdownPct`、`maxDrawdownVal` | 按日盈亏的最大回撤（%、金额） |
 | `totalCost` | 全部订单入场成本合计 |

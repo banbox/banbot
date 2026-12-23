@@ -4,6 +4,7 @@ import test from 'node:test';
 import {
 	canCheckPair,
 	fmtHold,
+	fmtProfitFactor,
 	fmtWinRate,
 	pairFilter,
 	perfDurations,
@@ -59,4 +60,11 @@ test('a partial pair selection is limited, selecting all is not', () => {
 	assert.equal(canCheckPair(99, 150), true);
 	assert.equal(canCheckPair(100, 150), false);
 	assert.equal(canCheckPair(149, 150), true);
+});
+
+test('a profit factor without any loss is infinite, not a huge number', () => {
+	assert.equal(fmtProfitFactor(null, 2), '∞');
+	assert.equal(fmtProfitFactor(null, 0), '-');
+	assert.equal(fmtProfitFactor(1.8, 9), '1.80');
+	assert.equal(fmtProfitFactor(0, 0), '0.00');
 });
