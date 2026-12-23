@@ -96,12 +96,7 @@ func sensitiveField(node *yaml.Node, path, key string) bool {
 		return false
 	}
 	lower := strings.ToLower(key)
-	if strings.Contains(lower, "secret") || strings.Contains(lower, "password") ||
-		strings.Contains(lower, "passphrase") || strings.Contains(lower, "token") {
-		return true
-	}
-	switch strings.ReplaceAll(strings.ReplaceAll(lower, "_", ""), "-", "") {
-	case "pwd", "pwdhash", "apikey", "privatekey", "accesskey", "authorization", "sidregistryurl":
+	if config.SecretKey(key) || lower == "sid_registry_url" {
 		return true
 	}
 	if path == `["mail"]` || path == `["database"]["url"]` ||

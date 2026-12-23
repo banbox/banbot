@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"slices"
+	"sort"
 	"strings"
 	"unicode/utf8"
 
@@ -34,11 +35,36 @@ func SecretScalar(path []string, value string) bool {
 		return false
 	}
 	for i, key := range path {
-		if secretSegment(path[:i], key) {
+		if secretSegment(path[:i], key) || vendorBlock(append(slices.Clip(path[:i]), key)) {
 			return true
 		}
 	}
 	return userinfoPattern.MatchString(value)
+}
+
+// scrubSecret is SecretScalar for scrubbing free text, where every match is replaced wherever it appears: inside
+// venue and market options only credential keys and the login name count, so that option values such as
+// `linear` are not turned into `***` in every log line.
+func scrubSecret(path []string, value string) bool {
+	if value == "" || envOnly(value) {
+		return false
+	}
+	if len(path) == 4 && accountUID(path[:3], path[3]) {
+		return false
+	}
+	for i, key := range path {
+		if secretSegment(path[:i], key) {
+			return true
+		}
+	}
+	vendorOption := len(path) > 2 && (path[0] == "venues" || path[0] == "markets" && path[2] == "options")
+	return vendorOption && strings.EqualFold(path[len(path)-1], "username") || userinfoPattern.MatchString(value)
+}
+
+// vendorBlock reports whether path is a block of free-form venue or market options, which may carry credentials
+// under any key.
+func vendorBlock(path []string) bool {
+	return len(path) == 3 && path[0] == "venues" && path[2] != "fees" || pathIs(path, [][]string{{"markets", "*", "options"}})
 }
 
 // accountUID reports the account id of a credential block: it identifies the account and is not a secret.
@@ -53,16 +79,13 @@ func envOnly(value string) bool {
 
 func secretSegment(parent []string, key string) bool {
 	child := append(slices.Clip(parent), key)
-	if secretKeyName(key) || dsnKey(key) || channelChild(parent) && channelSecretKey(key) {
+	if SecretKey(key) || dsnKey(key) || channelChild(parent) && channelSecretKey(key) {
 		return true
 	}
 	if len(child) == 2 {
 		return child[0] == "database" && (key == "url" || key == "sid_registry_url") || child[0] == "mail" && key == "username"
 	}
-	if len(child) == 3 && child[0] == "venues" {
-		return key != "fees"
-	}
-	return pathIs(child, [][]string{{"accounts", "*", "prod"}, {"accounts", "*", "test"}, {"markets", "*", "options"},
+	return pathIs(child, [][]string{{"accounts", "*", "prod"}, {"accounts", "*", "test"},
 		{"api_server", "mcp", "gateway_read"}, {"api_server", "mcp", "gateway_link"}})
 }
 
@@ -150,8 +173,8 @@ func RestoreConfigFile(edited, current string) (string, error) {
 	return edited, nil
 }
 
-// SecretStrings lists the credential values of the configuration (see SecretScalar), for scrubbing free-form text
-// such as a log page, where an error message of a venue or notification client may quote one.
+// SecretStrings lists the credential values of the configuration (see scrubSecret), for scrubbing free-form text
+// such as log lines. Values shorter than 6 bytes are skipped: replacing them would damage unrelated text.
 func (c *Config) SecretStrings() []string {
 	if c == nil {
 		return nil
@@ -160,14 +183,43 @@ func (c *Config) SecretStrings() []string {
 	if err != nil {
 		return nil
 	}
-	var res []string
-	_, _ = MaskSecrets(string(data), func(raw string) string {
-		if value := strings.Trim(raw, `"' `); len(value) >= 6 {
-			res = append(res, value)
+	var values map[string]any
+	if err := yaml.Unmarshal(data, &values); err != nil {
+		return nil
+	}
+	return collectSecrets(values, 6, map[string]bool{})
+}
+
+// collectSecrets adds the strings of values that scrubSecret accepts and returns all of seen, longest first so
+// that a secret which contains another one is masked whole.
+func collectSecrets(values map[string]any, minLen int, seen map[string]bool) []string {
+	var walk func(path []string, v any)
+	walk = func(path []string, v any) {
+		switch x := v.(type) {
+		case map[string]any:
+			for k, child := range x {
+				walk(append(slices.Clip(path), k), child)
+			}
+		case []any:
+			for _, child := range x {
+				walk(path, child)
+			}
+		case string:
+			if len(x) >= minLen && scrubSecret(path, x) {
+				seen[x] = true
+			}
+		case int, int64, uint64:
+			// recipient ids are often written as numbers
+			walk(path, fmt.Sprint(x))
 		}
-		return raw
-	})
-	return res
+	}
+	walk(nil, values)
+	out := make([]string, 0, len(seen))
+	for v := range seen {
+		out = append(out, v)
+	}
+	sort.Slice(out, func(i, j int) bool { return len(out[i]) > len(out[j]) || len(out[i]) == len(out[j]) && out[i] < out[j] })
+	return out
 }
 
 type secretSpan struct{ from, to int }

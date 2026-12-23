@@ -16,7 +16,7 @@ import (
 //
 // What is redacted follows the rules Desensitize applies to a loaded config, applied to the raw document:
 //
-//   - the value of every key whose name holds a credential (secretKeyName: secret, password, passphrase, pwd,
+//   - the value of every key whose name holds a credential (SecretKey: secret, password, passphrase, pwd,
 //     token, api key, access key, private key; `*_env` and `*_file` keys name where a credential is read from and
 //     are kept), at any depth and also for keys the schema does not know;
 //   - the whole blocks that may carry credentials: `mail`, `venues`, `accounts.<a>.prod|test`, `markets.<m>.options`,
@@ -113,7 +113,7 @@ func dsnKey(key string) bool {
 // a DSN or webhook, a credential block, a channel credential or a database URL).
 func secretChild(path []string, key string) bool {
 	child := append(path[:len(path):len(path)], key)
-	return secretKeyName(key) || dsnKey(key) || pathIs(child, redactBlockPaths) ||
+	return SecretKey(key) || dsnKey(key) || pathIs(child, redactBlockPaths) ||
 		channelChild(path) && channelSecretKey(key) ||
 		len(child) == 2 && child[0] == "database" && (key == "url" || key == "sid_registry_url")
 }
@@ -226,7 +226,7 @@ func redactCommentLine(line string) string {
 
 // lineSecret reports whether a `key: value` line outside any known structure is redacted by key name or value.
 func lineSecret(key, value string) bool {
-	return secretKeyName(key) || dsnKey(key) || channelSecretKey(key) && strings.ToLower(key) != "key" ||
+	return SecretKey(key) || dsnKey(key) || channelSecretKey(key) && strings.ToLower(key) != "key" ||
 		userinfoPattern.MatchString(value)
 }
 

@@ -82,7 +82,7 @@ func channelSecretKey(key string) bool {
 	case "corp_id", "chat_id", "agent_id", "url", "proxy", "touser", "webhook", "key":
 		return true
 	}
-	return secretKeyName(key)
+	return SecretKey(key)
 }
 
 // redactChannel drops the credential and recipient keys of one notification channel (see channelSecretKey).
