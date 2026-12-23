@@ -60,6 +60,7 @@ args=ok,no,no,no
   --net-off short="" type=bool default="false" hidden=false noopt="true" usage="disable network requests"
   --no-default short="" type=bool default="false" hidden=false noopt="true" usage="ignore config.yml and config.local.yml"
   --no-env-expand short="" type=bool default="false" hidden=false noopt="true" usage="reject ${VAR} references in the configuration (env_expand_disabled) instead of reading the process environment"
+  --offline-fallback short="" type=bool default="false" hidden=true noopt="true" usage="replay on the stored instrument master when the venue is unreachable"
   --order-lifecycle short="" type=bool default="false" hidden=false noopt="true" usage="write order-lifecycle.jsonl next to a time-series backtest report"
   --out short="" type=string default="" hidden=false noopt="" usage="output file or directory"
   --pairs short="" type=string default="" hidden=false noopt="" usage="comma-separated pairs"

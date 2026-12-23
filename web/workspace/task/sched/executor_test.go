@@ -3,6 +3,7 @@ package sched
 import (
 	"context"
 	"errors"
+	"slices"
 	"sync"
 	"testing"
 
@@ -104,5 +105,13 @@ func TestInProcessExecutorRefusalIsRequeued(t *testing.T) {
 	}
 	if row := getTask(t, s, task.ID); row.Status != ormu.BtStatusInit {
 		t.Fatalf("refused task must be queued again: %+v", row)
+	}
+}
+
+func TestWorkerArgsRunTheTaskOfflineCapable(t *testing.T) {
+	got := workerArgs("--out $backtest/a --config $backtest/a/config.yml")
+	want := []string{"backtest", "--offline-fallback", "--out", "$backtest/a", "--config", "$backtest/a/config.yml"}
+	if !slices.Equal(got, want) {
+		t.Fatalf("worker args = %v", got)
 	}
 }
