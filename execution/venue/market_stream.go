@@ -14,6 +14,8 @@ import (
 	"github.com/banbox/banbot/internal/goroutine"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
+	"github.com/banbox/banexg/log"
+	"go.uber.org/zap"
 )
 
 // AccountMarketStream belongs to the account host, not a strategy or socket.
@@ -173,7 +175,11 @@ func (r *marketRun) readQuote(symbol string) (ledger.VisibleQuote, error) {
 // the borrow and cancels on error.
 func (r *marketRun) start(instruments []ledger.Instrument, validate, activate func(*accountpkg.SharedAccountBorrow) error) (*AccountMarketStream, error) {
 	for _, unit := range r.units {
-		q, err := r.readQuote(unit.Symbol)
+		var q ledger.VisibleQuote
+		err := retryStart(r.ctx, func() (err error) {
+			q, err = r.readQuote(unit.Symbol)
+			return err
+		})
 		if err != nil {
 			return nil, err
 		}
@@ -187,9 +193,21 @@ func (r *marketRun) start(instruments []ledger.Instrument, validate, activate fu
 			return nil, err
 		}
 	}
-	updates, watchErr := watchAccountDepth(r.exchange, r.symbols, r.ctx)
-	if watchErr != nil || updates == nil {
-		return nil, errors.New("execution: account depth subscription unavailable")
+	var updates chan *banexg.OrderBook
+	err := retryStart(r.ctx, func() error {
+		var watchErr *errs.Error
+		updates, watchErr = watchAccountDepth(r.exchange, r.symbols, r.ctx)
+		switch {
+		case watchErr != nil:
+			// a public subscription: its failure text carries no credential
+			return fmt.Errorf("execution: account depth subscription unavailable: %s", watchErr.Short())
+		case updates == nil:
+			return errors.New("execution: account depth subscription unavailable")
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
 	}
 	if activate != nil {
 		if err := activate(r.borrow); err != nil {
@@ -209,6 +227,31 @@ func (r *marketRun) start(instruments []ledger.Instrument, validate, activate fu
 	}
 	goroutine.Go(r.ctx, "venue.marketRun.start#2", func() { r.supervise(updates) })
 	return r.stream, nil
+}
+
+// startRetryDelays are the waits between the attempts of one start-up market data call (a depth snapshot, the
+// depth subscription): a restart must ride out a short network failure, because a robot that stays down leaves
+// its software stops unwatched.
+var startRetryDelays = []time.Duration{500 * time.Millisecond, time.Second, 2 * time.Second, 4 * time.Second}
+
+// retryStart runs call until it succeeds, waiting startRetryDelays between attempts, and returns the last error
+// once they are used up or ctx ends.
+func retryStart(ctx context.Context, call func() error) error {
+	for attempt := 1; ; attempt++ {
+		err := call()
+		if err == nil {
+			return nil
+		}
+		if ctx.Err() != nil || attempt > len(startRetryDelays) {
+			return fmt.Errorf("%w (%d attempts)", err, attempt)
+		}
+		log.Warn("account market start-up call failed, retrying", zap.Int("attempt", attempt), zap.Error(err))
+		select {
+		case <-ctx.Done():
+			return fmt.Errorf("%w (%d attempts, start cancelled)", err, attempt)
+		case <-time.After(startRetryDelays[attempt-1]):
+		}
+	}
 }
 
 // setFailure records (or with a nil cause clears) the source failure of an instrument, withdrawing its quote
