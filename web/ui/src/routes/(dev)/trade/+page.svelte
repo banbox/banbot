@@ -9,6 +9,7 @@
 	import { page } from '$app/state';
 	import * as m from '../../../lib/paraglide/messages.js';
 	import { fmtTime, formatLogTimes } from '$lib/dateutil';
+	import { localizeRunText } from '$lib/deploy/run-text';
 	import { displayTimezone } from '$lib/stores/timezone';
 	import { getLocale, localizeHref } from '$lib/paraglide/runtime.js';
 	import { getApi, postApi, withData, type ApiResult } from '$lib/netio';
@@ -291,6 +292,9 @@
 	}
 
 	/** One lifecycle section per market; older runs have the lifecycle at the top only. */
+	const runText = (text: string) =>
+		localizeRunText(text, (key, args) => (m[key] as (args?: { code: string }) => string)(args));
+
 	function runSections(item: Run) {
 		return item.markets?.length
 			? item.markets
@@ -1262,7 +1266,7 @@
 					</div>
 					{#if runLive}<p class="text-[0.8125rem] bb-muted">{m.dev_deploy_running_hint()}</p>{/if}
 					{#if run.error}<p class="text-[0.8125rem] text-error wrap-anywhere" role="alert">
-							{run.error}
+							{runText(run.error)}
 						</p>{/if}
 					{#each runSections(run) as section, _s (_s)}
 						{#if section.lifecycle?.current?.events?.length}
@@ -1290,7 +1294,7 @@
 							<pre
 								class="max-h-[40dvh] overflow-auto rounded bg-base-200 p-3 text-xs leading-relaxed whitespace-pre-wrap [overflow-wrap:anywhere]"
 								tabindex="0"
-								aria-label={m.logs()}>{formatLogTimes(run.log, $displayTimezone)}</pre>
+								aria-label={m.logs()}>{formatLogTimes(runText(run.log), $displayTimezone)}</pre>
 						{:else}
 							<p class="text-[0.8125rem] bb-muted">{m.deploy_no_logs()}</p>
 						{/if}
