@@ -622,6 +622,13 @@ func openDownloadRun(taskCtx context.Context, sess *storage.Queries, exchange ba
 		sess = sess.WithExchange(exchange)
 	}
 	sess = sess.WithKlineRuntimeOptions(options)
+	// A session without a catalog (bulk downloads) must still resolve the downloaded instrument: its bar tables,
+	// calendar and listing time are looked up by sid when the coverage is recorded and coarser bars are built.
+	if sess != nil && sess.SymbolByID(exs.ID) == nil {
+		bound := *sess
+		bound.SymbolSrc = downloadSymbols{ins: exs, rest: sess.SymbolSrc}
+		sess = &bound
+	}
 	if sess == nil || sess.DB == nil {
 		return nil, releaseConn, errs.NewMsg(core.ErrDbConnFail, "database query is not configured")
 	}
@@ -629,6 +636,22 @@ func openDownloadRun(taskCtx context.Context, sess *storage.Queries, exchange ba
 		taskCtx: taskCtx, writeCtx: context.WithoutCancel(taskCtx), sess: sess, be: series.On(sess).SeriesBackend(),
 		exchange: exchange, exs: exs, timeFrame: timeFrame, startMS: startMS, endMS: endMS, useArchive: useArchive, options: options,
 	}, releaseConn, nil
+}
+
+// downloadSymbols resolves the downloaded instrument ahead of the session's own symbol source (nil: none).
+type downloadSymbols struct {
+	ins  *orm.Instrument
+	rest orm.SymbolSource
+}
+
+func (s downloadSymbols) BySID(sid int32) *orm.Instrument {
+	if sid == s.ins.ID {
+		return s.ins
+	}
+	if s.rest == nil {
+		return nil
+	}
+	return s.rest.BySID(sid)
 }
 
 type peerOutcome int
