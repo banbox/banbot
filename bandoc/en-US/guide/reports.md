@@ -210,6 +210,8 @@ The result directory of a time-series backtest contains:
 | `config.yml` | Desensitized configuration of the run |
 | `out.log` | Run log and text report |
 
+Timezones: `assets.html` and `plots.labels` of `detail.json` are UTC; `orders.csv`, date groups and `enters.html` use the run's `display_timezone` (the server timezone when unset). The backtest detail and comparison pages convert chart times to your browser timezone preference without changing the files; date groups stay in the run timezone, which the page names when the two differ.
+
 The metric table of the text report gains these rows when they apply:
 
 | Row | Shown when |
@@ -238,6 +240,7 @@ Two endpoints of the live dashboard follow the same rules:
 
 - `today_num`: `dayDoneNum` and `dayDonePft` are the number and base currency profit of orders that exited on the current trading day of their instrument; `dayOpenNum` and `dayOpenPft` are the number of open orders and their floating profit converted at the current rate; `fxUnavailable` appears when a currency has no rate.
 - `statistics`: profit totals (`doneProfitSum`, `allProfitSum` and so on) are base currency amounts, orders without a rate are left out and listed in `fxUnavailable`; `markets` lists the markets of the runtime (`label`, `profile`, `data_venue`, `trade_venue`, `type`).
+- Drawdown amounts on the order page are in the base currency, converted at each order's exit time; when a rate is missing the amount is withheld and the currencies are listed, while holding time stays available.
 
 ## Limits
 

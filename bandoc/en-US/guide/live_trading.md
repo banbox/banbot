@@ -212,10 +212,13 @@ Scripts with `slot: signal` are triggered by the live signal runner after a bar 
 
 - Scripts that only use `notify` can be enabled directly. Scripts with `trade` can only be enabled on dry_run/paper accounts, must be confirmed in Web or MCP, and need a carrier strategy (`carrier`) and a per-order cap (`max_cost`). **Trade capability is always rejected on real accounts (prod/test)**, and likewise on takeover, read-only and no-trade accounts.
 - `ctx.enter/ctx.exit` only produce intents; the remote command service executes them (idempotent, audited, accounts checked again). At most 3 intents are accepted per call.
+- Every bar/cron trigger, failed ones included, is added to the script run records shown on the script page; they are kept in memory (at most 500) and cleared by a restart.
 - See [Notifications](./notifications.md) for the message type and Telegram commands. The robot startup code must call `runtime.StartScriptSignal`.
 
 ### DashBoard UI
 You can configure `api_server` in the yml file. This will start a web service simultaneously when the bot is launched. After the bot is started, you can access the bot's DashBoard using the configured username and password to view the trading overview and manage the bot.
+
+Operations that ask for the password again (approval decisions, kill switch reset, lifting a risk freeze, script pre-authorization) limit failed attempts per client IP and user name (parameters as in `api_server.login_guard`); while locked they answer 429, even with the right password.
 ```yaml
 api_server:
   enable: true
