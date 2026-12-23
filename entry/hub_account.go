@@ -13,6 +13,9 @@ import (
 	"sync"
 	"time"
 
+	"github.com/banbox/banexg/log"
+	"go.uber.org/zap"
+
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/execution/account"
@@ -471,9 +474,17 @@ func (s *hubSession) startupHubAccount(ctx context.Context, borrow *account.Shar
 			return err
 		}
 	}
-	return retry("account reconciliation", func() error {
-		return borrow.ReconcileStartup("hub-startup", time.Now().UnixMilli(), s.journal)
+	now := time.Now().UnixMilli()
+	err = retry("account reconciliation", func() error {
+		return borrow.ReconcileStartup("hub-startup", now, s.journal)
 	})
+	if err != nil && isLive && account.LedgerDiffersFromVenue(err) {
+		// Exiting would leave no dashboard to repair the difference with: start frozen, so that nothing trades,
+		// and let the operator align the ledger with the exchange or restore it there.
+		log.Error("hub: the ledger does not match the exchange; the account starts frozen (see the risk page)", zap.Error(err))
+		return borrow.FreezeFailureWithCause("hub-startup-reconcile", err, now)
+	}
+	return err
 }
 
 // runHubAccount starts the market stream, the additional registration and the settlement host.

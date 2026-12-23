@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/banbox/banbot/execution/ledger"
+	"github.com/banbox/banbot/execution/store"
 	"github.com/banbox/banbot/internal/lifecycle"
 	"github.com/banbox/banexg/errs"
 	"github.com/banbox/banexg/log"
@@ -48,6 +49,13 @@ type ExecutionTiming struct {
 	// Clock is the time source of the worker's reconcile cadence, freeze stamps and outage tracking
 	// (default: the wall clock). A simulated run injects its simulated clock.
 	Clock Clock
+}
+
+// LedgerDiffersFromVenue reports a reconciliation refused because positions, cash or ownership differ from the
+// venue: an operator decision (restore the venue, or align the ledger), not a broken session.
+func LedgerDiffersFromVenue(err error) bool {
+	return errors.Is(err, store.ErrReconciliationPositionMismatch) || errors.Is(err, store.ErrReconciliationCashMismatch) ||
+		errors.Is(err, store.ErrReconciliationUnassigned)
 }
 
 func (t ExecutionTiming) WithDefaults() ExecutionTiming {

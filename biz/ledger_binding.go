@@ -171,6 +171,27 @@ func (l DashboardLedger) UnfreezeRisk(ctx context.Context, by string) (bound boo
 	return true, hub.UnfreezeRisk(ctx, l.Account, by)
 }
 
+// AlignExchange previews (apply false) or applies the alignment of the bound account's ledger with the exchange.
+// bound is false when no execution account supports it.
+func (l DashboardLedger) AlignExchange(ctx context.Context, apply bool, digest, by string) (out exacct.Alignment, bound bool, err error) {
+	if l.owner != nil {
+		if apply {
+			out, err = l.owner.ApplyAlignment(ctx, digest, by)
+		} else {
+			out, err = l.owner.PreviewAlignment(ctx)
+		}
+		return out, true, err
+	}
+	hub, ok := l.Hub.(interface {
+		AlignExchange(context.Context, ledger.AccountKey, bool, string, string) (exacct.Alignment, error)
+	})
+	if !ok {
+		return out, false, nil
+	}
+	out, err = hub.AlignExchange(ctx, l.Account, apply, digest, by)
+	return out, true, err
+}
+
 // EntryGate reads the merged entry gate of the bound account: the embedded one directly, a Hub one through the
 // Hub RPC. ok is false when no account is bound or the Hub does not answer.
 func (l DashboardLedger) EntryGate(ctx context.Context) (gate exacct.EntryGateStatus, ok bool) {

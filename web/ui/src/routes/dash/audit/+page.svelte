@@ -21,6 +21,7 @@
 		...liveActions,
 		'set_position_mode',
 		'unfreeze_risk',
+		'align_exchange',
 		'kill_switch'
 	];
 	const sourceLabels: Record<string, () => string> = {
@@ -38,6 +39,7 @@
 		set_entry_pause: m.audit_act_set_entry_pause,
 		set_position_mode: m.audit_act_set_position_mode,
 		unfreeze_risk: m.audit_act_unfreeze_risk,
+		align_exchange: m.audit_act_align_exchange,
 		kill_switch: m.audit_act_kill_switch
 	};
 	// Audit outcomes that no status badge knows.

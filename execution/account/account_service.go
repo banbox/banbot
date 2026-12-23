@@ -389,7 +389,7 @@ func (b *SharedAccountBorrow) reconcile(id string, nowMS int64, finality *string
 			for _, o := range venue.OpenOrders {
 				if !o.Found || !o.Authoritative || !o.Complete || o.Canceled || o.Receipt.ExchangeID == "" || !(known[o.Receipt.ExchangeID] || uncertain[o.Receipt.ExchangeID]) || seen[o.Receipt.ExchangeID] {
 					freezeErr := s.FreezeFailure(detachedPersist(ctx), id+"/unmatched-order", nowMS)
-					return errors.Join(errors.New("execution: unmatched or incomplete venue open order freezes shared account"), freezeErr)
+					return errors.Join(fmt.Errorf("execution: unmatched or incomplete venue open order %s freezes shared account", o.Receipt.ExchangeID), freezeErr)
 				}
 				seen[o.Receipt.ExchangeID] = true
 			}

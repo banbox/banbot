@@ -36,6 +36,7 @@ type HubOperations interface {
 	OrderHaltStatus(ctx context.Context, account ledger.AccountKey) (store.OrderHalt, error)
 	ResetOrderHalt(ctx context.Context, account ledger.AccountKey, by string) error
 	UnfreezeRisk(ctx context.Context, account ledger.AccountKey, by string) error
+	AlignExchange(ctx context.Context, account ledger.AccountKey, apply bool, digest, by string) (account.Alignment, error)
 	EntryGateStatus(ctx context.Context, account ledger.AccountKey) (store.EntryGateStatus, error)
 	SetEntryGate(ctx context.Context, account ledger.AccountKey, closed bool, by, note string) (store.EntryGateStatus, error)
 	AccountRisk(ctx context.Context, account ledger.AccountKey) (ledger.PortfolioRisk, error)

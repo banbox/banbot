@@ -78,6 +78,7 @@ var liveRouteTable = map[string]routeClass{
 	"POST /api/bot/kill_switch":                 classAccountSelf,  // trip: write role, reset: administrator + password (killswitch tests)
 	"POST /api/bot/order_halt":                  classAccountSelf,  // administrator (order_halt_api_test.go)
 	"POST /api/bot/risk_freeze":                 classAccountSelf,  // administrator + password (risk_freeze_api_test.go)
+	"POST /api/bot/risk_freeze/align":           classAccountSelf,  // administrator + password (risk_freeze_api_test.go)
 	"POST /api/bot/approval/approve":            classAccountSelf,  // administrator + password (approval_api_test.go)
 	"POST /api/bot/approval/reject":             classAccountSelf,
 	"POST /api/bot/approval/verify":             classAccountSelf,

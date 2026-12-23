@@ -421,6 +421,7 @@
 - 加载/保存：`TSOrderMgr.loadJournal` 经 committer `read/save` 读写 `HubOrderJournal`（实盘为带锁文件，混合回放为内存；回放的 session 取自写者 epoch，order id 取自 journal 序号，两次运行一致）。
 - 接管：只在 Hub 路径（`ts_order_takeover.go:adoptTakeoversLocked`）读投影页的 `Takeovers`（owner 的 `AutoTakeoverRecords`），范围是配置的 `take_over_strat` 且本机器人声明了该策略；对未知 lot 生成投影订单（Tag=`EnterTagThird`，`SourceInfo` 标记 `external_takeover`，订单 ID 由策略与 lot 哈希稳定派生）；候选 job 为 0 时下一轮 poll 重试。回测不接管外部持仓（回放账户没有外部成交记录）。
 - **自动外部接管（owner 侧事实，`execution/store/auto_takeover.go`、`execution/account/banexg_external.go`）**：每笔被证明的外部开仓/加仓成为新的独立 lot，记录成本基础、手续费、资金费与来源（`AutoTakeoverRecord`）；未知的私有成交回报只是线索（`ExternalOrderHint` 只含身份，不含数量与费用），owner 再取完整的终态订单并校验成交 ID、数量、成本与手续费，重放幂等；不晚于启动基线（`live-capital-bootstrap-v1`）的成交不计；场所持仓快照不提供获取历史，反向手动成交与强平须人工归属；活动或不确定订单存在时不接管；接管后必须通过完整对账才解除冻结、恢复发送。细节见 `06_execution.md`。
+- **外部平仓**：未配置接管时账户冻结，管理员在风控页“与交易所对齐”后 owner 写 `ExternalReduction`，投影把对应订单记为平仓，成交价/盈亏/手续费取自场所成交，退出标签 `third`（见 06）。
 - journal 带 `Imported`/`Migrated` 标记的记录在启动时被明确拒绝；`TSOrderMgr` 不导入任何其它管理器的检查点，换管理器的账户须先平仓/撤单并删除机器人 journal。
 - 订单门面的分层：投影纯函数（`ts_projection.go`、`ts_ladder.go`）、命令体（`ts_command.go`）与管理器本体只有一份；回放与实盘的差别全部收在 `tsCommitter`（见下节）。事件来源都是 owner 的 `TimeSeriesProjection` 页，命令去向都是 `ApplyPendingCommand`/`ApplyTimeSeriesExit`（回放走进程内 `ReplayHub`）。
 

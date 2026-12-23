@@ -1130,6 +1130,19 @@ export interface LiveUnfreezeRiskInput {
 
 export type LiveUnfreezeRiskOutput = { can_unfreeze: boolean; frozen: boolean; reason?: string; since_ms?: number; source?: string; };
 
+export interface LiveGetExchangeAlignmentInput {
+}
+
+export type LiveGetExchangeAlignmentOutput = { applied: boolean; blockers?: null | Array<string>; cancel_orders?: null | Array<string>; currency: string; digest: string; ledger_cash: string; lots?: null | Array<{ after: string; before: string; fee: string; lot: string; price: string; realized_pnl: string; strategy: string; symbol: string; }>; orders?: null | Array<{ at_ms: number; exchange_id: string; fee: string; price: string; quantity: string; side: string; symbol: string; }>; venue_cash: string; };
+
+export interface LiveAlignExchangeInput {
+	password?: string;
+	digest: string;
+	idempotency_key?: string;
+}
+
+export type LiveAlignExchangeOutput = { applied: boolean; blockers?: null | Array<string>; cancel_orders?: null | Array<string>; currency: string; digest: string; ledger_cash: string; lots?: null | Array<{ after: string; before: string; fee: string; lot: string; price: string; realized_pnl: string; strategy: string; symbol: string; }>; orders?: null | Array<{ at_ms: number; exchange_id: string; fee: string; price: string; quantity: string; side: string; symbol: string; }>; venue_cash: string; };
+
 export interface LiveGetBotInfoInput {
 }
 
@@ -1672,6 +1685,7 @@ export interface LiveCalcIndicatorInput {
 export type LiveCalcIndicatorOutput = { code: number; data: unknown; };
 
 export const liveOperations = {
+	align_exchange: { method: 'POST', path: '/api/bot/risk_freeze/align', level: 'read' },
 	apply_config_edit: { method: 'POST', path: '/api/bot/config_edit_apply', level: 'trade' },
 	approve_approval: { method: 'POST', path: '/api/bot/approval/approve', level: 'read' },
 	approve_script_approval: { method: 'POST', path: '/api/bot/script_approvals/approve', level: 'read' },
@@ -1695,6 +1709,7 @@ export const liveOperations = {
 	get_config_edit: { method: 'GET', path: '/api/bot/config_edit', level: 'read' },
 	get_config_yaml: { method: 'GET', path: '/api/bot/config', level: 'read' },
 	get_equity_curve: { method: 'GET', path: '/api/bot/equity_curve', level: 'read' },
+	get_exchange_alignment: { method: 'GET', path: '/api/bot/risk_freeze/align', level: 'read' },
 	get_exchange_positions: { method: 'GET', path: '/api/bot/exchange_positions', level: 'read' },
 	get_exchange_symbols: { method: 'GET', path: '/api/bot/exs_map', level: 'read' },
 	get_exec_status: { method: 'GET', path: '/api/bot/exec_status', level: 'read' },
@@ -1766,6 +1781,7 @@ export const liveOperations = {
 } as const;
 
 export interface LiveOperationTypes {
+	align_exchange: { input: LiveAlignExchangeInput; output: LiveAlignExchangeOutput };
 	apply_config_edit: { input: LiveApplyConfigEditInput; output: LiveApplyConfigEditOutput };
 	approve_approval: { input: LiveApproveApprovalInput; output: LiveApproveApprovalOutput };
 	approve_script_approval: { input: LiveApproveScriptApprovalInput; output: LiveApproveScriptApprovalOutput };
@@ -1789,6 +1805,7 @@ export interface LiveOperationTypes {
 	get_config_edit: { input: LiveGetConfigEditInput; output: LiveGetConfigEditOutput };
 	get_config_yaml: { input: LiveGetConfigYamlInput; output: LiveGetConfigYamlOutput };
 	get_equity_curve: { input: LiveGetEquityCurveInput; output: LiveGetEquityCurveOutput };
+	get_exchange_alignment: { input: LiveGetExchangeAlignmentInput; output: LiveGetExchangeAlignmentOutput };
 	get_exchange_positions: { input: LiveGetExchangePositionsInput; output: LiveGetExchangePositionsOutput };
 	get_exchange_symbols: { input: LiveGetExchangeSymbolsInput; output: LiveGetExchangeSymbolsOutput };
 	get_exec_status: { input: LiveGetExecStatusInput; output: LiveGetExecStatusOutput };

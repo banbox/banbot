@@ -51,6 +51,12 @@ func FundingActivityInstrument(ctx context.Context, store *Store, event Committe
 			return instrument, err
 		}
 		instrument = attribution.Instrument
+	case ExternalReductionKind:
+		var reduction ExternalReduction
+		if err := json.Unmarshal(event.Payload, &reduction); err != nil {
+			return instrument, err
+		}
+		instrument = reduction.Instrument
 	case string(ledger.ExternalCashChange), string(ledger.Liquidation):
 		var external ExternalPositionEvent
 		if err := json.Unmarshal(event.Payload, &external); err != nil {

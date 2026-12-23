@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"sort"
 	"strings"
 
@@ -159,4 +160,70 @@ func externalTradeEvents(raw *banexg.Order, instrument ledger.Instrument, totals
 		return events[i].ID < events[j].ID
 	})
 	return events, nil
+}
+
+// externalScanLimit bounds the orders one instrument's history scan reads.
+const externalScanLimit = 500
+
+// ExternalFills lists the finished orders of the instruments, created since sinceMS and not placed by this
+// execution account, with their exact trades. An order whose history is incomplete fails the whole call: the
+// ledger is only aligned with fills the venue proves completely. A working external order is reported as such.
+func (a *BanexgAdapter) ExternalFills(ctx context.Context, instruments []string, sinceMS int64) ([]account.ExternalOrderFills, error) {
+	if !a.proof.CompleteCumulativeReports || !a.proof.ContextBound || !a.proof.NetLinearPositions {
+		return nil, errors.New("execution: complete external order recovery capability is unproven")
+	}
+	wanted := make(map[string]bool, len(instruments))
+	for _, id := range instruments {
+		wanted[id] = true
+	}
+	symbols := make([]string, 0, len(wanted))
+	for symbol, instrument := range a.bySymbol {
+		if wanted[instrument.ID] {
+			symbols = append(symbols, symbol)
+		}
+	}
+	sort.Strings(symbols)
+	var result []account.ExternalOrderFills
+	for _, symbol := range symbols {
+		instrument := a.bySymbol[symbol]
+		params := a.params(ctx)
+		// venues that limit one history request to a window page through it
+		params[banexg.ParamLoopIntv] = int64(7 * 24 * 60 * 60 * 1000)
+		var orders []*banexg.Order
+		if err := a.invoke(ctx, func() error {
+			fetcher, err := exgvenue.Require[banexg.OrderFetcher](a.exchange)
+			if err != nil {
+				return err
+			}
+			list, err := fetcher.FetchOrders(symbol, sinceMS, externalScanLimit, params)
+			orders = list
+			if err != nil {
+				return err
+			}
+			return nil
+		}); err != nil {
+			return nil, err
+		}
+		if len(orders) >= externalScanLimit {
+			return nil, fmt.Errorf("execution: too many orders of %s since the last reconciliation to align", symbol)
+		}
+		for _, order := range orders {
+			if order == nil || order.Filled <= 0 || strings.HasPrefix(order.ClientOrderID, "exec-") {
+				continue
+			}
+			if _, err := a.storedIdentity(ctx, order.ClientOrderID, order.ID); !errors.Is(err, sql.ErrNoRows) {
+				if err != nil {
+					return nil, err
+				}
+				continue
+			}
+			events, err := a.RecoverExternal(ctx, account.BanexgStreamReport{UnassignedExchangeID: order.ID,
+				ExternalOrder: &account.ExternalOrderHint{Symbol: symbol, ExchangeID: order.ID, ClientID: order.ClientOrderID}})
+			if err != nil {
+				return nil, fmt.Errorf("execution: external order %s of %s: %w", order.ID, symbol, err)
+			}
+			result = append(result, account.ExternalOrderFills{Symbol: symbol, ExchangeID: order.ID, Instrument: instrument, Events: events})
+		}
+	}
+	return result, nil
 }

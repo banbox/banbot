@@ -13,3 +13,17 @@ func (h *Hub) UnfreezeRisk(ctx context.Context, key ledger.AccountKey, by string
 		return account.Unfreeze(ctx, by)
 	})
 }
+
+// AlignExchange previews (apply false) or performs the alignment of a registered account's ledger with the
+// exchange (see SharedAccountBorrow.PreviewAlignment and ApplyAlignment); by names the operator.
+func (h *Hub) AlignExchange(ctx context.Context, key ledger.AccountKey, apply bool, digest, by string) (out account.Alignment, err error) {
+	err = h.Use(ctx, key, func(borrow *account.SharedAccountBorrow) error {
+		if apply {
+			out, err = borrow.ApplyAlignment(ctx, digest, by)
+		} else {
+			out, err = borrow.PreviewAlignment(ctx)
+		}
+		return err
+	})
+	return out, err
+}

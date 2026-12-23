@@ -331,6 +331,15 @@ func (c *HubClient) UnfreezeRisk(ctx context.Context, account ledger.AccountKey,
 	return err
 }
 
+// AlignExchange previews or applies the alignment of the Hub account's ledger with the exchange.
+func (c *HubClient) AlignExchange(ctx context.Context, key ledger.AccountKey, apply bool, digest, by string) (accountpkg.Alignment, error) {
+	reply, err := CallHub(ctx, c, routeAlignExchange, hubAlignReq{key, apply, digest, by})
+	if err == nil && reply.Refused != "" {
+		err = errors.New(reply.Refused)
+	}
+	return reply.Alignment, err
+}
+
 // ResetOrderHalt clears the order-rate halt of the Hub account; by names the operator.
 func (c *HubClient) ResetOrderHalt(ctx context.Context, account ledger.AccountKey, by string) error {
 	_, err := CallHub(ctx, c, routeResetOrderHalt, hubResetHaltReq{account, by})

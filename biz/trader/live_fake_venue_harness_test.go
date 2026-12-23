@@ -568,8 +568,17 @@ func (v *fvVenue) FetchPositions([]string, map[string]any) ([]*banexg.Position, 
 }
 
 // FetchOrders completes the OrderFetcher interface; the broker's history is not queried by the bot.
-func (v *fvVenue) FetchOrders(string, int64, int, map[string]any) ([]*banexg.Order, *errs.Error) {
-	return nil, nil
+func (v *fvVenue) FetchOrders(symbol string, since int64, _ int, _ map[string]any) ([]*banexg.Order, *errs.Error) {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	var rows []*banexg.Order
+	for _, od := range v.orders {
+		if od.Symbol == symbol && od.Timestamp >= since {
+			cp := *od
+			rows = append(rows, &cp)
+		}
+	}
+	return rows, nil
 }
 
 func (v *fvVenue) FetchOpenOrders(string, int64, int, map[string]any) ([]*banexg.Order, *errs.Error) {
@@ -694,6 +703,10 @@ type fvWorld struct {
 	last   int64
 	// manualRecovery stops the stand-in of the private report worker: the test then drives recovery itself.
 	manualRecovery bool
+	// frozenStart starts an account whose ledger differs from the venue frozen, as entry's Hub startup does.
+	frozenStart bool
+	// policy is the robot's execution.order_mode/protection_mode.
+	policy ledger.OrderPolicy
 	// corp is the corp_action store of the world: what a restarted runtime catches up from.
 	corp    []*orm.CorpAction
 	clockMu sync.Mutex
@@ -1217,7 +1230,11 @@ func (rt *fvRuntime) startAccount(spec fvAccountSpec, base *biz.RuntimeDeps) *fv
 	if err := a.borrow.RecoverPersisted(context.Background()); err != nil {
 		t.Fatalf("%s recover: %v", spec.Name, err)
 	}
-	if err := a.borrow.Reconcile("startup", now); err != nil {
+	if err := a.borrow.Reconcile("startup", now); err != nil && w.frozenStart && exacct.LedgerDiffersFromVenue(err) {
+		if err := a.borrow.FreezeFailureWithCause("startup-reconcile", err, now); err != nil {
+			t.Fatal(err)
+		}
+	} else if err != nil {
 		snap, _ := a.borrow.Snapshot(context.Background())
 		var led []string
 		for _, p := range snap.ActualPositions {
@@ -1246,7 +1263,7 @@ func (rt *fvRuntime) startAccount(spec fvAccountSpec, base *biz.RuntimeDeps) *fv
 	}
 	bridge := biz.SharedOrderBridgeConfig{Version: "v1", Instruments: instruments, QuoteContext: quote, IntentTTLMS: 3_600_000,
 		Strategies: map[string]biz.SharedStrategyBinding{fvStrat: {ID: "ts", StakeNAVFraction: dnum.NewFromInt(1), MaxNotional: nav}},
-		Risk:       risk}
+		Risk:       risk, OrderPolicy: w.policy}
 	a.bridge = &biz.HubOrderBridgeConfig{Client: a.hub.Port(), Account: a.key, Bridge: bridge, WriterID: "fv-" + spec.Name,
 		StatePath: filepath.Join(dir, "robot", "hub.json"), LocalAccount: true}
 	own := *base

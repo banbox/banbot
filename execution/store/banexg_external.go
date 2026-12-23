@@ -50,3 +50,43 @@ func (s *Store) ValidateExternalRecoveryBaseline(ctx context.Context, events []E
 		return nil
 	})
 }
+
+// LastReconciliationMS is the time of the newest successful reconciliation (0 when there is none): at that moment
+// the ledger equalled the venue.
+func (s *Store) LastReconciliationMS(ctx context.Context) (int64, error) {
+	var last int64
+	for cursor := int64(0); ; {
+		page, err := s.EventsAfter(ctx, cursor, 512)
+		if err != nil || len(page) == 0 {
+			return last, err
+		}
+		for _, event := range page {
+			if event.Kind == "ReconciliationSnapshot" {
+				var r AccountReconciliation
+				if err := json.Unmarshal(event.Payload, &r); err != nil {
+					return 0, err
+				}
+				last = max(last, r.AtMS)
+			}
+		}
+		cursor = page[len(page)-1].Checkpoint
+	}
+}
+
+// EventsRecorded reports whether every external position event is already booked.
+func (s *Store) EventsRecorded(ctx context.Context, events []ExternalPositionEvent) (bool, error) {
+	recorded := len(events) > 0
+	err := s.Commit(ctx, func(tx *StoreTxn) error {
+		for _, event := range events {
+			if _, _, err := tx.Repo.Event(event.ID); err != nil {
+				if errors.Is(err, sql.ErrNoRows) {
+					recorded = false
+					return nil
+				}
+				return err
+			}
+		}
+		return nil
+	})
+	return recorded, err
+}

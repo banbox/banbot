@@ -100,4 +100,40 @@ func TestRiskFreezeStatusAndUnfreeze(t *testing.T) {
 	if code != http.StatusOK || !strings.Contains(audit, `"unfreeze_risk"`) {
 		t.Fatalf("audit %d %s", code, audit)
 	}
+
+	// alignment with the exchange: administrator only, the password again, and exactly the previewed facts
+	if err := borrow.FreezeFailure("private-external/manual", 8000); err != nil {
+		t.Fatal(err)
+	}
+	const alignPath = "/api/bot/risk_freeze/align"
+	align := func(method, user string, body map[string]any, want int) map[string]any {
+		t.Helper()
+		code, out, raw := jsonRequest(t, app, method, alignPath, user, body)
+		if code != want {
+			t.Fatalf("%s align as %s: %d %s", method, user, code, raw)
+		}
+		return out
+	}
+	align(http.MethodGet, "reader", nil, http.StatusForbidden)
+	preview := align(http.MethodGet, "approver", nil, http.StatusOK)
+	digest, _ := preview["digest"].(string)
+	if digest == "" || preview["applied"] != false {
+		t.Fatalf("preview: %v", preview)
+	}
+	align(http.MethodPost, "reader", map[string]any{"password": "private-password", "digest": digest}, http.StatusForbidden)
+	align(http.MethodPost, "approver", map[string]any{"password": "wrong", "digest": digest}, http.StatusUnauthorized)
+	align(http.MethodPost, "approver", map[string]any{"password": liveApprovalPassword}, http.StatusBadRequest)
+	if out := align(http.MethodPost, "approver", map[string]any{"password": liveApprovalPassword, "digest": "stale"}, http.StatusOK); out["applied"] != false {
+		t.Fatalf("a stale preview was applied: %v", out)
+	}
+	if out := align(http.MethodPost, "approver", map[string]any{"password": liveApprovalPassword, "digest": digest}, http.StatusOK); out["applied"] != true {
+		t.Fatalf("not applied: %v", out)
+	}
+	if snapshot, err := borrow.Snapshot(ctx); err != nil || snapshot.RiskFrozen {
+		t.Fatal(snapshot.RiskFrozen, err)
+	}
+	code, _, audit = jsonRequest(t, app, http.MethodGet, "/api/bot/remote_audit?action=align_exchange", "approver", nil)
+	if code != http.StatusOK || !strings.Contains(audit, `"align_exchange"`) {
+		t.Fatalf("audit %d %s", code, audit)
+	}
 }

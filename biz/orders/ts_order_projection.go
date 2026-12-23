@@ -518,6 +518,10 @@ func (m *TSOrderMgr) foldLotLocked(event exacct.CommittedEvent, key exacct.TimeS
 			lot.ExitCost = lot.ExitCost.Add(notional)
 			lot.ExitExact = lot.ExitExact.Add(exact)
 			lot.ExitMS = entry.AtMS
+			if event.Kind == exacct.ExternalReductionKind {
+				lot.AutoExitTag = core.ExitTagThird // closed outside the robot
+				lot.AutoExitTags = append(lot.AutoExitTags, lot.AutoExitTag)
+			}
 			if event.Kind == "ExchangeFill" || event.Kind == "InternalFill" {
 				// Last reduction wins; an explicit exit resets it to "".
 				lot.AutoExitTag = m.protectionExitTagLocked(k, lot)
@@ -734,6 +738,24 @@ func (m *TSOrderMgr) eventCostsLocked(event exacct.CommittedEvent, records map[s
 		return m.settlementCosts(event, instrument, costs)
 	case "ExchangeFill":
 		return m.exchangeFillCosts(event, instrument, costs)
+	case exacct.ExternalReductionKind:
+		return m.externalReductionCosts(event, costs)
+	}
+	return costs, nil
+}
+
+// externalReductionCosts gives each lot posting of an alignment the value the owner booked for it.
+func (m *TSOrderMgr) externalReductionCosts(event exacct.CommittedEvent, costs map[int64]dnum.Dec) (map[int64]dnum.Dec, error) {
+	var reduction exacct.ExternalReduction
+	if err := json.Unmarshal(event.Payload, &reduction); err != nil {
+		return nil, err
+	}
+	for _, e := range event.Ledger {
+		for _, lot := range reduction.Lots {
+			if e.Strategy == lot.Strategy && e.Lot == lot.Lot {
+				costs[e.ID] = lot.Notional
+			}
+		}
 	}
 	return costs, nil
 }

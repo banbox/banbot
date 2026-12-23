@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 
 	"github.com/banbox/banbot/execution/dnum"
 	"github.com/banbox/banbot/execution/ledger"
@@ -490,6 +491,8 @@ var ErrReconciliationCashMismatch = errors.New("execution: reconciliation settle
 
 var ErrReconciliationPositionMismatch = errors.New("execution: reconciliation real position mismatch")
 
+var ErrReconciliationUnassigned = errors.New("execution: unassigned open position requires explicit attribution")
+
 // Reconcile validates, rather than overwrites, the ledger against an
 // authoritative account snapshot. Unassigned open positions and uncertain
 // orders keep admission frozen; their attribution needs an explicit migration.
@@ -512,7 +515,7 @@ func (s *Store) Reconcile(ctx context.Context, event AccountReconciliation) (boo
 			return err
 		}
 		if !cash.Equal(event.AccountCash) {
-			return ErrReconciliationCashMismatch
+			return fmt.Errorf("%w: ledger %s, venue %s %s", ErrReconciliationCashMismatch, cash, event.AccountCash, s.Key.SettlementDomain)
 		}
 		bodies, err := tx.Repo.ActualPositions()
 		if err != nil {
@@ -525,7 +528,8 @@ func (s *Store) Reconcile(ctx context.Context, event AccountReconciliation) (boo
 				return err
 			}
 			if event.Positions[position.Instrument.ID] != position.SignedSteps {
-				return ErrReconciliationPositionMismatch
+				return fmt.Errorf("%w: %s ledger %s, venue %s", ErrReconciliationPositionMismatch, position.Instrument.ID,
+					quantityOf(position.Instrument, position.SignedSteps), quantityOf(position.Instrument, event.Positions[position.Instrument.ID]))
 			}
 			seen[position.Instrument.ID] = true
 		}
@@ -539,7 +543,7 @@ func (s *Store) Reconcile(ctx context.Context, event AccountReconciliation) (boo
 			return err
 		}
 		if blocked > 0 {
-			return errors.New("execution: unassigned open position requires explicit attribution")
+			return ErrReconciliationUnassigned
 		}
 		blocked, err = tx.Repo.CountUncertainOrders()
 		if err != nil {
@@ -559,4 +563,8 @@ func (s *Store) Reconcile(ctx context.Context, event AccountReconciliation) (boo
 		return nil
 	})
 	return applied, err
+}
+
+func quantityOf(instrument ledger.Instrument, steps int64) string {
+	return dnum.NewFromInt(steps).Mul(instrument.QuantityStep).String()
 }

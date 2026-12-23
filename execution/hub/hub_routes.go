@@ -64,6 +64,18 @@ type hubUnfreezeReply struct {
 	Refused string `json:"refused,omitempty"`
 }
 
+type hubAlignReq struct {
+	Account ledger.AccountKey
+	Apply   bool
+	Digest  string
+	By      string
+}
+
+type hubAlignReply struct {
+	Alignment account.Alignment
+	Refused   string `json:"refused,omitempty"`
+}
+
 type hubResetHaltReq struct {
 	Account ledger.AccountKey
 	By      string
@@ -142,6 +154,10 @@ var (
 	// needs to know why the account stays frozen
 	routeUnfreezeRisk = NewHubRoute("unfreeze-risk", func(ctx context.Context, h *Hub, r hubResetHaltReq) (hubUnfreezeReply, error) {
 		return hubUnfreezeReply{Refused: account.FailureText(h.UnfreezeRisk(ctx, r.Account, r.By))}, nil
+	})
+	routeAlignExchange = NewHubRoute("align-exchange", func(ctx context.Context, h *Hub, r hubAlignReq) (hubAlignReply, error) {
+		out, err := h.AlignExchange(ctx, r.Account, r.Apply, r.Digest, r.By)
+		return hubAlignReply{Alignment: out, Refused: account.FailureText(err)}, nil
 	})
 	routeEntryGate = NewHubRoute("entry-gate", func(ctx context.Context, h *Hub, r hubAccountReq) (store.EntryGateStatus, error) {
 		return h.EntryGateStatus(ctx, r.Account)
@@ -243,7 +259,7 @@ func HubRouteTable() map[string]hubEndpoint {
 	for _, e := range []hubEndpoint{
 		routeWriterLease.endpoint(), routeRegister.endpoint(), routeRegisterContributor.endpoint(), routeSnapshot.endpoint(),
 		routeRecoveryStatus.endpoint(), routeDashboardStatus.endpoint(), routeDashboardTargets.endpoint(), routeLifecycle.endpoint(),
-		routeSetLossStop.endpoint(), routeOrderHalt.endpoint(), routeResetOrderHalt.endpoint(), routeUnfreezeRisk.endpoint(), routeEntryGate.endpoint(), routeSetEntryGate.endpoint(), routeLossStop.endpoint(), routeOrderReopen.endpoint(),
+		routeSetLossStop.endpoint(), routeOrderHalt.endpoint(), routeResetOrderHalt.endpoint(), routeUnfreezeRisk.endpoint(), routeAlignExchange.endpoint(), routeEntryGate.endpoint(), routeSetEntryGate.endpoint(), routeLossStop.endpoint(), routeOrderReopen.endpoint(),
 		routeSetAdmission.endpoint(), routeAdmission.endpoint(), routeAccountRisk.endpoint(), routeStrategyTotals.endpoint(),
 		routeVisibleQuote.endpoint(), routeDefaultLimitPrice.endpoint(), routeInstrumentSettled.endpoint(), RouteSettleEvent.endpoint(),
 		RouteSettleState.endpoint(), routeSettleStatus.endpoint(), routeSettleMarket.endpoint(), RouteRebalance.endpoint(), routeTargetResume.endpoint(),

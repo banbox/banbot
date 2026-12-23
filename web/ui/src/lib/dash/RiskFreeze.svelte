@@ -6,6 +6,7 @@
 	import type { LiveGetRiskFreezeOutput } from '$lib/api.gen';
 	import { acc } from './store';
 	import { dashboardUser } from './request-account';
+	import AlignExchange from './AlignExchange.svelte';
 
 	// The account's risk freeze: why entries stopped, and the administrator's way to lift it.
 	let { freeze, onchange }: { freeze: LiveGetRiskFreezeOutput; onchange: () => void } = $props();
@@ -98,6 +99,7 @@
 				</form>
 			{/if}
 			{#if error}<p class="text-error break-all">{error}</p>{/if}
+			{#if freeze.can_unfreeze}<AlignExchange {onchange} />{/if}
 		</div>
 	</section>
 {/if}

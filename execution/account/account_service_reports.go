@@ -269,6 +269,11 @@ func (b *SharedAccountBorrow) FreezeFailure(reason string, now int64) error {
 	return b.freezeFailure(reason, nil, now)
 }
 
+// FreezeFailureWithCause is FreezeFailure keeping the cause for the operator.
+func (b *SharedAccountBorrow) FreezeFailureWithCause(reason string, cause error, now int64) error {
+	return b.freezeFailure(reason, cause, now)
+}
+
 func (b *SharedAccountBorrow) freezeFailure(reason string, cause error, now int64) error {
 	return b.Use(func(s *SharedAccount) error {
 		s.Ready = false
