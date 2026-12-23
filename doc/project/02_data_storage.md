@@ -190,7 +190,7 @@
 | instrument_complete.go | `Catalog.completeVenueMaster`（任何运行模式下补齐主表缺失的品种与无事实的品种）、`Instrument.factless`、`symbolCurrencies`（由代码推导币种） |
 | catalog_markets.go | 市场绑定与路由：`Catalog.BindMarkets`/`Markets`、`MarketOf`/`MarketOfSID`/`MarketOfSymbol`/`MarketFor`/`MarketForSymbol`、`InMarket`、`ListMarket`/`MarketSymbols`、`ResolveIn`、`DataExchange`/`TradeExchange`/`PaperExchange`/`SymbolExchange`/`SymbolPaperExchange`；配置品种名解析 `MarketSymbol`/`ResolveMarketSymbols`/`FindMarket`/`ResolveConfigSymbols`；启动同步 `SyncMarkets`（`MarketSyncOptions`、`MarketSyncReport`）与 `LiveSyncOptions` |
 | symbol_state.go / symbol_queries.go | `Catalog`（实例级内存品种目录：sid/(scope,symbol)/别名索引、规则集缓存、订阅集合）与 `SIDAllocator`（SID 分配与 reservation 围栏）；`CatalogQueries` 把查询句柄绑定到一个 `Catalog` |
-| exsymbol_recovery.go | `instrument_q` 新增写入的恢复标记与共享 SID ledger 的持久化、对账、回放 |
+| exsymbol_recovery.go | `instrument_q` 新增写入的恢复标记与共享 SID ledger 的持久化、对账、回放。已写入的行按批（`insertMarkBatch`=256，出错返回前与结束时补记）记入两个标记；进程在记录前退出的行按原版本回放，结果不变 |
 | market_snapshot.go | 回测/数据模式下加载并校验历史市场快照（sha256 校验）；路径取自 `venues.<场所 id>.market_snapshot`；`EncodeMarketSnapshot` 是同一文件格式的编码端（`tool market-snapshot` 与 `readmodel.Reader.MarketSnapshot` 复用） |
 | backend_meta.go / backend_catalog_pg.go / backend_catalog_quest.go | `CatalogOps`/`CatalogBackend`：实例主表、别名、rule_history 的后端实现（`pgCatalog`、`questCatalog`），`catalogBackendOf` 按后端类型解析 |
 | store.go / db.go / storage.go / storage_identity.go / lock_root.go | `Store`/`On(q)`；`Store.CatalogState()`、`WithSeriesCatalog`；`Catalog.Conn`、`Catalog.StorageIdentity()`、租约根 `compactProcessLockRootForAllocator` |
