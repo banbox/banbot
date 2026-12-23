@@ -102,6 +102,8 @@ func (h *Portfolio) readAccountSnapshot(ctx context.Context, account string) (*A
 		if metrics := h.DashboardMetrics(account, ledger.Snapshot); metrics.Valid {
 			equity := metrics.Equity
 			payload.Equity = &equity
+			// the margin the account's available funds leave out, so the panel shows the same "available" as the balance
+			impliedBaseMargin(&payload.AccountView, metrics.Available)
 		}
 	default:
 		if h.UnboundAccount(account) {

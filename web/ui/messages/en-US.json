@@ -2933,6 +2933,7 @@
 	"mm_cash_title": "Cash by currency",
 	"mm_col_currency": "Currency",
 	"mm_col_available": "Available",
+	"mm_col_available_hint": "Settled cash less order reservations and position margin",
 	"mm_col_frozen": "Frozen",
 	"mm_col_unsettled": "Unsettled",
 	"mm_col_receivable": "Receivable",

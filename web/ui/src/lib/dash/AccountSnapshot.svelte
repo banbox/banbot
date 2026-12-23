@@ -59,7 +59,7 @@
 					<tr>
 						<th>{m.mm_col_currency()}</th>
 						<th class="num">{m.wallet_total()}</th>
-						<th class="num">{m.mm_col_available()}</th>
+						<th class="num" title={m.mm_col_available_hint()}>{m.mm_col_available()}</th>
 						<th class="num">{m.mm_col_frozen()}</th>
 						<th class="num">{m.mm_col_unsettled()}</th>
 						<th class="num">{m.mm_col_receivable()}</th>
@@ -71,7 +71,7 @@
 						<tr>
 							<td class="font-medium">{cash.currency}</td>
 							<td class="num">{fmtAmount(cash.total)}</td>
-							<td class="num">{fmtAmount(cash.free)}</td>
+							<td class="num">{fmtAmount(cash.free - (cash.margin ?? 0))}</td>
 							<td class="num">{fmtAmount(cash.frozen)}</td>
 							<td class="num">{fmtAmount(cash.unsettled)}</td>
 							<td class="num">{fmtAmount(cash.receivable)}</td>

@@ -2933,6 +2933,7 @@
 	"mm_cash_title": "分币种资金",
 	"mm_col_currency": "币种",
 	"mm_col_available": "可用",
+	"mm_col_available_hint": "已结算现金扣除挂单冻结与持仓保证金后的余额",
 	"mm_col_frozen": "冻结",
 	"mm_col_unsettled": "未结算",
 	"mm_col_receivable": "待收",
