@@ -151,16 +151,43 @@ func fetchExchangeFundingRates(ctx context.Context, exchange banexg.Venue, symbo
 		if apiErr != nil {
 			return nil, apiErr
 		}
-		apiRates, apiErr := fetcher.FetchFundingRateHistory(symbol, fetchFrom, 0, map[string]interface{}{
+		apiRates, err := pageFundingRates(ctx, fetcher, symbol, fetchFrom, endMS)
+		if err != nil {
+			return nil, err
+		}
+		collected = append(collected, apiRates...)
+	}
+	return dedupeFundingRates(collected), nil
+}
+
+// pageFundingRates reads [since, endMS] forward until endMS is reached or a request brings nothing newer: an
+// adapter may answer with one venue page, and a range stored short of endMS counts as covered.
+func pageFundingRates(ctx context.Context, fetcher banexg.FundingFetcher, symbol string, since, endMS int64) ([]*banexg.FundingRate, error) {
+	var out []*banexg.FundingRate
+	for since <= endMS {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		page, apiErr := fetcher.FetchFundingRateHistory(symbol, since, 0, map[string]interface{}{
 			banexg.ParamUntil:   endMS,
 			banexg.ParamContext: ctx,
 		})
 		if apiErr != nil {
 			return nil, apiErr
 		}
-		collected = append(collected, apiRates...)
+		next := since
+		for _, item := range page {
+			if item != nil && item.Timestamp >= next {
+				next = item.Timestamp + 1
+			}
+		}
+		out = append(out, page...)
+		if next == since {
+			break
+		}
+		since = next
 	}
-	return dedupeFundingRates(collected), nil
+	return out, nil
 }
 
 func currentUTCMonthStartMS() int64 {

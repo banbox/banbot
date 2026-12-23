@@ -311,7 +311,7 @@ data/feaserver gRPC 特征服务（FeaFeeder）       只依赖根包；监听�
 | env.go | `Env`：内置源需要的运行时窗口（`NowMS`、`HistoryDownloadAllowed`、`DataVenue(s)`、`SourceCatalog`、`Store`、`HasClock`、`ReadSession`），所有方法对 nil 接收者安全 |
 | series_source.go | `DataSource` 接口、`TimeFrameSeriesSource` / `SubTimeFrameResampleSource` 多周期数据源契约、`SeriesRuntime` / `SeriesPlan`、覆盖范围补齐（`EnsureSeriesRange`）、`DataSourceCatalog.ActivateDataSources` |
 | source_catalog.go | `DataSourceCatalog`：数据源注册、工厂、状态；按 Runtime 生成独立实例并经 `BindEnv(Env)` 绑定运行时（`EnvBinder`、`HistoryDownloadController`）；`IsolateDefinitions`（测试隔离静态定义表） |
-| funding_rate_source.go | 内置永续合约资金费率数据源 `FundingRateDataSource`（`funding_rate`，默认 `8h`，表 `funding_rate_8h`，字段 `rate`）：优先通过 `venue.FetchFundingRateArchive` 拉取月度归档、近月回退 `FetchFundingRateHistory`，以 `EndMS=结算时刻` 落库避免前视，遵循 `NetDisable` 与 `bt_no_kline_download` |
+| funding_rate_source.go | 内置永续合约资金费率数据源 `FundingRateDataSource`（`funding_rate`，默认 `8h`，表 `funding_rate_8h`，字段 `rate`）：优先通过 `venue.FetchFundingRateArchive` 拉取月度归档、近月回退 `FetchFundingRateHistory`（`pageFundingRates` 从 since 向后翻页，到达区间终点或一次请求没有更新的结算点为止），以 `EndMS=结算时刻` 落库避免前视，遵循 `NetDisable` 与 `bt_no_kline_download` |
 | refseries_sources.go | 内置数据源 `yield_curve`/`swap_rate`/`fx_rate`（`RefSeriesSource`）：按能力在运行时的数据场所中选源，走通用补齐 |
 | refseries_runner.go | 参考数据同步：`SyncReferenceData`（成分、收益率曲线、汇率、隔夜利息）；“近期已同步”记忆是调用方持有的 `RefSyncMemo`（`RefSyncOptions.Memo`，缺省则只在单次运行内记忆） |
 | open_interest_source.go | 内置合约持仓量与多空比数据源 `OpenInterestDataSource`（`open_interest`，默认 `5m`，支持 `5m/15m/30m/1h/2h/4h/6h/12h/1d`，表 `open_interest_<tf>`，字段 `oi`/`oi_value`/`top_ls_pos_ratio`/`top_ls_acc_ratio`/`global_ls_ratio`/`taker_ls_vol_ratio`）：经 `venue.FetchDerivativesMetrics` 衔接归档与近端 REST，缺失列存显式 `NULL`，区间 `[T-tfMS, T)`、`EndMS=T` 无前视，遵循 `NetDisable` 与 `bt_no_kline_download` |
