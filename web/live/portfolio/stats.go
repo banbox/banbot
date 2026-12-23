@@ -93,7 +93,22 @@ func (h *Portfolio) walletItems(wallet *acct.VenueBalances) []BalanceItem {
 	return items
 }
 
-// todayStats are the counts and base-currency profit of today's open and closed bot orders.
+// openPositions are copies of the orders that hold a position: filled, not fully exited. The order table also keeps
+// fully exited orders for a while (they are in the closed orders too) and entries that never filled.
+func openPositions(table map[int64]*ormo.InOutOrder) []*ormo.InOutOrder {
+	out := make([]*ormo.InOutOrder, 0, len(table))
+	for _, od := range table {
+		if od.Status >= ormo.InOutStatusPartEnter && od.Status < ormo.InOutStatusFullExit {
+			out = append(out, od.Clone())
+		}
+	}
+	return out
+}
+
+// todayStats are the order counts and base-currency profit of a bot: DayDone* is the realised profit (net of fees) of
+// the orders closed on the current trading day of their instrument; DayOpen* is the unrealised profit of the positions
+// open now, marked at the current price and net of the entry fee (a partly exited order counts whole). The two never
+// share an order.
 type todayStats struct {
 	SchemaVersion int     `json:"schema_version"`
 	Running       bool    `json:"running"`
@@ -111,12 +126,14 @@ func (h *Portfolio) todayStatsCore(ctx context.Context, acc string) (*todayStats
 		return nil, errs.NewMsg(core.ErrBadConfig, "runtime orders are required")
 	}
 	lock.Lock()
-	dayOpenNum := len(openOds)
-	openList := make([]*ormo.InOutOrder, 0, len(openOds))
-	for _, od := range openOds {
-		openList = append(openList, od)
-	}
+	openList := openPositions(openOds)
 	lock.Unlock()
+	for _, od := range openList { // marked at the current price, like the order list and the position view
+		if price := h.PriceSid(int32(od.Sid)); price > 0 {
+			od.UpdateProfits(price)
+		}
+	}
+	dayOpenNum := len(openList)
 	nowMS := h.NowMS()
 	conv := h.Deps.BaseConv(acc, openList)
 	dayOpenPft, fxMissing := common.DayPnL(openList, conv, func(*ormo.InOutOrder) int64 { return nowMS })

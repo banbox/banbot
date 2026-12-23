@@ -1585,7 +1585,7 @@ binance,BTC/USDT:USDT,2022-01-01,5,0.001,0.0004
 **交易日**
 
 - `Instrument.Calendar().TradingDay(ts)`：收盘时刻属于当日；两交易日之间取下一交易日，实盘“今日”取上一交易日。`ormo.TradingDate(cal, ts, prev)`（`orm/ormo/dayreport.go`）是封装，日历语义见 [09_calendar.md](09_calendar.md)。
-- 使用方：`groupByDates` 按订单出场时间归组（日粒度 `1d` 下取订单品种的出场交易日；`bt_legacy_date_groups`/`bt_compat: v0.9` 经 `Config.LegacyDateGroups()` 改回入场时间）；`web/live/portfolio` 的 `get_today_stats`（`/today_num`）统计出场落在品种当前交易日的完成订单与持仓盈亏（`web/live/common/tradingday.go` 的 `OnCurrentTradingDay`，回看 10 天）；`get_statistics`（`/statistics`）把完成订单利润按出场交易日（`realisedByDay`，与 `/today_num` 同口径）汇总成日盈亏序列，再算期望值与最大回撤。日口径约定：已实现盈亏归出场日，`groupByDates` 同口径（v0.9.7 夹具 212 单的季度分组：11 行全部不同，20 单换了季度；`bt_compat: v0.9` 下的行数与订单数与 v0.9.7 报告完全一致，测试 `TestLegacyDateGroupsReproduceTheV097Report`）。
+- 使用方：`groupByDates` 按订单出场时间归组（日粒度 `1d` 下取订单品种的出场交易日；`bt_legacy_date_groups`/`bt_compat: v0.9` 经 `Config.LegacyDateGroups()` 改回入场时间）；`web/live/portfolio` 的 `get_today_stats`（`/today_num`）统计出场落在品种当前交易日的完成订单（`dayDone*`：已实现盈亏，扣费）与当前持仓（`dayOpen*`：`openPositions` 取已成交未完全出场的订单，按现价重估的浮动盈亏，扣入场费，不限当日开仓；订单表里保留的已平仓订单与未成交入场单不计，两部分不重叠）（`web/live/common/tradingday.go` 的 `OnCurrentTradingDay`，回看 10 天）；`get_statistics`（`/statistics`）把完成订单利润按出场交易日（`realisedByDay`，与 `/today_num` 同口径）汇总成日盈亏序列，再算期望值与最大回撤。日口径约定：已实现盈亏归出场日，`groupByDates` 同口径（v0.9.7 夹具 212 单的季度分组：11 行全部不同，20 单换了季度；`bt_compat: v0.9` 下的行数与订单数与 v0.9.7 报告完全一致，测试 `TestLegacyDateGroupsReproduceTheV097Report`）。
 
 **日收益网格**
 
