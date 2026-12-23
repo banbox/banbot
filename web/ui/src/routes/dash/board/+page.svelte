@@ -19,6 +19,7 @@
 	import PositionMode from '$lib/dash/PositionMode.svelte';
 	import {
 		baseTotal,
+		accountEntryBlocked,
 		liveAlerts,
 		readAccountSnapshot,
 		type AccountSnapshot
@@ -141,15 +142,18 @@
 	let executionFailed = $state(false);
 	const progress = $derived(progressView(execution, executionFailed));
 	const alerts = $derived(liveAlerts(execution));
+	const accountBlocked = $derived(accountEntryBlocked(execution));
 	const snapshotTotal = $derived(snapshot ? baseTotal(snapshot) : null);
 	// account money: coin-settled accounts need more than cents
 	const moneyMax = $derived(moneyDigits(execution?.currency ?? snapshot?.base));
 	const alertTitles = {
+		risk_frozen: m.risk_frozen_title,
 		settlement: m.mm_alert_settlement,
 		order_halt: m.mm_alert_order_halt,
 		roll_failed: m.mm_alert_roll_failed
 	};
 	const alertHints = {
+		risk_frozen: () => m.risk_frozen_hint(),
 		settlement: (detail: string) => m.mm_alert_settlement_hint({ detail }),
 		order_halt: (detail: string) => m.mm_alert_order_halt_hint({ detail }),
 		roll_failed: (detail: string) => m.mm_alert_roll_failed_hint({ detail })
@@ -445,8 +449,10 @@
 <div class="bb-page">
 	<PageHeader title={m.nav_overview()}>
 		{#snippet meta()}
-			<span class="badge badge-soft {entryAllowed ? 'badge-success' : 'badge-warning'}"
-				>{entryStatus}</span
+			<span
+				class="badge badge-soft {entryAllowed && !accountBlocked
+					? 'badge-success'
+					: 'badge-warning'}">{accountBlocked ? m.exec_entry_paused() : entryStatus}</span
 			>
 			{#if data.markets?.length}<span
 					class="max-w-[28rem] truncate text-[0.8125rem] bb-muted"
@@ -496,6 +502,9 @@
 					>
 					<span class="min-w-0 text-[0.8125rem] wrap-anywhere"
 						>{alertHints[alert.kind](alert.detail)}
+						{#if alert.kind === 'risk_frozen'}<a class="link" href={localizeHref('/dash/risk')}
+								>{m.exec_risk_title()}</a
+							>{/if}
 						{#if alert.sinceMS}<span class="bb-subtle"
 								>{fmtTime(alert.sinceMS, $displayTimezone, true)}</span
 							>{/if}</span
@@ -570,8 +579,8 @@
 			label={m.board_kpi_wlr()}
 			hint={m.board_wlr_tip()}
 			sub={statsLoaded
-					? `${m.profit_factor()} ${fmtProfitFactor(data.profitFactor, data.winNum)}`
-					: undefined}
+				? `${m.profit_factor()} ${fmtProfitFactor(data.profitFactor, data.winNum)}`
+				: undefined}
 		>
 			{#if statsLoaded}
 				<span class="up">{data.winNum}</span><span class="mx-1 bb-subtle font-normal">/</span><span

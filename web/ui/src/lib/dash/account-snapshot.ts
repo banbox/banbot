@@ -181,7 +181,7 @@ export function leverageText(leverage: number | null | undefined): string {
 		: '';
 }
 
-export type AlertKind = 'settlement' | 'order_halt' | 'roll_failed';
+export type AlertKind = 'risk_frozen' | 'settlement' | 'order_halt' | 'roll_failed';
 
 export interface LiveAlert {
 	kind: AlertKind;
@@ -191,6 +191,8 @@ export interface LiveAlert {
 }
 
 interface StatusLike {
+	risk_frozen?: boolean | null;
+	entry_gate?: { allow_open: boolean } | null;
 	settlement?: {
 		degraded?: boolean;
 		robot?: { Degraded?: boolean; Event?: string; Cause?: string; Since?: number } | null;
@@ -207,10 +209,20 @@ interface StatusLike {
 		{ from: string; to?: string; strategy: string; reason?: string; at_ms?: number }[] | null;
 }
 
-/** Visible alerts of the execution status: settlement degraded, order guard halted, roll failed. */
+/** Whether the execution account itself refuses new entries, whatever the robot's own entry pause says. */
+export function accountEntryBlocked(status: StatusLike | null | undefined): boolean {
+	return (
+		status?.risk_frozen === true ||
+		status?.order_halt?.halted === true ||
+		status?.entry_gate?.allow_open === false
+	);
+}
+
+/** Visible alerts of the execution status: risk freeze, settlement degraded, order guard halted, roll failed. */
 export function liveAlerts(status: StatusLike | null | undefined): LiveAlert[] {
 	const alerts: LiveAlert[] = [];
 	if (!status) return alerts;
+	if (status.risk_frozen === true) alerts.push({ kind: 'risk_frozen', detail: '' });
 	const s = status.settlement;
 	if (s?.degraded || s?.robot?.Degraded || s?.hub?.Degraded) {
 		const robot = s?.robot;

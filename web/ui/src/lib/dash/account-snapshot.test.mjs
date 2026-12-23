@@ -5,6 +5,7 @@ import {
 	factsText,
 	holdings,
 	leverageText,
+	accountEntryBlocked,
 	liveAlerts,
 	readAccountSnapshot,
 	rejectRows
@@ -129,6 +130,18 @@ test('alerts: settlement degraded, order guard halted, roll failed', () => {
 		liveAlerts({ settlement: { degraded: true, hub: { Degraded: true } } })[0].kind,
 		'settlement'
 	);
+});
+
+test('a frozen account or closed gate blocks entries and the freeze is alerted', () => {
+	assert.equal(accountEntryBlocked(null), false);
+	assert.equal(
+		accountEntryBlocked({ risk_frozen: false, entry_gate: { allow_open: true } }),
+		false
+	);
+	assert.equal(accountEntryBlocked({ risk_frozen: true }), true);
+	assert.equal(accountEntryBlocked({ entry_gate: { allow_open: false } }), true);
+	assert.equal(accountEntryBlocked({ order_halt: { halted: true } }), true);
+	assert.equal(liveAlerts({ risk_frozen: true })[0].kind, 'risk_frozen');
 });
 
 test('rejection counts are sorted and invalid counts dropped', () => {
