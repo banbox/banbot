@@ -3,10 +3,13 @@ package dev
 import (
 	"context"
 	"net"
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
 	"github.com/banbox/banbot/config"
+	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/data"
 	"github.com/banbox/banbot/rtenv"
 )
@@ -21,9 +24,21 @@ func TestSetupOnlyWebStopsWithCommandContext(t *testing.T) {
 	_, port, _ := net.SplitHostPort(address)
 	listener.Close()
 
+	// current assets in place: the command must not download them before it listens
+	dataDir := t.TempDir()
+	uiDir := filepath.Join(dataDir, "uidist")
+	if err := os.Mkdir(uiDir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	for name, body := range map[string]string{"index.html": "<!doctype html>", "version.txt": core.UIVersion} {
+		if err := os.WriteFile(filepath.Join(uiDir, name), []byte(body), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+
 	cmd := NewCommandWithFactory(func(*CmdArgs) (*DevServer, func(), error) {
 		server, err := NewDevServer(DevDeps{Data: &data.RuntimeDeps{Env: &rtenv.Env{
-			Config: config.NewSpecWithDirs(&config.Config{}, t.TempDir(), "")}}, SetupOnly: true})
+			Config: config.NewSpecWithDirs(&config.Config{}, dataDir, "")}}, SetupOnly: true})
 		if err != nil {
 			return nil, nil, err
 		}
