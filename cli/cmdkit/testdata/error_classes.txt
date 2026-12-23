@@ -10,6 +10,7 @@
 type banexg/errs.Error =error_code
 type biz/control.ScriptIntentDenied internal
 type biz/orders.errHubEditSkipped internal
+type biz/orders.tsRefusal internal
 type cli/cmdkit.ExitError =exit_status
 type cli/cmdkit.QueryError =query_code
 type cli/cmdkit.QueryExit =exit_status
@@ -85,7 +86,6 @@ var entry/preflight.ErrUnknownAccount internal
 var entry/preflight.ErrUnknownMarketType internal
 var execution/account.ErrAccountQuoteNotVisible internal
 var execution/account.ErrCapitalExceedsBalance low_funds
-var execution/account.ErrPaperNotFlat internal
 var execution/account.ErrHubOperationFailed internal
 var execution/account.ErrHubRequestFailed internal
 var execution/account.ErrOrderLifecycleLimit internal
@@ -93,6 +93,7 @@ var execution/account.ErrOrderLifecycleUnavailable internal
 var execution/account.ErrOrderRateHalted internal
 var execution/account.ErrOwnerStopped internal
 var execution/account.ErrOwnerToken internal
+var execution/account.ErrPaperNotFlat internal
 var execution/account.ErrPolicyEvidenceChanged internal
 var execution/account.ErrPositionModeBusy internal
 var execution/account.ErrPositionModeUnsupported internal
