@@ -68,6 +68,21 @@ func (p *Project) FileOp(op FileOp) error {
 		}
 	}
 
+	// Nothing here replaces an existing entry: os.Create truncates and os.Rename overwrites silently.
+	if targetPath != "" {
+		existing, err := os.Lstat(targetPath)
+		if err != nil && !os.IsNotExist(err) {
+			return err
+		}
+		if err == nil {
+			source, srcErr := os.Lstat(srcPath)
+			// renaming only the letter case finds the source itself on case-insensitive file systems
+			if op.Op != "rename" || srcErr != nil || !os.SameFile(existing, source) {
+				return &Error{Status: 409, Message: "target already exists: " + filepath.Base(targetPath)}
+			}
+		}
+	}
+
 	switch op.Op {
 	case "newFile":
 		file, err := os.Create(targetPath)
