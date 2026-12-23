@@ -181,6 +181,16 @@ func realDBAggQuietPrices(t *testing.T, storage *ormStorage.Storage) {
 	}
 }
 
+// A bucket with a single bar without a trade is a bar on every Go path, as SQL keeps it.
+func TestAggSparseQuietBucket(t *testing.T) {
+	const base = int64(1_700_000_100_000)
+	klines := quietAggKlines(base, [][6]float64{{0, 6, 6, 6, 6, 0}, {7, 8, 8, 8, 8, 1}})
+	built, _ := ohlcvBuild(klines, 300_000, 60_000)
+	if len(built) != 2 || built[0].Open != 6 || built[0].Volume != 0 {
+		t.Fatalf("built = %v", built)
+	}
+}
+
 func ohlcvBuild(klines []*banexg.Kline, toMS, fromMS int64) ([]*banexg.Kline, bool) {
 	return ohlcv.BuildOHLCV(klines, toMS, 0, nil, fromMS, nil)
 }

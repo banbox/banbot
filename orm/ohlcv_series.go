@@ -27,14 +27,9 @@ func resampleOHLCVSeries(state SymbolSource, exs *Instrument, tf string, rows, p
 	if fromTFMS == 0 && len(rows) >= 2 {
 		fromTFMS = rows[len(rows)-1].TimeMS - rows[len(rows)-2].TimeMS
 	}
-	aggNum, cacheNum := 0, 0
+	cacheNum := 0
 	if fromTFMS > 0 {
-		aggNum = int(toTFMS / fromTFMS)
-		cacheNum = len(rows)/max(aggNum, 1) + 3
-		if !cal.Full() {
-			// A session bar holds fewer source bars than its nominal length: learn the count from the data.
-			aggNum = 0
-		}
+		cacheNum = len(rows)/max(int(toTFMS/fromTFMS), 1) + 3
 	}
 	result := make([]*DataSeries, 0, cacheNum+len(prev))
 	var big *DataSeries
@@ -48,7 +43,6 @@ func resampleOHLCVSeries(state SymbolSource, exs *Instrument, tf string, rows, p
 		}
 		bucketRows = aggregationRows(prev[len(prev)-1])
 	}
-	aggCnt := len(bucketRows)
 	flushExtra := func() error {
 		if big == nil || len(bucketRows) == 0 {
 			return nil
@@ -66,16 +60,12 @@ func resampleOHLCVSeries(state SymbolSource, exs *Instrument, tf string, rows, p
 				return nil, false, err
 			}
 			big.Closed = row.Closed
-			aggCnt++
 			continue
-		}
-		if aggCnt > aggNum {
-			aggNum = aggCnt
 		}
 		if err := flushExtra(); err != nil {
 			return nil, false, err
 		}
-		if keepOHLCVBucket(big, aggCnt, aggNum) {
+		if keepOHLCVBucket(big) {
 			big.aggRows = nil
 			result = append(result, big)
 		}
@@ -87,14 +77,11 @@ func resampleOHLCVSeries(state SymbolSource, exs *Instrument, tf string, rows, p
 		big.TimeMS = timeAlign
 		big.EndMS = timeEnd
 		bucketRows = []*DataSeries{row}
-		aggCnt = 1
 	}
 	if err := flushExtra(); err != nil {
 		return nil, false, err
 	}
-	// A bucket still open is always kept: its bars may be handed over one at a time, so a quiet start says nothing yet.
-	done := big != nil && fromTFMS > 0 && cal.Bind(toTFMS).SlotDone(cal.Bind(fromTFMS), shiftMS, rows[len(rows)-1].TimeMS, big.TimeMS)
-	if big != nil && (fromTFMS > 0 && !done || keepOHLCVBucket(big, aggCnt, aggNum)) {
+	if keepOHLCVBucket(big) {
 		big.aggRows = append([]*DataSeries(nil), bucketRows...)
 		result = append(result, big)
 	}
@@ -211,10 +198,8 @@ func mergeOHLCVCore(dst, src *DataSeries) error {
 		ins = src.Ins
 	}
 	for _, field := range ins.BarFamily().Extra {
-		// a bar without a trade adds nothing to the sums but still carries states such as open interest
-		if traded || field.AggRuleOf != BarAggSum {
-			mergeBarField(dst.Values, src.Values, field)
-		}
+		// every column follows its own rule whether or not the bar traded, as the SQL aggregation does
+		mergeBarField(dst.Values, src.Values, field)
 	}
 	return nil
 }
@@ -355,12 +340,14 @@ func mergeOHLCVExtraFields(dst, src *DataSeries, rows []*DataSeries) error {
 	return nil
 }
 
-func keepOHLCVBucket(row *DataSeries, count, expected int) bool {
+// keepOHLCVBucket reports whether a bucket becomes a bar: any bucket with a source bar does, traded or not and
+// however few, as in the SQL aggregation of the stored timeframes.
+func keepOHLCVBucket(row *DataSeries) bool {
 	if row == nil {
 		return false
 	}
-	volume, err := row.VolumeValue()
-	return err == nil && (volume > 0 || count*5 > expected)
+	_, err := row.VolumeValue()
+	return err == nil
 }
 
 // IsStoredKlineTimeframe reports whether the timeframe has its own physical table.

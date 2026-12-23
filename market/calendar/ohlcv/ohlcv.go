@@ -41,14 +41,9 @@ func BuildOHLCV(arr []*banexg.Kline, toTFMSecs int64, preFire float64, resOHLCV 
 		fromTFMS = arr[subNum-1].Time - arr[subNum-2].Time
 	}
 	var big *banexg.Kline
-	aggNum, cacheNum := 0, 0
+	cacheNum := 0
 	if fromTFMS > 0 {
-		aggNum = int(toTFMSecs / fromTFMS) // 大周期由几个小周期组成
-		cacheNum = len(arr)/aggNum + 3
-		if !cal.Full() {
-			// A session bar holds fewer source bars than its nominal length: learn the count from the data.
-			aggNum = 0
-		}
+		cacheNum = len(arr)/max(int(toTFMSecs/fromTFMS), 1) + 3
 	}
 	if resOHLCV == nil {
 		resOHLCV = make([]*banexg.Kline, 0, cacheNum)
@@ -57,7 +52,6 @@ func BuildOHLCV(arr []*banexg.Kline, toTFMSecs int64, preFire float64, resOHLCV 
 		big = resOHLCV[cutLen]
 		resOHLCV = resOHLCV[:cutLen]
 	}
-	aggCnt := 0 // 当前大周期bar从小周期聚合的数量
 	for _, bar := range arr {
 		timeAlign, _ := to.Slot(shiftMS, bar.Time)
 		if big != nil && big.Time == timeAlign {
@@ -86,24 +80,16 @@ func BuildOHLCV(arr []*banexg.Kline, toTFMSecs int64, preFire float64, resOHLCV 
 				big.Low = min(big.Low, bar.Low)
 				big.Close = bar.Close
 			}
-			aggCnt += 1
 		} else {
-			if aggCnt > aggNum {
-				aggNum = aggCnt
-			}
+			// every bucket with a source bar is a bar, traded or not, as in the SQL aggregation
 			if big != nil {
-				if big.Volume > 0 || aggCnt*5 > aggNum {
-					// 跳过小周期数量不足20%，且总成交量为0的
-					resOHLCV = append(resOHLCV, big)
-				}
+				resOHLCV = append(resOHLCV, big)
 			}
 			big = bar.Clone() // 不修改原始数据
 			big.Time = timeAlign
-			aggCnt = 1
 		}
 	}
-	if big != nil && big.Volume > 0 || aggCnt*5 > aggNum {
-		// 跳过小周期数量不足20%，且总成交量为0的
+	if big != nil {
 		resOHLCV = append(resOHLCV, big)
 	}
 	lastFinished := false

@@ -300,7 +300,8 @@ func TestResampleDataSeriesIgnoresZeroVolumePrices(t *testing.T) {
 	}
 }
 
-func TestResampleDataSeriesDropsSparseZeroVolumeBucket(t *testing.T) {
+// A closed bucket holding a single bar without a trade is a flat bar, as the SQL aggregation stores it.
+func TestResampleDataSeriesKeepsSparseZeroVolumeBucket(t *testing.T) {
 	exs := &Instrument{ID: 7, Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT"}
 	rows := []*DataSeries{
 		NewDataSeriesFromKline(exs, "1m", &banexg.Kline{
@@ -312,11 +313,15 @@ func TestResampleDataSeriesDropsSparseZeroVolumeBucket(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ResampleDataSeries returned error: %v", err)
 	}
-	if done {
-		t.Fatal("sparse bucket must not be marked finished")
+	if !done || len(got) != 1 {
+		t.Fatalf("expected one finished flat bar, done=%v len=%d", done, len(got))
 	}
-	if len(got) != 0 {
-		t.Fatalf("expected sparse zero-volume bucket to be dropped, got %d rows", len(got))
+	view, err := got[0].OHLCV(exs)
+	if err != nil {
+		t.Fatalf("OHLCV projection returned error: %v", err)
+	}
+	if view.Open != 10 || view.High != 10 || view.Low != 10 || view.Close != 10 || view.Volume != 0 {
+		t.Fatalf("flat bar = %+v", view)
 	}
 }
 
@@ -338,5 +343,27 @@ func TestResampleDataSeriesDoesNotRequireExSymbolForOHLCV(t *testing.T) {
 	}
 	if !done || len(got) != 1 || got[0].Sid != 7 {
 		t.Fatalf("unexpected aggregate: done=%v rows=%+v", done, got)
+	}
+}
+
+// Sum columns add up every source row, traded or not, whatever the order of the rows, as SQL sum() does.
+func TestResampleSumColumnsIgnoreTradedState(t *testing.T) {
+	exs := &Instrument{ID: 7, Symbol: "BTC/USDT:USDT", Kind: KindPerp, Base: "BTC", Quote: "USDT"}
+	const base = int64(1_700_000_100_000)
+	row := func(i int64, volume, quote float64) *DataSeries {
+		return NewDataSeriesFromKline(exs, "1m", &banexg.Kline{Time: base + i*60_000, Open: 1, High: 1, Low: 1, Close: 1,
+			Volume: volume, Quote: quote}, nil, false, true)
+	}
+	for name, rows := range map[string][]*DataSeries{
+		"quiet first": {row(0, 0, 3), row(1, 1, 5)},
+		"quiet last":  {row(0, 1, 5), row(1, 0, 3)},
+	} {
+		got, _, err := ResampleDataSeries(exs, "5m", rows, nil, 300_000, 0, 60_000, nil, false)
+		if err != nil || len(got) != 1 {
+			t.Fatalf("%s: bars=%d err=%v", name, len(got), err)
+		}
+		if quote, _ := got[0].FloatValue("quote"); quote != 8 {
+			t.Errorf("%s: quote = %v, want 8", name, quote)
+		}
 	}
 }
