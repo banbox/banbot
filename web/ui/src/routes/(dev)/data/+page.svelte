@@ -54,7 +54,8 @@
 		let active = true;
 		let timer: ReturnType<typeof setTimeout>;
 		async function follow() {
-			const task = await getApi('/dev/download_task', { id });
+			// the center endpoint covers imports as well as downloads
+			const task = await getApi('/dev/task', { id });
 			if (!active) return;
 			if (task.code === 200 && (task.status === 1 || task.status === 2)) {
 				timer = setTimeout(follow, 2000);
