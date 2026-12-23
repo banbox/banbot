@@ -8,7 +8,7 @@ toolchain go1.26.8
 
 require (
 	github.com/anyongjin/go-bayesopt v1.0.2
-	github.com/banbox/banexg v1.0.4
+	github.com/banbox/banexg v1.0.5
 	github.com/banbox/banta v0.5.2
 	github.com/c-bata/goptuna v0.9.0
 	github.com/cloudwego/eino v0.9.22
