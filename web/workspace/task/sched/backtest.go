@@ -47,9 +47,16 @@ func (s *Scheduler) execute(task *ormu.Task) {
 	}
 	defer lease.Close()
 
+	run, cleanup, err := s.runTask(task)
+	if err != nil {
+		s.logger().Error("prepare backtest config", zap.Int64("task_id", task.ID), zap.Error(err))
+		s.Finish(task, err)
+		return
+	}
+	defer cleanup()
 	if s.deps.Executor != nil {
 		started := time.Now()
-		handled, runErr := s.runInProcess(task)
+		handled, runErr := s.runInProcess(run)
 		if handled {
 			s.Finish(task, runErr, time.Since(started))
 			s.deps.Progress(task.ID, 1)
@@ -62,7 +69,7 @@ func (s *Scheduler) execute(task *ormu.Task) {
 		s.Finish(task, err)
 		return
 	}
-	cmd := exec.CommandContext(s.deps.Ctx, exePath, append([]string{"backtest"}, strings.Split(task.Args, " ")...)...)
+	cmd := exec.CommandContext(s.deps.Ctx, exePath, append([]string{"backtest"}, strings.Split(run.Args, " ")...)...)
 	cmd.Env = append(os.Environ(), "BanDataDir="+s.deps.DataDir(), "BanStratDir="+s.deps.StrategyDir())
 	lease.Attach(cmd)
 

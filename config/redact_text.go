@@ -74,7 +74,7 @@ var (
 	userinfoPattern = regexp.MustCompile(`(?i)[a-z][a-z0-9+.-]*://[^\s/@:]*:[^\s/@]+@`)
 	// paramPattern matches a credential passed as a parameter of a connection string or URL query
 	// (`...;password=x;`, `?token=x`).
-	paramPattern = regexp.MustCompile(`(?i)\b(password|passwd|pwd|secret|token|api_?key)=([^;&\s"'<$]+)`)
+	paramPattern = regexp.MustCompile(`(?i)\b(password|passwd|pwd|secret|token|api_?key|access_token|access_key|auth|signature|key)=([^;&\s"'<$]+)`)
 )
 
 // embedsCredential reports whether a value carries a credential inside it, whatever its key.

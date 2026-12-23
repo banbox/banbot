@@ -299,12 +299,16 @@ func (s *Store) commit(ctx context.Context, tx *sql.Tx, ticket Ticket, items []i
 		}
 		dirs = append(dirs, dir)
 		path := filepath.Base(dir)
-		if err := config.WriteConfigAtomic(filepath.Join(dir, "config.yml"), nil, it.Raw); err != nil {
+		stored, _, err := config.SnapshotText(it.Raw)
+		if err != nil {
+			return nil, err
+		}
+		if err := config.WriteConfigAtomic(filepath.Join(dir, "config.yml"), nil, stored); err != nil {
 			return nil, err
 		}
 		params := ormu.AddTaskParams{
 			Mode: "backtest", Path: path, Args: it.Args("$backtest/"+path, it.separate),
-			Config: string(it.Raw), Strats: strings.Join(it.Cfg.Strats(), ","),
+			Config: string(stored), Strats: strings.Join(it.Cfg.Strats(), ","),
 			Periods: strings.Join(it.Cfg.RunTimeFrames(), ","), Pairs: it.Cfg.ShowPairs(),
 			CreateAt: btime.UTCStamp(), Status: ormu.BtStatusInit,
 		}

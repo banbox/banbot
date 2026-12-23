@@ -3,6 +3,7 @@ package backtest
 import (
 	"context"
 
+	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/web/dev/common"
 	"github.com/banbox/banbot/web/workspace/report"
 	wresearch "github.com/banbox/banbot/web/workspace/research"
@@ -18,7 +19,7 @@ func (s *Handlers) NewScheduler() *sched.Scheduler {
 			return runcfg.Prepare(s.ProjectPath, configs, paths)
 		}, LoadSpec: s.loadBacktestRunSpec,
 		DataDir: s.DataDir, StrategyDir: s.StrategyDir, BacktestDir: s.BacktestDir,
-		Progress: s.PublishBtProgress, Collect: common.CollectBtTaskResult, Annotate: report.WithBatch, Stamp: wresearch.WithRuntime, Executor: s.BtExecutor})
+		Progress: s.PublishBtProgress, Collect: common.CollectBtTaskResult, Annotate: report.WithBatch, Stamp: wresearch.WithRuntime, Executor: s.BtExecutor, LocalConfig: s.localConfig})
 }
 
 // CollectBtResults registers report directories without a task row and drops rows whose report vanished.
@@ -29,4 +30,14 @@ func (s *Handlers) CollectBtResults() error {
 	}
 	defer conn.Close()
 	return tasks.CollectResults(context.WithoutCancel(s.Ctx), qu, s.BacktestDir(), common.CollectBtTaskResult, s.Logger())
+}
+
+// localConfig is the effective configuration of the data directory: where queued tasks and re-runs find the
+// credentials their stored configuration omits.
+func (s *Handlers) localConfig() ([]byte, error) {
+	spec, err := config.LoadSpec(&config.LoadOptions{DataDir: s.DataDir()}, false)
+	if err != nil {
+		return nil, err
+	}
+	return spec.EffectiveYAML(false)
 }

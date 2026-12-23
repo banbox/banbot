@@ -81,6 +81,8 @@ bot backtest --datadir /path/to/data --no-default --config experiment.yml
 
 **快照脱敏。** 回测、优化与组合结果目录里的 `config.yml` 是脱敏副本：丢弃账户的 `prod`/`test` 与账户级 `api_server`、`venues`、市场的 `options`、`database.url`、`mail`，以及通知渠道（含账户级渠道）里名含 secret、token、password、key 的键和 `url`、`proxy`、`corp_id`、`chat_id`、`agent_id`、`touser`、`webhook`，`signal_push.secret`，`api_server` 的 `jwt_secret_key`、Turnstile 密钥、MCP 网关条目与用户口令/哈希，`llm_models.*.api_key`。任何位置、键名像凭据的项（含 cookie、authorization、credential，以及 `universe.args` 里的 `api_key` 等自由参数），和内嵌口令的值（`user:password@`、连接串里的 `password=`、URL 的 `token=`）也会连键一起删除；重放该文件时这些值由本地配置或环境提供。
 
+开发端提交的回测与优化，从提交那一刻起写入结果目录和任务库的配置就不含凭据（失败、取消的任务也一样）。运行时凭据来自提交时的内存副本或数据目录的 `config.yml`/`config.local.yml`，经仅本人可读、任务结束即删的临时文件传给任务。因此只写在编辑器里的凭据在服务重启或事后重跑时不可用，请把它放进本地配置。开发服务启动时会自动清理旧版本遗留在结果目录和任务库里的明文凭据。
+
 ## 展示时区
 
 服务端默认用运行机器的本地时区显示日志、报告和通知。可在 YAML 顶层设置 `display_timezone: Asia/Shanghai`，或通过 `--tz America/New_York` 为单次命令指定时区。使用 `UTC` 可固定为 UTC。Banexg 与 Banta 的诊断日志也使用这个时区。

@@ -1,6 +1,7 @@
 package sched
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -13,12 +14,13 @@ import (
 	"strings"
 	"time"
 
+	"go.uber.org/zap"
+
 	"github.com/banbox/banbot/btime"
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/opt"
 	"github.com/banbox/banbot/orm/ormu"
 	tasks "github.com/banbox/banbot/web/workspace/task"
-	"go.uber.org/zap"
 )
 
 // ResultsDir is the directory of an optimization task that holds the trial and window files.
@@ -119,7 +121,11 @@ func (s *Scheduler) EnqueueOptimize(ctx context.Context, job OptimizeJob) (int64
 			_ = os.RemoveAll(outputDir)
 		}
 	}()
-	if ioErr = os.WriteFile(filepath.Join(outputDir, "config.yml"), job.Raw, 0600); ioErr != nil {
+	stored, _, ioErr := config.SnapshotText(job.Raw)
+	if ioErr != nil {
+		return 0, ioErr
+	}
+	if ioErr = os.WriteFile(filepath.Join(outputDir, "config.yml"), stored, 0600); ioErr != nil {
 		return 0, ioErr
 	}
 	if ioErr = os.Mkdir(filepath.Join(outputDir, ResultsDir), 0700); ioErr != nil {
@@ -137,6 +143,10 @@ func (s *Scheduler) EnqueueOptimize(ctx context.Context, job OptimizeJob) (int64
 		return 0, taskErr
 	}
 	accepted = true
+	// the lock the caller holds also guards the map
+	if !bytes.Equal(stored, job.Raw) {
+		s.secrets[task.ID] = job.Raw
+	}
 	return task.ID, nil
 }
 
@@ -228,6 +238,14 @@ func (s *Scheduler) runOptimize(task *ormu.Task, lease *Lease) error {
 	cmd, err := s.optimizeCommand(exe, dir, launch)
 	if err != nil {
 		return err
+	}
+	configPath, cleanup, err := s.runConfig(task.ID, filepath.Join(dir, "config.yml"))
+	if err != nil {
+		return err
+	}
+	defer cleanup()
+	if configPath != "" {
+		replaceConfigArg(cmd.Args, configPath)
 	}
 	log, err := os.OpenFile(filepath.Join(dir, "command.log"), os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
 	if err != nil {

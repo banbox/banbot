@@ -54,6 +54,9 @@ type Deps struct {
 	Annotate func(row *ormu.Task, info string) string
 	// Stamp adds the run duration and binary version to the info text of a successful backtest.
 	Stamp func(info string, elapsed time.Duration) string
+	// LocalConfig is the effective local configuration, the source of the credentials stored task configurations
+	// omit (nil: none).
+	LocalConfig func() ([]byte, error)
 	// Executor runs backtests inside the server process (nil: one child process per backtest).
 	Executor Executor
 }
@@ -66,6 +69,7 @@ type Scheduler struct {
 	cache   map[int64]*progressCache
 	cancels map[int64]context.CancelFunc
 	held    map[int64]*Lease // execution leases of the rows waiting in this process's queue
+	secrets map[int64][]byte // submitted configurations with credentials, kept in memory only
 	queue   chan *ormu.Task
 	maint   maintenanceHost
 }
@@ -78,7 +82,7 @@ type progressCache struct {
 // New creates a Scheduler. Start must be called to dispatch queued backtests.
 func New(deps Deps) *Scheduler {
 	return &Scheduler{deps: deps, running: map[int64]*exec.Cmd{}, cache: map[int64]*progressCache{}, cancels: map[int64]context.CancelFunc{},
-		held: map[int64]*Lease{}, queue: make(chan *ormu.Task, queueSize)}
+		held: map[int64]*Lease{}, secrets: map[int64][]byte{}, queue: make(chan *ormu.Task, queueSize)}
 }
 
 // Queue is the channel of backtest rows waiting for a slot.
