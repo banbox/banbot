@@ -118,6 +118,9 @@ type todayStats struct {
 	DayOpenPft    float64 `json:"dayOpenPft"`
 	// FxUnavailable lists currencies without a rate; their profit is not in the sums.
 	FxUnavailable []string `json:"fxUnavailable"`
+	// OrderRejects counts, by reason code, the order requests refused since the bot started (e.g. size_rejected: below
+	// the venue's minimum): a bot whose every entry is refused runs without trading.
+	OrderRejects map[string]int `json:"orderRejects,omitempty"`
 }
 
 func (h *Portfolio) todayStatsCore(ctx context.Context, acc string) (*todayStats, error) {
@@ -169,6 +172,12 @@ func (h *Portfolio) todayStatsCore(ctx context.Context, acc string) (*todayStats
 		dayDoneNum = len(today)
 	}
 	res := &todayStats{SchemaVersion: common.SchemaTodayStats, Running: taskId > 0, DayDoneNum: dayDoneNum, DayDonePft: dayDonePft, DayOpenNum: dayOpenNum, DayOpenPft: dayOpenPft}
+	if h.Deps.Strategies != nil {
+		res.OrderRejects = h.Deps.Strategies.RejectCounts()
+		if len(res.OrderRejects) == 0 {
+			res.OrderRejects = nil
+		}
+	}
 	// profits are in the base currency; these currencies have no rate and are not in the sums
 	res.FxUnavailable = fxMissing
 	if res.FxUnavailable == nil {
