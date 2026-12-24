@@ -22,7 +22,15 @@
 		'set_position_mode',
 		'unfreeze_risk',
 		'align_exchange',
-		'kill_switch'
+		'kill_switch',
+		'advice_posture',
+		'script_activate',
+		'script_disable',
+		'script_rollback',
+		'script_enter',
+		'script_exit',
+		'config_edit',
+		'test_notifications'
 	];
 	const sourceLabels: Record<string, () => string> = {
 		web: m.audit_src_web,
@@ -40,7 +48,15 @@
 		set_position_mode: m.audit_act_set_position_mode,
 		unfreeze_risk: m.audit_act_unfreeze_risk,
 		align_exchange: m.audit_act_align_exchange,
-		kill_switch: m.audit_act_kill_switch
+		kill_switch: m.audit_act_kill_switch,
+		advice_posture: m.ux7_audit_advice_posture,
+		script_activate: m.ux7_audit_script_activate,
+		script_disable: m.ux7_audit_script_disable,
+		script_rollback: m.ux7_audit_script_rollback,
+		script_enter: m.ux7_audit_script_enter,
+		script_exit: m.ux7_audit_script_exit,
+		config_edit: m.ux7_audit_config_edit,
+		test_notifications: m.ux7_audit_test_notifications
 	};
 	// Audit outcomes that no status badge knows.
 	const outcomeLabels: Record<string, () => string> = {
@@ -53,6 +69,10 @@
 	const sourceLabel = (v: string) => sourceLabels[v]?.() ?? v;
 	const actionLabel = (v: string) => actionLabels[v]?.() ?? v;
 	let filters = $state({ source: '', actor: '', action: '' });
+	// hours back from the last load; 0 is everything loaded
+	let range = $state(0);
+	let since = $state(0);
+	let limit = $state(100);
 	let records = $state<AuditRecord[]>([]);
 	let dropped = $state<number>();
 	let loading = $state(true);
@@ -71,11 +91,19 @@
 			linked.end_ms
 		)
 	);
-	const visibleRecords = $derived(filterAudit(records, linked));
+	const visibleRecords = $derived(
+		filterAudit(records, linked).filter((r) => !since || r.time_ms >= since)
+	);
+	// the server returns the newest records only: a full page that is all inside the period may be cut
+	const partial = $derived(
+		!!since && records.length >= limit && records.every((r) => r.time_ms >= since)
+	);
 
 	// 展开的记录，按对象引用记录；重新加载后自动收起
 	let expanded = $state.raw(new Set<AuditRecord>());
-	const filtered = $derived(Boolean(filters.source || filters.actor.trim() || filters.action));
+	const filtered = $derived(
+		Boolean(filters.source || filters.actor.trim() || filters.action || range)
+	);
 
 	function toggle(record: AuditRecord) {
 		// eslint-disable-next-line svelte/prefer-svelte-reactivity -- $state.raw snapshot replaced wholesale; never mutated in place
@@ -98,12 +126,18 @@
 			record.parameters?.length ||
 			record.side ||
 			record.until_ms ||
-			record.enabled !== undefined
+			record.enabled !== undefined ||
+			record.error_code ||
+			record.close_num ||
+			record.fail_num ||
+			record.script ||
+			record.advice
 		);
 	}
 
 	function clearFilters() {
 		filters = { source: '', actor: '', action: '' };
+		range = 0;
 		void loadAudit();
 	}
 
@@ -119,13 +153,17 @@
 		error = undefined;
 		const account = $acc;
 		const version = ++request;
+		const asked = scoped || range ? 200 : 100;
+		const from = range ? Date.now() - range * 3_600_000 : 0;
 		const rsp = await remoteAudit({
 			...filters,
 			actor: filters.actor.trim(),
-			limit: scoped ? 200 : 100
+			limit: asked
 		});
 		if (account !== $acc || version !== request) return;
 		records = rsp.code === 200 && Array.isArray(rsp.records) ? rsp.records : [];
+		since = from;
+		limit = asked;
 		dropped = rsp.code === 200 && typeof rsp.dropped === 'number' ? rsp.dropped : undefined;
 		if (rsp.code !== 200) error = diagnosticFailure(rsp.code, rsp.msg);
 		loading = false;
@@ -183,6 +221,21 @@
 		}}
 	>
 		<label class="flex items-center gap-1.5 text-xs">
+			<span class="bb-muted">{m.ux7_audit_range()}</span>
+			<select
+				class="select select-sm w-36"
+				value={String(range)}
+				onchange={(event) => {
+					range = Number(event.currentTarget.value);
+					loadAudit();
+				}}
+			>
+				<option value="0">{m.all()}</option>
+				<option value="1">{m.ux7_audit_hour()}</option>
+				<option value="24">{m.ux7_audit_day()}</option>
+			</select>
+		</label>
+		<label class="flex items-center gap-1.5 text-xs">
 			<span class="bb-muted">{m.live_audit_source()}</span>
 			<select
 				class="select select-sm w-28"
@@ -239,6 +292,11 @@
 		{#snippet actions()}
 			<span class="bb-subtle text-xs">{$displayTimezone}</span>
 		{/snippet}
+		{#if partial && !error}
+			<p role="status" class="border-b border-base-300 px-4 py-2 text-xs text-warning">
+				{m.ux7_audit_partial({ count: limit })}
+			</p>
+		{/if}
 		{#if !$acc.token}
 			<EmptyState icon="clipboard-check" title={m.u6_hub_no_account()}>
 				<a class="btn btn-sm" href={localizeHref('/dash')}>{m.bot_list()}</a>
@@ -311,9 +369,10 @@
 										<StatusBadge status={record.status} />
 									{:else}
 										<span
-											class="badge badge-soft badge-sm h-auto max-w-48 wrap-anywhere {statusTone(
-												record.status
-											)}">{outcomeLabels[record.status]?.() ?? record.status}</span
+											class="badge badge-soft badge-sm h-auto {outcomeLabels[record.status]
+												? 'whitespace-nowrap'
+												: 'max-w-48 wrap-anywhere'} {statusTone(record.status)}"
+											>{outcomeLabels[record.status]?.() ?? record.status}</span
 										>
 									{/if}
 								</td>
@@ -370,6 +429,37 @@
 												<dd>{record.side}</dd>
 												<dt>{m.cost()}</dt>
 												<dd>{record.cost ?? '-'}</dd>
+											{/if}
+											{#if record.script}
+												<dt>{m.ux7_audit_script()}</dt>
+												<dd class="wrap-anywhere">{record.script}</dd>
+											{/if}
+											{#if record.advice}
+												<dt>{m.ux7_audit_posture()}</dt>
+												<dd class="wrap-anywhere">
+													<bdi>{record.advice.policy}</bdi> · <bdi>{record.advice.instrument}</bdi>
+													{#if record.advice.verdict}
+														· {record.advice.verdict.action} · {record.advice.verdict.ratio}
+													{:else if !record.advice.decision_id}
+														· {m.ux7_audit_refused()}
+													{/if}
+												</dd>
+											{/if}
+											{#if record.close_num || record.fail_num}
+												<dt>{m.ux7_audit_outcome()}</dt>
+												<dd>
+													{m.ux7_audit_counts({
+														close: record.close_num ?? 0,
+														fail: record.fail_num ?? 0
+													})}
+												</dd>
+											{/if}
+											{#if record.error_code}
+												<dt>{m.ux7_audit_error_code()}</dt>
+												<dd>
+													{record.error_code}
+													<span class="block text-xs bb-muted">{m.ux7_audit_error_hint()}</span>
+												</dd>
 											{/if}
 											{#if record.until_ms}
 												<dt>{m.exec_entry_until()}</dt>

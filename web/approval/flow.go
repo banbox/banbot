@@ -115,7 +115,7 @@ func (a *Service) Request(who Identity, key string, cmd ctl.RemoteCommand) (Reco
 		return Record{}, toolErr("execution", "action", "approval journal unavailable")
 	}
 	if record.ID == candidateID {
-		a.Notify("requested", record, "waiting for an admin; expires in 2 minutes")
+		a.Notify("requested", record, "waiting for an admin; expires in 2 minutes; open the approvals page to see full details")
 	}
 	return record, nil
 }

@@ -83,6 +83,7 @@ banbot web --datadir /path/to/data
 
 - 条目名固定：研究端 `banbot-research`，单个实盘机器人 `banbot-live-<名称>`，网关 `banbot-fleet`，同一 Agent 同时接入多端互不覆盖。
 - 配对码必须由已登录的人创建：研究端为已登录 Web UI（`banbot web`，MCP 默认开启），实盘端为 dashboard 中对该账户有 `admin` 角色的用户并重新输入密码。令牌级别不能超过创建者权限（实盘为 `api_server.mcp.level` 与用户 `mcp_level` 的较小值），Agent 无法自行升级。研究端令牌最高 `operate`。令牌只是通道：实盘 `trade` 仍受审批和真实账户限制。
+- 在“连接 AI”页生成的连接码代表创建者本人（管理员）的登录。写操作审批只接受在任何账户上都没有 `admin`、`operate`、`trade` 角色的申请人（见[模拟交易审批](#模拟交易审批)），因此经这种连接提出的交易申请会被拒绝；需要提交申请时，请用单独的只读账号的 JWT 连接。
 - 令牌默认有效期：`read` 7 天，`operate` 24 小时，`trade` 8 小时，`operate`/`trade` 最长 24 小时。令牌只以 SHA-256 摘要存放在数据目录 `mcp/tokens.json`（0600），可在 UI 中查看（脱敏）并撤销，撤销立即生效。令牌也受实盘用户的 `allow_ips` 约束。
 
 Agent 执行的命令：

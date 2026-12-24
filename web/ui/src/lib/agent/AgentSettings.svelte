@@ -4,7 +4,7 @@
 	import { CopyButton, EmptyState, PageHeader, Tip } from '../ui';
 	import { getAccApi, getApi, postAccApi, postApi } from '../netio';
 	import * as m from '../paraglide/messages.js';
-	import { getLocale } from '../paraglide/runtime';
+	import { getLocale, localizeHref } from '../paraglide/runtime';
 	import {
 		mcpClients,
 		mcpEndpoint,
@@ -261,6 +261,12 @@
 				{:else if !endpoint}
 					<p class="max-w-[72ch] text-[0.8125rem] bb-muted">
 						{live ? m.agent_live_mcp_disabled() : m.agent_dev_mcp_disabled()}
+					</p>
+				{/if}
+				{#if live && endpoint}
+					<p class="max-w-[72ch] text-[0.8125rem] bb-muted">
+						{m.ux7_agent_connect_hint()}
+						<a class="link ml-1" href={localizeHref('/dash/ai')}>{m.ai_title()}</a>
 					</p>
 				{/if}
 				{#if anySnippet}

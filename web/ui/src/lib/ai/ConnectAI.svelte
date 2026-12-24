@@ -53,6 +53,7 @@
 	let revokeError = $state(false);
 	let advOpen = $state(false);
 	let realOff = $state<boolean>();
+	let approvalsOff = $state(false);
 	let killOn = $state(false);
 
 	const admin = $derived(!live || $acc.role === 'admin');
@@ -96,6 +97,7 @@
 		const [approvals, kill] = await Promise.all([api.approvals(), api.killSwitch()]);
 		if (approvals.code === 200 && realAccountOf(approvals) === true && approvals.enabled === false)
 			realOff = true;
+		if (approvals.code === 200) approvalsOff = approvals.enabled === false;
 		if (kill.code === 200) killOn = killSwitchOn(kill);
 	}
 
@@ -208,15 +210,31 @@
 								/>
 								<span class="min-w-0">
 									<span class="font-medium">{levelLabel(l)}</span>
-									<span class="ml-2 bb-muted">{levelDesc(l)}</span>
+									<span class="ml-2 bb-muted">{levelDesc(l, live)}</span>
 								</span>
 							</label>
 						{/each}
 					</div>
 				</fieldset>
+				{#if live}
+					<div class="-mt-2 max-w-[72ch] space-y-1 text-xs bb-muted">
+						<p>{m.ux7_ai_never()}</p>
+						<p>{m.ux7_ai_level_cap()}</p>
+					</div>
+				{/if}
 			</div>
 
 			<div class="flex min-w-0 flex-col gap-5">
+				{#if live && level !== 'read'}
+					<Notice tone="warn" compact>
+						<p>{m.ux7_ai_applicant_note()}</p>
+						{#if approvalsOff}<p>{m.ux7_ai_approvals_off()}</p>{/if}
+						<a class="link" href={`${mcpDocs}#dry-run-approvals`} target="_blank" rel="noreferrer"
+							>{m.ux7_ai_applicant_link()}</a
+						>
+					</Notice>
+				{/if}
+
 				{#if level === 'trade'}
 					<Notice tone="warn" compact>
 						<p>{m.ai_trade_note()}</p>
@@ -267,7 +285,9 @@
 					</button>
 					<div aria-live="polite">
 						{#if error}<p class="text-[0.8125rem] text-error" role="alert">
-								{errorText(error, live)}
+								{error === 'forbidden' && live
+									? m.ux7_ai_err_forbidden_live()
+									: errorText(error, live)}
 							</p>{/if}
 					</div>
 				</div>

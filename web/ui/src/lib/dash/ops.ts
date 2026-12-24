@@ -34,6 +34,16 @@ export interface AuditRecord {
 	side?: string;
 	cost?: number;
 	until_ms?: number;
+	error_code?: number;
+	close_num?: number;
+	fail_num?: number;
+	script?: string;
+	advice?: {
+		policy: string;
+		instrument: string;
+		decision_id?: string;
+		verdict?: { action?: string; ratio?: number };
+	};
 }
 
 export const liveActions = [
