@@ -69,10 +69,11 @@
 	const sourceLabel = (v: string) => sourceLabels[v]?.() ?? v;
 	const actionLabel = (v: string) => actionLabels[v]?.() ?? v;
 	let filters = $state({ source: '', actor: '', action: '' });
-	// hours back from the last load; 0 is everything loaded
+	// hours back from the last load; 0 is the newest records
 	let range = $state(0);
-	let since = $state(0);
-	let limit = $state(100);
+	// the range of the loaded records, which further pages keep
+	let span: { from_ms?: number; to_ms?: number } = {};
+	let cursor = $state('');
 	let records = $state<AuditRecord[]>([]);
 	let dropped = $state<number>();
 	let loading = $state(true);
@@ -91,13 +92,7 @@
 			linked.end_ms
 		)
 	);
-	const visibleRecords = $derived(
-		filterAudit(records, linked).filter((r) => !since || r.time_ms >= since)
-	);
-	// the server returns the newest records only: a full page that is all inside the period may be cut
-	const partial = $derived(
-		!!since && records.length >= limit && records.every((r) => r.time_ms >= since)
-	);
+	const visibleRecords = $derived(filterAudit(records, linked));
 
 	// 展开的记录，按对象引用记录；重新加载后自动收起
 	let expanded = $state.raw(new Set<AuditRecord>());
@@ -147,23 +142,29 @@
 		actorTimer = setTimeout(() => void loadAudit(), 300);
 	}
 
-	async function loadAudit() {
+	async function loadAudit(more = false) {
 		clearTimeout(actorTimer);
 		loading = true;
 		error = undefined;
 		const account = $acc;
 		const version = ++request;
 		const asked = scoped || range ? 200 : 100;
-		const from = range ? Date.now() - range * 3_600_000 : 0;
+		if (!more) {
+			// a fixed end keeps the pages of a range apart while new records arrive
+			const now = Date.now();
+			span = range ? { from_ms: now - range * 3_600_000, to_ms: now + 1 } : {};
+		}
 		const rsp = await remoteAudit({
 			...filters,
 			actor: filters.actor.trim(),
-			limit: asked
+			limit: asked,
+			...span,
+			...(more ? { cursor } : {})
 		});
 		if (account !== $acc || version !== request) return;
-		records = rsp.code === 200 && Array.isArray(rsp.records) ? rsp.records : [];
-		since = from;
-		limit = asked;
+		const got: AuditRecord[] = rsp.code === 200 && Array.isArray(rsp.records) ? rsp.records : [];
+		records = more ? [...records, ...got] : got;
+		cursor = range && rsp.code === 200 ? (rsp.next_cursor ?? '') : '';
 		dropped = rsp.code === 200 && typeof rsp.dropped === 'number' ? rsp.dropped : undefined;
 		if (rsp.code !== 200) error = diagnosticFailure(rsp.code, rsp.msg);
 		loading = false;
@@ -200,7 +201,7 @@
 			<button
 				type="button"
 				class="btn btn-sm"
-				onclick={loadAudit}
+				onclick={() => loadAudit()}
 				disabled={loading || !$acc.token}
 			>
 				{#if loading && $acc.token}<span
@@ -292,11 +293,7 @@
 		{#snippet actions()}
 			<span class="bb-subtle text-xs">{$displayTimezone}</span>
 		{/snippet}
-		{#if partial && !error}
-			<p role="status" class="border-b border-base-300 px-4 py-2 text-xs text-warning">
-				{m.ux7_audit_partial({ count: limit })}
-			</p>
-		{/if}
+		<p class="border-b border-base-300 px-4 py-2 text-xs bb-muted">{m.ux8_audit_writes_only()}</p>
 		{#if !$acc.token}
 			<EmptyState icon="clipboard-check" title={m.u6_hub_no_account()}>
 				<a class="btn btn-sm" href={localizeHref('/dash')}>{m.bot_list()}</a>
@@ -472,6 +469,13 @@
 						{/each}
 					</tbody>
 				</table>
+			</div>
+		{/if}
+		{#if cursor && !error}
+			<div class="border-t border-base-300 p-2 text-center">
+				<button type="button" class="btn btn-sm" disabled={loading} onclick={() => loadAudit(true)}
+					>{m.ux8_audit_range_more()}</button
+				>
 			</div>
 		{/if}
 	</Panel>

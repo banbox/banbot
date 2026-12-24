@@ -3724,5 +3724,7 @@
 	"ux7_advice_skipped_hint": "上一轮还没跑完时，本轮不启动的次数。",
 	"ux7_advice_ratio_hint": "0 表示不开仓；1 表示保持策略原仓位。",
 	"ux7_advice_codes_title": "开仓为什么被拒？原因代码",
-	"ux7_advice_codes_hint": "机器人日志与订单事件用以下代码标明被拒的开仓。"
+	"ux7_advice_codes_hint": "机器人日志与订单事件用以下代码标明被拒的开仓。",
+	"ux8_audit_range_more": "加载更早记录",
+	"ux8_audit_writes_only": "这里只记录写操作。AI 工具的只读调用和被拒绝的调用不会记录。"
 }

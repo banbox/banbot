@@ -3724,5 +3724,7 @@
 	"ux7_advice_skipped_hint": "Rounds not started because the previous one was still running.",
 	"ux7_advice_ratio_hint": "0 opens nothing; 1 keeps the strategy's size.",
 	"ux7_advice_codes_title": "Why was an entry refused? Reason codes",
-	"ux7_advice_codes_hint": "The robot log and order events name a refused entry with one of these codes."
+	"ux7_advice_codes_hint": "The robot log and order events name a refused entry with one of these codes.",
+	"ux8_audit_range_more": "Load older records",
+	"ux8_audit_writes_only": "Only write actions are recorded here. Reads by AI tools and refused calls are not logged."
 }
