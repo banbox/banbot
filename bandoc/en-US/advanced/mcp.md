@@ -156,6 +156,7 @@ With `pairing_file`, `public_url` and `admin_token_file` configured, an operator
 On connect, the research server, a live robot and the gateway each send server instructions (MCP `instructions`): which read-only tools to call first, how writes are approved, and that figures must come from tool results. When only some tools are exposed (for example `--read-only`), the instructions say so; resources and prompts stay available.
 
 When a tool fails, `error.next` suggests what to do next (missing permission, rate limit, state conflict, operation in progress, not found). Tools that delete data, close positions, stop or pause something, cancel tasks or start and stop deployments carry the `destructiveHint` annotation, so a client can ask you before calling them. Annotations are hints only; the server still enforces permission levels and approvals.
+Research task tools (backtests, optimization, comparisons, data tasks) return the reason of a rejected argument or configuration (for example `run_policy is required`), with server folders removed. An internal failure returns only an error ID; search the server log for it.
 
 ## AI advice tools
 

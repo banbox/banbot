@@ -1501,7 +1501,7 @@ binance,BTC/USDT:USDT,2022-01-01,5,0.001,0.0004
 
 #### Web UI 覆盖工具
 
-这些工具与 REST 路由共用同一核心：已迁移的读工具直接是 `op.Operation`（`op.MCP` 注册，见「Web Operation 层与 OpenAPI」），其余工具调用从 REST 处理器抽出的核心函数（`xxxCore(ctx, …)`），REST 路由是其薄包装。核心返回的错误按统一错误表映射（`ToolError` 原样保留，`errs.Error` 按 `CodeOfErrs`，实盘读核心中无分类的内部错误报告为 `unavailable`，见 `web/live/common/mcp_bridge.go`）。写工具使用 `mcp.Idempotency`（进程内账本，256 条，同键同参数重放首个成功结果，异参 `conflict`，失败不缓存）。描述前缀 `[research]`、`[live]` 见「权限、传输与注册表」。
+这些工具与 REST 路由共用同一核心：已迁移的读工具直接是 `op.Operation`（`op.MCP` 注册，见「Web Operation 层与 OpenAPI」），其余工具调用从 REST 处理器抽出的核心函数（`xxxCore(ctx, …)`），REST 路由是其薄包装。核心返回的错误按统一错误表映射（`ToolError` 原样保留，`errs.Error` 按 `CodeOfErrs`，实盘读核心中无分类的内部错误报告为 `unavailable`，见 `web/live/common/mcp_bridge.go`）。写工具使用 `mcp.Idempotency`（进程内账本，256 条，同键同参数重放首个成功结果，异参 `conflict`，失败不缓存）。描述前缀 `[research]`、`[live]` 见「权限、传输与注册表」。研究任务类工具（提交、比较、查询、数据任务）的失败经 `devapi.McpResearchTaskError` 分两类：调用方的问题（参数、配置校验、对象不存在、冲突、限流）原因原样返回并带 `next`，其中的绝对路径只保留文件名、连接串凭据打码；其余一律为 `internal`，原因是固定文字加错误 ID，完整错误按该 ID 记入服务端日志。
 
 研究端在 `DevServer.MCPRegistry`（`web/dev/mcp_tools.go`）汇总注册。各工具所在文件：
 
