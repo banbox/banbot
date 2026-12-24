@@ -51,6 +51,13 @@
 		showAdd = false;
 		showRelogin = false;
 		reloginTicket = null;
+		// drop the entries the sign-in just added so their status is read now, not on the next reload
+		ctx.update((c) => {
+			c.accounts = c.accounts.filter((a) => a.url !== info.url);
+			return c;
+		});
+		loading = true;
+		void loadAccounts(true).finally(() => (loading = false));
 	}
 
 	function relogin(ticket: BotTicket) {
@@ -453,7 +460,7 @@
 									<th class="text-right">
 										<button
 											type="button"
-											class="btn btn-ghost btn-xs text-error"
+											class="btn btn-ghost btn-xs text-error whitespace-nowrap"
 											onclick={() => delTicket(ticket)}
 										>
 											<Icon name="trash" class="size-3.5" />{m.remove()}
@@ -475,15 +482,21 @@
 													<td class="num"><span class="skeleton ml-auto block h-4 w-16"></span></td>
 													<td class="num"><span class="skeleton ml-auto block h-4 w-16"></span></td>
 												{:else}
-													<td><span class="badge badge-soft badge-sm">{m.live_unknown()}</span></td>
+													<td
+														><span class="badge badge-soft badge-sm whitespace-nowrap"
+															>{m.live_unknown()}</span
+														></td
+													>
 													<td class="num">-</td>
 													<td class="num">-</td>
 												{/if}
 												<td></td>
 											{:else}
 												<td
-													><span class="badge badge-soft badge-sm {accStateClass(row.status)}"
-														>{accStateText(row.status)}</span
+													><span
+														class="badge badge-soft badge-sm whitespace-nowrap {accStateClass(
+															row.status
+														)}">{accStateText(row.status)}</span
 													></td
 												>
 												<td class="num">
@@ -515,7 +528,7 @@
 												<td class="text-right">
 													{#if row.status !== 'disconnected'}
 														<a
-															class="btn btn-xs"
+															class="btn btn-xs whitespace-nowrap"
 															href={localizeHref('/dash/board')}
 															onclick={() => activeAcc(row)}
 														>

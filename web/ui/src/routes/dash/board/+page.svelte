@@ -3,7 +3,7 @@
 	import { onMount } from 'svelte';
 	import * as m from '$lib/paraglide/messages.js';
 	import { getAccApi, postAccApi } from '$lib/netio';
-	import { acc } from '$lib/dash/store';
+	import { acc, ctx } from '$lib/dash/store';
 	import { holdsRole } from '$lib/dash/roles';
 	import OperationReceiptView from '$lib/dash/OperationReceipt.svelte';
 	import {
@@ -194,6 +194,7 @@
 		timingReceipt = operationReceipt(rsp.code === 200 && !rsp.allowTradeAt ? { code: 400 } : rsp);
 		if (rsp.code === 200 && rsp.allowTradeAt) {
 			data.allowTradeAt = rsp.allowTradeAt;
+			now = getUTCStamp(); // a lifted pause must not read as paused until the next tick
 		}
 	}
 
@@ -463,10 +464,18 @@
 <div class="bb-page">
 	<PageHeader title={m.nav_overview()}>
 		{#snippet meta()}
+			<!-- a failed read leaves the old pause time: do not call that "entries allowed" -->
 			<span
-				class="badge badge-soft {entryAllowed && !accountBlocked
-					? 'badge-success'
-					: 'badge-warning'}">{accountBlocked ? m.exec_entry_paused() : entryStatus}</span
+				class="badge badge-soft {executionFailed
+					? ''
+					: entryAllowed && !accountBlocked
+						? 'badge-success'
+						: 'badge-warning'}"
+				>{executionFailed
+					? m.live_unknown()
+					: accountBlocked
+						? m.exec_entry_paused()
+						: entryStatus}</span
 			>
 			{#if accountBlocked}<span class="text-[0.8125rem] text-warning"
 					>{blockReasons.map((code) => blockLabels[code]()).join(' · ')}</span
@@ -476,8 +485,18 @@
 					title={marketsText(data.markets)}>{marketsText(data.markets)}</span
 				>{/if}
 		{/snippet}
+		{#snippet actions()}
+			{#if canDelayEntry}
+				<a class="btn btn-sm btn-outline btn-warning" href="#entry-control"
+					>{m.ux23_pause_or_close()}</a
+				>
+			{/if}
+		{/snippet}
 	</PageHeader>
 	<ConnectHint live={true} />
+	{#if $acc.env === 'dry_run' && $ctx.accounts.filter((item) => item.url === $acc.url).length > 1}
+		<p class="text-xs bb-muted">{m.ux23_shared_history()}</p>
+	{/if}
 
 	<nav class="bb-health" aria-label={m.dashm_health()}>
 		{#each checks as check (check.key)}
@@ -646,8 +665,8 @@
 			</Panel>
 		{/if}
 
-		{#if canDelayEntry || !entryAllowed || timingReceipt}
-			<Panel title={m.dashm_entry_control()}>
+		{#if $acc.role}
+			<Panel id="entry-control" class="scroll-mt-16" title={m.dashm_entry_control()}>
 				{#if !entryAllowed}
 					<p class="text-[0.8125rem] font-medium text-warning">{entryStatus}</p>
 				{/if}
@@ -671,14 +690,25 @@
 								step="0.1"
 							/>
 						</label>
-						<button type="submit" class="btn btn-sm">{m.save()}</button>
+						<button type="submit" class="btn btn-sm"
+							>{delayHours === 0 ? m.live_resume_entry() : m.live_pause_entry()}</button
+						>
 					</form>
+					<p class="mt-2 text-xs bb-muted">{m.ux23_pause_scope({ account: $acc.account })}</p>
+				{:else}
+					<p class="text-[0.8125rem] bb-muted">{m.ux23_role_no_stop({ account: $acc.account })}</p>
+				{/if}
+				{#if holdsRole($acc.role, 'trade')}
+					<p class="mt-2 text-xs bb-muted">
+						<a class="link link-primary" href={localizeHref('/dash/order')}>{m.ux23_close_hint()}</a
+						>
+					</p>
 				{/if}
 				{#if timingReceipt}
 					<div class="mt-2">
 						<OperationReceiptView
 							receipt={timingReceipt}
-							action={m.delay_hours()}
+							action={m.dashm_entry_control()}
 							success={m.u6_receipt_entry_updated()}
 						/>
 					</div>

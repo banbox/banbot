@@ -87,7 +87,7 @@
 				{:else if status === 'interrupted'}
 					<dd class="font-medium text-warning">{m.lifecycle_interrupted()}</dd>
 				{:else}
-					<dd>{m.live_unknown()}</dd>
+					<dd>{m.ux23_no_stop_recorded()}</dd>
 				{/if}
 			</dl>
 			{#if events.length}

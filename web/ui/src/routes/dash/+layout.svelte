@@ -1,6 +1,8 @@
 <script lang="ts">
 	import { page } from '$app/state';
 	import Icon from '$lib/Icon.svelte';
+	import { fmtTime } from '$lib/dateutil';
+	import { displayTimezone } from '$lib/stores/timezone';
 	import { ctx, save, acc, loadAccounts, activeAcc } from '$lib/dash/store';
 	import type { BotAccount, BotTicket } from '$lib/dash/types';
 	import * as m from '../../lib/paraglide/messages.js';
@@ -170,6 +172,45 @@
 			]
 		}
 	]);
+	// pages keep their last figures when the bot stops answering, so the shell says so
+	let unreachableSince = $state(0);
+	$effect(() => {
+		unreachableSince = 0;
+		const url = $acc.url;
+		if (!apiReady || !url) return;
+		let lastOk = Date.now();
+		let failures = 0;
+		let stopped = false;
+		const check = async () => {
+			const ok = await fetch(`${url.replace(/\/$/, '')}/api/ping`, {
+				cache: 'no-store',
+				signal: AbortSignal.timeout(8000)
+			}).then(
+				(rsp) => rsp.ok,
+				() => false
+			);
+			if (stopped) return;
+			if (ok) {
+				lastOk = Date.now();
+				failures = 0;
+				unreachableSince = 0;
+			} else if (++failures >= 2) unreachableSince = lastOk;
+		};
+		void check();
+		const timer = window.setInterval(check, 10_000);
+		return () => {
+			stopped = true;
+			window.clearInterval(timer);
+		};
+	});
+
+	const pageTitle = $derived(
+		navGroups
+			.flatMap((group) => group.items)
+			.filter((item) => page.url.pathname.startsWith(item.href) && item.href.includes('/dash/'))
+			.sort((a, b) => b.href.length - a.href.length)[0]?.label
+	);
+
 	let accountMenu = $state<HTMLDetailsElement>();
 	// the native <details> dropdown stays open on outside clicks; close it on an outside pointerdown
 	$effect(() => {
@@ -225,6 +266,14 @@
 		};
 	});
 </script>
+
+<svelte:head>
+	<title
+		>{[pageTitle, $acc.account, dryRun ? m.env_dry_run() : '', 'Banbot']
+			.filter(Boolean)
+			.join(' · ')}</title
+	>
+</svelte:head>
 
 <Modal title={m.lb_connect_title()} width={460} bind:show={showAddBot} buttons={[]}>
 	<AddBot newBot={loginOk} />
@@ -333,6 +382,13 @@
 
 		<div class="flex min-w-0 flex-1 flex-col-reverse lg:flex-row lg:items-start">
 			<main class="flex-1 min-w-0 flex flex-col relative self-stretch">
+				{#if unreachableSince}
+					<div class="alert alert-error alert-soft rounded-none py-2 text-[0.8125rem]" role="alert">
+						{m.ux23_unreachable({
+							time: fmtTime(unreachableSince, $displayTimezone)
+						})}
+					</div>
+				{/if}
 				{#if accountsLoaded && scopeReady && !$acc.token}
 					<div class="bb-page">
 						<EmptyState

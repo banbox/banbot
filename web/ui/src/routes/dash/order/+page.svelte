@@ -15,6 +15,7 @@
 	import { InOutOrderDetail, ExgOrderDetail, ExgPositionDetail } from '$lib/order';
 	import type { InOutOrder, BanExgOrder, Position } from '$lib/order';
 	import TradeSummary from '$lib/order/TradeSummary.svelte';
+	import { exitTagText } from '$lib/order/exit-tag';
 	import type { OrderEvent } from '$lib/order/lifecycle';
 	import { fmtAmount, getFirstValid, moneyDigits } from '$lib/common';
 	import { fmtPct } from '$lib/format';
@@ -33,7 +34,7 @@
 		DateTimeInput,
 		Disclosure
 	} from '$lib/ui';
-	import { acc } from '$lib/dash/store';
+	import { acc, ctx } from '$lib/dash/store';
 	import { holdsRole } from '$lib/dash/roles';
 	import { closeAmount } from '$lib/dash/close-amount';
 	import { needsOrderRefresh, orderPageQuery, type OrderQuery } from '$lib/dash/order-query';
@@ -383,6 +384,8 @@
 			else positionCloseReceipt = { result, symbol: target.symbol, side: target.side };
 			if (rsp.code !== 200) return;
 			if (source === 'position') showCloseExg = false;
+			// the drawer still shows the order as it was before the close: leave it, the receipt stays on the page
+			else if (result.status === 'success') showOdDetail = false;
 			await loadData(1);
 		} finally {
 			closeSubmitting = false;
@@ -729,6 +732,7 @@
 	</div>
 	<div class="text-xs {trend(order.profit_rate)}">
 		{fmtPct(order.profit_rate, 2, { sign: true })}
+		<span class="bb-subtle">{order.info?.Ledger?.currency ?? ''}</span>
 	</div>
 {/snippet}
 
@@ -847,15 +851,9 @@
 	{/if}
 
 	{#if tabName === 'bot'}
-		<Disclosure variant="panel" open storageKey="order-summary" title={m.order_diagnostics()}>
-			<!-- the summary follows page 1 loads (summaryRev): mounting it earlier would ask for it again -->
-			{#if summaryRev}
-				{#key JSON.stringify([$acc.account, $acc.url, summaryRev])}
-					<TradeSummary auto request={loadTradeSummary} />
-				{/key}
-			{/if}
-		</Disclosure>
-
+		{#if $acc.env === 'dry_run' && $ctx.accounts.filter((item) => item.url === $acc.url).length > 1}
+			<p class="text-xs bb-muted">{m.ux23_shared_history()}</p>
+		{/if}
 		<Panel title={m.bot_orders()} flush>
 			{#snippet toolbar()}
 				<form
@@ -995,9 +993,9 @@
 									</div>
 									{#if order.exit_tag}<div
 											class="max-w-44 truncate text-xs bb-subtle"
-											title={order.exit_tag}
+											title={exitTagText(order.exit_tag)}
 										>
-											{order.exit_tag}
+											{exitTagText(order.exit_tag)}
 										</div>{/if}
 								</td>
 								<td class="num max-sm:hidden">{@render pnlCell(order)}</td>
@@ -1068,6 +1066,15 @@
 				</div>
 			{/snippet}
 		</Panel>
+
+		<Disclosure variant="panel" open storageKey="order-summary" title={m.order_diagnostics()}>
+			<!-- the summary follows page 1 loads (summaryRev): mounting it earlier would ask for it again -->
+			{#if summaryRev}
+				{#key JSON.stringify([$acc.account, $acc.url, summaryRev])}
+					<TradeSummary auto request={loadTradeSummary} />
+				{/key}
+			{/if}
+		</Disclosure>
 	{:else if tabName === 'exchange' && $acc.env !== 'dry_run' && privateData === 'ready'}
 		<Panel title={m.exchange_orders()} count={exgodList.length || undefined} flush>
 			{#snippet toolbar()}
