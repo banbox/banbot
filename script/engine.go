@@ -239,7 +239,6 @@ func Compile(name, source string, slotHint Slot) (*Program, error) {
 	impl.sem = make(chan struct{}, impl.maxPool)
 	impl.idle = make(chan *instance, impl.maxPool)
 	impl.idle <- inst
-	impl.sem <- struct{}{} // account the pre-built instance as one live runtime
 	return &Program{Meta: meta, Hash: hex.EncodeToString(h.Sum(nil)), Source: source, impl: impl}, nil
 }
 
