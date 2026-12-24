@@ -192,8 +192,9 @@ func (r *Runner) checkGuard(ctx context.Context, g *stopGuard, now int64) bool {
 	spec := g.spec()
 	if g.OrderID == 0 {
 		if res, ok := r.opt.Intents.(EntryResolver); ok {
-			if id, _, found := res.EntryOrder(g.command(r.opt.Managed)); found {
+			if id, lot, found := res.EntryOrder(g.command(r.opt.Managed)); found {
 				g.OrderID = id
+				r.ownOrder(spec, id, lot, g.Symbol, "", now)
 			}
 		}
 	}
@@ -210,6 +211,9 @@ func (r *Runner) checkGuard(ctx context.Context, g *stopGuard, now int64) bool {
 	unfiltered.OrderFilter = nil
 	list, err := r.positions(ctx, &Spec{ID: spec.ID, Act: unfiltered})
 	if err != nil {
+		if r.stopping(err) {
+			return false
+		}
 		r.recordOnce("guard|"+spec.ID, spec, Event{Kind: EventFailed, Level: "error", Symbol: g.Symbol,
 			Message: "stop guard cannot read positions: " + err.Error()})
 		return false
@@ -238,6 +242,7 @@ func (r *Runner) checkGuard(ctx context.Context, g *stopGuard, now int64) bool {
 		if o == nil {
 			o = &guardOrder{}
 			g.Orders[orderKey(p.ID)] = o
+			r.ownOrder(spec, p.ID, p.SharedLot, p.Symbol, "", now) // its lot is known now
 		}
 		if p.StopPrice <= 0 {
 			r.guardUnprotected(ctx, g, spec, p, o, now)
@@ -263,7 +268,8 @@ func (r *Runner) guardIntent(ctx context.Context, g *stopGuard, spec *Spec, p sc
 	if r.opt.Intents == nil {
 		return fmt.Errorf("no intent sink bound")
 	}
-	in.Symbol, in.Side, in.OrderID, in.Tag = p.Symbol, sideOf(p.Short), p.ID, "stop_guard"
+	in.Symbol, in.Side, in.OrderID, in.Tag = p.Symbol, sideOf(p.Short), p.ID, guardTag
+	r.ownOrder(spec, p.ID, p.SharedLot, p.Symbol, guardTag, now)
 	act := spec.Act
 	_, err := r.opt.Intents.SubmitIntent(ctx, IntentCall{Script: spec.ID, Hash: spec.Hash, Event: "guard" + strconv.FormatInt(now, 10),
 		Symbol: p.Symbol, Intent: in, Act: act, Env: r.env(act), Managed: r.opt.Managed})

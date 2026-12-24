@@ -6,6 +6,7 @@ import (
 	"time"
 
 	ctl "github.com/banbox/banbot/biz/control"
+	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/orm/ormo"
 	"github.com/banbox/banbot/script"
 	scriptsignal "github.com/banbox/banbot/script/signal"
@@ -64,7 +65,7 @@ func TestRuleEntryGoesThroughTheCommandService(t *testing.T) {
 	e, mgr := enterFixture(t, `{side:'long', stopLossPct:0.03}`)
 	c := rulesOf(t, e)
 	syncRule(t, c, `const meta={name:'r',slot:'signal',capabilities:['notify','trade']};
-function onBar(ctx){ ctx.enter({side:'short', stopLossPct:0.02}); }`, scriptsignal.Activation{
+function onBar(ctx){ ctx.enter({side:'short', stopLossPct:0.02, tag:'brk'}); }`, scriptsignal.Activation{
 		Pairs: []string{"BTC/USDT"}, TimeFrames: []string{"1h"}, Carrier: "demo", MaxCost: 10, Confirmed: true,
 		ExpiresMS: e.clock.Load() + 3600_000*24,
 	})
@@ -75,11 +76,11 @@ function onBar(ctx){ ctx.enter({side:'short', stopLossPct:0.02}); }`, scriptsign
 	found := false
 	for _, req := range mgr.list() {
 		if req.Short {
-			found = req.LegalCost == 10 && req.StopLoss > 101.9 && req.StopLoss < 102.1
+			found = req.LegalCost == 10 && req.StopLoss > 101.9 && req.StopLoss < 102.1 && req.Tag == "brk"
 		}
 	}
 	if !found {
-		t.Fatalf("the rule's entry did not arrive with its cost and stop: %+v", mgr.list())
+		t.Fatalf("the rule's entry did not arrive with its cost, stop and tag: %+v", mgr.list())
 	}
 	if _, err := c.Kill("test"); err != nil || !c.State().Killed {
 		t.Fatal(err)
@@ -115,5 +116,17 @@ function onOrder(ctx){ ctx.notify('info', ctx.change + ' ' + ctx.order.id + ' ' 
 	page, _ := c.Events(0, 100)
 	if len(page.Events) != 1 {
 		t.Fatalf("%+v", page.Events)
+	}
+}
+
+// The close of an order reaches the rule host with its reason, price and realised result.
+func TestRuleOrderEventCarriesTheOutcome(t *testing.T) {
+	od := &ormo.InOutOrder{IOrder: &ormo.IOrder{ID: 9, Symbol: "BTC/USDT", Short: true, Status: ormo.InOutStatusFullExit,
+		ExitTag: core.ExitTagStopLoss, Profit: -0.4, ProfitRate: -0.04},
+		Enter: &ormo.ExOrder{Filled: 0.1, Average: 100}, Exit: &ormo.ExOrder{Filled: 0.1, Average: 102}}
+	ev, ok := orderEvent("acc", od, strat.OdChgExitFill)
+	if !ok || ev.Change != scriptsignal.OrderExitFill || ev.ExitTag != core.ExitTagStopLoss || ev.ExitPrice != 102 ||
+		ev.Order.Profit != -0.4 || ev.Order.ProfitRate == nil || *ev.Order.ProfitRate != -0.04 {
+		t.Fatalf("%+v %v", ev, ok)
 	}
 }

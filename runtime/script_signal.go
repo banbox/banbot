@@ -626,7 +626,7 @@ func remoteScriptOf(c scriptsignal.IntentCall) (*control.RemoteScript, error) {
 		Symbol: c.Symbol, Side: c.Intent.Side, Cost: c.Act.MaxCost, CommandID: c.CommandID(),
 		OrderID: c.Intent.OrderID, StopPrice: c.Intent.Price, Rule: c.Managed, MaxLeverage: c.Act.Limits.MaxLeverage,
 	}
-	if c.Intent.Action != script.ActionEnter {
+	if c.Intent.Action != script.ActionEnter || c.Managed {
 		sc.Tag = c.Intent.Tag
 	}
 	if err := applyIntentArgs(sc, c.Intent); err != nil {

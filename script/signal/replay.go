@@ -145,6 +145,9 @@ func Replay(ctx context.Context, in ReplayInput) (*ReplayResult, error) {
 	if err = s.load(tfs, pairs); err != nil {
 		return nil, err
 	}
+	if err = s.pricePosition(); err != nil {
+		return nil, err
+	}
 	steps, err := s.plan(tfs, pairs)
 	if err != nil {
 		return nil, err
@@ -171,6 +174,7 @@ type simulation struct {
 	tf      string // timeframe of tick, cron and order calls
 	closeBy string // why the synthetic position was closed
 	seen    int
+	noData  int // evaluations that found no data
 }
 
 // synthesize builds the position the rule watches and resolves a $positions scope to its symbol.
@@ -185,8 +189,8 @@ func (s *simulation) synthesize(pairs []string) ([]string, error) {
 	if sp == nil {
 		return pairs, nil
 	}
-	if sp.EntryPrice <= 0 || sp.Side != "long" && sp.Side != "short" {
-		return nil, errors.New("scriptsignal: position needs side long|short and entry_price")
+	if sp.EntryPrice < 0 || sp.Side != "long" && sp.Side != "short" {
+		return nil, errors.New("scriptsignal: position needs side long|short and a non-negative entry_price")
 	}
 	symbol := sp.Symbol
 	if symbol == "" {
@@ -199,18 +203,45 @@ func (s *simulation) synthesize(pairs []string) ([]string, error) {
 	if f := act.OrderFilter; f != nil && f.Strategy != "" {
 		strategy = f.Strategy
 	}
-	cost := act.MaxCost
-	if cost <= 0 {
-		cost = sp.EntryPrice
-	}
 	at := sp.EntryAt
 	if at <= 0 {
 		at = s.in.FromMS
 	}
 	s.rp.pos = &script.Position{ID: replayOrderID, Symbol: symbol, Short: sp.Side == "short", Strategy: strategy,
-		EnterPrice: sp.EntryPrice, Amount: cost / sp.EntryPrice, EnterAt: at, Leverage: 1}
+		EnterPrice: sp.EntryPrice, EnterAt: at, Leverage: 1}
 	s.res.Notes = append(s.res.Notes, "the position is synthetic: leverage 1, no fees, stops fill at their price")
 	return pairs, nil
+}
+
+// pricePosition gives a position without an entry price the price at its entry time, and reports what was used.
+func (s *simulation) pricePosition() error {
+	pos := s.rp.pos
+	if pos == nil {
+		return nil
+	}
+	if pos.EnterPrice <= 0 {
+		s.rp.now = pos.EnterAt
+		c, _ := s.rp.price(pos.Symbol)
+		if tf := s.rp.priceTF[pos.Symbol]; c <= 0 && tf != "" {
+			rows := s.rp.bars[barKey{pos.Symbol, tf}]
+			if len(rows) > 0 {
+				c, _ = number(rows[0]["open"])
+			}
+		}
+		if c <= 0 {
+			s.res.Incomplete = append(s.res.Incomplete, "no price for the synthetic position on "+pos.Symbol)
+			s.rp.pos = nil
+			return nil
+		}
+		pos.EnterPrice = c
+	}
+	cost := s.spec.Act.MaxCost
+	if cost <= 0 {
+		cost = pos.EnterPrice
+	}
+	pos.Amount = cost / pos.EnterPrice
+	s.res.Position = &SyntheticPosition{Symbol: pos.Symbol, Side: sideOf(pos.Short), EntryPrice: pos.EnterPrice, EntryAt: pos.EnterAt}
+	return nil
 }
 
 // load reads every bar window once.
@@ -259,6 +290,12 @@ func (s *simulation) window(symbol, tf string) error {
 	if len(rows) < n {
 		s.res.Truncated = true
 	}
+	// the test window itself (not the warmup before it) must be there; a few gaps of the venue are tolerated
+	start := alignTf(s.in.FromMS, tfMS)
+	want := min(int((last-start)/tfMS)+1, n)
+	if got := len(rows) - upTo(rows, start-1); want > 0 && got*20 < want*19 {
+		s.res.Incomplete = append(s.res.Incomplete, fmt.Sprintf("%s %s: %d of %d bars", symbol, tf, got, want))
+	}
 	s.rp.bars[barKey{symbol, tf}] = rows
 	if cur := s.rp.priceTF[symbol]; cur == "" {
 		s.rp.priceTF[symbol] = tf
@@ -287,6 +324,7 @@ func (s *simulation) plan(tfs, pairs []string) ([]replayStep, error) {
 	}
 	if len(steps) > limit {
 		steps, s.res.Truncated = steps[len(steps)-limit:], true
+		s.res.Notes = append(s.res.Notes, fmt.Sprintf("only the newest %d evaluations of the window ran", limit))
 	}
 	return steps, nil
 }
@@ -311,6 +349,7 @@ func (s *simulation) run(steps []replayStep) error {
 		if s.ctx.Err() != nil {
 			s.res.Truncated = true
 			s.res.Notes = append(s.res.Notes, "stopped at the replay time limit")
+			s.res.Incomplete = append(s.res.Incomplete, "stopped at the replay time limit")
 			break
 		}
 		rp.now = step.at
@@ -377,12 +416,20 @@ func (s *simulation) call(j job) {
 	res := s.res
 	start := time.Now()
 	err := s.runner.run(s.entry, s.spec, j)
-	res.Evaluations++
 	res.MaxDurationMS = max(res.MaxDurationMS, time.Since(start).Milliseconds())
 	var se *script.ScriptError
-	if err != nil && !(errors.As(err, &se) && se.Kind == "data_missing") && s.ctx.Err() == nil {
-		if len(res.Errors) < maxReplayErrors && !slices.Contains(res.Errors, err.Error()) {
-			res.Errors = append(res.Errors, err.Error())
+	if err != nil && errors.As(err, &se) && se.Kind == "data_missing" {
+		s.noData++ // nothing was evaluated
+	} else {
+		res.Evaluations++
+		if err != nil && s.ctx.Err() == nil {
+			msg := err.Error()
+			if se != nil && se.Line > 0 {
+				msg += fmt.Sprintf(" (line %d)", se.Line)
+			}
+			if len(res.Errors) < maxReplayErrors && !slices.Contains(res.Errors, msg) {
+				res.Errors = append(res.Errors, msg)
+			}
 		}
 	}
 	events := s.journal.All()
@@ -395,6 +442,9 @@ func (s *simulation) call(j job) {
 }
 
 func (s *simulation) finish() {
+	if s.noData*20 > s.noData+s.res.Evaluations {
+		s.res.Incomplete = append(s.res.Incomplete, fmt.Sprintf("%d evaluations had no data", s.noData))
+	}
 	if s.rp.notFunds {
 		s.res.Notes = append(s.res.Notes, "funding rates have no history: ctx.data.funding returned null")
 	}

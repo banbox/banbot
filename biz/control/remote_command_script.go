@@ -651,6 +651,9 @@ func (s *RemoteCommandService) runScriptIntentChecked(cmd RemoteCommand) (*Remot
 	enter.Job = jobID
 	enter.Entry = RemoteEntry{Side: sc.Side, Cost: sc.Cost, Limit: sc.Limit, StopLoss: sc.StopLoss,
 		StopLossPct: sc.StopLossPct, TakeProfit: sc.TakeProfit, TakeProfitPct: sc.TakeProfitPct}
+	if sc.Rule {
+		enter.Entry.Tag = cmp.Or(sc.Tag, "rule")
+	}
 	enter.Confirmed = true // checked above; runForceEnter needs the flag
 	return s.runForceEnter(enter)
 }

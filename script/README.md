@@ -39,6 +39,10 @@ function run(ctx) { /* ... */ }
 - 仅 signal 槽有 `ctx.setStop({orderId,price})`、`ctx.exit({orderId})`；其他槽调用抛错。`ctx.data.ticker/funding` 属 `data.read`。
 - `onOrder` 的 `ctx.change` 为 `enter_fill`/`exit_fill`/`enter_rejected`。`ctx.enter` 只提交，之后被拒的开仓走 `enter_rejected`（`ctx.order.reason`），记过状态的脚本在此撤销。
 - 止损是 bot 进程内的软件止损，bot 停机期间不保护仓位。
+- 规则（`RuleHost`）造成的平仓记 `closed` 事件并立即通知（`signal/outcome.go`）：规则移动的止损（未给 `tag` 时出场标签为 `script_stop`）、规则的 `ctx.exit`、规则开仓订单的止损/止盈、止损守卫的补救平仓。`detail` 带 `reason`（出场标签）、`side`、`exit_price`、`profit`、`profit_rate`；归属记录写入账本，规则停用、移除或重启后仍生效。其他原因（策略、用户）关闭订单不记。
+- 规则开仓的订单入场标签为 `ctx.enter` 的 `tag`（缺省 `rule`）。
+- 超时分责：单次调用超时且脚本线程 CPU 时间不足预算一半（主机过载或读数太慢）时记为跳过（`ScriptError.Starved`），不计入连续失败、不触发自动停用；可交易规则连续 5 次跳过记 `protection_lost`（`reason=starved`）并通知一次，成功一次后重新计数。无 CPU 时钟的平台（非 linux/darwin）一律计为脚本超时。
+- `Replay` 的 `incomplete` 列出没看到的内容（某品种周期缺失超过 5% 的窗口 K 线、超过 5% 的调用无数据、到达回放时限、合成持仓无价格）；非空即该回放不能算测试过规则。`position.entry_price` 为 0 时取 `entry_at`（缺省窗口起点）的价格，实际使用的持仓回写在 `position`；`errors` 带脚本行号。
 - 沙箱限制：单次调用时间预算（中断）；`repeat/padStart/padEnd/fill/join/Array.from` 有长度上限，删除了 `ArrayBuffer` 与全部类型化数组；`JSON.parse` 文本 ≤4 MiB，`JSON.stringify` ≤20 万节点/8 MiB/200 层；回溯正则（前瞻、反向引用）单次匹配 ≤500 ms；notify 字段与 intent 参数 ≤16 KiB，规则的 `ctx.state` ≤64 KiB、`ctx.kv` 总量 ≤1 MiB。
 - 内存看门狗（`limits.go`、`memwatch.go`，signal/research/ui/filter 槽）：调用期间每 2 ms 采样进程堆与 goroutine 栈，增长超过预算（默认 256 MiB；环境变量 `BanScriptMaxHeapMB` 或 `SetHeapLimit`，0 关闭）即中断并返回 `limit` 错误。增长按进程计，同时运行的调用共担（站点规则宿主串行执行）。
 - 卡死放弃：上述槽在独立 goroutine 执行，超出时间预算 1 s 仍未返回（卡在原生调用里）即放弃该运行时并返回 `timeout`，池槽位归还；`Runner` 移除脚本、Kill 与关停不会无限等待。

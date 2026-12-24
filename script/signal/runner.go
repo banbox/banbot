@@ -9,6 +9,7 @@ import (
 	"hash/fnv"
 	"slices"
 	"sort"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -177,6 +178,7 @@ type entry struct {
 
 	runs, failures, skipped, dropped atomic.Int64
 	notices, suppressed              atomic.Int64
+	starved                          atomic.Int64 // calls in a row the host had no time for
 	intents, blocked                 atomic.Int64
 	statMu                           sync.Mutex
 	lastRunMS                        int64
@@ -737,6 +739,9 @@ func (r *Runner) symbols(spec *Spec, pairs []string) []string {
 	}
 	list, err := r.positions(r.ctx, spec)
 	if err != nil {
+		if r.stopping(err) {
+			return nil
+		}
 		r.recordOnce("positions|"+spec.ID, spec, Event{Kind: EventFailed, Level: "error", Message: "cannot read positions: " + err.Error()})
 		return nil
 	}
@@ -754,6 +759,10 @@ func (r *Runner) symbols(spec *Spec, pairs []string) []string {
 func (r *Runner) OnOrder(ev OrderEvent) {
 	r.nextGuard.Store(0)
 	now := r.opt.Clock()
+	if ev.Change == OrderExitFill && r.opt.Managed {
+		// whatever rule caused it may be gone by now; not on the order manager's goroutine
+		r.spawn(func() { r.noteClosed(ev) })
+	}
 	rejected := ev.Change == OrderEnterRejected
 	for _, e := range r.list() {
 		spec := e.spec.Load()
@@ -896,6 +905,7 @@ func (r *Runner) exec(e *entry, j job) {
 	if err != nil {
 		r.handleFailure(e, spec, j, err)
 	} else {
+		e.starved.Store(0)
 		e.runs.Add(1)
 		if r.opt.Failures != nil {
 			r.opt.Failures.ReportSuccess(spec.ID, spec.Hash)
@@ -1085,6 +1095,10 @@ func (r *Runner) handleFailure(e *entry, spec *Spec, j job, err error) {
 	if e.ctx.Err() != nil {
 		return // removed or stopping
 	}
+	if se != nil && se.Starved {
+		r.noteStarved(e, spec, j, se)
+		return
+	}
 	e.failures.Add(1)
 	log.Warn("script signal run fail", zap.String("script", spec.ID), zap.String("hash", spec.Hash),
 		zap.String("pair", j.pair), zap.String("tf", j.tf), zap.Error(err))
@@ -1102,6 +1116,30 @@ func (r *Runner) handleFailure(e *entry, spec *Spec, j job, err error) {
 	if rolled && r.opt.OnRollback != nil {
 		r.spawn(r.opt.OnRollback)
 	}
+}
+
+// starvedLimit is how many calls in a row may be skipped before a protecting rule says that it is not watching.
+const starvedLimit = 5
+
+// noteStarved records a call that ran out of time without using it: the host, not the script. It never counts
+// toward auto-disable; a protecting rule that keeps being skipped tells its owner, once per episode.
+func (r *Runner) noteStarved(e *entry, spec *Spec, j job, se *script.ScriptError) {
+	e.skipped.Add(1)
+	r.recordOnce("slow|"+spec.ID+"|"+j.pair, spec, Event{Kind: EventFailed, Level: "warn", Symbol: j.pair,
+		Message: "skipped: the robot was too busy or a data read too slow (" + se.Message + ")"})
+	if e.starved.Add(1) != starvedLimit || !protects(spec) {
+		return
+	}
+	text := "the rule is not being evaluated: the robot is too busy or its data too slow. Its positions are not watched by it until this ends."
+	r.record(spec, Event{Kind: EventProtectionLost, Level: "error", Symbol: j.pair, Message: text,
+		Detail: map[string]any{"reason": "starved", "exits_only": false}})
+	r.deliver(Message{Account: spec.Act.Account, Script: spec.ID, Hash: spec.Hash, Version: spec.Meta.Version,
+		Symbol: j.pair, Level: "error", Text: text, TimeMS: r.opt.Clock()})
+}
+
+// stopping reports an error that only says the robot is going down.
+func (r *Runner) stopping(err error) bool {
+	return r.ctx.Err() != nil || errors.Is(err, context.Canceled) || strings.Contains(err.Error(), context.Canceled.Error())
 }
 
 func cloneMap(m map[string]any) map[string]any {

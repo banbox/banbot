@@ -649,21 +649,32 @@ type invocation struct {
 	val   goja.Value
 	err   error
 	panic any
+	cpu   time.Duration // CPU time of the call
+	timed bool          // cpu is known
 }
 
 // invoke runs the entry. A guarded slot runs on its own goroutine, so that a call stuck in native code (which no
 // interrupt reaches) is given up on: gone is true and the instance must be discarded.
-func (inst *instance) invoke(ctx context.Context, fn goja.Callable, this goja.Value, timeout time.Duration) (val goja.Value, err error, gone bool) {
+func (inst *instance) invoke(ctx context.Context, fn goja.Callable, this goja.Value, timeout time.Duration) (val goja.Value, err error, gone, starved bool) {
 	if !guardedSlot(inst.impl.spec.Slot) {
 		val, err = fn(goja.Undefined(), this)
-		return val, err, false
+		return val, err, false, false
 	}
+	started, haveProcess := processCPU()
 	done := make(chan invocation, 1)
 	goroutine.Detached("script.Program.Call", func() {
 		out := invocation{}
 		defer func() {
 			out.panic = recover()
 			done <- out
+		}()
+		runtime.LockOSThread()
+		defer runtime.UnlockOSThread()
+		before, ok := threadCPU()
+		defer func() {
+			if after, ok2 := threadCPU(); ok && ok2 {
+				out.cpu, out.timed = after-before, true
+			}
 		}()
 		out.val, out.err = fn(goja.Undefined(), this)
 	})
@@ -676,13 +687,15 @@ func (inst *instance) invoke(ctx context.Context, fn goja.Callable, this goja.Va
 			if out.panic != nil {
 				panic(out.panic)
 			}
-			return out.val, out.err, false
+			return out.val, out.err, false, out.timed && out.cpu < timeout/2
 		case <-cancelled:
 			cancelled = nil
 			limit.Reset(abandonGrace)
 		case <-limit.C:
 			inst.interrupt("canceled")
-			return nil, nil, true
+			// the thread of a stuck call cannot be asked: the process's CPU time bounds what it can have used
+			now, ok := processCPU()
+			return nil, nil, true, haveProcess && ok && now-started < timeout/2
 		}
 	}
 }
@@ -720,7 +733,7 @@ func (p *Program) Call(ctx context.Context, in CallInput, dryRun bool) (res *Res
 			return nil, &ScriptError{Kind: "runtime", Message: "call canceled while waiting for a runtime: " + ctx.Err().Error()}
 		}
 		if errors.Is(aerr, context.DeadlineExceeded) {
-			return nil, &ScriptError{Kind: "timeout", Message: "timed out waiting for a free runtime", Retry: true}
+			return nil, &ScriptError{Kind: "timeout", Message: "timed out waiting for a free runtime", Retry: true, Starved: true}
 		}
 		return nil, convertErr(aerr, impl, nil)
 	}
@@ -764,7 +777,7 @@ func (p *Program) Call(ctx context.Context, in CallInput, dryRun bool) (res *Res
 	if guardedSlot(impl.spec.Slot) {
 		watch = watchMemory(inst, HeapLimit())
 	}
-	val, jerr, gone := inst.invoke(ctx, callable, inst.bindCtx(cs), timeout)
+	val, jerr, gone, starved := inst.invoke(ctx, callable, inst.bindCtx(cs), timeout)
 	overMemory := watch.done()
 
 	inst.finishTimer()
@@ -774,7 +787,7 @@ func (p *Program) Call(ctx context.Context, in CallInput, dryRun bool) (res *Res
 	if gone {
 		// The goroutine still runs this instance: nothing of it is touched or reused.
 		discard, abandoned = true, true
-		return nil, &ScriptError{Kind: "timeout", Message: "script did not return after its time budget and was abandoned", Retry: true,
+		return nil, &ScriptError{Kind: "timeout", Message: "script did not return after its time budget and was abandoned", Retry: true, Starved: starved,
 			Hint: "脚本卡在单个原生操作里（超大数组遍历、超大字符串处理等）；缩小数据规模"}
 	}
 	rt.ClearInterrupt()
@@ -794,6 +807,9 @@ func (p *Program) Call(ctx context.Context, in CallInput, dryRun bool) (res *Res
 		if to && ctx.Err() == nil && se.Kind != "timeout" {
 			se = &ScriptError{Kind: "timeout", Message: "script exceeded its time budget", Retry: true, Line: se.Line, Col: se.Col,
 				Hint: "减少循环/数据量；宿主数据读取同样计入超时"}
+		}
+		if se.Kind == "timeout" {
+			se.Starved = starved
 		}
 		if se.Kind == "timeout" || se.Kind == "limit" && se.Message == "call stack overflow" {
 			discard = true

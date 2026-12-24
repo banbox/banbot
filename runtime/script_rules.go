@@ -70,9 +70,28 @@ func (r *ruleRunner) onOrder(_ string, od *ormo.InOutOrder, evt int) {
 	if od == nil || od.IOrder == nil {
 		return
 	}
-	if change, pos := orderChange(od, evt); change != "" {
-		r.OnOrder(scriptsignal.OrderEvent{Account: r.account, Change: change, Order: pos})
+	if ev, ok := orderEvent(r.account, od, evt); ok {
+		r.OnOrder(ev)
 	}
+}
+
+// orderEvent is the order callback as the rule host takes it; an exit fill says why the order closed, at what price
+// and with what realised result.
+func orderEvent(account string, od *ormo.InOutOrder, evt int) (scriptsignal.OrderEvent, bool) {
+	change, pos := orderChange(od, evt)
+	if change == "" {
+		return scriptsignal.OrderEvent{}, false
+	}
+	ev := scriptsignal.OrderEvent{Account: account, Change: change, Order: pos}
+	if change == scriptsignal.OrderExitFill {
+		ev.ExitTag = od.ExitTag
+		if od.Exit != nil {
+			ev.ExitPrice = od.Exit.Average
+		}
+		rate := od.ProfitRate // the position view has no rate once nothing is held
+		ev.Order.ProfitRate = &rate
+	}
+	return ev, true
 }
 
 // orderChange is what an order callback means to a script; "" for the callbacks scripts do not hear of. An exit of

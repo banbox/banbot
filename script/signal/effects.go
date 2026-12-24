@@ -1,6 +1,7 @@
 package signal
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"math"
@@ -8,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/script"
 	"github.com/banbox/banexg/log"
 	"go.uber.org/zap"
@@ -228,12 +230,17 @@ func (v *evaluation) event(in script.Intent, kind, level, message string) Event 
 }
 
 // refuse records an intent that policy did not let through.
-func (v *evaluation) refuse(in script.Intent, reason string) {
+func (v *evaluation) refuse(in script.Intent, reason string) { v.block(in, "warn", reason) }
+
+// hold refuses an entry the rule's own cooldown or fire limit holds back: the rule working as set, not a fault.
+func (v *evaluation) hold(in script.Intent, reason string) { v.block(in, "info", reason) }
+
+func (v *evaluation) block(in script.Intent, level, reason string) {
 	v.ok = false
 	v.e.blocked.Add(1)
 	v.r.recordOnce(fmt.Sprintf("blk|%s|%s|%s|%d|%s", v.spec.ID, in.Action, in.Symbol, in.OrderID, reason), v.spec,
-		v.event(in, EventBlocked, "warn", reason))
-	v.r.sendSystem(v.e, v.spec, v.j, "warn", "trade intent blocked: "+reason, "blocked")
+		v.event(in, EventBlocked, level, reason))
+	v.r.sendSystem(v.e, v.spec, v.j, level, "trade intent blocked: "+reason, "blocked")
 }
 
 // eventID identifies the trigger for command ids and entry de-duplication: the bar, else the fire time.
@@ -281,7 +288,7 @@ func (v *evaluation) intent(in script.Intent) {
 		}
 		// checked per entry: an earlier one of this call has already fired
 		if held := v.rl.held(v.spec.Act.Limits, in.Symbol, v.now); held != "" {
-			v.refuse(in, held)
+			v.hold(in, held)
 			return
 		}
 		cost = v.spec.Act.MaxCost
@@ -436,7 +443,16 @@ func (v *evaluation) rehearse(in script.Intent, pos *script.Position, key string
 		}
 		kind = EventWouldSetStop
 	}
-	ev := v.event(in, kind, "info", "dry run: "+in.Action+" "+in.Symbol)
+	text, price := "dry run: "+in.Action+" "+in.Symbol, in.Price
+	if price <= 0 && v.r.opt.Market != nil {
+		if t, err := v.r.opt.Market.Ticker(v.e.ctx, script.MarketQuery{Symbol: in.Symbol}); err == nil {
+			price = t.Last
+		}
+	}
+	if price > 0 {
+		text += " at " + formatPrice(price)
+	}
+	ev := v.event(in, kind, "info", text)
 	if pos != nil {
 		ev.SharedLot = pos.SharedLot
 	}
@@ -461,6 +477,9 @@ func (v *evaluation) submit(in script.Intent, pos *script.Position, key string, 
 		Script: spec.ID, Hash: spec.Hash, Event: v.eventID(), Seq: v.seq, Symbol: in.Symbol, TimeFrame: v.j.tf,
 		Intent: in, Act: spec.Act, Env: r.env(spec.Act), Managed: r.opt.Managed,
 	}
+	if r.opt.Managed && in.Action == script.ActionSetStop && in.Tag == "" {
+		in.Tag, call.Intent.Tag = ruleStopTag, ruleStopTag
+	}
 	protective := false
 	if p, ok := r.opt.Intents.(Protector); ok && in.Action != script.ActionEnter {
 		protective = p.Protects(call)
@@ -478,6 +497,9 @@ func (v *evaluation) submit(in script.Intent, pos *script.Position, key string, 
 			return
 		}
 		guard = r.guardEntry(spec, call, v.now) // before sending: the stop is watched even if we die now
+	} else if pos != nil {
+		// before sending: the order may close before this returns
+		r.ownOrder(spec, pos.ID, pos.SharedLot, pos.Symbol, cmp.Or(in.Tag, core.ExitTagUserExit), v.now)
 	}
 	res, err := r.opt.Intents.SubmitIntent(v.e.ctx, call)
 	if err == nil && entry && !res.Submitted {
@@ -509,6 +531,7 @@ func (v *evaluation) submit(in script.Intent, pos *script.Position, key string, 
 			v.rl.opened(orderID, v.now)
 			r.guardOrderID(guard, orderID)
 		}
+		r.ownOrder(spec, orderID, lot, in.Symbol, "", v.now)
 		if err != nil {
 			// The engine took the entry and then reported a failure: it stays recorded and is not sent again.
 			v.failed(in, call.CommandID(), err)

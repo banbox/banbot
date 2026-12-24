@@ -1,6 +1,7 @@
 package control
 
 import (
+	"cmp"
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
@@ -24,6 +25,8 @@ type RemoteEntry struct {
 	StopLossPct   float64 `json:"stop_loss_pct,omitempty"`
 	TakeProfit    float64 `json:"take_profit,omitempty"`
 	TakeProfitPct float64 `json:"take_profit_pct,omitempty"`
+	// Tag is the entry tag; only a script rule sets it, a manual entry is "user_open".
+	Tag string `json:"-"`
 }
 
 // remoteExitPct reports whether an entry's percentage exit is unset or usable.
@@ -68,7 +71,7 @@ func (s *RemoteCommandService) runForceEnter(cmd RemoteCommand) (*RemoteCommandR
 		return nil, errs.NewMsg(errs.CodeParamInvalid, "strategy task or account is paused or not ready for entry")
 	}
 	req := &strat.EnterReq{
-		Tag: core.EnterTagUserOpen, Short: entry.Side == "short", LegalCost: entry.Cost,
+		Tag: cmp.Or(entry.Tag, core.EnterTagUserOpen), Short: entry.Side == "short", LegalCost: entry.Cost,
 		Limit: entry.Limit, StopLoss: entry.StopLoss, TakeProfit: entry.TakeProfit, OrderType: core.OrderTypeMarket,
 	}
 	if entry.StopLossPct > 0 || entry.TakeProfitPct > 0 {

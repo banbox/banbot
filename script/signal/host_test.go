@@ -97,6 +97,7 @@ func position(id int64, rate, entry, stop float64) script.Position {
 }
 
 type market struct {
+	delay   atomic.Int64 // ns a ticker read takes (a slow venue: waiting, no CPU)
 	mu      sync.Mutex
 	last    float64
 	funding float64
@@ -104,6 +105,7 @@ type market struct {
 
 func (m *market) set(last float64) { m.mu.Lock(); m.last = last; m.mu.Unlock() }
 func (m *market) Ticker(context.Context, script.MarketQuery) (script.Ticker, error) {
+	time.Sleep(time.Duration(m.delay.Load()))
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	return script.Ticker{Last: m.last, Bid: m.last, Ask: m.last}, nil
@@ -176,6 +178,7 @@ type env struct {
 	testEnv signal.Env
 	preAuth atomic.Bool
 	tick    time.Duration
+	timeout time.Duration // budget of one call; 0: the default
 }
 
 func newEnv(t *testing.T, mod ...func(*env)) *env {
@@ -194,7 +197,7 @@ func newEnv(t *testing.T, mod ...func(*env)) *env {
 func (e *env) open() {
 	e.t.Helper()
 	h, err := signal.OpenRuleHost("main", e.dir, signal.Options{
-		Clock: e.clk.Load, TickInterval: e.tick, DelayMS: 3000, Reader: e.bars, Indicators: stratjs.BarsTA,
+		Clock: e.clk.Load, TickInterval: e.tick, DelayMS: 3000, RunTimeout: e.timeout, Reader: e.bars, Indicators: stratjs.BarsTA,
 		QueryFor: func(signal.Activation) script.Querier { return &e.book }, Market: &e.market, Intents: &e.sink,
 		EnvFor:  func(signal.Activation) signal.Env { return e.testEnv },
 		Confirm: script.Confirm, PreAuth: func(signal.Spec) (bool, string) { return e.preAuth.Load(), "rule" },

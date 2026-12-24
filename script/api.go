@@ -326,6 +326,9 @@ type ScriptError struct {
 	Col     int    `json:"col,omitempty"`
 	Hint    string `json:"hint,omitempty"` // actionable fix suggestion for the Agent
 	Retry   bool   `json:"retryable,omitempty"`
+	// Starved marks a timeout in which the script used less than half its budget on the CPU: the host was too busy
+	// or a read too slow. It says nothing against the script.
+	Starved bool `json:"starved,omitempty"`
 }
 
 func (e *ScriptError) Error() string { return e.Kind + ": " + e.Message }

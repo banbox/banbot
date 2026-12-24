@@ -37,6 +37,9 @@ type OrderEvent struct {
 	Account string          `json:"account"`
 	Change  string          `json:"change"`
 	Order   script.Position `json:"order"`
+	// of an exit fill: why the order closed and at what average price; Order holds the realised result
+	ExitTag   string  `json:"exit_tag,omitempty"`
+	ExitPrice float64 `json:"exit_price,omitempty"`
 }
 
 // Limits bound what a rule may do. Zero means no limit, except MaxLeverage where it means 1.
@@ -65,8 +68,11 @@ const (
 	EventWouldSetStop = "would_set_stop"
 	EventAutoDisabled = "auto_disabled"
 	EventState        = "state"
-	// EventProtectionLost says a trading rule stopped doing what it did: detail.reason is auto_disabled, removed or
-	// version_rejected; detail.exits_only says the previous version still closes and protects.
+	// EventClosed records an order closed by a rule's stop or exit, or by the stop guard: detail.reason is the exit
+	// tag, detail.profit and detail.profit_rate the realised result.
+	EventClosed = "closed"
+	// EventProtectionLost says a trading rule stopped doing what it did: detail.reason is auto_disabled, removed,
+	// version_rejected or starved (the host is too busy to evaluate it); detail.exits_only says the previous version still closes and protects.
 	EventProtectionLost = "protection_lost"
 )
 
@@ -144,4 +150,9 @@ type ReplayResult struct {
 	Approximate   bool     `json:"approximate,omitempty"` // tick rules replayed on 1m bars
 	Truncated     bool     `json:"truncated,omitempty"`
 	Notes         []string `json:"notes,omitempty"` // what the replay could not reproduce
+	// Incomplete says what the replay did not see: missing bars, evaluations without data, the time limit. A replay
+	// with any entry has not tested the rule.
+	Incomplete []string `json:"incomplete,omitempty"`
+	// Position is the synthetic position used, with the price and time filled in.
+	Position *SyntheticPosition `json:"position,omitempty"`
 }
