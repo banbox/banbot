@@ -23,6 +23,19 @@ type Row struct {
 	Pairs    string  `json:"pairs,omitempty"`
 	// NoData marks a finished backtest that processed no candle.
 	NoData bool `json:"no_data,omitempty"`
+	// Run is the time passed and replay position of a running task.
+	Run *RunProgress `json:"run_progress,omitempty"`
+}
+
+// RunProgress is what the server knows about the passage of a run. Fields it does not know are omitted.
+type RunProgress struct {
+	ElapsedMS *int64 `json:"elapsed_ms,omitempty"`
+	Basis     string `json:"progress_basis,omitempty"`
+	// Phase is "preparing" or "replaying", for a running single-report time-series backtest.
+	Phase     string   `json:"phase,omitempty"`
+	ReplayPct *float64 `json:"replay_pct,omitempty"` // share of the simulated period replayed (estimate)
+	// SimulatedDate is the approximate simulated day being replayed, derived from ReplayPct (estimate).
+	SimulatedDate string `json:"simulated_date,omitempty"`
 }
 
 // RowOf summarizes a stored task for the task center.

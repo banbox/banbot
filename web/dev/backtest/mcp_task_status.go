@@ -7,12 +7,14 @@ import (
 	"path/filepath"
 	"time"
 
+	"github.com/banbox/banbot/btime"
 	"github.com/banbox/banbot/orm/ormu"
 	"github.com/banbox/banbot/orm/sqlitex"
 	"github.com/banbox/banbot/web/dev/common"
 	"github.com/banbox/banbot/web/mcp"
 	"github.com/banbox/banbot/web/workspace/artifact"
 	"github.com/banbox/banbot/web/workspace/btops"
+	"github.com/banbox/banbot/web/workspace/report"
 	tasks "github.com/banbox/banbot/web/workspace/task"
 )
 
@@ -49,21 +51,29 @@ func (s *Handlers) McpGetTask(ctx context.Context, args McpTaskStatusArgs, sourc
 	type loaded struct {
 		task    *ormu.Task
 		updated sql.NullInt64
+		started int64
 	}
 	got, err := btops.WithDB(s.dbConn, func(_ *ormu.Queries, conn *sqlitex.TrackedDB) (loaded, error) {
 		task, updated, err := tasks.ReadStatus(ctx, conn.DB, args.TaskID, time.Duration(args.WaitMS)*time.Millisecond, progress)
-		return loaded{task, updated}, err
+		if err != nil {
+			return loaded{}, err
+		}
+		started, err := tasks.RunStart(ctx, conn.DB, args.TaskID)
+		return loaded{task, updated, started}, err
 	})
 	if err != nil {
 		return nil, devapi.McpResearchTaskError(err, "lookup", "task_id")
 	}
 	devapi.SetMCPTaskSource(source, got.task)
-	return s.mcpTaskStatusView(got.task, got.updated), nil
+	return s.mcpTaskStatusView(got.task, got.updated, got.started), nil
 }
 
-func (s *Handlers) mcpTaskStatusView(task *ormu.Task, updated sql.NullInt64) map[string]any {
+func (s *Handlers) mcpTaskStatusView(task *ormu.Task, updated sql.NullInt64, startedMS int64) map[string]any {
 	view := devapi.McpTaskView(task)
 	tasks.StampStatus(view, task, updated)
+	if run := report.ProgressOf(task, startedMS, btime.UTCStamp()); run != nil {
+		view["run_progress"] = run
+	}
 	view["artifacts"] = s.Report.Store.Resources(task,
 		artifact.ResourceBases{Backtest: devapi.McpBacktestResourceBase, Optimize: devapi.McpOptimizeResourceBase},
 		func(task *ormu.Task) bool {

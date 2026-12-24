@@ -143,13 +143,13 @@ export interface DevListTasksInput {
 	limit?: number;
 }
 
-export type DevListTasksOutput = { items: null | Array<{ createAt: number; id: number; mode: string; no_data?: boolean; pairs?: string; periods?: string; progress: number; stage: string; startAt?: number; status: number; stopAt?: number; strats?: string; }>; next_cursor?: string; };
+export type DevListTasksOutput = { items: null | Array<{ createAt: number; id: number; mode: string; no_data?: boolean; pairs?: string; periods?: string; progress: number; run_progress?: null | { elapsed_ms?: null | number; phase?: string; progress_basis?: string; replay_pct?: null | number; simulated_date?: string; }; stage: string; startAt?: number; status: number; stopAt?: number; strats?: string; }>; next_cursor?: string; };
 
 export interface DevGetCenterTaskInput {
 	id: number;
 }
 
-export type DevGetCenterTaskOutput = { build?: null | { arch: string; artifact: boolean; name: string; os: string; }; canCancel: boolean; createAt: number; error?: string; id: number; log?: string; logPartial?: boolean; maintenance?: null | { archive?: string; events?: null | Array<string>; failure?: string; failure_code?: string; market?: string; records?: null | number; stage: string; updated_at: number; venue?: string; }; mode: string; no_data?: boolean; pairs?: string; periods?: string; progress: number; script?: null | { asof_ms: number; bytes?: number; duration_ms?: number; error?: null | { col?: number; hint?: string; kind: string; line?: number; message: string; retryable?: boolean; }; granted?: null | Array<string>; hash: string; name: string; params?: Record<string, unknown>; rows?: number; seed: number; slot: string; stage: string; updated_at: number; }; stage: string; startAt?: number; status: number; stopAt?: number; strats?: string; };
+export type DevGetCenterTaskOutput = { build?: null | { arch: string; artifact: boolean; name: string; os: string; }; canCancel: boolean; createAt: number; error?: string; id: number; log?: string; logPartial?: boolean; maintenance?: null | { archive?: string; events?: null | Array<string>; failure?: string; failure_code?: string; market?: string; records?: null | number; stage: string; updated_at: number; venue?: string; }; mode: string; no_data?: boolean; pairs?: string; periods?: string; progress: number; run_progress?: null | { elapsed_ms?: null | number; phase?: string; progress_basis?: string; replay_pct?: null | number; simulated_date?: string; }; script?: null | { asof_ms: number; bytes?: number; duration_ms?: number; error?: null | { col?: number; hint?: string; kind: string; line?: number; message: string; retryable?: boolean; }; granted?: null | Array<string>; hash: string; name: string; params?: Record<string, unknown>; rows?: number; seed: number; slot: string; stage: string; updated_at: number; }; stage: string; startAt?: number; status: number; stopAt?: number; strats?: string; };
 
 export interface DevCancelTaskInput {
 	task_id: number;

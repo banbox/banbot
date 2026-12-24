@@ -1423,7 +1423,7 @@ binance,BTC/USDT:USDT,2022-01-01,5,0.001,0.0004
 
 提交操作要求 `idempotency_key`。同一数据目录内相同操作、键与参数的重试返回原任务或批次，参数不同返回 `conflict`。
 
-- **`get_task`**：按持久任务 ID 返回 `stage`（`queued`、`running`、`succeeded`、`failed`、`cancelled`、`interrupted` 或 `unknown`）、`progress`、`terminal`、`updated_at_ms`、`artifacts` 和 `retry_suggestion`。SQLite 伴随表记录状态和进度更新时间，旧任务缺少历史更新时 `updated_at_ms` 可为 `null`。
+- **`get_task`**：按持久任务 ID 返回 `stage`（`queued`、`running`、`succeeded`、`failed`、`cancelled`、`interrupted` 或 `unknown`）、`progress`、`terminal`、`updated_at_ms`、`artifacts` 和 `retry_suggestion`。SQLite 伴随表记录状态和进度更新时间，旧任务缺少历史更新时 `updated_at_ms` 可为 `null`。运行中带 `run_progress`（`web/workspace/report/progress.go:ProgressOf`，任务中心行与详情同）：`elapsed_ms`（`dev_task_run` 触发器记录的开始时间）、`progress_basis`（`progress` 是加权流程阶段而非 K 线条数，不给 ETA；服务端不知道 K 线总条数）；单报告纯时序回测另带 `phase`（`preparing`/`replaying`）、`replay_pct` 和按 `opt.BacktestReplayFraction` 推出的 `simulated_date`（估算，随 `progress` 写库节流滞后）。已完成任务只带 `elapsed_ms`（`runDurationMS`）；排队中不带。
 - **进度通知**：客户端提供 `_meta.progressToken` 和 `wait_ms`（0–5000）后，可在单次请求内接收 `notifications/progress`；断线后按同一 ID 轮询。
 - **中断**：stdio 成功任务响应的 `notice` 提示宿主退出会中断运行中的任务。中断是终态，客户端可按 `retry_suggestion` 使用新幂等键提交替代任务。
 

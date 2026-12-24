@@ -207,7 +207,7 @@ api_server:
 
 本机 stdio 和直连回环 HTTP 具有 `run` 权限，可使用全部 `read` 工具，并提交、重跑或取消任务。`edit` 由 `--mcp-write` 控制：`web` 默认开启，`bot mcp` stdio 默认关闭。经转发的 HTTP 请求须通过 Basic Auth，仅获得 `read` 权限。反向代理须保留 `Forwarded` 或 `X-Forwarded-For` 等转发头。
 
-保存 `submit_backtest`、`rerun_backtest` 或 `submit_optimize` 返回的任务 ID。重新连接后可用同一 ID 调用 `get_task`。响应包含阶段 `stage`、进度 `progress`、更新时间 `updated_at_ms`、终态标记 `terminal`、可用的产物 URI 和重试建议；失败任务另有 `failure`：错误首行（不含密钥与服务器目录）。支持进度通知的客户端可设置 `_meta.progressToken` 并传入最多 5000 毫秒的 `wait_ms`。断线后按 ID 轮询可恢复最新已保存状态。stdio 任务依赖宿主进程，异常中断的下载可能保留最后保存的状态。
+保存 `submit_backtest`、`rerun_backtest` 或 `submit_optimize` 返回的任务 ID。重新连接后可用同一 ID 调用 `get_task`。响应包含阶段 `stage`、进度 `progress`、更新时间 `updated_at_ms`、终态标记 `terminal`、可用的产物 URI 和重试建议；失败任务另有 `failure`：错误首行（不含密钥与服务器目录）。支持进度通知的客户端可设置 `_meta.progressToken` 并传入最多 5000 毫秒的 `wait_ms`。断线后按 ID 轮询可恢复最新已保存状态。stdio 任务依赖宿主进程，异常中断的下载可能保留最后保存的状态。运行中另有 `run_progress`：已用时 `elapsed_ms`、`progress` 的含义 `progress_basis`（加权流程阶段，不是 K 线条数，不估算剩余时间），纯时序回测回放阶段还有 `replay_pct` 和估算的模拟日期 `simulated_date`。
 
 结果用 `get_backtest_report_snapshot`（几 KB：核心指标、失真警告、运行卡片）或 `get_backtest_summary`（约 10 KB：全部标量指标、警告、运行卡片）读取。摘要把省略的部分列在 `omitted_bytes` 中，用 `include` 追加：`equity`（权益与收益序列，可超 300 KB）、`groups`（分组明细，约 30 KB）、`symbols` 或 `all`（可超 500 KB）。订单用 `get_backtest_orders` 分页读取。
 

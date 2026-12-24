@@ -110,7 +110,7 @@ func (s *Handlers) backtestToolOps() []op.Op {
 				devapi.SetMCPTaskSource(op.SourceFrom(ctx), task)
 				return s.Report.View(ctx, task)
 			}),
-		devapi.Pure(devapi.McpMeta("get_task", "Poll one research task (backtest, optimization or download) until terminal, optionally waiting for progress notifications", op.Read),
+		devapi.Pure(devapi.McpMeta("get_task", "Poll one research task (backtest, optimization or download) until terminal, optionally waiting for progress notifications. run_progress gives elapsed time and, while replaying, the approximate simulated date; no_data marks a backtest that processed no candle", op.Read),
 			func(ctx context.Context, in McpTaskStatusArgs) (map[string]any, error) {
 				view, err := s.McpGetTask(ctx, in, op.SourceFrom(ctx))
 				out, _ := view.(map[string]any)

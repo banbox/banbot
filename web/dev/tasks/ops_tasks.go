@@ -4,13 +4,17 @@ package tasks
 
 import (
 	"context"
+	"database/sql"
 
+	"github.com/banbox/banbot/btime"
+	"github.com/banbox/banbot/orm/ormu"
 	"github.com/banbox/banbot/web/dev/common"
 	ddata "github.com/banbox/banbot/web/dev/data"
 	dedit "github.com/banbox/banbot/web/dev/editor"
 	"github.com/banbox/banbot/web/mcp"
 	"github.com/banbox/banbot/web/op"
 	"github.com/banbox/banbot/web/workspace/devapi"
+	"github.com/banbox/banbot/web/workspace/report"
 	tasks "github.com/banbox/banbot/web/workspace/task"
 	"github.com/gofiber/fiber/v2"
 )
@@ -87,6 +91,7 @@ func (s *Handlers) TaskOps() []op.Op {
 				if err != nil {
 					return op.Page[tasks.Row]{}, devapi.CenterUnavailable()
 				}
+				addRunProgress(ctx, conn.DB, list)
 				return op.NewPage(list, in.Limit, func(last tasks.Row) string { return op.IntCursor(last.ID) }), nil
 			},
 		}.Bind(s),
@@ -114,12 +119,39 @@ func (s *Handlers) TaskOps() []op.Op {
 	}
 }
 
+// addRunProgress fills in the passage of time of the running rows; a row that cannot be read stays without it.
+func addRunProgress(ctx context.Context, db *sql.DB, rows []tasks.Row) {
+	now := btime.UTCStamp()
+	for i := range rows {
+		if rows[i].Status != ormu.BtStatusRunning {
+			continue
+		}
+		task, err := ormu.New(db).GetTask(ctx, rows[i].ID)
+		if err != nil {
+			continue
+		}
+		started, err := tasks.RunStart(ctx, db, task.ID)
+		if err != nil {
+			continue
+		}
+		rows[i].Run = report.ProgressOf(task, started, now)
+	}
+}
+
 func (s *Handlers) centerTaskDetail(ctx context.Context, id int64) (taskCenterDetail, error) {
 	task, err := s.LookupCenterTask(ctx, id)
 	if err != nil {
 		return taskCenterDetail{}, err
 	}
 	view := taskCenterDetail{Row: tasks.RowOf(task)}
+	if task.Status == ormu.BtStatusRunning {
+		if _, conn, connErr := s.Conn(); connErr == nil {
+			if started, err := tasks.RunStart(ctx, conn.DB, task.ID); err == nil {
+				view.Run = report.ProgressOf(task, started, btime.UTCStamp())
+			}
+			conn.Close()
+		}
+	}
 	switch task.Mode {
 	case "backtest", common.OptimizeMode:
 		view.CanCancel = s.Sched.CanCancelLocked(task)

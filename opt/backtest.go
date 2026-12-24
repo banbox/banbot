@@ -597,6 +597,31 @@ func (b *BackTestLite) orderCB(order *ormo.InOutOrder, isEnter bool) {
 	}
 }
 
+// The pipeline stages of a backtest and their weights in its reported progress; replay ("runBT") is last and
+// advances with simulated time.
+var (
+	backtestStages       = []string{"init", "listMs", "loadPairs", "tfScores", "loadJobs", "warmJobs", "downKline", "runBT"}
+	backtestStageWeights = []float64{1, 1, 2, 2, 1, 2, 10, 10}
+)
+
+// BacktestReplayFraction turns the reported progress of a time-series backtest into the share of its simulated
+// period already replayed. ok is false while preparation stages run and once progress reaches 1.
+func BacktestReplayFraction(progress float64) (fraction float64, ok bool) {
+	total, prep := 0.0, 0.0
+	for i, weight := range backtestStageWeights {
+		total += weight
+		if i < len(backtestStageWeights)-1 {
+			prep += weight
+		}
+	}
+	replay := total - prep
+	fraction = (progress*total - prep) / replay
+	if fraction <= 1e-9 || progress >= 1 {
+		return 0, false
+	}
+	return fraction, true
+}
+
 // NewBackTest constructs a backtest over one explicit runtime.
 // Its symbol state and data-provider dependencies are projected from deps.
 func NewBackTest(deps *biz.RuntimeDeps, opts BacktestOptions) (*BackTest, *errs.Error) {
@@ -623,10 +648,8 @@ func newBackTest(trader trd.Trader, symbols *ormCatalog.Catalog, mode BacktestMo
 	if err := validateBacktestRuntimeDeps(deps, deps.Symbols); err != nil {
 		return nil, err
 	}
-	stages := []string{"init", "listMs", "loadPairs", "tfScores", "loadJobs", "warmJobs", "downKline", "runBT"}
-	stgWeis := []float64{1, 1, 2, 2, 1, 2, 10, 10}
 	b := &BackTest{
-		PBar: cliui.NewStagedPrg(stages, stgWeis),
+		PBar: cliui.NewStagedPrg(backtestStages, backtestStageWeights),
 	}
 	getEnd := func() int64 {
 		if b.nextRefresh > 0 {

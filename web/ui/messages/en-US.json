@@ -3875,5 +3875,9 @@
 	"ux19_bt_fields": "Set the period (time_start, time_end), symbols (pairs), strategy and timeframes (run_policy), starting capital (wallet_amounts) and amount per order (stake_amount).",
 	"ux19_build_failed": "Build failed (task #{id}). Full output is in the Task center.\n{output}",
 	"ux19_view_error": "View error",
-	"ux20_compare_no_data": "Some compared runs processed no candle and have no result. Their metrics are left empty."
+	"ux20_compare_no_data": "Some compared runs processed no candle and have no result. Their metrics are left empty.",
+	"ux20_elapsed": "Elapsed {time}",
+	"ux20_preparing": "Preparing data and warm-up",
+	"ux20_replaying": "Replaying ≈ {date} (estimate)",
+	"ux20_progress_basis": "Progress is weighted pipeline stages (setup, download, warm-up, replay), not a bar count; no time remaining is estimated."
 }
