@@ -88,7 +88,7 @@ To pin a backtest to a fixed market table, export a snapshot: `banbot tool marke
 
 ### Suspected Distortion (`distortionWarnings`)
 
-Distortions a backtest cannot avoid up front are collected when it ends into the top-level `distortionWarnings` of `detail.json` (`[]` when none; files written earlier lack the key). They are also printed in the CLI summary (red = high, yellow = medium, cyan = low) and shown as a banner on top of `assets.html`. Each entry has `code`, `severity` (`high` / `medium` / `low`), `message` (English), `messageZh`, `detail` (the numbers behind it) and optionally `suggest` (for example `{"refine_tf":"1m"}`). The thresholds are engine constants (`opt/distortion.go`).
+Distortions a backtest cannot avoid up front are collected when it ends into the top-level `distortionWarnings` of `detail.json` (`[]` when none; files written earlier lack the key). They are also printed in the CLI summary (red = high, yellow = medium, cyan = low) shown as a banner on top of `assets.html`, and listed above the figures on the web report's overview (advice warnings appear in the advice block instead). Each entry has `code`, `severity` (`high` / `medium` / `low`), `message` (English), `messageZh`, `detail` (the numbers behind it) and optionally `suggest` (for example `{"refine_tf":"1m"}`). The thresholds are engine constants (`opt/distortion.go`).
 
 | code | severity | trigger | what to do |
 |---|---|---|---|

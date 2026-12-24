@@ -9,12 +9,14 @@
 	import { getApi, postApi } from '$lib/netio';
 	import type { DevListConfirmsOutput } from '$lib/api.gen';
 	import { Notice, Panel } from '$lib/ui';
+	import { formatCountdown } from './connect';
 
 	type Item = NonNullable<DevListConfirmsOutput['items']>[number];
 
 	let items = $state<Item[]>([]);
 	let loaded = $state(false);
 	let failed = $state(false);
+	let rejected = $state(false);
 	let busy = $state('');
 	let now = $state(Date.now());
 
@@ -30,6 +32,29 @@
 		start_deploy: m.cfm_tool_start_deploy,
 		stop_deploy: m.cfm_tool_stop_deploy
 	};
+
+	// 已知字段的名称与固定顺序；其它字段按名称排序显示原始键名
+	const labels: [string, () => string][] = [
+		['file', m.ux3_cfm_file],
+		['reports', m.ux3_cfm_reports],
+		['data_dir', m.ux3_cfm_data_dir],
+		['bytes', m.ux3_cfm_bytes],
+		['lines', m.ux3_cfm_lines],
+		['content_digest', m.ux3_cfm_digest]
+	];
+	const rank = (name: string) => {
+		const i = labels.findIndex(([key]) => key === name);
+		return i < 0 ? labels.length : i;
+	};
+	// 服务端每次返回的字段顺序可能不同，不固定顺序的话卡片会在每次轮询时跳动
+	const fields = (preview: Item['preview']) =>
+		Object.entries(preview ?? {}).sort(([a], [b]) => rank(a) - rank(b) || a.localeCompare(b));
+	const fieldLabel = (name: string) => labels.find(([key]) => key === name)?.[1]() ?? name;
+	// 回测报告列表一条一行，其余内容原样显示
+	const reportLine = (r: Record<string, unknown>) =>
+		[`#${r.task_id}`, r.strategies, r.periods, r.pairs, r.status, r.note]
+			.filter(Boolean)
+			.join(' · ');
 
 	onMount(() => {
 		void load();
@@ -52,12 +77,17 @@
 		busy = id;
 		const res = await postApi('/dev/confirms/decide', { id, approve });
 		failed = res.code !== 200;
+		rejected = !approve && !failed;
 		await load();
 		busy = '';
 	}
 
-	const show = (value: unknown) =>
-		typeof value === 'string' ? value : JSON.stringify(value, null, 2);
+	const show = (name: string, value: unknown) =>
+		typeof value === 'string'
+			? value
+			: name === 'reports' && Array.isArray(value)
+				? value.map(reportLine).join('\n')
+				: JSON.stringify(value, null, 2);
 
 	const secondsLeft = (item: Item) => Math.max(0, Math.round((item.expires_at_ms - now) / 1000));
 
@@ -66,10 +96,11 @@
 	}
 </script>
 
-{#if items.length || gone || failed}
+{#if items.length || gone || failed || rejected}
 	<div class="bb-page bb-page-narrow confirms">
 		<Panel title={m.cfm_title()} count={items.length} hint={m.cfm_hint()}>
-			{#if gone}<Notice tone="warn" compact>{m.cfm_gone()}</Notice>{/if}
+			{#if rejected}<Notice tone="info" compact>{m.ux3_cfm_rejected()}</Notice>{/if}
+			{#if gone && !rejected}<Notice tone="warn" compact>{m.cfm_gone()}</Notice>{/if}
 			{#if failed}<Notice tone="error" compact>{m.cfm_failed()}</Notice>{/if}
 			<ul class="m-0 flex list-none flex-col gap-4 p-0">
 				{#each items as item (item.id)}
@@ -84,19 +115,23 @@
 							{titles[item.tool]?.() ?? item.tool}
 							<code class="ml-2 text-label bb-muted">{item.tool}</code>
 						</h3>
+						<p class="m-0 mt-1 text-label bb-muted">{m.ux3_cfm_source()}</p>
 						<dl class="my-2 grid gap-x-4 gap-y-1 sm:grid-cols-[max-content_minmax(0,1fr)]">
-							{#each Object.entries(item.preview) as [name, value] (name)}
-								<dt class="bb-muted">{name}</dt>
+							{#each fields(item.preview) as [name, value] (name)}
+								<dt class="bb-muted">{fieldLabel(name)}</dt>
 								<dd class="m-0 min-w-0">
 									<pre
 										class="m-0 max-h-60 overflow-auto text-label break-words whitespace-pre-wrap">{show(
+											name,
 											value
 										)}</pre>
 								</dd>
 							{/each}
 						</dl>
 						{#if item.status === 'approved'}
-							<Notice tone="ok" compact>{m.cfm_approved()}</Notice>
+							<Notice tone="ok" compact
+								>{m.ux3_cfm_approved({ time: formatCountdown(secondsLeft(item)) })}</Notice
+							>
 						{:else}
 							<div class="flex flex-wrap items-center gap-2">
 								<button
@@ -112,7 +147,7 @@
 									onclick={() => decide(item.id, false)}>{m.cfm_reject()}</button
 								>
 								<span class="text-label bb-muted"
-									>{m.cfm_expires({ seconds: secondsLeft(item) })}</span
+									>{m.ux3_cfm_expires({ time: formatCountdown(secondsLeft(item)) })}</span
 								>
 							</div>
 						{/if}
@@ -120,6 +155,10 @@
 				{/each}
 			</ul>
 		</Panel>
+	</div>
+{:else if loaded}
+	<div class="bb-page bb-page-narrow confirms">
+		<p class="m-0 text-[0.8125rem] bb-muted">{m.ux3_cfm_empty()}</p>
 	</div>
 {/if}
 

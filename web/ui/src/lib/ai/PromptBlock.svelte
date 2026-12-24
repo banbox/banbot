@@ -107,6 +107,7 @@
 		font-size: 0.9375rem;
 		line-height: 1.6;
 		overflow-wrap: anywhere;
+		white-space: pre-wrap;
 		max-height: 12rem;
 		overflow: auto;
 		user-select: all;

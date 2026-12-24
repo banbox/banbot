@@ -376,7 +376,7 @@
 					<p class="max-w-[72ch] text-[0.8125rem] bb-muted">{m.ai_adv_enable()}</p>
 					<code
 						class="block w-fit max-w-full rounded bg-base-200 px-2.5 py-1.5 text-xs wrap-anywhere"
-						>banbot web --mcp</code
+						>bot web --mcp</code
 					>
 				</div>
 			{/if}

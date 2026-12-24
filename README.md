@@ -83,7 +83,7 @@ text, err := kb.GetKB("en", "ts", "factor")
 
 Or immediately test your idea using the [Banbot Workflow](https://www.banbot.site/zh-CN/ai).
 
-For live or research servers, `bot mcp connect <code>` pairs an AI client with one sentence; see [Work with AI](bandoc/en-US/advanced/ai_operate.md).
+For live or research servers, `bot mcp connect <code> --apply` pairs an AI client with one sentence; see [Work with AI](bandoc/en-US/advanced/ai_operate.md).
 
 ### Document
 Please go to [BanBot Website](https://www.banbot.site/) and the [documentation site](https://docs.banbot.site/) for documents; maintainers' module docs are in [doc/project](doc/project/README.md) and the repository doc index is [doc/README.md](doc/README.md).

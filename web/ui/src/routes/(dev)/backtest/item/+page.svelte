@@ -62,6 +62,8 @@
 	import ReportDownload from '$lib/results/ReportDownload.svelte';
 	import ReturnAnalytics from '$lib/results/ReturnAnalytics.svelte';
 	import RunCardPanel from '$lib/results/RunCard.svelte';
+	import DistortionWarnings from '$lib/results/DistortionWarnings.svelte';
+	import { distortionWarnings } from '$lib/results/distortion';
 	import { readRunCard, type RunCard } from '$lib/results/run-card';
 	import StrategyEquity from '$lib/results/StrategyEquity.svelte';
 	import SeriesOverlay from '$lib/results/SeriesOverlay.svelte';
@@ -1445,6 +1447,9 @@ ${m.holding()}: ${fmtDuration((td.exit_at - td.enter_at) / 1000)}`;
 						ulcer_index_pct: detail.ulcerIndex,
 						total_fee: detail.totFee
 					})}
+					{@const distortions = distortionWarnings(detail.distortionWarnings)}
+					{#if distortions.length}<DistortionWarnings warnings={distortions} />{/if}
+
 					<div class="bb-kpis kpi-grid">
 						<Kpi
 							label={m.profit_rate()}

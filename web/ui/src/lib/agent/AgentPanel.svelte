@@ -20,6 +20,8 @@
 	} from './api';
 	import { applyEvent, emptyLog, markedParts, type ChatMessage, type SessionLog } from './session';
 	import ResultView from './ResultView.svelte';
+	import { fmtTime } from '$lib/dateutil';
+	import { displayTimezone } from '$lib/stores/timezone';
 	import { parseResultView } from './result';
 	import { goto } from '$app/navigation';
 	import { registerUIHandler, runUICmd, type UIOutcome } from './uibus';
@@ -438,7 +440,11 @@
 		if (event.type === 'paused') return m.agt_note_paused({ tool: event.name ?? '' });
 		if (event.type === 'notice') return m.agt_note_skipped({ reason: label(event.code ?? '') });
 		if (event.kind === 'daily') return m.agt_note_daily();
-		return m.agt_note_followup({ id: String(event.task_id ?? ''), status: event.status ?? '' });
+		const status = event.status ?? '';
+		return m.agt_note_followup({
+			id: String(event.task_id ?? ''),
+			status: text('ux3_status_' + status) || status
+		});
 	}
 
 	const FORMS: Record<string, string> = {
@@ -658,7 +664,13 @@
 					>
 						<option value="">{m.agt_new_conversation()}</option>
 						{#each sessions as item (item.id)}
-							<option value={item.id}>{item.running ? '… ' : ''}{item.title}</option>
+							<option value={item.id}
+								>{item.running ? '… ' : ''}{item.title} · {fmtTime(
+									item.updated_ms,
+									$displayTimezone,
+									true
+								)}</option
+							>
 						{/each}
 					</select>
 					<button
@@ -667,7 +679,7 @@
 						title={m.agt_delete()}
 						aria-label={m.agt_delete()}
 						disabled={!sessionID}
-						onclick={remove}><Icon name="x" class="size-3.5" /></button
+						onclick={remove}><Icon name="trash" class="size-3.5" /></button
 					>
 				</div>
 			{/if}
@@ -911,6 +923,9 @@
 							>{/if}
 					</div>
 					{#if tool.withheld}<p class="px-2.5 pb-1.5 text-xs bb-muted">{m.agt_withheld()}</p>{/if}
+					{#if tool.result?.error?.reason && !blocked && !tool.withheld}
+						<p class="px-2.5 pb-1.5 text-xs bb-muted wrap-anywhere">{tool.result.error.reason}</p>
+					{/if}
 					{#if tool.result}
 						{#if approval}<p class="px-2.5 pb-1.5 text-xs">{m.agent_approval_submitted()}</p>{/if}
 						{@const view = tool.result.error ? undefined : parseResultView(tool.result.data)}
