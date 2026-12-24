@@ -1,6 +1,9 @@
 package strat
 
-import "github.com/banbox/banbot/core"
+import (
+	"github.com/banbox/banexg"
+	"github.com/banbox/banexg/errs"
+)
 
 // The advice gate lets a judgement made outside the strategy (a model's market posture) stand between an entry
 // request and the order queue. It sees a new entry after every check of openOrder, once, and can only let it pass,
@@ -89,7 +92,7 @@ func (f JobFacts) Advice() (v AdviceView, ok bool) {
 // queued. A refusal goes the way of every other one (rejectEntry).
 func (s *StratJob) passAdvice(req *EnterReq, price float64) bool {
 	h, ok := s.host().(AdviceHost)
-	if !ok || s.IsWarmUp() || s.adviceExempt(req) {
+	if !ok || s.IsWarmUp() {
 		return true
 	}
 	gate := h.GateEntry(s, req, AdviceEntry{Price: price, StopPrice: req.StopLoss, HasStop: req.StopLoss > 0})
@@ -116,8 +119,18 @@ func (s *StratJob) passAdvice(req *EnterReq, price float64) bool {
 	return false
 }
 
-// adviceExempt reports the entries that are not a strategy's new decision: the re-opened side of a contract roll and,
-// outside a backtest, the entry a person placed or approved.
-func (s *StratJob) adviceExempt(req *EnterReq) bool {
-	return req.Rolled || req.Tag == core.EnterTagUserOpen && !s.IsBacktest()
+// passRollAdvice asks the gate about a RollEntry the strategy itself called: which order and what size it continues is
+// the strategy's word. The rolls the engine makes hold their entry through JobEngine and are not asked.
+func (s *StratJob) passRollAdvice(req *EnterReq) bool {
+	side := banexg.OdSideBuy
+	if req.Short {
+		side = banexg.OdSideSell
+	}
+	return s.passAdvice(req, s.currentPrice(side))
+}
+
+// SubmitManualEnter submits an entry a person placed or approved. It is checked like every other entry, except that
+// the advice gate is not asked. The origin is this call, not a field of the request, so a strategy cannot claim it.
+func (e JobEngine) SubmitManualEnter(req *EnterReq) *errs.Error {
+	return e.job.submitEntryFrom(req, true)
 }

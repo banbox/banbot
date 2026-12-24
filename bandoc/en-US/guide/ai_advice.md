@@ -20,7 +20,7 @@ It cannot enlarge a position, change a price, a stop, the leverage or the instru
 
 - stop-loss, take-profit and trailing stops of existing orders, and exits made by the strategy;
 - liquidation and account halts;
-- the re-opened position of a continuous contract roll, and entries placed or approved by a person.
+- the position the engine re-opens at a continuous contract roll, and entries placed or approved by a person (a strategy that calls `Orders().RollEntry` itself is still covered).
 
 A refused entry sends the `EvtOrderRejected` event and is counted in `rejectCounts` of the report:
 

@@ -182,7 +182,7 @@
 - 端口：组合根在首根 bar 前调用 `State.SetAdvicePort(engine.AdvicePort)`；`strat` 与 `strat/engine` 不导入 `llm`。`GateEntry(job, req, AdviceEntry{Price, StopPrice, HasStop})` 拿到请求的副本，返回 `AdviceGate{Act, Ratio, Reason, RecordID}`；`View(job)` 返回正在生效的姿态。只记录不生效的端口：`GateEntry` 恒返回 `AdvicePass`，`View` 返回 `ok=false`。
 - 动作：`AdvicePass` 原样；`AdviceScale` 把 `Amount` 与 `LegalCost` 乘以 `Ratio`∈[0,1]，再做一次 `probeEntry`，低于最小下单量按原有原因码拒绝；`AdviceBlock` 以 `Reason` 拒绝。零值、`AdviceHold`（未支持）、缺原因的 `AdviceBlock` 与越界或非数的 `Ratio` 一律拒绝（`advice_invalid`）。
 - 拒绝走拒单统一出口（`EvtOrderRejected` 与 `RejectCounts`），原因码：`advice_direction`（姿态不许该方向）、`advice_stale`（没有有效姿态）、`advice_scale_zero`、`advice_miss`（仅回放）、`advice_invalid`；有决策记录时 `Msg` 为 `advice record <ID>`。
-- 不经过闸门：预热期；换月续仓（`TakeRollEntries` 直接入队，`EnterReq.Rolled` 另有判断）；非回测中标签为 `core.EnterTagUserOpen` 的人工或审批开仓；一切出场、止损止盈、强平与停机。计划任务在 `submitEnter` 已被拒绝。
+- 不经过闸门：预热期；引擎执行的换月续仓（`biz/rolls` 经 `engine.Job.ContinueRoll/HoldRollEntry` 持有、`TakeRollEntries` 直接入队）；人工或审批开仓（`biz/control` 经 `engine.Job.SubmitManualEnter`）；一切出场、止损止盈、强平与停机。计划任务在 `submitEnter` 已被拒绝。来源由调用路径决定，不看 `Tag` 或 `EnterReq.Rolled`，策略无法自称；策略自己调用 `Orders().RollEntry` 时订单与数量由它给出，故在持有前询问闸门。
 - 决策的归属名统一用 `State.AdviceSubject(job)`：`run_policy` 的 ID（`name`、`name_2`……）与 `<市场标签>@<品种>`。
 - `StratJob.Facts().Advice() (AdviceView, bool)` 供策略读取姿态：`ok=false` 表示没有建议在起作用（关闭、只记录、预热），照常交易；`ok=true` 且 `Active=false` 表示新开仓正在被拒绝。
 - 因子与统计套利引擎不经过 `openOrder`，不受闸门约束。

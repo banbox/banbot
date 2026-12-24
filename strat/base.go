@@ -297,7 +297,10 @@ func (s *StratJob) shortAllowed() bool {
 	return s.Facts().Rules().ShortAllowed
 }
 
-func (s *StratJob) submitEnter(req *EnterReq) *errs.Error {
+func (s *StratJob) submitEnter(req *EnterReq) *errs.Error { return s.submitEntryFrom(req, false) }
+
+// submitEntryFrom submits an entry; manual marks the ones a person placed or approved (JobEngine.SubmitManualEnter).
+func (s *StratJob) submitEntryFrom(req *EnterReq, manual bool) *errs.Error {
 	// the request is counted before any gate, so every early return below (planning job, nil request, missing tag, market
 	// rule, ...) still leaves "requested" in the funnel
 	if s.planning() {
@@ -313,7 +316,7 @@ func (s *StratJob) submitEnter(req *EnterReq) *errs.Error {
 	if doLog {
 		q = req.Clone()
 	}
-	err := s.openOrder(req)
+	err := s.openOrder(req, manual)
 	if err != nil {
 		s.countFunnel(FunnelEnterErr)
 	}
@@ -327,7 +330,7 @@ func (s *StratJob) submitEnter(req *EnterReq) *errs.Error {
 	return err
 }
 
-func (s *StratJob) openOrder(req *EnterReq) *errs.Error {
+func (s *StratJob) openOrder(req *EnterReq, manual bool) *errs.Error {
 	if req == nil {
 		return errs.NewMsgNoStack(errs.CodeParamRequired, "req cannot be nil")
 	}
@@ -383,7 +386,7 @@ func (s *StratJob) openOrder(req *EnterReq) *errs.Error {
 	if err := s.finishLimitEntry(req, curPrice); err != nil {
 		return err
 	}
-	if !s.passAdvice(req, enterPrice) {
+	if !manual && !s.passAdvice(req, enterPrice) {
 		return nil
 	}
 	if s.enqueueEntry(req) {

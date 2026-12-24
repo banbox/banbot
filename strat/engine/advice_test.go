@@ -2,10 +2,12 @@ package engine
 
 import (
 	"math"
+	"reflect"
 	"testing"
 
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/market/rule"
+	"github.com/banbox/banbot/orm/ormo"
 	"github.com/banbox/banbot/strat"
 	"github.com/banbox/banexg"
 )
@@ -199,17 +201,47 @@ func TestAdviceGateExemptions(t *testing.T) {
 			t.Fatalf("queued %d, asked %d", Of(job).PendingEntryCount(), len(port.reqs))
 		}
 	})
+	t.Run("a strategy cannot claim another origin", func(t *testing.T) {
+		port := refuse()
+		job, _, _ := advisedJob(t, port)
+		for _, mode := range []core.Mode{core.ModeBacktest, core.ModeLive} {
+			jobStateOf(job).Core.SetMode(mode)
+			port.reqs = nil
+			for _, req := range []*strat.EnterReq{{Tag: core.EnterTagUserOpen, LegalCost: 500}, {Tag: "t", LegalCost: 500, Rolled: true}} {
+				if err := Of(job).SubmitEnter(req); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := job.Enter(strat.Long, strat.Tag(core.EnterTagUserOpen), strat.Cost(500)); err != nil {
+				t.Fatal(err)
+			}
+			if err := job.Orders().RollEntry(&ormo.InOutOrder{IOrder: &ormo.IOrder{ID: 7, EnterTag: "t"}}, 0.2, 1); err != nil {
+				t.Fatal(err)
+			}
+			if len(port.reqs) != 4 || Of(job).PendingEntryCount() != 0 || Of(job).TakeRollEntries() {
+				t.Fatalf("mode %v: asked %d, queued %d", mode, len(port.reqs), Of(job).PendingEntryCount())
+			}
+		}
+	})
 	t.Run("a person's entry", func(t *testing.T) {
 		port := refuse()
 		job, _, _ := advisedJob(t, port)
-		state := jobStateOf(job)
-		// in a backtest nobody places orders by hand, so the tag buys a strategy nothing
-		if err := Of(job).SubmitEnter(&strat.EnterReq{Tag: core.EnterTagUserOpen, LegalCost: 500}); err != nil || len(port.reqs) != 1 {
-			t.Fatalf("backtest: asked %d, %v", len(port.reqs), err)
+		if err := Of(job).SubmitManualEnter(&strat.EnterReq{Tag: "any", LegalCost: 500}); err != nil || len(port.reqs) != 0 || Of(job).PendingEntryCount() != 1 {
+			t.Fatalf("asked %d, queued %d, %v", len(port.reqs), Of(job).PendingEntryCount(), err)
 		}
-		state.Core.SetMode(core.ModeLive)
-		if err := Of(job).SubmitEnter(&strat.EnterReq{Tag: core.EnterTagUserOpen, LegalCost: 500}); err != nil || len(port.reqs) != 1 || Of(job).PendingEntryCount() != 1 {
-			t.Fatalf("live: asked %d, queued %d, %v", len(port.reqs), Of(job).PendingEntryCount(), err)
+	})
+	t.Run("a roll of the engine holds what RollEntry holds", func(t *testing.T) {
+		od := &ormo.InOutOrder{IOrder: &ormo.IOrder{ID: 7, EnterTag: "t", Short: true, Leverage: 3}, Enter: &ormo.ExOrder{}}
+		od.SetStopLoss(&ormo.ExitTrigger{Price: 2100})
+		od.SetTakeProfit(&ormo.ExitTrigger{Price: 1900})
+		plain, _, _ := advisedJob(t, nil)
+		_ = plain.Orders().RollEntry(od, 0.2, 1.5)
+		port := refuse()
+		job, _, _ := advisedJob(t, port)
+		Of(job).ContinueRoll(od, 0.2, 1.5)
+		a, b := jobExec(plain).RollHeld, jobExec(job).RollHeld
+		if len(a) != 1 || len(port.reqs) != 0 || !reflect.DeepEqual(a, b) || a[0].StopLoss != 3150 {
+			t.Fatalf("%+v and %+v", a, b)
 		}
 	})
 	t.Run("exits", func(t *testing.T) {
@@ -252,3 +284,5 @@ func TestAdviceView(t *testing.T) {
 		}
 	}
 }
+
+func jobExec(job *strat.StratJob) *strat.ExecState { return Of(job).Eng().Exec() }
