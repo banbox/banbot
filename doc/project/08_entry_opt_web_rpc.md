@@ -1902,7 +1902,7 @@ binance,BTC/USDT:USDT,2022-01-01,5,0.001,0.0004
 结构化结果与错误：工具调用的结构化内容是 `mcp.Result`（`request_id`、`source`、`data` 或 `error`），失败时同时标记 `isError`。`error` 为统一的 `mcp.ToolError`：`code`（`invalid_argument`、`unauthorized`、`forbidden`、`not_found`、`conflict`、`in_progress`、`rate_limited`、`unavailable`、`internal`）、`stage`、`field`、`reason`、`retryable`、`retry_after_ms`。REST 经同一张表映射 HTTP 状态并输出 `{"error":{"code","field","message"}}`。
 
 读结果的 `source` 包含版本、时区及适用的任务 ID、时间边界和下一页游标。列表统一用 `{cursor, limit}` → `{items, next_cursor}`（`op.PageIn`/`op.Page`，上限由 `Meta.Paging` 声明，超出为 `invalid_argument`；`source.next_cursor` 与回包同值）：
-- `list_orders`（`web/live/portfolio.BotOrder`，同样用于 `order_detail` 与 Agent 订单读取）的每项除订单字段与 `curPrice` 外带 `enter_intent` 与（有出场腿时）`exit_intent`（`ormo.LegIntent`：`is_exit`、`position_side`，引擎在创建腿时的角色，不由站点推断），游标是上一页最后订单 ID（按 ID 倒序）。
+- `list_orders`（`web/live/portfolio.BotOrder`，同样用于 `order_detail` 与 Agent 订单读取）的每项除订单字段与 `curPrice` 外带 `order_ref`（账本批次 `shared_lot`，未平仓投影与归档行一致；`id` 在平仓归档时由账本派生 ID 换成订单库自增 ID）、`enter_intent` 与（有出场腿时）`exit_intent`（`ormo.LegIntent`：`is_exit`、`position_side`，引擎在创建腿时的角色，不由站点推断），游标是上一页最后订单 ID（按 ID 倒序）。
 - `query_series` 的游标是上一页最后一行时间（保留原始 `Values`）。
 - `tail_log` 的 `limit` 是字节数，游标是向文件头方向的偏移（回包另有 `start`），内容是机器人的进程日志。 超过文件末尾的游标按文件末尾处理。
 - 诊断类（`get_order_lifecycle`、`get_factor_state`、`query_audit`）的游标是偏移，传 `offset` 与 `limit` 分页，单页最多 200 条（`liveDiagnosticPageLimit`）。诊断读取当前授权账户的订单、成交统计、因子状态、停机快照和远程命令审计；审计覆盖最近 200 条匹配记录并省略调用者字段。

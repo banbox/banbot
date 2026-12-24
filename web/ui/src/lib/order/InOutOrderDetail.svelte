@@ -204,6 +204,10 @@
 				<dl class="bb-dl">
 					<dt>{m.col_id()}</dt>
 					<dd><Copyable value={currentOrder.id} /></dd>
+					{#if currentOrder.order_ref}
+						<dt>{m.ux24_order_ref()}</dt>
+						<dd class="break-all"><Copyable value={currentOrder.order_ref} /></dd>
+					{/if}
 					<dt>{m.task_id()}</dt>
 					<dd>{currentOrder.task_id ?? '-'}</dd>
 					<dt>{m.strategy()}</dt>

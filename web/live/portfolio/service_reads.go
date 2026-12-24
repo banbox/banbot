@@ -63,6 +63,9 @@ type BotOrder struct {
 	CurPrice    float64         `json:"curPrice"`
 	EnterIntent ormo.LegIntent  `json:"enter_intent"`
 	ExitIntent  *ormo.LegIntent `json:"exit_intent,omitempty"`
+	// OrderRef is the identity of the position that survives the close: the ledger lot of the open projection,
+	// which the archived row keeps while its database ID differs. Empty for orders without a lot.
+	OrderRef string `json:"order_ref,omitempty"`
 }
 
 // NewBotOrder wraps od with its mark price and leg intents.
@@ -220,11 +223,14 @@ func (h *Portfolio) ReadBotOrders(ctx context.Context, acc string, data BotOrder
 			od.QuoteCost = od.Notional(od.Enter.Average, od.Enter.Filled)
 		}
 		od.NanInfTo(0)
+		ref := od.GetInfoString("shared_lot")
 		if h.GatewayRead {
 			// Order info is an open-ended strategy metadata map.
 			od.Info = nil
 		}
-		odList = append(odList, NewBotOrder(od, price))
+		row := NewBotOrder(od, price)
+		row.OrderRef = ref
+		odList = append(odList, row)
 	}
 	if scoped {
 		// Merge ledger projections and history in ID order before limiting the page.

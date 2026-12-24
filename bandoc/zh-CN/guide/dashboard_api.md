@@ -154,6 +154,8 @@ title: "Dashboard 与统计 API 载荷"
 | `enter_intent` | 入场腿：`{is_exit:false, position_side}` |
 | `exit_intent` | 出场腿（包括部分平仓拆出的腿），订单尚无出场腿时省略：`{is_exit:true, position_side}` |
 
+`order_ref` 标识持仓本身，持仓中与平仓后保持一致。`id` 则不同：执行账户的未平仓订单使用账本派生的 ID，平仓后写入历史库的记录有自己的数据库 ID。没有账本批次的订单省略该字段。
+
 `position_side` 为 `long` 或 `short`，即订单所属持仓的方向（对冲模式的交易所持仓方向；单向和现货为订单方向）。角色取自创建腿时写入的 `enter` 标记，旧订单同样适用，无需迁移。
 
 ## 平仓预览

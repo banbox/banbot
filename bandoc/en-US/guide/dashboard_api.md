@@ -154,6 +154,8 @@ Each order returned by `GET /api/bot/orders` (`list_orders`), `GET /api/bot/orde
 | `enter_intent` | Entry leg: `{is_exit:false, position_side}` |
 | `exit_intent` | Exit leg (including legs split off by a partial exit); omitted while the order has no exit leg: `{is_exit:true, position_side}` |
 
+`order_ref` identifies the position itself and is the same while it is open and after it is closed. The `id` is not: an open order of an execution account carries the ledger-derived ID, and the closed record stored in the order history gets its own database ID. It is omitted for orders without a ledger lot.
+
 `position_side` is `long` or `short`, the side of the position the order belongs to (the venue position side in hedge mode, the order direction in one-way and spot markets). The role comes from the `enter` flag stored when the leg was created, so it also holds for orders stored earlier; no migration is needed.
 
 ## Close preview
