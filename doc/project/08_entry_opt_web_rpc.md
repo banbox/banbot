@@ -249,6 +249,7 @@ banbot tool compare-backtests /path/to/left-run /path/to/right-run
 | `live/access/auth.go` | 公开接口（`/login`、`/auth_options`、`/captcha_challenge`、`/ping`、`/strat_call`）、JWT 签发与中间件、策略回调鉴权。`login_guard.go` 限流锁定与客户端 IP，`turnstile.go` Turnstile 校验与 `auth_options`，`pow_captcha.go` 内置 PoW 验证码。 |
 | `live/gwlink/regapi.go`、`live/common/runtime.go` | `/api/bot` 路由登记（`Link.RegApiBiz`；余额、订单、统计、收益、平仓、延迟开仓、配置、日志、下载交易记录各在领域包）。`common.WrapAccount` 做账户角色校验，默认拒绝：请求未携带账户授权（`accounts` 本地值缺失，即未经鉴权中间件）返回 403；仅经 `RegisterBotAPI` 挂载的路由视为鉴权委托给调用方而放行。 |
 | `live/ops_read.go`、`live/gwlink/mounts.go`、`live/dashboard/ops_read.go` | `OpMounts`（供 opgen）；`gwlink.Link.ApiMounts` 汇总 `/api/bot` 全部操作并构建 OpenAPI 文档；`get_bot_version`、`get_risk_summary` 等在 `dashboard/ops_read.go`，`get_agent_order` 在 `orders/agent_api.go`；`common.Core.RequestPrincipal`/`AccountPrincipal` 把请求解析为 `op.Principal`。 |
+| `live/advice/` | AI 决策的账户读接口、打分、导出与唯一写接口（姿态推送），见 4.7「AI 决策接口」；经 `dashboard.Dashboard.Advice` 挂载。 |
 | `ui/run.go` | `ServeStaticAt(app, dataDir, lang, Options)`：检查 `uidist/version.txt` 与 `core.UIVersion` 是否一致；仅 `Options.Download`（`bot web` 且未 `--net-off`）时下载 `dist.zip`（GitHub，简体中文环境用 Gitee）并解压；`InstallAt` 是 `tool install-ui` 的显式安装。 |
 
 `web/*` 子包在本章的归属：`base`、`wshub`、`op`、`connect`、`credential`、`opgen`、`ui`、`main.go` 见上表；`dev/*` 与 `live/*` 的包布局见「开发 Web 包布局」「实盘 API 包布局」；`approval` 见「实盘审批包」；`mcp`、`mcp/pairing`、`mcp/gateway`、`scriptmcp` 见开发端 MCP 与「独立只读 MCP 网关」；`agent` 见「浏览器助手」（模型访问包 `llm` 见 2.5）；`inspect` 见 4.7「只读定时巡检」；`workspace/*` 见 4.7 的工作区包说明。
@@ -1051,6 +1052,23 @@ binance,BTC/USDT:USDT,2022-01-01,5,0.001,0.0004
 - K 线页（开发端 `/kline`、`/dash/kline`）自动加载（`web/ui/src/lib/kline/Chart.svelte`、`autoload.ts`）：打开页面即加载保存的品种与周期，切换品种、周期或日期范围后重新加载，连续切换合并为一次请求，新请求取代进行中的请求；「加载」按钮与回车用于刷新。开始日期留空时取结束时刻之前 500 根，结束日期留空、填当天或更晚表示到当前时刻（并订阅实时推送），两者都留空时向左滚动继续加载更早的数据。输入中的日期补齐四位年份的完整日期后才生效，不完整或开始不早于结束时不发请求并在输入框旁提示。超过 5000 根的范围保留开始时间并截断结束时间。`/kline` 接受地址参数 `pair`、`tf`、`start_ms`、`end_ms`；`/dash/kline` 的深链在解析出标的后加载指定区间。回测详情的分析图表沿用同一组件，但首次加载由所选订单决定。
 - 策略任务、订单、K 线、时序、日志、审计和执行页的关联链接携带节点地址、账户、标的及绝对毫秒时间窗，并在可用时携带周期、策略、SID 和订单 ID。仪表盘仅从已登录的节点和账户解析链接身份。订单详情使用已有生命周期接口。关联审计从当前账户最多 200 条最近记录中匹配订单 ID 或任务身份。关联日志从已载入的进程日志按时间、标的或显式订单 ID 匹配，可向前分页。时序页从节点的标的目录解析 SID，优先打开对应 K 线序列，可切换到已有自定义数据源。
 
+#### AI 决策接口
+
+`web/live/advice` 只依赖自己的窄接口 `Service`（`Status()`、`Store()`、`PushPosture()`）；运行时的实现经 `live.Attachment.BindAdvice` 绑定到账户的处理器。未绑定（未启用）时 `status`、`decisions`、`score` 返回 200 与 `enabled=false`，`export` 返回 404；`Status.Account` 不是请求账户时同样视为未启用。没有该功能的引擎没有这些路由（404）。
+
+| 路由（`/api/bot`） | MCP 工具 | 内容 |
+| --- | --- | --- |
+| `GET /advice/status` | `get_advice_status` | 模式、姿态来源、各策略姿态（`state` 为 `none`/`active`/`expired`/`not_yet_visible`，影子姿态 `hypothetical`）、当日用量与上限、熔断原因、跳拍与连续失败数、末次错误码。用量按数据目录内全部账户累计 |
+| `GET /advice/decisions` | `list_advice` | 新到旧分页（默认 20，上限 100，游标为记录 ID），按 `kind`/`instrument`/`status`/`from_ms`/`to_ms` 过滤；仅带 `id` 时返回 `detail`（冻结输入，超 64 KiB 截断；模型原文） |
+| `GET /advice/score` | `score_advice` | 见下；最多读最新 5000 条 `ok` 记录（超出置 `truncated`） |
+| `GET /advice/export` | — | 调用者账户的 JSONL 导出（带 trailer，可直接回放）；同时只允许一个导出，内容在内存中生成后发送，不占用存储连接 |
+| `POST /advice/posture` | 从不注册 | `{policy, instrument, answer, ttl_ms, model?, usage?: {in_tokens, out_tokens, cost_usd?}, source_ref?}`，返回 `{id, status, mode, verdict, expires_at_ms}` |
+
+- **账户隔离**：`Store` 保存同一数据目录内全部账户的记录；读取一律由服务端以认证账户设置 `Query.Account` 并复核返回记录，单条读取与游标不属于本账户时按不存在处理。
+- **不可信文本**：`reason`、模型原文是模型写的纯文本；熔断原因与错误码可能引用供应商文本，返回前限长并去除 URL 与疑似密钥。冻结输入按记录时的 `ai_advice.share_account_data` 原样返回。
+- **打分**：决策只按 `order_id` 关联本账户任务中已完全平仓的订单；未关联、未平仓（或不在本任务历史）分别计 `no_order`、`not_closed`，持仓复核与非有限盈亏计 `unscored`。按模型、提示词与版本分组。`followed`（非影子）以订单盈利为命中；`if_enforced`（影子，假设性）：阻止（系数 0）时亏损为命中，其余盈利为命中，差额为 `(系数-1)×盈亏`。样本少于 30 只给计数，不给命中率、Brier、分桶、均值与差额；金额字段（`profit_sum`、`profit_diff`）仅在 `share_account_data` 时返回。
+- **推送门禁**（依次）：交互登录（JWT）且为该账户 `admin`（MCP API Key 在 REST 上即 401，委托嵌入调用无角色被拒）→ 运行环境为实盘流程的 `dry_run`（`prod`/`testnet` 拒绝，处理函数与服务各查一次）→ 已启用且 `posture.source: push` → `ttl_ms` 不超过 `posture.ttl`（超出即拒绝，不截断）→ 每账户 10 秒 1 次。请求体上限 16 KiB、`answer` 4 KiB、`source_ref` 256、`model` 200 字节纯文本，未知字段拒绝；答案由引擎 `advice.Validate` 校验，服务返回任何错误都视为拒绝。姿态与内置姿态取更严者，推送无法放宽。通过角色与请求格式检查后的每次推送尝试（含被环境、配置、限频或引擎拒绝的）都写远程审计（`advice_posture`，`recorded`/`refused`）。
+
 #### 只读定时巡检
 
 `web/inspect` 是独立巡检进程的实现，命令入口在 `cli/tool/inspect.go`；巡检不启动交易运行时。
@@ -1234,7 +1252,7 @@ binance,BTC/USDT:USDT,2022-01-01,5,0.001,0.0004
 | user | `/kline/*`（`all_inds`、`calc_ind`、`csv/list`、`csv/data`、`data_sources`、`hist`、`order_excursion`、`series`、`symbols`）、`/ws/ohlcv`、`/bot/version`、`/bot/connect/tokens`、`/bot/connect/revoke` | 需要登录，不绑定账户（行情数据；令牌只列出/撤销当前用户自己创建的）。`api_server.allow_unauthenticated_chart_api` 打开时仅 `/kline/*` 与 `/ws/ohlcv` 免登录 | 无令牌或未知用户 401 | `csv/data` 要求 `tf_secs` 为正且不超过 366 天、`end_ms` 大于 `start_ms`（范围内没有数据行时同样校验，不返回空结果），单次最多 500000 个周期。
 | user-write | `POST /kline/csv/upload` | 登录且需要任一账户的 `operate`/`trade`/`admin` 角色（`requireAnyWriteRole`）；即使图表读取免登录，上传仍需登录 | 只读角色 403（`TestLiveCSVUploadNeedsWriteRole`） |
 | account | 全部 `GET /bot/*`（余额、订单、统计、收益、日志、配置、审批/脚本只读、`ws` 等）、`GET /inspect_result?account=`、`POST /bot/agent/model_test` | 登录且 `X-Account`（`inspect_result` 用查询 `account`）在 `acc_roles` 内、属于本机器人；读类操作 `Level: Read`，仪表盘主体等级为最高 | 无令牌 401、无授权账户 403、缺 `X-Account` 为 4xx |
-| account-write | `calc_profits`、`close_exg_pos`、`delay_entry`、`exit_order`（`trade`）；`refresh_wallet`、`start_trade_download`（`operate`）；`set_position_mode`（`admin`，`POST /position_mode`，另有只读 `get_position_mode`，仅看板路由不是 MCP 工具）；`open_gate`（`operate` 或 `trade`）；`force_enter`、`set_entry_pause`、`set_job_enabled`、`set_job_params`（仅 `admin`） | 前三组经 `AccountWriteOp`/`AccountWriteOpAny`：要求该角色或 `admin`；最后一组经 `adminOnly`。都在解码输入之前检查 | 只读角色 403（含无授权账户 403） |
+| account-write | `calc_profits`、`close_exg_pos`、`delay_entry`、`exit_order`（`trade`）；`refresh_wallet`、`start_trade_download`（`operate`）；`set_position_mode`（`admin`，`POST /position_mode`，另有只读 `get_position_mode`，仅看板路由不是 MCP 工具）；`open_gate`（`operate` 或 `trade`）；`force_enter`、`set_entry_pause`、`set_job_enabled`、`set_job_params`（仅 `admin`）；`advice/posture`（`admin`，仅 `dry_run`，见「AI 决策接口」） | 前三组经 `AccountWriteOp`/`AccountWriteOpAny`：要求该角色或 `admin`；最后一组经 `adminOnly`。都在解码输入之前检查 | 只读角色 403（含无授权账户 403） |
 | account-self | `kill_switch`、`order_halt`、`risk_freeze`、`config_edit_preview/apply`、`approval/{approve,reject,verify}`、`script_approvals/*`、`script_preauth*`、`settings_notifications_test`、`connect/code`、`agent/chat`、`agent/ui_result`、`/mcp` | 账户归属由适配器检查；角色在处理函数内判定（管理员加密码、写角色，或 MCP 令牌等级与 Agent 的 MCP 等级封顶），各自的专项测试（`approval_api_test`、`script_preauth_api_test`、`order_halt_api_test`、`config_edit_test`、`connect_api_test`、`agent_api_test`、`mcp_*_test`）覆盖角色拒绝 | 无令牌 401、无授权账户 403 |
 
 开发 `/api/dev` 路由只有一个信任等级（机器所有者）：每个请求先过 `NewGuardedApp`（设置密码时全部要 Basic Auth，无密码时仅回环主机名；写请求与 WebSocket 升级强制同源），再由 `op.Fiber` 以 `base.OwnerPrincipal` 解析。`web/dev/route_audit_test.go` 遍历 `RegAPI` 注册的全部路由：`TestDevRoutesRequireAuthenticationAndSameOriginWrites` 断言无凭据或错误用户 401、带正确凭据的跨来源或 `Sec-Fetch-Site: cross-site` 写请求 403，`TestDevRoutesRefuseNonLoopbackAuthorityWithoutPassword` 断言无密码时非回环主机名 403。
@@ -1847,7 +1865,7 @@ binance,BTC/USDT:USDT,2022-01-01,5,0.001,0.0004
 
 | 最低级别 | 工具 | 写审批 `actions` 值 |
 | --- | --- | --- |
-| `read` | `get_bot_info`、`get_balance`、`get_account_snapshot`、`list_orders`、`get_performance`、`list_strat_jobs`、`get_config`、`tail_log`、`get_exec_status`、`get_hub_diagnostics`、`get_risk_summary`、`query_series`、`list_exchange_orders`、`list_incomes`、`get_exchange_symbols`、`get_private_exchange_data`、`get_operation`、`list_operations`、`get_inspect_result`、`get_order_detail`、`get_order_lifecycle`、`get_shutdown_progress`、`get_factor_state`、`get_trade_diagnostics`、`query_audit`、`list_approval_rules` | |
+| `read` | `get_bot_info`、`get_balance`、`get_account_snapshot`、`list_orders`、`get_performance`、`list_strat_jobs`、`get_config`、`tail_log`、`get_exec_status`、`get_hub_diagnostics`、`get_risk_summary`、`query_series`、`list_exchange_orders`、`list_incomes`、`get_exchange_symbols`、`get_private_exchange_data`、`get_operation`、`list_operations`、`get_inspect_result`、`get_order_detail`、`get_order_lifecycle`、`get_shutdown_progress`、`get_factor_state`、`get_trade_diagnostics`、`query_audit`、`list_approval_rules`、`get_advice_status`、`list_advice`、`score_advice` | |
 | `read` | 覆盖类读工具：`get_equity_curve`、`get_strategy_equity`、`get_today_stats`、`get_statistics`、`get_group_stats`、`get_task_pairs`、`get_exchange_positions`、`get_close_preview`、`get_trade_download`、`get_notification_status`、`get_kline`（见「Web UI 覆盖工具」） | |
 | `read` | `get_kill_switch` | |
 | `operate` | `trip_kill_switch` | |

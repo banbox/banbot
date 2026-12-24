@@ -19,6 +19,7 @@ import (
 	"github.com/banbox/banbot/pkg/sysx"
 	"github.com/banbox/banbot/web/approval"
 	"github.com/banbox/banbot/web/base"
+	"github.com/banbox/banbot/web/live/advice"
 	"github.com/banbox/banbot/web/live/common"
 	"github.com/banbox/banbot/web/live/dashboard"
 	"github.com/banbox/banbot/web/live/gwlink"
@@ -424,6 +425,13 @@ func (a *Attachment) PublishSeries(msg *dataspider.SeriesMsg) {
 	a.member.market.Observe(msg)
 	if hub := a.server.hub; hub != nil {
 		hub.PublishFrom(a.member.account, msg)
+	}
+}
+
+// BindAdvice gives the dashboard and MCP reads of the account the advice service of its runtime.
+func (a *Attachment) BindAdvice(svc advice.Service) {
+	if a != nil {
+		a.member.handlers.Advice.Bind(svc)
 	}
 }
 

@@ -157,6 +157,10 @@ api_server:
 
 工具失败时，`error.next` 给出建议的下一步（权限不足、限流、状态冲突、执行中、未找到等情况）。删除数据、平仓、停用或暂停、取消任务、启停部署的工具带 `destructiveHint` 标注，客户端可据此在调用前向你确认。标注只是提示，权限级别和审批仍由服务端执行。
 
+## AI 决策工具
+
+实盘机器人提供 `get_advice_status`、`list_advice`（传 `id` 读取单条决定的输入与原文）和 `score_advice`，均为 `read` 级并限定在请求账户。结果中模型撰写的文字是不可信数据。没有任何 MCP 工具能推送姿态。字段与规则见 [看板 API](../guide/dashboard_api.md#ai-决策)。
+
 ## 研究端破坏性操作的批准
 
 `apply_setup_config`、`delete_bt_reports`、`manage_strategy_file`（删除）、`run_data_maintenance`（全部动作）、`start_deploy`、`stop_deploy` 不会凭 MCP 客户端一句话执行：

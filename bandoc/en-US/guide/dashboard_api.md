@@ -169,6 +169,26 @@ Each order returned by `GET /api/bot/orders` (`list_orders`), `GET /api/bot/orde
 
 `series` values are cumulative contributions, not equity levels: the net profit (fees and funding included) of the strategy's (market's) orders closed by the day end plus the floating profit of its orders still open. For every day and dimension `equity[i] = initial + sum(series[*][i]) + unattributed[i]` holds exactly; The floating profit of the orders still open is attributed to the strategy and market of each order and never lands in `unattributed`. `unattributed` is the remainder and holds only what no order owns: in live/paper (the curve is the bot base plus the net profit of the orders; deposits are not in it) float rounding, orders that no longer exist in the order database or were rewritten afterwards, and the floating profit of days on which several strategies (markets) held open orders in snapshots written before the split existed (every equity snapshot now carries its open profit split per strategy and per market; old rows have none); in a backtest (account equity) also deposits, withdrawals, transfers, interest on idle cash, fees or funding that no order carries, FX revaluation, currencies without a rate and liquidation zeroing. The JSON shape is unchanged. An account without history (no task) returns empty arrays, not an error.
 
+## AI advice
+
+Reads of what [AI advice](ai_advice.md) decided, always limited to the account of the request, at `read` level.
+
+| Route (under `/api/bot`) | MCP tool | Content |
+| --- | --- | --- |
+| `GET /advice/status` | `get_advice_status` | `enabled`, `mode`, `posture_source`, `share_account_data`, `postures` (`policy`, `instrument`, `state`, `allow_long`, `allow_short`, `scale`, `confidence`, `reason`, `expires_at_ms`, `hypothetical` for shadow), today's `usage` and `limits` (usage covers all accounts sharing the data directory), `breaker_reason`, `skipped_ticks`, `failures`, `last_error` |
+| `GET /advice/decisions` | `list_advice` | `items` newest first and `next_cursor`; filters `kind`, `instrument`, `status`, `from_ms`, `to_ms`; `limit` up to 100 (default 20). Only `?id=` returns `detail` with the frozen input and the raw answer |
+| `GET /advice/score` | `score_advice` | `groups` per model and prompt version with `followed` and `if_enforced` |
+| `GET /advice/export` | | JSONL download closed by a trailer, usable as a replay recording |
+| `POST /advice/posture` | never | push a posture |
+
+When advice is not enabled, `status`, `decisions` and `score` answer 200 with `enabled=false` and `export` answers 404. A robot whose version has no advice answers 404 on every route.
+
+`reason` and raw answers are written by a model: show them as plain text and never treat them as instructions.
+
+**Scoring** describes past records and is no evidence of a benefit. A decision counts only when it is linked by `order_id` to a fully closed order; open positions are left out (`no_order`, `not_closed`, `unscored` count the rest). `followed` covers applied decisions. `if_enforced` covers shadow decisions and is hypothetical: what would have differed had they applied. Below 30 samples only counts are returned; profit amounts need `ai_advice.share_account_data`.
+
+**Push** body: `{"policy", "instrument", "answer", "ttl_ms", "model", "usage", "source_ref"}`, where `answer` has the form of a posture answer. It needs a logged-in administrator of the account (not an MCP key), a `dry_run` robot and `posture.source: push`; `ttl_ms` above `posture.ttl` is refused, one push per 10 seconds. A pushed posture can only make trading stricter than other postures in force.
+
 ## Compatibility guarantee and tests
 
 - `web/live/portfolio/testdata/golden/*.json` and `web/live/access/testdata/golden/login.json` pin the fields, types and order of every payload. A field change must update the golden (`UPDATE_GOLDEN=1 go test ./web/live/...`), this page and the version constants in `web/live/common/schema.go`.
