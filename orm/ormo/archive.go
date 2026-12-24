@@ -2,6 +2,7 @@ package ormo
 
 import (
 	"context"
+	"strings"
 
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banexg/errs"
@@ -10,6 +11,15 @@ import (
 // OdInfoArchiveKey marks a historical row written by ArchiveOrder with the
 // stable identity of the position it was projected from.
 const OdInfoArchiveKey = "archive_key"
+
+// ArchiveKeyAccount is the account named by an archive key ("venue|account|settlement|strategy|lot"), empty
+// without one.
+func ArchiveKeyAccount(key string) string {
+	if parts := strings.SplitN(key, "|", 3); len(parts) == 3 {
+		return parts[1]
+	}
+	return ""
+}
 
 // ArchiveOrder stores a finished order view as a new historical row of the
 // trades database and returns its row ID. It is the read-model sink for order

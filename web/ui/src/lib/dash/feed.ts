@@ -18,7 +18,9 @@ export const STALE_BARS = 3;
  * expects (its close around the clock), so closed market time does not count. Without any bar the bot's start
  * is used.
  */
-export function feedStale(feed?: FeedStatus | null): { ageMs: number; tfMs: number; noBar: boolean } | null {
+export function feedStale(
+	feed?: FeedStatus | null
+): { ageMs: number; tfMs: number; noBar: boolean } | null {
 	const tfMs = feed?.min_timeframe_ms ?? 0;
 	if (!feed || tfMs <= 0) return null;
 	const noBar = !feed.last_bar_ms;

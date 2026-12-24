@@ -189,6 +189,7 @@ func (h *Orders) tradeDiagnostics(ctx context.Context, account string, in tradeD
 		TaskID: h.TaskID(account), Status: 2, Limit: common.MaxSummaryOrders + 1,
 		Strategy: in.Strategy, EnterTag: in.EnterTag, ExitTag: in.ExitTag,
 		CloseAfter: in.StartMS, CloseBefore: in.EndMS, TimeFrame: in.Timeframe, Pairs: in.Symbols,
+		Account: h.HistoryAccount(account),
 	}
 	switch in.Side {
 	case "long":
@@ -217,5 +218,7 @@ func (h *Orders) tradeDiagnostics(ctx context.Context, account string, in tradeD
 	}
 	// drawdowns are in the base currency, as the profit statistics are; orders without a recorded settlement
 	// currency count as base currency
-	return ormo.SummarizeTradesIn(orders, h.Deps.BaseConv(account, orders)), nil
+	summary := ormo.SummarizeTradesIn(orders, h.Deps.BaseConv(account, orders))
+	summary.HistoryShared = h.Unattributed(orders...)
+	return summary, nil
 }

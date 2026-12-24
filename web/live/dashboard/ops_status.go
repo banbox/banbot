@@ -200,7 +200,8 @@ func (h *Dashboard) orderDetail(ctx context.Context, account string, in orderDet
 // orderLifecycleOut is the recorded lifecycle of a bot order; Events is one page.
 type orderLifecycleOut struct {
 	accountpkg.OrderLifecycle
-	NextCursor string `json:"next_cursor,omitempty"`
+	NextCursor    string `json:"next_cursor,omitempty"`
+	HistoryShared bool   `json:"history_shared_across_accounts,omitempty"`
 }
 
 func (o orderLifecycleOut) Next() string { return o.NextCursor }
@@ -247,7 +248,8 @@ func (h *Dashboard) orderLifecycle(ctx context.Context, account string, in order
 	}
 	page := slicePage(result.Events, offset, in.Limit)
 	result.Events = page.Items
-	return orderLifecycleOut{OrderLifecycle: result, NextCursor: page.NextCursor}, nil
+	return orderLifecycleOut{OrderLifecycle: result, NextCursor: page.NextCursor,
+		HistoryShared: h.HistoryShared() && order.Status >= ormo.InOutStatusFullExit && ormo.ArchiveKeyAccount(archiveKey) == ""}, nil
 }
 
 // slicePage returns the window of rows that starts at offset; the cursor of the next window is the end offset.

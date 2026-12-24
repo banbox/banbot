@@ -42,5 +42,8 @@ func (h *Core) LookupLifecycleOrder(ctx context.Context, account string, id int6
 		return ormo.IOrder{}, "", "", fiber.ErrNotFound
 	}
 	archived := ormo.InOutOrder{IOrder: order}
+	if owner := ormo.ArchiveKeyAccount(archived.GetInfoString(ormo.OdInfoArchiveKey)); h.HistoryShared() && owner != "" && owner != account {
+		return ormo.IOrder{}, "", "", fiber.ErrNotFound
+	}
 	return *order, archived.GetInfoString("shared_lot"), archived.GetInfoString(ormo.OdInfoArchiveKey), nil
 }

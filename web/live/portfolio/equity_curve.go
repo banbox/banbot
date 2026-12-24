@@ -50,6 +50,8 @@ type EquityCurveResp struct {
 	Available  equityAvailable `json:"available"`
 	Base       *float64        `json:"base,omitempty"`
 	Points     any             `json:"points"`
+	// HistoryShared says the curve of a dry-run bot with several accounts holds all of them.
+	HistoryShared bool `json:"history_shared_across_accounts,omitempty"`
 }
 
 func (h *Portfolio) EnvReal() bool {
@@ -57,7 +59,8 @@ func (h *Portfolio) EnvReal() bool {
 }
 
 func (h *Portfolio) ReadEquityCurve(ctx context.Context, account string, args EquityCurveArgs) (*EquityCurveResp, error) {
-	resp := &EquityCurveResp{Kind: args.Kind, IntervalMS: trader.EquityIntervalMS}
+	// snapshots are stored per task, so a shared history cannot be split by account
+	resp := &EquityCurveResp{Kind: args.Kind, IntervalMS: trader.EquityIntervalMS, HistoryShared: h.HistoryShared()}
 	in, err := trader.CollectEquityInputs(ctx, h.Deps, account, true)
 	if err != nil {
 		// The stored history is still readable without a live reading.

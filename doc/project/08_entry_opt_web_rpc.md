@@ -809,6 +809,8 @@ binance,BTC/USDT:USDT,2022-01-01,5,0.001,0.0004
 
 **多账户**
 
+**dry_run 多账户的历史**：模拟盘各账户共用订单库的同一任务（`real` 账户按 `名称/账户` 分任务）。按账户读历史时（`common.Core.HistoryShared`/`HistoryAccount`：非实盘且多于一个账户），归档行按 `archive_key` 中的账户过滤（`GetOrdersArgs.Account`）：`orders`/`order_detail`/Agent 订单读取、`order_lifecycle`、`trade_summary`、`today_num`、`statistics`、`task_pairs`、`group_sta`、`performance`；没有 `archive_key` 的行无法归属，保留并置 `history_shared_across_accounts`（订单列表逐项）。权益快照只按任务存储，`equity_curve` 与 `strategy_equity` 无法拆分，整体置该标志。页面据此显示“历史共用”提示（`web/ui/src/lib/dash/SharedHistory.svelte`）。
+
 每个账户有自己的 runtime 配置。`mixedLiveAccountConfig` 经 `config.CopyNotifications` 带入通知段：`type: telegram` 渠道（一个 bot token 在一个进程内只能有一个命令监听）只保留给第一个可交易账户（排除 `NoTrade` 后按账户名排序最小者；只有一个账户时即该账户），其他账户去掉并告警（它们的消息不经 Telegram）；监听服务进程内全部账户：`runtime.Process` 持有 `channel.Directory`（账户名到该运行时的订单/钱包/脚本/`Core` 的登记，运行时关闭即撤销），每个运行时的通知会话把自己的账户登记进去，Telegram 的 `orders()`/`wallets()`/脚本/暂停状态均按所选账户路由到对应运行时，`/account` 列出目录中的账户、`/switch` 选择；有多个账户且未选择时 `closeOrders`/`closeAllOrders`/`disableTrading`/`enableTrading`/`/script_off` 被 `chosenAccountNeeded` 拒绝（`TestTelegramCommandsRouteToTheNamedAccount`）；wework、mail 等仅出站渠道对每个账户都启用。守卫：`TestMixedLiveAccountConfigCarriesNotificationsSingleAccount`、`TestMixedLiveAccountConfigTelegramOnlyOnFirstOfSeveralAccounts`。
 
 **维护任务**

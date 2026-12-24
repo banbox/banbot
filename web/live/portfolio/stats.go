@@ -101,6 +101,7 @@ type todayStats struct {
 	DayDonePft    float64 `json:"dayDonePft"`
 	DayOpenNum    int     `json:"dayOpenNum"`
 	DayOpenPft    float64 `json:"dayOpenPft"`
+	HistoryShared bool    `json:"history_shared_across_accounts,omitempty"`
 	// FxUnavailable lists currencies without a rate; their profit is not in the sums.
 	FxUnavailable []string `json:"fxUnavailable"`
 }
@@ -128,6 +129,7 @@ func (h *Portfolio) todayStatsCore(ctx context.Context, acc string) (*todayStats
 	taskId := h.TaskID(acc)
 	dayDoneNum := 0
 	dayDonePft := float64(0)
+	var today []*ormo.InOutOrder
 	if taskId > 0 {
 		sess, conn, err := h.OrderConn(false)
 		if err != nil {
@@ -137,13 +139,13 @@ func (h *Portfolio) todayStatsCore(ctx context.Context, acc string) (*todayStats
 		orders, err := sess.GetOrders(ctx, ormo.GetOrdersArgs{
 			TaskID:      taskId,
 			Status:      2, // 已完成状态
+			Account:     h.HistoryAccount(acc),
 			CloseAfter:  nowMS - common.TradingDayLookbackMS,
 			CloseBefore: nowMS,
 		})
 		if err != nil {
 			return nil, err
 		}
-		var today []*ormo.InOutOrder
 		for _, od := range orders {
 			if common.OnCurrentTradingDay(h.OrderCalendar(od), od.RealExitMS(), nowMS) {
 				today = append(today, od)
@@ -157,6 +159,7 @@ func (h *Portfolio) todayStatsCore(ctx context.Context, acc string) (*todayStats
 	res := &todayStats{SchemaVersion: common.SchemaTodayStats, Running: taskId > 0, DayDoneNum: dayDoneNum, DayDonePft: dayDonePft, DayOpenNum: dayOpenNum, DayOpenPft: dayOpenPft}
 	// profits are in the base currency; these currencies have no rate and are not in the sums
 	res.FxUnavailable = fxMissing
+	res.HistoryShared = h.Unattributed(today...)
 	if res.FxUnavailable == nil {
 		res.FxUnavailable = []string{}
 	}
@@ -165,6 +168,7 @@ func (h *Portfolio) todayStatsCore(ctx context.Context, acc string) (*todayStats
 
 // accountStatistics is the whole-history statistics of the bot orders of an account.
 type accountStatistics struct {
+	HistoryShared     bool             `json:"history_shared_across_accounts,omitempty"`
 	SchemaVersion     int              `json:"schema_version"`
 	FxUnavailable     []string         `json:"fxUnavailable"`
 	DoneProfitMean    float64          `json:"doneProfitMean"`
@@ -225,11 +229,13 @@ func (h *Portfolio) statisticsCore(ctx context.Context, acc string) (*accountSta
 	defer conn.Close()
 	taskId := h.TaskID(acc)
 	orders, err := sess.GetOrders(ctx, ormo.GetOrdersArgs{
-		TaskID: taskId,
+		TaskID:  taskId,
+		Account: h.HistoryAccount(acc),
 	})
 	if err != nil {
 		return nil, err
 	}
+	historyShared := h.Unattributed(orders...)
 	// an execution-backed runtime stores closed orders only: add its open projections like /orders does
 	if h.OrderReadExecutionBacked(acc) {
 		projected, err := h.projectedOpenOrders(ctx, acc, newBotOrderFilter(BotOrderArgs{}, false), BotOrderArgs{})
@@ -350,6 +356,7 @@ func (h *Portfolio) statisticsCore(ctx context.Context, acc string) (*accountSta
 	}
 	return &accountStatistics{
 		SchemaVersion:     common.SchemaStatistics,
+		HistoryShared:     historyShared,
 		FxUnavailable:     fxUnavailable,
 		DoneProfitMean:    doneProfitMean,
 		DoneProfitPctMean: doneProfitRateSum / float64(max(1, doneNum)) * 100,
@@ -391,6 +398,7 @@ type taskPairsArgs struct {
 type taskPairsOut struct {
 	SchemaVersion int      `json:"schema_version"`
 	Pairs         []string `json:"pairs"`
+	HistoryShared bool     `json:"history_shared_across_accounts,omitempty"`
 }
 
 func (h *Portfolio) taskPairsCore(ctx context.Context, acc string, data taskPairsArgs) (*taskPairsOut, error) {
@@ -403,6 +411,9 @@ func (h *Portfolio) taskPairsCore(ctx context.Context, acc string, data taskPair
 	if data.Stop == 0 {
 		data.Stop = math.MaxInt64
 	}
+	if account := h.HistoryAccount(acc); account != "" {
+		return h.accountTaskPairs(ctx, sess, taskId, account, data)
+	}
 	pairs, pairsErr := sess.GetTaskPairs(ctx, ormo.GetTaskPairsParams{
 		TaskID:    taskId,
 		EnterAt:   data.Start,
@@ -412,6 +423,23 @@ func (h *Portfolio) taskPairsCore(ctx context.Context, acc string, data taskPair
 		return nil, pairsErr
 	}
 	return &taskPairsOut{SchemaVersion: common.SchemaTaskPairs, Pairs: pairs}, nil
+}
+
+// accountTaskPairs is GetTaskPairs of one account of a shared history.
+func (h *Portfolio) accountTaskPairs(ctx context.Context, sess *ormo.Queries, taskID int64, account string, data taskPairsArgs) (*taskPairsOut, error) {
+	out := &taskPairsOut{SchemaVersion: common.SchemaTaskPairs, Pairs: []string{}}
+	orders, err := sess.GetOrders(ctx, ormo.GetOrdersArgs{TaskID: taskID, Account: account})
+	if err != nil {
+		return nil, err
+	}
+	for _, od := range orders {
+		if od.EnterAt >= data.Start && od.EnterAt <= data.Stop && !slices.Contains(out.Pairs, od.Symbol) {
+			out.Pairs = append(out.Pairs, od.Symbol)
+		}
+	}
+	slices.Sort(out.Pairs)
+	out.HistoryShared = h.Unattributed(orders...)
+	return out, nil
 }
 
 type GroupItem struct {
@@ -550,6 +578,7 @@ type GroupStaPage struct {
 	SchemaVersion int         `json:"schema_version"`
 	Items         []*GroupSta `json:"items"`
 	NextCursor    string      `json:"next_cursor,omitempty"`
+	HistoryShared bool        `json:"history_shared_across_accounts,omitempty"`
 }
 
 // Next implements op.Cursorer.
@@ -578,6 +607,7 @@ func (h *Portfolio) groupStaCore(ctx context.Context, acc string, data groupStat
 		CloseBefore: endMS,
 		EnterTag:    data.EnterTag,
 		ExitTag:     data.ExitTag,
+		Account:     h.HistoryAccount(acc),
 	})
 	if err != nil {
 		return nil, err
@@ -602,7 +632,7 @@ func (h *Portfolio) groupStaCore(ctx context.Context, acc string, data groupStat
 			MaxTime:   maxTime,
 		})
 	}
-	return &GroupStaPage{SchemaVersion: common.SchemaGroupStats, Items: staList}, nil
+	return &GroupStaPage{SchemaVersion: common.SchemaGroupStats, Items: staList, HistoryShared: h.Unattributed(orders...)}, nil
 }
 
 // accountDrawdown is the deepest daily drawdown (ratio, amount) of an account. The starting balance is the

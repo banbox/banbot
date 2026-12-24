@@ -2,6 +2,8 @@ package live
 
 import (
 	"context"
+	"io"
+	"net/http/httptest"
 	"path/filepath"
 	"testing"
 
@@ -56,4 +58,18 @@ func (f *historyFixture) archive(t *testing.T, account, lot string, profit float
 		t.Fatalf("archive %s/%s: %d %v", account, lot, id, err)
 	}
 	return id
+}
+
+// doReqAs is doReq for a selected account.
+func doReqAs(t *testing.T, app *fiber.App, method, url, account string) (int, string) {
+	t.Helper()
+	req := httptest.NewRequest(method, url, nil)
+	req.Header.Set("X-Account", account)
+	resp, err := app.Test(req, 120000)
+	if err != nil {
+		t.Fatalf("%s %s: %v", method, url, err)
+	}
+	defer resp.Body.Close()
+	data, _ := io.ReadAll(resp.Body)
+	return resp.StatusCode, string(data)
 }

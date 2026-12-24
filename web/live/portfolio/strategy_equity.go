@@ -52,5 +52,7 @@ func (h *Portfolio) ReadStrategyEquity(ctx context.Context, account string, args
 	if cerr != nil {
 		return nil, cerr
 	}
+	// the snapshots behind the curve are stored per task, so neither they nor its orders are split by account
+	out.HistoryShared = h.HistoryShared()
 	return out, nil
 }

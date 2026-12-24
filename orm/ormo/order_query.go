@@ -129,6 +129,8 @@ type GetOrdersArgs struct {
 	Limit       int
 	AfterID     int // position means after; negative means before
 	MaxRows     int // Fail above this many matching parent rows or twice as many exchange rows.
+	// Account leaves out the rows whose archive key names another account; rows without a key are kept.
+	Account string
 
 	Status  int // 0 represents all, 1 represents open interest, 2 represents historical orders 0表示所有，1表示未平仓，2表示历史订单
 	OrderBy string
@@ -217,6 +219,13 @@ func iorderQuery(args GetOrdersArgs) (string, []interface{}) {
 	if args.ExitTag != "" {
 		b.WriteString(fmt.Sprintf("and exit_tag=$%v ", len(sqlParams)+1))
 		sqlParams = append(sqlParams, args.ExitTag)
+	}
+	if args.Account != "" {
+		// the key is "venue|account|settlement|strategy|lot" (see ArchiveKeyAccount)
+		n := len(sqlParams) + 1
+		key := "case when json_valid(info) then json_extract(info,'$." + OdInfoArchiveKey + "') end"
+		b.WriteString(fmt.Sprintf(" and coalesce(substr(%[1]s, instr(%[1]s,'|')+1, length($%[2]v)+1), $%[2]v||'|') = $%[2]v||'|' ", key, n))
+		sqlParams = append(sqlParams, args.Account)
 	}
 	if args.OrderBy == "" {
 		args.OrderBy = "id desc"

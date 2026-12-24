@@ -49,6 +49,7 @@ export interface InOutOrder extends IOrder {
 	info?: Record<string, any>;
 	curPrice?: number;
 	order_ref?: string;
+	history_shared_across_accounts?: boolean;
 	enter_intent?: LegIntent;
 	exit_intent?: LegIntent;
 }

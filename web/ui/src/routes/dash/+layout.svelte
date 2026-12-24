@@ -411,7 +411,10 @@
 					</div>
 				{/if}
 				{#if stale && !unreachableSince}
-					<div class="alert alert-warning alert-soft rounded-none py-2 text-[0.8125rem]" role="alert">
+					<div
+						class="alert alert-warning alert-soft rounded-none py-2 text-[0.8125rem]"
+						role="alert"
+					>
 						{(stale.noBar ? m.ux24_no_bar : m.ux24_stale_data)({
 							minutes: Math.floor(stale.ageMs / 60_000),
 							tf: +(stale.tfMs / 60_000).toFixed(2)

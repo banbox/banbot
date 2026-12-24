@@ -12,6 +12,7 @@
 	import { alerts } from '$lib/stores/alerts';
 	import Modal from '$lib/kline/Modal.svelte';
 	import { fmtTime as formatTime, parseInputTime, fmtDateStr } from '$lib/dateutil';
+	import SharedHistory from '$lib/dash/SharedHistory.svelte';
 	import { InOutOrderDetail, ExgOrderDetail, ExgPositionDetail } from '$lib/order';
 	import type { InOutOrder, BanExgOrder, Position } from '$lib/order';
 	import TradeSummary from '$lib/order/TradeSummary.svelte';
@@ -34,7 +35,7 @@
 		DateTimeInput,
 		Disclosure
 	} from '$lib/ui';
-	import { acc, ctx } from '$lib/dash/store';
+	import { acc } from '$lib/dash/store';
 	import { holdsRole } from '$lib/dash/roles';
 	import { closeAmount } from '$lib/dash/close-amount';
 	import { needsOrderRefresh, orderPageQuery, type OrderQuery } from '$lib/dash/order-query';
@@ -119,6 +120,8 @@
 	let privateData = $state<'loading' | 'hub' | 'ready' | 'error'>('loading');
 	let privateRetry = $state(0);
 	let detailExchange = $state('');
+	let summaryShared = $state(false);
+	let lifecycleShared = $state(false);
 	let selectedOrder = $state<InOutOrder | null>(null);
 	const setAgentContext = getContext<SetAgentContext | undefined>(agentContext);
 	$effect(() => {
@@ -220,6 +223,7 @@
 			if (account !== $acc) return [];
 			if (result.code !== 200) throw new Error(result.msg);
 			events.push(...(result.events ?? []));
+			lifecycleShared = !!result.history_shared_across_accounts;
 			cursor = result.next_cursor || undefined;
 		} while (cursor);
 		return events;
@@ -230,7 +234,7 @@
 		const stopMs = parseInputTime(search.stopMs);
 		if (Number.isNaN(startMs) || Number.isNaN(stopMs))
 			return { code: 400, msg: m.invalid_input_time() };
-		return getAccApi('/trade_summary', {
+		const summary = await getAccApi('/trade_summary', {
 			symbols: search.symbols
 				? search.symbols
 						.split(',')
@@ -242,6 +246,8 @@
 			start_ms: startMs || undefined,
 			end_ms: stopMs || undefined
 		});
+		summaryShared = !!summary.history_shared_across_accounts;
+		return summary;
 	}
 
 	async function loadData(page: number) {
@@ -853,9 +859,11 @@
 	{/if}
 
 	{#if tabName === 'bot'}
-		{#if $acc.env === 'dry_run' && $ctx.accounts.filter((item) => item.url === $acc.url).length > 1}
-			<p class="text-xs bb-muted">{m.ux23_shared_history()}</p>
-		{/if}
+		<SharedHistory
+			show={summaryShared ||
+				lifecycleShared ||
+				banodList.some((od) => od.history_shared_across_accounts)}
+		/>
 		<Panel title={m.bot_orders()} flush>
 			{#snippet toolbar()}
 				<form
@@ -1600,7 +1608,9 @@
 									<td class="num">
 										{fmtAmount(row.quantity)}
 										{#if row.quantity_unit}<span class="bb-subtle"
-												>{row.quantity_unit === 'contract' ? m.ux24_unit_contract() : row.quantity_unit}</span
+												>{row.quantity_unit === 'contract'
+													? m.ux24_unit_contract()
+													: row.quantity_unit}</span
 											>{/if}
 									</td>
 									<td class="num">

@@ -1,9 +1,10 @@
 <script lang="ts">
+	import SharedHistory from '$lib/dash/SharedHistory.svelte';
 	import { displayTimezone } from '$lib/stores/timezone';
 	import { onMount } from 'svelte';
 	import * as m from '$lib/paraglide/messages.js';
 	import { getAccApi, postAccApi } from '$lib/netio';
-	import { acc, ctx } from '$lib/dash/store';
+	import { acc } from '$lib/dash/store';
 	import { holdsRole } from '$lib/dash/roles';
 	import OperationReceiptView from '$lib/dash/OperationReceipt.svelte';
 	import {
@@ -304,6 +305,8 @@
 	let curveCurrency = $state('');
 	let curveState = $state<CurveState>('loading');
 	let curveAccount = '';
+	let statsShared = $state(false);
+	let curveShared = $state(false);
 	let curveRequest = 0;
 	let curveLoadedAt: Partial<Record<EquityKind, number>> = {};
 	let curveTimer: ReturnType<typeof setTimeout> | undefined;
@@ -385,6 +388,7 @@
 		}
 		curveLoadedAt[kind] = Date.now();
 		curvePoints = curve.points;
+		curveShared = !!response.history_shared_across_accounts;
 		curveCurrency = curve.currency;
 		curveState = 'ready';
 	}
@@ -429,6 +433,7 @@
 						getAccApi('/statistics').then((response) => {
 							if (isCurrent() && response.code === 200) {
 								Object.assign(data, response);
+								statsShared = !!response.history_shared_across_accounts;
 								statsLoaded = true;
 							}
 						})
@@ -494,9 +499,7 @@
 		{/snippet}
 	</PageHeader>
 	<ConnectHint live={true} />
-	{#if $acc.env === 'dry_run' && $ctx.accounts.filter((item) => item.url === $acc.url).length > 1}
-		<p class="text-xs bb-muted">{m.ux23_shared_history()}</p>
-	{/if}
+	<SharedHistory show={statsShared || curveShared} />
 
 	<nav class="bb-health" aria-label={m.dashm_health()}>
 		{#each checks as check (check.key)}

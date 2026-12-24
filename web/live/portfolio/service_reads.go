@@ -66,6 +66,8 @@ type BotOrder struct {
 	// OrderRef is the identity of the position that survives the close: the ledger lot of the open projection,
 	// which the archived row keeps while its database ID differs. Empty for orders without a lot.
 	OrderRef string `json:"order_ref,omitempty"`
+	// HistoryShared is set on a closed row of a shared dry-run history that names no account.
+	HistoryShared bool `json:"history_shared_across_accounts,omitempty"`
 }
 
 // NewBotOrder wraps od with its mark price and leg intents.
@@ -182,6 +184,7 @@ func (h *Portfolio) ReadBotOrders(ctx context.Context, acc string, data BotOrder
 		AfterID:     data.AfterID,
 		EnterTag:    data.EnterTag,
 		ExitTag:     data.ExitTag,
+		Account:     h.HistoryAccount(acc),
 	}
 	// A nonpositive task ID does not identify this account's history.
 	var orders []*ormo.InOutOrder
@@ -223,13 +226,13 @@ func (h *Portfolio) ReadBotOrders(ctx context.Context, acc string, data BotOrder
 			od.QuoteCost = od.Notional(od.Enter.Average, od.Enter.Filled)
 		}
 		od.NanInfTo(0)
-		ref := od.GetInfoString("shared_lot")
+		ref, shared := od.GetInfoString("shared_lot"), h.Unattributed(od)
 		if h.GatewayRead {
 			// Order info is an open-ended strategy metadata map.
 			od.Info = nil
 		}
 		row := NewBotOrder(od, price)
-		row.OrderRef = ref
+		row.OrderRef, row.HistoryShared = ref, shared
 		odList = append(odList, row)
 	}
 	if scoped {
@@ -468,7 +471,8 @@ type performance struct {
 	// empty window gives zero counts.
 	Total *GroupItem `json:"total"`
 	// Durations is the mean holding time (seconds) of the winning, draw and losing closed orders of the request.
-	Durations *HoldDurations `json:"durations"`
+	Durations     *HoldDurations `json:"durations"`
+	HistoryShared bool           `json:"history_shared_across_accounts,omitempty"`
 }
 
 func (h *Portfolio) readPerformance(ctx context.Context, acc string, data performanceArgs, location *time.Location, requireTask bool) (*performance, error) {
@@ -487,6 +491,7 @@ func (h *Portfolio) readPerformance(ctx context.Context, acc string, data perfor
 		Status:      2,
 		CloseAfter:  data.Start,
 		CloseBefore: data.Stop,
+		Account:     h.HistoryAccount(acc),
 	}
 	if h.GatewayRead {
 		query.MaxRows = gateway.MaxPerformanceRows
@@ -518,7 +523,7 @@ func (h *Portfolio) readPerformance(ctx context.Context, acc string, data perfor
 	exitTags := groupOrders(orders, func(od *ormo.InOutOrder) string {
 		return od.ExitTag
 	})
-	return &performance{SchemaVersion: common.SchemaPerformance, Items: res, Enters: enterTags, Exits: exitTags, Total: groupTotal(orders), Durations: holdDurations(orders)}, nil
+	return &performance{SchemaVersion: common.SchemaPerformance, Items: res, Enters: enterTags, Exits: exitTags, Total: groupTotal(orders), Durations: holdDurations(orders), HistoryShared: h.Unattributed(orders...)}, nil
 }
 
 type performanceArgs struct {

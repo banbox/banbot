@@ -1,4 +1,5 @@
 <script lang="ts">
+	import SharedHistory from '$lib/dash/SharedHistory.svelte';
 	import { leverageText } from '$lib/dash/account-snapshot';
 	import { getContext, untrack } from 'svelte';
 	import { agentContext, type SetAgentContext } from '$lib/agent/api';
@@ -210,6 +211,8 @@
 		});
 	}
 
+	let ordersShared = $state(false);
+	let groupShared = $state(false);
 	let ordersRequest = 0;
 	let drawRequest = 0;
 	async function loadOrders() {
@@ -227,6 +230,9 @@
 		if (request !== ordersRequest) return;
 		if (rsp.code === 200) {
 			tradeList = rsp.items ?? [];
+			ordersShared = tradeList.some(
+				(od) => (od as { history_shared_across_accounts?: boolean }).history_shared_across_accounts
+			);
 			jobCursors = [
 				...jobCursors.slice(0, Math.max(job.page, 1)),
 				...(rsp.next_cursor ? [rsp.next_cursor as string] : [])
@@ -282,6 +288,7 @@
 
 		if (rsp.code === 200) {
 			groupStats = rsp.items ?? [];
+			groupShared = !!rsp.history_shared_across_accounts;
 		}
 	}
 
@@ -527,6 +534,7 @@ ${m.holding()}: ${fmtDuration(Math.max(0, exitMS - enterMS) / 1000)}`;
 					<Icon name="double-left" class="size-4" />
 				</button>
 			</header>
+			<div class="px-3 empty:hidden"><SharedHistory show={ordersShared || groupShared} /></div>
 			<form
 				class="grid grid-cols-2 gap-x-2 gap-y-2 border-b border-base-300 p-3"
 				onsubmit={(e) => {

@@ -1,4 +1,5 @@
 <script lang="ts">
+	import SharedHistory from '$lib/dash/SharedHistory.svelte';
 	import { displayTimezone } from '$lib/stores/timezone';
 	import { tick, untrack } from 'svelte';
 	import { acc } from '$lib/dash/store';
@@ -157,6 +158,7 @@
 			alerts.error(rsp.msg || m.ui_load_failed());
 			return;
 		}
+		statsShared = !!rsp.history_shared_across_accounts;
 		totals = perfTotals(rsp.total);
 		dataList.splice(0, dataList.length, ...(rsp.items ?? []));
 		exitTags.splice(0, exitTags.length, ...(rsp.exits ?? []));
@@ -164,11 +166,15 @@
 		enterTags.splice(0, enterTags.length, ...(rsp.enters ?? []));
 	}
 
+	let statsShared = $state(false);
+	let pairsShared = $state(false);
+
 	async function loadPairs() {
 		const times = timeFilters($displayTimezone);
 		if (!times) return;
 		const rsp = await getAccApi('/task_pairs', times);
 		allPairs = rsp.pairs ?? [];
+		pairsShared = !!rsp.history_shared_across_accounts;
 		if (selectedPairs.length === 0) {
 			selectedPairs = [...allPairs];
 		}
@@ -297,6 +303,7 @@
 			{/each}
 		</div>
 	</PageHeader>
+	<SharedHistory show={statsShared || pairsShared} />
 
 	<div class="bb-toolbar">
 		<label class="input input-sm w-60 max-w-full">
