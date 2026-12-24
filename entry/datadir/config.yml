@@ -88,7 +88,6 @@ venues:
         taker: 0.0005
         maker: 0.0002
 database:
-  retention: all
   max_pool_size: 50
   auto_create: true
   migrate: false # true allows upgrade steps that delete or rename data; see `banbot tool db-migrate --plan`

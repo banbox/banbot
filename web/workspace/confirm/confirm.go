@@ -9,6 +9,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -27,16 +28,21 @@ const (
 
 	// URLBase is the Web UI address of a pending confirmation, relative to the server.
 	URLBase = "/ai#confirm="
+	// maxClients bounds the names shown on one item.
+	maxClients = 160
 )
 
 // Item is one confirmation as the Web UI shows it.
 type Item struct {
-	ID          string         `json:"id"`
-	Tool        string         `json:"tool"`
-	Status      string         `json:"status"`
-	Preview     map[string]any `json:"preview"`
-	CreatedAtMS int64          `json:"created_at_ms"`
-	ExpiresAtMS int64          `json:"expires_at_ms"`
+	ID     string `json:"id"`
+	Tool   string `json:"tool"`
+	Status string `json:"status"`
+	// Client names who asked; ClientVerified means it is the label of the API key, not a self-reported name.
+	Client         string         `json:"client,omitempty"`
+	ClientVerified bool           `json:"client_verified,omitempty"`
+	Preview        map[string]any `json:"preview"`
+	CreatedAtMS    int64          `json:"created_at_ms"`
+	ExpiresAtMS    int64          `json:"expires_at_ms"`
 }
 
 type entry struct {
@@ -50,6 +56,8 @@ type Store struct {
 	mu      sync.Mutex
 	enabled bool
 	items   map[string]*entry
+	// base is the address of the Web UI, such as http://127.0.0.1:8000.
+	base string
 	// now replaces the clock in tests.
 	now func() time.Time
 }
@@ -65,6 +73,21 @@ func (s *Store) Enabled() bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.enabled
+}
+
+// SetBaseURL sets the address of the Web UI that links to a confirmation; it comes from the server's own
+// listen settings, never from a request.
+func (s *Store) SetBaseURL(base string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.base = base
+}
+
+// URL is the Web UI link of a confirmation, relative when the address is unknown.
+func (s *Store) URL(id string) string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.base + URLBase + id
 }
 
 // SetClock replaces the clock; nil restores the system clock.
@@ -88,6 +111,11 @@ func Digest(v any) (string, error) {
 // current state of the target and the preview shown to the person. An identical request that is still
 // live returns the same item.
 func (s *Store) Request(tool string, args, state any, preview map[string]any) (Item, error) {
+	return s.RequestBy(mcp.Caller{}, tool, args, state, preview)
+}
+
+// RequestBy is Request with the client that asks, which the person sees.
+func (s *Store) RequestBy(caller mcp.Caller, tool string, args, state any, preview map[string]any) (Item, error) {
 	argsDigest, err := Digest(args)
 	if err != nil {
 		return Item{}, err
@@ -105,6 +133,7 @@ func (s *Store) Request(tool string, args, state any, preview map[string]any) (I
 			if e.Status == statusRejected {
 				return Item{}, rejected()
 			}
+			e.addClient(caller)
 			return e.Item, nil
 		}
 	}
@@ -113,12 +142,27 @@ func (s *Store) Request(tool string, args, state any, preview map[string]any) (I
 			Retryable: true, RetryAfterMS: TTL.Milliseconds(), Next: "Ask the user to approve or reject the waiting confirmations in the Web UI, or wait for them to expire."}
 	}
 	e := &entry{Item: Item{ID: rand.Text(), Tool: tool, Status: StatusPending, Preview: preview,
-		CreatedAtMS: now.UnixMilli(), ExpiresAtMS: now.Add(TTL).UnixMilli()}, args: argsDigest, state: stateDigest}
+		CreatedAtMS: now.UnixMilli(), ExpiresAtMS: now.Add(TTL).UnixMilli(), Client: caller.Name, ClientVerified: caller.Verified},
+		args: argsDigest, state: stateDigest}
 	if s.items == nil {
 		s.items = make(map[string]*entry)
 	}
 	s.items[e.ID] = e
 	return e.Item, nil
+}
+
+// addClient records another client asking for the identical call, so the person sees every requester.
+func (e *entry) addClient(caller mcp.Caller) {
+	if caller.Name == "" || slices.Contains(strings.Split(e.Client, ", "), caller.Name) {
+		return
+	}
+	names := caller.Name
+	if e.Client != "" {
+		names = e.Client + ", " + caller.Name
+	}
+	if len([]rune(names)) <= maxClients {
+		e.Client, e.ClientVerified = names, e.ClientVerified && caller.Verified
+	}
 }
 
 // Redeem consumes an approved confirmation of exactly this call. state reads the current target; a
@@ -219,7 +263,7 @@ func (s *Store) lookup(id, tool, argsDigest string) (*entry, error) {
 		return nil, rejected()
 	case e.Status != StatusApproved:
 		return nil, &mcp.ToolError{Code: mcp.CodeForbidden, Stage: "confirmation", Field: "confirm_id", Reason: "the user has not approved this confirmation yet",
-			Next: "Ask the user to approve it in the Banbot Web UI at " + URLBase + id + ", then repeat the identical call."}
+			Next: "Ask the user to approve it in the Banbot Web UI at " + s.base + URLBase + id + ", then repeat the identical call."}
 	}
 	return e, nil
 }

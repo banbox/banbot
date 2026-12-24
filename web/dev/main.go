@@ -96,6 +96,7 @@ func runWebWithFactory(ag *CmdArgs, factory ServerFactory) error {
 		}
 		server.Sched.Start()
 	}
+	server.McpWrites.Confirms.SetBaseURL(selfURL(ag.Host, ag.Port))
 	app := base.NewGuardedApp(ag.Password)
 	if !server.SetupOnly {
 		defer devapi.MountMarket(app, server.Data, server.DataDir())()
@@ -122,6 +123,15 @@ func runWebWithFactory(ag *CmdArgs, factory ServerFactory) error {
 		devapi.OpenOnListen(app, openURL, openBrowser, server.Logger())
 	}
 	return base.ListenWithContext(server.Ctx, app, net.JoinHostPort(strings.Trim(ag.Host, "[]"), strconv.Itoa(ag.Port)))
+}
+
+// selfURL is the address of this server's Web UI as its listen settings give it.
+func selfURL(host string, port int) string {
+	host = strings.Trim(host, "[]")
+	if ip := net.ParseIP(host); host == "" || ip.IsUnspecified() {
+		host = "127.0.0.1"
+	}
+	return "http://" + net.JoinHostPort(host, strconv.Itoa(port))
 }
 
 var openBrowser = cliui.OpenBrowser

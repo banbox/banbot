@@ -74,14 +74,14 @@ func (s *Store) Ask(ctx context.Context, c Call) (*Prompt, error) {
 	if err != nil {
 		return nil, err
 	}
-	item, err := s.Request(c.Tool, c.Args, state, preview)
+	item, err := s.RequestBy(mcp.CallerFrom(ctx), c.Tool, c.Args, state, preview)
 	if err != nil {
 		return nil, err
 	}
-	url := URLBase + item.ID
+	url := s.URL(item.ID)
 	return &Prompt{ID: item.ID, URL: url, ExpiresAtMS: item.ExpiresAtMS, Preview: preview,
 		Next: "Nothing was changed. Ask the user to review and approve this in the Banbot Web UI at " + url +
-			" (a path on the `bot web` address). After they approve, repeat the identical call with confirm_id. You cannot approve it yourself."}, nil
+			". After they approve, repeat the identical call with confirm_id. You cannot approve it yourself."}, nil
 }
 
 // Run consumes the approval of the call just before it executes. Call it inside the idempotent section, so a

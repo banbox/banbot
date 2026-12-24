@@ -10,6 +10,7 @@
 	import type { DevListConfirmsOutput } from '$lib/api.gen';
 	import { Notice, Panel } from '$lib/ui';
 	import { formatCountdown } from './connect';
+	import { countPending, pendingConfirms } from './pending';
 
 	type Item = NonNullable<DevListConfirmsOutput['items']>[number];
 
@@ -70,6 +71,7 @@
 		const res = await getApi('/dev/confirms');
 		if (res.code !== 200) return;
 		items = (res as unknown as DevListConfirmsOutput).items ?? [];
+		pendingConfirms.set(countPending(items));
 		loaded = true;
 	}
 
@@ -116,6 +118,13 @@
 							<code class="ml-2 text-label bb-muted">{item.tool}</code>
 						</h3>
 						<p class="m-0 mt-1 text-label bb-muted">{m.ux3_cfm_source()}</p>
+						{#if item.client}
+							<p class="m-0 mt-1 text-label break-words">
+								{item.client_verified
+									? m.ux5_cfm_client({ name: item.client })
+									: m.ux5_cfm_client_reported({ name: item.client })}
+							</p>
+						{/if}
 						<dl class="my-2 grid gap-x-4 gap-y-1 sm:grid-cols-[max-content_minmax(0,1fr)]">
 							{#each fields(item.preview) as [name, value] (name)}
 								<dt class="bb-muted">{fieldLabel(name)}</dt>

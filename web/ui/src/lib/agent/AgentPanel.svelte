@@ -71,6 +71,10 @@
 	let retentionDays = $state(0);
 	let followTasks = $state(false);
 	let dailyCheck = $state(false);
+	// Submitted tasks of this conversation that finish without a follow-up unless one is asked for.
+	const waiting = $derived(
+		canFollow && !followTasks ? (sessions.find((item) => item.id === sessionID)?.tasks ?? []) : []
+	);
 	const selected = $derived(models.find((item) => item.name === (model || defaultModel)));
 	const shareTradingData = $derived(
 		serverSharing && (selected ? selected.share_trading_data : serverSharing.trading)
@@ -283,7 +287,11 @@
 		void scroll();
 	}
 
-	async function change(value: { follow_tasks?: boolean; daily_check?: boolean }) {
+	async function change(value: {
+		follow_tasks?: boolean;
+		daily_check?: boolean;
+		follow_task_id?: number;
+	}) {
 		if (!sessionID) return;
 		try {
 			await updateSession(live, sessionID, value);
@@ -982,6 +990,25 @@
 				>{label(conversation.failure)}</span
 			>
 		</p>
+	{/if}
+	{#if waiting.length}
+		<ul class="m-0 shrink-0 list-none space-y-1 border-t border-base-300 px-3 py-2 text-xs">
+			{#each waiting.slice(-3) as task (task.task_id)}
+				<li class="flex flex-wrap items-center gap-x-2 gap-y-1">
+					{#if task.follow}
+						<span class="min-w-0 flex-1">{m.ux5_follow_task_on({ id: task.task_id })}</span>
+					{:else}
+						<span class="min-w-0 flex-1">{m.ux5_follow_task_off({ id: task.task_id })}</span>
+						<button
+							type="button"
+							class="btn btn-xs"
+							onclick={() => void change({ follow_task_id: task.task_id })}
+							>{m.ux5_follow_task_enable()}</button
+						>
+					{/if}
+				</li>
+			{/each}
+		</ul>
 	{/if}
 	<form class="flex shrink-0 items-end gap-2 border-t border-base-300 p-2" onsubmit={send}>
 		<textarea

@@ -139,14 +139,17 @@ func (s *Handlers) RegConnectAPI(api fiber.Router) {
 // ConnectOps are the Web UI routes of the research API keys. Only a person using the Web UI reaches
 // them: they sit behind the Web login (or the loopback same-origin check) and no MCP tool maps to them.
 func (s *Handlers) ConnectOps() []op.Op {
-	keys := access.Keys{Service: s.ConnectService, MCPURL: s.McpURL}
+	// Read at call time: the routes are registered before the MCP listener sets McpURL.
+	keys := func() access.Keys { return access.Keys{Service: s.ConnectService, MCPURL: s.McpURL} }
 	return []op.Op{
 		devapi.Bind(s, op.Meta{Name: "create_connect_code", Summary: "Create a single-use pairing code for an MCP client", Method: "POST",
 			Path: "/connect/code", Level: op.Read, NoStore: true},
-			func(_ context.Context, req pairing.CodeRequest) (pairing.CodeResponse, error) { return keys.Code(req) }),
+			func(_ context.Context, req pairing.CodeRequest) (pairing.CodeResponse, error) {
+				return keys().Code(req)
+			}),
 		devapi.Bind(s, op.Meta{Name: "list_connect_tokens", Summary: "List the research API keys", Path: "/connect/tokens", Level: op.Read, NoStore: true, Idempotent: true},
-			func(context.Context, struct{}) (access.TokensOut, error) { return keys.Tokens() }),
+			func(context.Context, struct{}) (access.TokensOut, error) { return keys().Tokens() }),
 		devapi.Bind(s, op.Meta{Name: "revoke_connect_token", Summary: "Revoke a research API key", Method: "POST", Path: "/connect/revoke", Level: op.Read},
-			func(_ context.Context, in access.RevokeIn) (setup.OKOut, error) { return keys.Revoke(in) }),
+			func(_ context.Context, in access.RevokeIn) (setup.OKOut, error) { return keys().Revoke(in) }),
 	}
 }

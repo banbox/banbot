@@ -58,11 +58,19 @@ type Event struct {
 	Data json.RawMessage
 }
 
+// PendingTask is a submitted task the conversation still waits for.
+type PendingTask struct {
+	TaskID int64 `json:"task_id"`
+	// Follow runs the follow-up of this task although the conversation's switch is off.
+	Follow bool `json:"follow"`
+}
+
 // Watch is a submitted task whose completion the conversation waits for.
 type Watch struct {
 	Session   Session
 	TaskID    int64
 	CreatedMS int64
+	Follow    bool
 }
 
 type Store struct{ db *sql.DB }
@@ -79,6 +87,9 @@ CREATE TABLE IF NOT EXISTS event (
 CREATE TABLE IF NOT EXISTS watch (
 	session_id TEXT NOT NULL REFERENCES session(id) ON DELETE CASCADE, task_id INTEGER NOT NULL,
 	created_ms INTEGER NOT NULL, PRIMARY KEY (session_id, task_id));
+CREATE TABLE IF NOT EXISTS watch_follow (
+	session_id TEXT NOT NULL, task_id INTEGER NOT NULL, PRIMARY KEY (session_id, task_id),
+	FOREIGN KEY (session_id, task_id) REFERENCES watch(session_id, task_id) ON DELETE CASCADE);
 `
 
 // Path is the database file under a data directory.
@@ -267,9 +278,44 @@ func (s *Store) AddWatch(ctx context.Context, id string, taskID int64) error {
 	return err
 }
 
+// FollowTask asks for the follow-up of one pending task; ErrNotFound when the conversation does not wait for it.
+func (s *Store) FollowTask(ctx context.Context, id string, taskID int64) error {
+	if _, err := s.db.ExecContext(ctx, `INSERT OR IGNORE INTO watch_follow
+		SELECT session_id, task_id FROM watch WHERE session_id = ? AND task_id = ?`, id, taskID); err != nil {
+		return err
+	}
+	var n int
+	err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM watch_follow WHERE session_id = ? AND task_id = ?`, id, taskID).Scan(&n)
+	if err == nil && n == 0 {
+		err = ErrNotFound
+	}
+	return err
+}
+
+// followed tells whether a watch row (alias x) has its own follow-up switch on.
+const followed = `EXISTS(SELECT 1 FROM watch_follow f WHERE f.session_id = x.session_id AND f.task_id = x.task_id)`
+
+// Pending lists the tasks a conversation waits for.
+func (s *Store) Pending(ctx context.Context, id string) ([]PendingTask, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT x.task_id, `+followed+` FROM watch x WHERE x.session_id = ? ORDER BY x.task_id`, id)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var list []PendingTask
+	for rows.Next() {
+		var p PendingTask
+		if err := rows.Scan(&p.TaskID, &p.Follow); err != nil {
+			return nil, err
+		}
+		list = append(list, p)
+	}
+	return list, rows.Err()
+}
+
 // Watches lists every pending watch.
 func (s *Store) Watches(ctx context.Context) ([]Watch, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT `+columns+`, x.task_id, x.created_ms FROM watch x JOIN session s ON s.id = x.session_id`)
+	rows, err := s.db.QueryContext(ctx, `SELECT `+columns+`, x.task_id, x.created_ms, `+followed+` FROM watch x JOIN session s ON s.id = x.session_id`)
 	if err != nil {
 		return nil, err
 	}
@@ -277,7 +323,7 @@ func (s *Store) Watches(ctx context.Context) ([]Watch, error) {
 	var list []Watch
 	for rows.Next() {
 		var w Watch
-		w.Session, err = scan(rows, &w.TaskID, &w.CreatedMS)
+		w.Session, err = scan(rows, &w.TaskID, &w.CreatedMS, &w.Follow)
 		if err != nil {
 			return nil, err
 		}

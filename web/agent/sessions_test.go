@@ -508,8 +508,11 @@ func TestDailyCheckRunsOnceAndReadOnly(t *testing.T) {
 }
 
 func TestSubmittedTaskIsReportedWhenItFinishes(t *testing.T) {
-	for _, follow := range []bool{true, false} {
-		t.Run(fmt.Sprint(follow), func(t *testing.T) {
+	// "task" leaves the conversation's switch off and turns the follow-up on for the one submitted task.
+	for _, mode := range []string{"conversation", "off", "task"} {
+		t.Run(mode, func(t *testing.T) {
+			follow := mode != "off"
+			whole := mode == "conversation"
 			var status atomic.Int64
 			status.Store(ormu.BtStatusRunning)
 			reg := mcp.NewRegistry("test", "UTC")
@@ -543,7 +546,7 @@ func TestSubmittedTaskIsReportedWhenItFinishes(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if err := st.Settings(t.Context(), sess.Owner, sess.ID, &follow, nil); err != nil {
+			if err := st.Settings(t.Context(), sess.Owner, sess.ID, &whole, nil); err != nil {
 				t.Fatal(err)
 			}
 			entry, _ := s.pick("")
@@ -557,6 +560,26 @@ func TestSubmittedTaskIsReportedWhenItFinishes(t *testing.T) {
 			}
 			if now, _ := st.Get(t.Context(), sess.Owner, sess.ID); now.PendingTasks != 1 {
 				t.Fatal("task not watched", now.PendingTasks)
+			}
+			pending := func(followed bool) {
+				t.Helper()
+				_, list := send(t, app, "GET", "/agent/sessions", "", "", "")
+				if want := fmt.Sprintf(`"tasks":[{"task_id":42,"follow":%t}]`, followed); !strings.Contains(list, want) {
+					t.Fatalf("want %s in %s", want, list)
+				}
+			}
+			pending(false)
+			if mode == "task" {
+				update := func(task string) (int, string) {
+					return send(t, app, "POST", "/agent/sessions/update", `{"session_id":"`+sess.ID+`","follow_task_id":`+task+`}`, "", "")
+				}
+				if code, body := update("7"); code != http.StatusNotFound {
+					t.Fatal("unknown task", code, body)
+				}
+				if code, body := update("42"); code != http.StatusOK {
+					t.Fatal(code, body)
+				}
+				pending(true)
 			}
 			status.Store(ormu.BtStatusDone)
 			var body string

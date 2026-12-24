@@ -3724,5 +3724,11 @@
 	"ux7_advice_skipped_hint": "Rounds not started because the previous one was still running.",
 	"ux7_advice_ratio_hint": "0 opens nothing; 1 keeps the strategy's size.",
 	"ux7_advice_codes_title": "Why was an entry refused? Reason codes",
-	"ux7_advice_codes_hint": "The robot log and order events name a refused entry with one of these codes."
+	"ux7_advice_codes_hint": "The robot log and order events name a refused entry with one of these codes.",
+	"ux5_cfm_client": "Requested by: {name}",
+	"ux5_cfm_client_reported": "Requested by: {name} (name reported by the client; it uses no access key)",
+	"ux5_agent_unread": "AI assistant: new reply",
+	"ux5_follow_task_off": "Task #{id}: the assistant will not continue when it finishes",
+	"ux5_follow_task_on": "Task #{id}: the assistant will continue when it finishes",
+	"ux5_follow_task_enable": "Continue when finished"
 }

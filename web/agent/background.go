@@ -175,7 +175,7 @@ func (s *Server) taskFinished(st *session.Store, done tasks.Finished) {
 			continue
 		}
 		claimed, err := st.ClaimWatch(s.hub.ctx, w.Session.ID, w.TaskID)
-		if err != nil || !claimed || !w.Session.FollowTasks {
+		if err != nil || !claimed || !w.Session.FollowTasks && !w.Follow {
 			continue
 		}
 		if !s.readOnlyTurn(st, w.Session, opening{kind: "followup", taskID: done.ID, status: done.Stage,
@@ -183,6 +183,9 @@ func (s *Server) taskFinished(st *session.Store, done tasks.Finished) {
 				"and results with read-only tools and give the conclusion in the language of my earlier messages.",
 				done.ID, done.Mode, done.Stage)}) {
 			_ = st.AddWatch(s.hub.ctx, w.Session.ID, w.TaskID)
+			if w.Follow {
+				_ = st.FollowTask(s.hub.ctx, w.Session.ID, w.TaskID)
+			}
 		}
 	}
 }

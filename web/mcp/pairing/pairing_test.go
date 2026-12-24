@@ -378,3 +378,55 @@ func TestNaming(t *testing.T) {
 		t.Fatal("credentials in base url accepted")
 	}
 }
+
+// VS Code's MCP file lives in the project, so its prompt references an environment variable.
+func TestVSCodePromptKeepsTokenOutOfTheProject(t *testing.T) {
+	for _, lang := range []string{"en", "zh"} {
+		got := BuildPrompt(PromptSpec{Lang: lang, Role: AudienceResearch, ServerName: "banbot-research", URL: "u/api/mcp",
+			Code: "C", Client: ClientVSCode, Level: LevelRead})
+		if !strings.Contains(got, "--client vscode --apply --skills --token-env BANBOT_MCP_TOKEN") ||
+			!strings.Contains(got, ".vscode/mcp.json") || strings.Contains(got, "--force`") {
+			t.Fatalf("%s prompt:\n%s", lang, got)
+		}
+	}
+}
+
+// The closing example and the safety rule fit the surface being connected.
+func TestPromptWordingFollowsTheSurface(t *testing.T) {
+	for _, tc := range []struct {
+		role         Audience
+		lang         string
+		has, hasNone []string
+	}{
+		{AudienceResearch, "en", []string{`"show my recent backtests"`, "deletes"}, []string{"robot", "closing positions"}},
+		{AudienceResearch, "zh", []string{"最近的回测", "删除"}, []string{"机器人", "平仓"}},
+		{AudienceLive, "en", []string{`"show my robot status"`, "live robot"}, []string{"backtests"}},
+		{AudienceFleet, "en", []string{`"show the status of all my robots"`, "live robot"}, nil},
+		{AudienceFleet, "zh", []string{"所有机器人", "实盘机器人"}, nil},
+	} {
+		got := BuildPrompt(PromptSpec{Lang: tc.lang, Role: tc.role, ServerName: "n", URL: "u", Code: "C", Client: ClientCodex})
+		// The first line names the surface itself.
+		_, body, _ := strings.Cut(got, "\n")
+		for _, s := range tc.has {
+			if !strings.Contains(body, s) {
+				t.Errorf("%s %s lacks %q:\n%s", tc.role, tc.lang, s, got)
+			}
+		}
+		for _, s := range tc.hasNone {
+			if strings.Contains(body, s) {
+				t.Errorf("%s %s has %q:\n%s", tc.role, tc.lang, s, got)
+			}
+		}
+	}
+}
+
+// A generic client has no configuration file or skills folder, so its prompt asks for the environment form.
+func TestGenericPromptUsesAnEnvironmentVariable(t *testing.T) {
+	for _, lang := range []string{"en", "zh"} {
+		got := BuildPrompt(PromptSpec{Lang: lang, Role: AudienceResearch, ServerName: "banbot-research", URL: "u", Code: "C"})
+		if !strings.Contains(got, "--client generic --apply --token-env BANBOT_MCP_TOKEN") || strings.Contains(got, "--skills") ||
+			strings.Contains(got, "doctor --name banbot-research --client") {
+			t.Fatalf("%s:\n%s", lang, got)
+		}
+	}
+}

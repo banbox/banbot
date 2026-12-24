@@ -1482,20 +1482,20 @@ binance,BTC/USDT:USDT,2022-01-01,5,0.001,0.0004
 - **TTL 策略**（`pairing.DefaultPolicy`）：`read` 默认 7 天、上限 30 天，`operate` 默认 24 小时、上限 24 小时，`trade` 默认 8 小时、上限 24 小时。
 - **命名与受众**：条目命名 `banbot-research`、`banbot-live-<name>`、`banbot-fleet`；受众 `research`、`live`、`fleet`。
 - **创建约束**：创建令牌或配对码要求 `Creator.Human`（仅由已认证的人的路径设置）且级别不超过 `Creator.MaxLevel`，否则返回 `ErrNotHuman`/`ErrLevelExceeded`；研究端不接受 `trade`。令牌只是通道，不绕过实盘审批与真实账户限制。
-- **提示词**：`BuildPrompt` 生成一句话提示词（只含配对码，中英文）。它让 Agent 用 `bot mcp connect <code> --client X --apply --skills` 一次性完成兑换、写配置、装 skills 与自检，再运行 `bot mcp doctor`，中途不向用户确认。
+- **提示词**：`BuildPrompt` 生成一句话提示词（只含配对码，中英文）。它让 Agent 用 `bot mcp connect <code> --client X --apply --skills` 一次性完成兑换、写配置、装 skills 与自检，再运行 `bot mcp doctor`，中途不向用户确认。VS Code 的提示词带 `--token-env BANBOT_MCP_TOKEN` 并要求设置该环境变量；`generic` 同样带该参数、不装 skills，并让 Agent 自行加入打印出的片段。结尾示例与写操作规则按研究端、单机器人、多机器人分别措辞。
 - **守护测试**：`web/mcp/pairing/pairing_test.go`（`TestTokenStoresOnlyHash`、`TestTTLCaps`、`TestPrivilegeEscalationRefused`、`TestCodeSingleUseExpiryReplay`、`TestCodeConcurrentRedeemOnce`、`TestExchangeRateLimit`、`TestGlobalRateLimit`、`TestPromptSnapshotHasNoLongLivedToken`）。
 
 **HTTP 接口**
 
 - **兑换**：`POST {base}/api/connect/exchange`，请求 `{code, preview?}`，响应 `{server_name,url,auth:{type,token},level,role,node?,account?,expires_at}`；`preview:true` 只返回将授予的内容而不消耗配对码、不含令牌。研究端兑换接口挂在 `--mcp` 监听器上（`web/connect/service.go` 的 `WithExchange`，请求体上限 4096 字节、限流来源为 TCP 对端地址、响应 `no-store`），实盘端为公开的 `/api/connect/exchange`（`web/live/access/connect_api.go`）。
-- **研究端管理**（沿用 Web 登录与同源检查）：`POST /api/dev/connect/code`、`GET /api/dev/connect/tokens`、`POST /api/dev/connect/revoke`（`web/dev/deploy/ops_setup.go`、`web/workspace/access/keys.go`）。研究端创建者固定为 `web-ui`，上限 `operate`；MCP HTTP 关闭时创建配对码返回 `conflict`。
+- **研究端管理**（沿用 Web 登录与同源检查）：`POST /api/dev/connect/code`、`GET /api/dev/connect/tokens`、`POST /api/dev/connect/revoke`（`web/dev/deploy/ops_setup.go`、`web/workspace/access/keys.go`）。研究端创建者固定为 `web-ui`，上限 `operate`；MCP 地址在每次调用时读取（`bot web` 先注册路由、后启动 MCP 监听），MCP HTTP 未监听时创建配对码返回 `conflict`。
 - **实盘端管理**：`POST /api/bot/connect/code`（JWT 须为刚登录验证过的会话，账户角色 `admin`，body 带 `password` 重新验证并受登录限流；`api_server.mcp.enable` 必须开启；级别不超过 `min(api_server.mcp.level, 用户 mcp_level)`，scope 默认当前账户，其中每个账户都须是调用者管理的账户）、`GET /api/bot/connect/tokens`（仅自己创建的）、`POST /api/bot/connect/revoke`（同样要求刚登录验证过的会话）。
 - **创建响应**：`{code,expires_at,token_ttl_seconds,level,role,client,server_name,url,prompt}`。
 - **MCP 传输**：研究端见上文「API 令牌」。实盘端经 `mcpTokenAuth`（`Access.McpTokenAuth`，仅用于 `/api/mcp`），令牌以创建者身份运行，受用户 `allow_ips`、`mcp_level`、`acc_roles`、令牌 scope 与 `api_server.mcp.level` 约束，不带 JWT 过期与验证标记，因而不能审批、创建令牌或访问其它仪表盘接口。
 
 **CLI**（`cli/mcp/mcp_connect.go`、`mcp_install.go`、`mcp_skills.go`）
 
-- **`bot mcp connect <code|URL> [--client auto|…] [--from BASE] [--apply|--yes] [--token-env V] [--scope user|project] [--skills]`**：默认只预览（不消耗配对码），`--no-doctor` 跳过自检。应用时先对所有目标做预检再兑换；令牌写入用户级客户端配置（0600）与 `~/.banbot/mcp/<name>.token`（目录可由 `BANBOT_MCP_HOME` 改），并记录 `connections/<name>.json`（不含令牌）。`--from` 缺省为 `http://127.0.0.1:8001` 或 `$BANBOT_CONNECT_URL`。服务端返回的 MCP 主机必须与签发主机一致，非本机明文 http 须 `--allow-insecure-http`；项目级配置写明文令牌须 `--force`。
+- **`bot mcp connect <code|URL> [--client auto|…] [--from BASE] [--apply|--yes] [--token-env V] [--scope user|project] [--skills]`**：默认只预览（不消耗配对码），`--no-doctor` 跳过自检。应用时先对所有目标做预检再兑换；`--client generic --apply` 不带 `--token-env` 时在任何请求前拒绝（没有配置文件可写，避免白白用掉配对码）；令牌写入用户级客户端配置（0600）与 `~/.banbot/mcp/<name>.token`（目录可由 `BANBOT_MCP_HOME` 改），并记录 `connections/<name>.json`（不含令牌）。`--from` 缺省为 `http://127.0.0.1:8001` 或 `$BANBOT_CONNECT_URL`。服务端返回的 MCP 主机必须与签发主机一致，非本机明文 http 须 `--allow-insecure-http`；项目级配置写明文令牌须 `--force`。VS Code 的默认写入位置是项目的 `.vscode/mcp.json`，按项目级处理：用 `--token-env`（写 `${env:V}` 引用）或 `--force`，否则在兑换前拒绝；`auto` 下只跳过 VS Code 并继续配置其他客户端；写了明文时提示文件位置并要求不纳入版本控制。
 - **`bot mcp install --role/--name/--url/--token-env/--token-file/--scope --client auto|vscode|gemini|windsurf|…`**：复用同一安全编辑器（拒绝符号链接、锁文件、备份、原子替换）。HTTP 条目仅在名称为 `banbot-*` 且 URL 以 `/api/mcp` 结尾时视为受管，其它同名条目保留并报错；Codex 用 `# BEGIN/END BANBOT MCP <name>` 标记块。
 - **`bot mcp doctor --url/--name`**：检查 HTTP 握手、服务名前缀 `banbot`、工具集（`readOnlyHint` 为 `false` 的工具计入可写；缺少该声明的旧服务端按研究注册表同名工具的等级判定）和令牌有效期。`--name <条目> --client <客户端>` 在握手通过后还会确认该客户端自己的配置文件里确实包含该条目（`generic`/`auto` 无固定文件则跳过）。
 - **`bot mcp token create|list|revoke`**：管理本机研究端令牌（`--level` 为 `read` 或 `operate`），提升到 `operate` 需要交互式终端。
@@ -1505,7 +1505,7 @@ binance,BTC/USDT:USDT,2022-01-01,5,0.001,0.0004
 
 #### Web UI 覆盖工具
 
-这些工具与 REST 路由共用同一核心：已迁移的读工具直接是 `op.Operation`（`op.MCP` 注册，见「Web Operation 层与 OpenAPI」），其余工具调用从 REST 处理器抽出的核心函数（`xxxCore(ctx, …)`），REST 路由是其薄包装。核心返回的错误按统一错误表映射（`ToolError` 原样保留，`errs.Error` 按 `CodeOfErrs`，实盘读核心中无分类的内部错误报告为 `unavailable`，见 `web/live/common/mcp_bridge.go`）。写工具使用 `mcp.Idempotency`（进程内账本，256 条，同键同参数重放首个成功结果，异参 `conflict`，失败不缓存）。描述前缀 `[research]`、`[live]` 见「权限、传输与注册表」。
+这些工具与 REST 路由共用同一核心：已迁移的读工具直接是 `op.Operation`（`op.MCP` 注册，见「Web Operation 层与 OpenAPI」），其余工具调用从 REST 处理器抽出的核心函数（`xxxCore(ctx, …)`），REST 路由是其薄包装。核心返回的错误按统一错误表映射（`ToolError` 原样保留，`errs.Error` 按 `CodeOfErrs`，实盘读核心中无分类的内部错误报告为 `unavailable`，见 `web/live/common/mcp_bridge.go`）。写工具使用 `mcp.Idempotency`（进程内账本，256 条，同键同参数重放首个成功结果，异参 `conflict`，失败不缓存）。描述前缀 `[research]`、`[live]` 见「权限、传输与注册表」。研究任务类工具（提交、比较、查询、数据任务）的失败经 `devapi.McpResearchTaskError` 分两类：调用方的问题（参数、配置校验、对象不存在、冲突、限流）原因原样返回并带 `next`，其中的绝对路径只保留文件名、连接串凭据打码；其余一律为 `internal`，原因是固定文字加错误 ID，完整错误按该 ID 记入服务端日志。
 
 研究端在 `DevServer.MCPRegistry`（`web/dev/mcp_tools.go`）汇总注册。各工具所在文件：
 
@@ -1534,12 +1534,12 @@ binance,BTC/USDT:USDT,2022-01-01,5,0.001,0.0004
 
 **研究端破坏性操作确认**（`web/workspace/confirm`）。`apply_setup_config`、`delete_bt_reports`、`manage_strategy_file`（delete）、`run_data_maintenance`、`start_deploy`、`stop_deploy` 经 `Store.Ask`/`Store.Run`：
 
-- MCP 客户端（任何未经 `confirm.InUI` 标记的调用）：`confirm: true` 返回 `forbidden`；首次调用返回 `confirmation_required`、`confirm_id`、`confirm_url`（`/ai#confirm=<id>`）、`expires_at_ms`、`preview`，不执行；用户批准后以相同参数加 `confirm_id` 重发。确认项绑定工具名、参数哈希（不含 `confirm`/`confirm_id`）与目标状态摘要（报告为 ID/状态/创建时间/路径，策略文件为内容摘要，数据维护为计划、品种与目录文件清单，部署为预览或运行摘要及运行是否已存在，配置为两个工作区文件的摘要与改动项），TTL 5 分钟、一次性、仅内存、每进程至多 50 个。同一请求复用同一项；被拒绝的请求在过期前不能重提。未批准或被拒返回 `forbidden`，过期、已用、换参数或目标变化返回 `conflict`，均带 `next`。消费发生在幂等段内，已执行调用按同一 `idempotency_key` 重发得到原结果。
+- MCP 客户端（任何未经 `confirm.InUI` 标记的调用）：`confirm: true` 返回 `forbidden`；首次调用返回 `confirmation_required`、`confirm_id`、`confirm_url`（`/ai#confirm=<id>`；`bot web` 按自身监听地址给出绝对 URL，通配地址取 `127.0.0.1`，从不取请求头）、`expires_at_ms`、`preview`，不执行；用户批准后以相同参数加 `confirm_id` 重发。确认项绑定工具名、参数哈希（不含 `confirm`/`confirm_id`）与目标状态摘要（报告为 ID/状态/创建时间/路径，策略文件为内容摘要，数据维护为计划、品种与目录文件清单，部署为预览或运行摘要及运行是否已存在，配置为两个工作区文件的摘要与改动项），TTL 5 分钟、一次性、仅内存、每进程至多 50 个。同一请求复用同一项；被拒绝的请求在过期前不能重提。未批准或被拒返回 `forbidden`，过期、已用、换参数或目标变化返回 `conflict`，均带 `next`。消费发生在幂等段内，已执行调用按同一 `idempotency_key` 重发得到原结果。确认项记录发起方（`mcp.Caller`，仅供展示、不参与授权）：研究 API 密钥取签发时的标签（`Registry.SetKeyLabels`、`connect.Service.TokenLabels`），否则取客户端在 `initialize` 中自报的名称并标注为自报；去掉控制与不可见字符、至多 64 字符，相同请求的不同发起方一并列出。
 - 配置预览（`setup/review.go:ReviewYAML`）逐键列出改动，值按编辑视图遮盖（密钥改动仍列出），超过 500 项拒绝。研究端启用脚本不在此列：客户端回传 `fingerprint` 确认，研究节点上没有人参与。
 - 浏览器内置助手：`dev/api_dev.go:regAgentAPI` 以 `confirm.InUI` 标记其调用，沿用对话内确认后传 `confirm=true`。
 - 批准接口（`dev/ops_confirm.go`，仅 REST）：`GET /api/dev/confirms`、`POST /api/dev/confirms/decide`（`{id,approve}`）。后者在开发端鉴权与同源校验之上要求带匹配的 `Origin`、JSON 请求体、无 Bearer 凭据。它区分不了持有 Web 密码（或无密码时本机任意进程）而伪造请求头的客户端。
 - `Store` 仅在 `RegAPI` 挂载批准接口后启用；`bot mcp`（stdio）下这些工具返回 `forbidden`。
-- 界面：`/ai` 页的 `ui/src/lib/ai/PendingConfirms.svelte` 轮询列表，预览一律按纯文本显示。卡片按固定字段顺序展示预览与剩余时间（m:ss）；批准后提示让 AI 重发请求，拒绝有回执，没有待批准项时显示一行说明。
+- 界面：`/ai` 页的 `ui/src/lib/ai/PendingConfirms.svelte` 轮询列表，预览与发起方一律按纯文本显示；开发端布局另在标签页可见时每 10 秒查询一次（`ui/src/lib/visible-poll.ts`），导航的 `/ai` 项以角标显示待批准数（`ui/src/lib/ai/pending.ts`）。卡片按固定字段顺序展示预览与剩余时间（m:ss）；批准后提示让 AI 重发请求，拒绝有回执，没有待批准项时显示一行说明。
 - 测试：`web/dev/confirm_test.go`、`web/dev/deploy/confirm_test.go`。
 
 守护测试：`web/dev/mcp_coverage_test.go` 的 `TestMCPCoverageToolsAreLabelledAndLeveled`（表中工具的级别、`[research]` 前缀、写工具必有 `idempotency_key`，部署控制与包导出不在默认注册表）、`TestMCPCoverageWritesNeedWriteLevel`（写工具在 `run` 级别被拒）。研究端 `--read-only` 集合见「权限、传输与注册表」：上表所有 read 工具自动在内（`factor_research_*`、`get_deploy_package_status` 仍受研究开关约束）；研究档诊断放行等级不高于 `run` 的工具，`test_setup` 与 `factor_research_submit` 属其中。模型外发白名单（`web/agent/privacy.go`）对本表工具只含元数据：`get_onboarding_status`、`get_symbol_gaps`、`get_symbol_info`、`get_indicator_catalog`、`factor_validate`，`factor_research_submit/status` 只回传任务 ID 与状态，其余结果（配置、K 线、报告、部署预览）仅在浏览器可见。
@@ -1636,7 +1636,7 @@ binance,BTC/USDT:USDT,2022-01-01,5,0.001,0.0004
 
 **设置页**。开发端 `/agent` 与仪表盘 `/dash/agent` 提供 Agent 设置，从导航或助手面板进入。页面展示模型配置状态、各模型条目（默认条目、不可用原因）、交易数据与策略源码外发状态、当前账户、可见工具及权限上限。仪表盘窄屏顶栏将机器人列表和添加入口显示为图标，截断过长的账户名称。开发端的浏览器工具目录在 HTTP MCP 关闭时仍可查看。设置 API 与 `mcp config/install` 共用 `web/mcp` 的 Go 配置生成器（`NewStdioConfig`、`HTTPConfigSnippet`），页面提供 Claude Code、Claude Desktop（仅 stdio）、Codex、Cursor、VS Code、Gemini CLI、Windsurf 与通用客户端的片段。开发 HTTP 使用已启用的回环监听地址，本机 stdio 示例默认使用 `--read-only`，须填写本机二进制、项目和数据目录的绝对路径。实盘 HTTP 在浏览器内将所选机器人地址（含代理路径前缀）填入服务端生成的片段。认证头通过客户端环境变量注入。
 
-**助手面板**（`ui/src/lib/agent/AgentPanel.svelte`）。会话下拉项为标题加最后更新时间；失败的工具卡显示服务端给出的原因；后台任务续跑说明中的任务状态按语言显示。
+**助手面板**（`ui/src/lib/agent/AgentPanel.svelte`）。会话下拉项为标题加最后更新时间；失败的工具卡显示服务端给出的原因；后台任务续跑说明中的任务状态按语言显示。会话开关关闭时，输入框上方列出仍在等待的任务（最多三个），可为单个任务开启完成后续跑。开发端布局在标签页可见时每 10 秒查询会话列表（`ui/src/lib/agent/unread.ts`，已读位置存浏览器），抽屉关闭期间有运行结束时在助手按钮上显示未读点，打开即清除。
 
 **路由**。`web/agent` 的 `Server.Mount` 在各自 API 前缀下注册 `GET /agent/status`、`POST /agent/chat`（SSE）、`POST /agent/ui_result`、`GET /agent/settings`、无请求体的 `POST /agent/model_test`，以及会话路由 `GET /agent/sessions`、`GET /agent/events?session_id=&after=`、`POST /agent/sessions/update`、`POST /agent/sessions/delete`、`POST /agent/cancel`（开发端经 `AgentLocalGuard`）；实盘端另有 `GET /agent/order?id=`。开发端前缀为 `/api/dev`（`web/dev/api_dev.go`），实盘端为 `/api/bot`（`web/live/gwlink/agent_api.go`）。
 
@@ -1660,7 +1660,7 @@ binance,BTC/USDT:USDT,2022-01-01,5,0.001,0.0004
 
 **会话存储**（`web/agent/session`）。`<datadir>/agent/sessions.sqlite`，首个会话创建时生成，权限 0600。所有者为账户与登录用户（开发端单一所有者）；读取、续聊、修改、删除和停止都按所有者过滤，他人的会话返回 404。每个所有者最多 100 个会话、每会话最多 2000 个事件，30 天未使用的会话删除。保存用户问题、回复文本、工具调用与结果、来源回执和提示；不保存页面上下文与 `ui_cmd`。工具结果只保存模型收到的内容：被外发开关挡下的结果只存占位（事件带 `withheld`）。无数据目录或数据库打不开时会话请求返回 `sessions_unavailable`。
 
-**任务续跑与每日检查**（`background.go`）。会话开关 `follow_tasks`、`daily_check` 默认关闭。`submit_backtest`/`submit_optimize` 提交的任务被记入会话；`web/workspace/task.SubscribeFinished` 轮询任务表，任务结束且 `follow_tasks` 开启时运行一轮续跑并写入会话（重启后仍能发现，记录 7 天过期）。`daily_check` 每个会话每 24 小时一轮（每个所有者最多 5 个会话，超出返回 409 `daily_limit`）。两类运行使用 `Registry.ReadOnly()` 且级别为 `read`，不提供 UI 工具；沿用会话的模型与外发开关约束，无法运行时写入 `notice`（`access_disabled`、`sharing_policy_changed`、模型状态码）。开发端提供两者；实盘端只有每日检查，运行时按当前配置复核账户、用户角色与 `api_server.mcp`。
+**任务续跑与每日检查**（`background.go`）。会话开关 `follow_tasks`、`daily_check` 默认关闭。`submit_backtest`/`submit_optimize` 提交的任务被记入会话；`web/workspace/task.SubscribeFinished` 轮询任务表，任务结束且 `follow_tasks` 开启、或该任务单独开启了续跑（`sessions/update` 的 `follow_task_id`，只对仍在等待的任务有效，否则 404）时运行一轮续跑并写入会话（重启后仍能发现，记录 7 天过期）。`GET /agent/sessions` 的 `tasks` 列出等待中的任务及其单独开关。`daily_check` 每个会话每 24 小时一轮（每个所有者最多 5 个会话，超出返回 409 `daily_limit`）。两类运行使用 `Registry.ReadOnly()` 且级别为 `read`，不提供 UI 工具；沿用会话的模型与外发开关约束，无法运行时写入 `notice`（`access_disabled`、`sharing_policy_changed`、模型状态码）。开发端提供两者；实盘端只有每日检查，运行时按当前配置复核账户、用户角色与 `api_server.mcp`。
 
 **来源回执**（`receipt.go`）。每轮结束发 `sources`：本轮数据工具（MCP 工具）的名称、对象（参数中的品种、周期、名称、路径、ID）、数据时间与 `failed`/`withheld`/`truncated` 标记，由代码生成；没有查询数据时为空列表。`marks` 列出各段回复中 `pkg/cite` 在本轮模型所见结果里找不到的数字位置（UTF-16 偏移；超过 100 项的数组只取前 100 项参与匹配，用户自己说过的数不标）。标记仅为提示，不改回复文本，匹配到也不代表结论正确。
 

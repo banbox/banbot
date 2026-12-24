@@ -758,7 +758,7 @@ export type DevGetFactorResearchAnalysisOutput = null | { incomplete?: null | Ar
 export interface DevListConfirmsInput {
 }
 
-export type DevListConfirmsOutput = { items: null | Array<{ created_at_ms: number; expires_at_ms: number; id: string; preview: Record<string, unknown>; status: string; tool: string; }>; };
+export type DevListConfirmsOutput = { items: null | Array<{ client?: string; client_verified?: boolean; created_at_ms: number; expires_at_ms: number; id: string; preview: Record<string, unknown>; status: string; tool: string; }>; };
 
 export interface DevDecideConfirmInput {
 	id: string;
