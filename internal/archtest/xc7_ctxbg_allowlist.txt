@@ -39,6 +39,7 @@ notify/channel/channel.go 2  # channel lifecycle root
 notify/channel/session.go 2  # session lifecycle root (Start/Close bounded cancel)
 notify/channel/telegram.go 2  # telegram lifecycle root
 rtenv/env.go 1  # the one sanctioned fallback for an Env with no bound runtime State
+runtime/advice_gate.go 1  # bounded 1s write of what the postures did, also while the run ends (WithoutCancel of the run ctx)
 runtime/order_notify.go 1  # notifier start outside a request
 runtime/shared_sources_update.go 1  # generation join during runtime swap, detached from callers
 script/signal/runner.go 1  # runner lifecycle root
