@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -128,6 +129,9 @@ func (r hubRoute[Req, Resp]) endpoint() hubEndpoint {
 		}
 		reply, ok := r.Execute(hr.Context(), c, req)
 		if !ok {
+			if reply.failureCode != 0 {
+				w.Header().Set(HubFailureHeader, strconv.Itoa(reply.failureCode))
+			}
 			http.Error(w, "hub operation failed; inspect account recovery state before retrying", http.StatusConflict)
 			return
 		}
@@ -202,7 +206,8 @@ func callHubSocket[Req, Resp any](ctx context.Context, c *HubClient, route hubRo
 		return zero, errHubStatusUnknownRoute
 	}
 	if response.StatusCode != http.StatusOK {
-		return zero, ErrHubOperationFailed
+		code, _ := strconv.Atoi(response.Header.Get(HubFailureHeader))
+		return zero, accountpkg.NewHubFailure(code)
 	}
 	var reply HubReply[Resp]
 	if err := json.NewDecoder(io.LimitReader(response.Body, 64<<20)).Decode(&reply); err != nil {

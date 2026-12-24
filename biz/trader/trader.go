@@ -15,6 +15,7 @@ import (
 	"github.com/banbox/banbot/btime"
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
+	exacct "github.com/banbox/banbot/execution/account"
 	"github.com/banbox/banbot/marketstate"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/ormo"
@@ -955,18 +956,29 @@ func (t *Trader) onAccountDataSeriesJob(odMgr accountpkg.IOrderMgr, job *strat.S
 	}
 	if !isWarmup {
 		err := strat.CheckCustomExits(job)
-		if err != nil {
+		if t.tolerate(job, "custom exits", &err); err != nil {
 			return err
 		}
 		if odMgr == nil {
 			return errs.NewMsg(core.ErrRunTime, "order manager is not available for account %s", account)
 		}
 		_, _, err = odMgr.ProcessOrders(job)
-		if err != nil {
+		if t.tolerate(job, "orders", &err); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+// tolerate clears a transient venue or Hub failure of one job's bar: an error out of the data callback ends the
+// run, which would leave open positions unmanaged. The next bar tries again.
+func (t *Trader) tolerate(job *strat.StratJob, stage string, err **errs.Error) {
+	if *err == nil || t.runtime.Core.IsBacktest() || !exacct.DegradedError(*err) {
+		return
+	}
+	t.Logger().Warn("data callback failed transiently; the run continues", zap.String("stage", stage),
+		zap.String("account", job.Account), zap.String("strategy", job.Strat.Name), zap.Error(*err))
+	*err = nil
 }
 
 func (t *Trader) OnEnvEnd(evt *orm.DataSeries) {

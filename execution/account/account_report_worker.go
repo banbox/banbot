@@ -194,7 +194,7 @@ func (r *reconciler) afterOrderReport(orderID string, now int64) {
 	// The recovered fill is committed either way: listeners are notified by the caller even when
 	// reconciliation was skipped.
 	skipped, err := r.settleAndReconcile("private-reconcile/" + orderID)
-	if err != nil {
+	if err != nil && !r.outage.transient("private-reconcile/"+orderID, err) {
 		r.freeze.fail("private-reconcile-error/"+orderID, err, now)
 		return
 	}
@@ -318,10 +318,16 @@ func (w *reportWorker) onReport(report BanexgStreamReport) bool {
 func (w *reportWorker) onExternalReport(report BanexgStreamReport, now int64) {
 	defer w.service.beginReconcileCycle()()
 	id := report.UnassignedExchangeID
+	// A transient read failure leaves the report to the next periodic reconciliation, which freezes the account if
+	// the venue holds something the ledger cannot explain.
 	if err := w.borrow.RecoverExternalReport(w.ctx, report); err != nil {
-		w.freeze.fail("private-external/"+id, err, now)
+		if !w.outage.transient("private-external/"+id, err) {
+			w.freeze.fail("private-external/"+id, err, now)
+		}
 	} else if err := w.borrow.Reconcile(fmt.Sprintf("private-external-reconcile/%s/%d", id, now), now); err != nil {
-		w.freeze.fail("private-external-reconcile/"+id, err, now)
+		if !w.outage.transient("private-external-reconcile/"+id, err) {
+			w.freeze.fail("private-external-reconcile/"+id, err, now)
+		}
 	} else if err := w.borrow.AdvancePendingExecution(w.ctx, w.timing.Clock.NowMS()); err != nil && !w.outage.transient("private-external-pending/"+id, err) {
 		w.freeze.fail("private-external-pending/"+id, err, w.timing.Clock.NowMS())
 	}
@@ -332,7 +338,10 @@ func (w *reportWorker) onExternalReport(report BanexgStreamReport, now int64) {
 func (w *reportWorker) onOrderReport(report BanexgStreamReport, now int64) {
 	defer w.service.beginReconcileCycle()()
 	if err := w.borrow.Recover(report.OrderID); err != nil {
-		w.freeze.fail("private-recovery/"+report.OrderID, err, now)
+		// transient: the order stays as it is and the next periodic reconciliation recovers it
+		if !w.outage.transient("private-recovery/"+report.OrderID, err) {
+			w.freeze.fail("private-recovery/"+report.OrderID, err, now)
+		}
 		return
 	}
 	w.recon.afterOrderReport(report.OrderID, now)

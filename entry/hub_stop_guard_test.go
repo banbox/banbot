@@ -58,16 +58,25 @@ type guardRun struct {
 // runStopGuard starts the run with faults injected into the paper venue and hands it to drive.
 func runStopGuard(t *testing.T, faults venue.PaperFaults, drive func(*guardRun, func(contains string, within time.Duration))) {
 	t.Helper()
+	runGuard(t, faults, nil, "ctx.state.n === 3", drive)
+}
+
+// runGuard is runStopGuard with the rule's entry condition, and a hook that may wrap the broker before the run.
+func runGuard(t *testing.T, faults venue.PaperFaults, wrap func(*guardRun), when string, drive func(*guardRun, func(contains string, within time.Duration))) {
+	t.Helper()
 	r := &guardRun{inprocRun: newInprocRun(t, "dry_run", "")}
 	r.broker = guardExchange{r.exchange}
 	r.byName = map[string]banexg.Venue{"binance": r.broker}
+	if wrap != nil {
+		wrap(r)
+	}
 	// the run's strategy only carries the script's orders
 	r.noEntry.Store(true)
 	// an account rule, restored from the data directory as a restart restores the rules a site synced
 	ruleDir := filepath.Join(config.ResolveScriptDir(r.dataDir), "signal", "rules", "default")
 	r.events = filepath.Join(ruleDir, "events.jsonl")
 	src := `const meta={name:'guarded',slot:'signal',version:1,capabilities:['notify','trade']};
-function onBar(ctx){ ctx.state.n = (ctx.state.n || 0) + 1; if (ctx.state.n === 3) { ctx.enter({side:'long', stopLossPct:0.02}); } }`
+function onBar(ctx){ ctx.state.n = (ctx.state.n || 0) + 1; if (` + when + `) { ctx.enter({side:'long', stopLossPct:0.02}); } }`
 	prog, err := script.Compile("guarded", src, script.SlotSignal)
 	if err != nil {
 		t.Fatal(err)

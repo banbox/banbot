@@ -64,7 +64,9 @@ func (m *TSOrderMgr) EditOrder(od *ormo.InOutOrder, action string) {
 	case err == nil:
 		err = m.Poll(false)
 	}
-	if err != nil {
+	if m.degraded(err) {
+		m.Deps.Logger().Warn("hub order edit not applied: the owner could not be reached", zap.Int64("order_id", od.ID), zap.String("action", action), zap.Error(err))
+	} else if err != nil {
 		m.fail(err)
 	}
 }

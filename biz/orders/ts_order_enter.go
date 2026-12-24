@@ -59,10 +59,10 @@ func (m *TSOrderMgr) enterLocked(exs *orm.Instrument, tf string, req *strat.Ente
 		return id, err
 	}
 	if err := m.normalizeEntryLocked(e); err != nil {
-		return 0, err
+		return 0, hubUnread{err}
 	}
 	if err := m.admitEntryLocked(e); err != nil {
-		return 0, err
+		return 0, hubUnread{err}
 	}
 	if err := m.buildEntryLocked(e); err != nil {
 		return 0, err
@@ -88,7 +88,7 @@ func (m *TSOrderMgr) validateEntryLocked(e *hubEntry) (id int64, replayed bool, 
 		if e.exs.Kind == orm.KindFuture && !e.exs.Combined && e.source[ormo.OdInfoSignalSymbol] != nil {
 			return 0, true, errs.NewMsg(errs.CodeNotSupport, "contract %s of continuous instrument %v is not declared by this account: declare every contract of the product in the account's execution instruments", e.exs.Symbol, e.source[ormo.OdInfoSignalSymbol])
 		}
-		return 0, true, errors.New("biz: undeclared Hub symbol")
+		return 0, true, hubConfigError("biz: undeclared Hub symbol")
 	}
 	e.instrument = instrument
 	if e.hash, err = commandBody(struct {
@@ -108,7 +108,7 @@ func (m *TSOrderMgr) replayedEntryLocked(e *hubEntry) (id int64, replayed bool, 
 	if e.req.CommandID != "" {
 		if cmd := m.Journal.Commands[e.key]; cmd != nil {
 			if cmd.Hash != e.hash {
-				return 0, true, errors.New("biz: Hub command ID reused")
+				return 0, true, hubConfigError("biz: Hub command ID reused")
 			}
 			if !cmd.Done {
 				err = m.submitLocked(cmd)
@@ -134,7 +134,7 @@ func (m *TSOrderMgr) normalizeEntryLocked(e *hubEntry) error {
 	// Rejected in dry_run as in live: the owner trades one account leverage.
 	gate := EntryGate{RuntimeCfg: e.defaults}
 	if req.Leverage != 0 && req.Leverage != gate.accountLeverage() && !m.committer().capabilities().LeverageChange {
-		return errors.New("biz: Hub leverage changes are unsupported")
+		return hubConfigError("biz: Hub leverage changes are unsupported")
 	}
 	if req.Leverage == 0 {
 		req.Leverage = gate.accountLeverage()
@@ -147,11 +147,15 @@ func (m *TSOrderMgr) normalizeEntryLocked(e *hubEntry) error {
 		req.OrderType = slices.Index(core.OrderTypeEnums, e.defaults.orderType)
 	}
 	if req.OrderType < core.OrderTypeEmpty || req.OrderType > core.OrderTypeLimitMaker {
-		return errors.New("biz: unsupported Hub order type")
+		return hubConfigError("biz: unsupported Hub order type")
 	}
 	var err error
 	if e.quote, err = m.Config.Client.VisibleQuote(m.Ctx, m.Config.Account, e.instrument.ID); err != nil {
 		return err
+	}
+	if e.quote.Fallback {
+		// a ticker price serves protections and exits only
+		return fmt.Errorf("%w: only a ticker price while the depth snapshot fails", exacct.ErrAccountQuoteNotVisible)
 	}
 	e.mid = e.quote.Bid.Add(e.quote.Ask).Div(dnum.NewFromInt(2))
 	// An omitted limit is the passive side of the quote or, for a configured default style, the configured

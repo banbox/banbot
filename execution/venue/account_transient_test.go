@@ -71,12 +71,23 @@ type reportFake struct {
 	recoverErr   error
 	recoverCalls int
 	snapCalls    int
+	queryErr     error
 	onRecover    func(context.Context, *account.SharedAccountBorrow) error
 }
 
 func (a *reportFake) Reports(ctx context.Context) (<-chan account.BanexgStreamReport, error) {
 	go func() { <-ctx.Done(); close(a.reports) }()
 	return a.reports, nil
+}
+
+func (a *reportFake) Query(ctx context.Context, client, exchangeID string) (ledger.QueryResult, error) {
+	a.mu.Lock()
+	err := a.queryErr
+	a.mu.Unlock()
+	if err != nil {
+		return ledger.QueryResult{}, err
+	}
+	return a.PaperAdapter.Query(ctx, client, exchangeID)
 }
 
 func (a *reportFake) Snapshot(ctx context.Context) (ledger.VenueSnapshot, error) {
@@ -572,4 +583,54 @@ func TestReportWorkerQuoteExpiringInsideATickDoesNotFreeze(t *testing.T) {
 	armed.Store(false)
 	rig.wake()
 	rig.assertHealthy("after the quote is fresh again")
+}
+
+// A report whose order cannot be queried because of the network neither freezes the account nor ends the worker.
+func TestReportWorkerTransientOrderQueryDoesNotFreeze(t *testing.T) {
+	rig := newReportRig(t)
+	rig.wake()
+	now := int64(10) // the fixture's account quote is valid until 1000
+	update := strategyRequest("a", "fill", now, account.StrategyTargetsFull, ledger.ExecutableTarget{Lot: "lot-fill", SignedSteps: 3})
+	input := &update.Requests[0]
+	input.Quote = ledger.VisibleQuote{Bid: intentPrice("100"), Ask: intentPrice("100"), AtMS: now, ReceivedMS: now, ValidUntilMS: 1000, Bar: now}
+	constraint := contributor(rig.b.Service().AccountStore, "a", "lot-fill", ledger.Buy, 3, "99", "0")
+	constraint.Conditions.PostOnly = true
+	constraint.Conditions.ExpiresAtMS = 900
+	input.IntentConstraints = []ledger.EligibleIntent{constraint}
+	if err := rig.b.RebalanceStrategy(update, now); err != nil {
+		t.Fatal(err)
+	}
+	// The venue fills the resting order; the stream then reports its identity.
+	if _, err := rig.fake.AdvanceQuote(context.Background(), "BTC", ledger.VisibleQuote{Bid: intentPrice("98"), Ask: intentPrice("98"), AtMS: now + 1, ReceivedMS: now + 1, ValidUntilMS: 1000, Bar: now + 1}, now+1); err != nil {
+		t.Fatal(err)
+	}
+	snapshot, err := rig.b.Snapshot(context.Background())
+	if err != nil || len(snapshot.Orders) == 0 {
+		t.Fatal("no order to report", snapshot.Orders, err)
+	}
+	orderID := snapshot.Orders[0].Intent.ID
+	for _, lot := range snapshot.Lots {
+		if lot.ID == "lot-fill" && lot.SignedSteps != 0 {
+			t.Fatal("fixture fill already committed", lot)
+		}
+	}
+	rig.drain()
+	if err := rig.b.Use(func(s *account.SharedAccount) error { s.Executor.Adapter = rig.fake; return nil }); err != nil {
+		t.Fatal(err)
+	}
+	rig.fake.Set(func() { rig.fake.queryErr = error(errs.NewMsg(errs.CodeNetFail, "unexpected EOF")) })
+	rig.fake.reports <- account.BanexgStreamReport{OrderID: orderID}
+	select {
+	case <-rig.committed:
+	case <-rig.b.Service().ReportDone:
+		t.Fatal("worker stopped on a transient order query failure")
+	case <-time.After(time.Second):
+	}
+	rig.assertHealthy("order report with a failing order query")
+	rig.fake.Set(func() { rig.fake.queryErr = nil })
+	rig.wake()
+	rig.assertHealthy("after recovery")
+	if !rig.ready() {
+		t.Fatal("not ready after recovery")
+	}
 }

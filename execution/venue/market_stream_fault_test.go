@@ -89,7 +89,9 @@ func TestMarketStreamDegradesThroughTransportFaults(t *testing.T) {
 					t.Fatal("a rate limited source was asked for tickers")
 				}
 			} else {
-				waitQuote(t, borrow, unit.ID, 3*time.Second, func(q ledger.VisibleQuote, err error) bool { return err == nil && q.Fallback && q.Bid.InexactFloat64() == 90 })
+				waitQuote(t, borrow, unit.ID, 3*time.Second, func(q ledger.VisibleQuote, err error) bool {
+					return err == nil && q.Fallback && q.Bid.InexactFloat64() == 90
+				})
 			}
 			// no price at all: the failure keeps its class and is transient, never a configuration error
 			exchange.tickerFault.Store(fault.err())

@@ -89,3 +89,4 @@ web/workspace/task/sched/backtest.go 2  # progress write throttle and last-write
 web/wshub/hub.go 3  # slow-client detection stamp of websocket queues (backpressure timing)
 entry/legacy_upgrade.go 1  # timestamp in the name of the config backup file written before an upgrade: real time
 orm/storage/legacy_ops.go 1  # timestamp in the name of the database dump file: real time
+biz/orders/ts_degrade.go 1  # wall-clock: how long the Hub or venue has been unreachable (operator alarm only, never strategy time)

@@ -1,6 +1,7 @@
 package orders
 
 import (
+	"cmp"
 	exacct "github.com/banbox/banbot/execution/account"
 
 	"github.com/banbox/banbot/strat/engine"
@@ -458,6 +459,7 @@ func (m *TSOrderMgr) RunWithBotClose() {
 	defer m.committer().release()
 	ticker := time.NewTicker(100 * time.Millisecond)
 	defer ticker.Stop()
+	var outage hubOutage
 	for {
 		select {
 		case <-m.Ctx.Done():
@@ -468,25 +470,28 @@ func (m *TSOrderMgr) RunWithBotClose() {
 			m.Mu.Unlock()
 			if !started {
 				if _, err := m.Config.Client.Snapshot(m.Ctx, m.Config.Account); err != nil && m.Ctx.Err() == nil {
-					if hubRetryable(err) {
-						m.Deps.Logger().Warn("hub snapshot failed, will retry", zap.Error(err))
+					if m.degraded(err) {
+						outage.failed(m.Deps.Logger(), "hub snapshot failed, will retry", err)
 						continue
 					}
 					m.fail(err)
 					return
 				}
+				outage.recovered(m.Deps.Logger())
 				continue
 			}
 			if err := m.Poll(false); err != nil {
 				if m.Ctx.Err() != nil {
 					return
 				}
-				if hubRetryable(err) {
-					m.Deps.Logger().Warn("hub poll failed, will retry", zap.Error(err))
+				if m.degraded(err) {
+					outage.failed(m.Deps.Logger(), "hub poll failed, will retry", err)
 					continue
 				}
 				m.fail(err)
+				continue
 			}
+			outage.recovered(m.Deps.Logger())
 		}
 	}
 }
@@ -709,7 +714,7 @@ func (m *TSOrderMgr) strategy(name string) (string, biz.SharedStrategyBinding, e
 	}
 	b, ok := m.Config.Bridge.Strategies[name]
 	if !ok {
-		return "", b, errors.New("biz: ambiguous Hub strategy")
+		return "", b, hubConfigError("biz: ambiguous Hub strategy")
 	}
 	return name, b, nil
 }
@@ -748,12 +753,17 @@ func (m *TSOrderMgr) EnterOrder(exs *orm.Instrument, tf string, req *strat.Enter
 
 func (m *TSOrderMgr) enter(exs *orm.Instrument, tf string, req *strat.EnterReq, source map[string]any, relay bool) (*ormo.InOutOrder, *errs.Error) {
 	if exs == nil || req == nil {
-		return nil, tsBridgeError(errors.New("biz: missing Hub entry"))
+		return nil, tsBridgeError(hubConfigError("biz: missing Hub entry"))
 	}
 	m.Mu.Lock()
 	m.started = true
 	id, err := m.enterLocked(exs, tf, req, source, relay)
 	m.MarkRollDoneLocked(req, err)
+	var unread hubUnread
+	if errors.As(err, &unread) && m.degraded(err) {
+		// without current market and account data no new entry is taken
+		err = m.refuseStaleEntryLocked(exs, tf, req, err)
+	}
 	m.Mu.Unlock()
 	// Callbacks of entries dropped by this request (or by an older frozen command
 	// resent on the way) run here, outside m.mu; requests they queue are flushed
@@ -768,7 +778,10 @@ func (m *TSOrderMgr) enter(exs *orm.Instrument, tf string, req *strat.EnterReq, 
 		return nil, refusal
 	}
 	if err == nil {
-		err = m.pollIfFree()
+		if err = m.pollIfFree(); m.degraded(err) {
+			m.Deps.Logger().Warn("hub: the order was sent; reading its state failed, the next poll folds it", zap.Error(err))
+			err = nil
+		}
 	}
 	if err != nil {
 		return nil, tsBridgeError(err)
@@ -826,7 +839,7 @@ func (m *TSOrderMgr) ExitOpenOrders(pairs string, req *strat.ExitReq) ([]*ormo.I
 
 func (m *TSOrderMgr) exit(pairs, tf string, req *strat.ExitReq) ([]*ormo.InOutOrder, *errs.Error) {
 	if req == nil {
-		return nil, tsBridgeError(errors.New("biz: missing Hub exit"))
+		return nil, tsBridgeError(hubConfigError("biz: missing Hub exit"))
 	}
 	m.Mu.Lock()
 	m.started = true
@@ -838,7 +851,9 @@ func (m *TSOrderMgr) exit(pairs, tf string, req *strat.ExitReq) ([]*ormo.InOutOr
 		return nil, nil
 	}
 	if err == nil {
-		err = m.Poll(false)
+		if err = m.Poll(false); m.degraded(err) {
+			err = nil
+		}
 	}
 	if err != nil {
 		return nil, tsBridgeError(err)
@@ -911,7 +926,7 @@ func (m *TSOrderMgr) exitLockedMode(pairs, tf string, req *strat.ExitReq, send b
 	if req.CommandID != "" {
 		if cmd := m.Journal.Commands[key]; cmd != nil {
 			if cmd.Hash != hash {
-				return nil, errors.New("biz: Hub exit ID reused")
+				return nil, hubConfigError("biz: Hub exit ID reused")
 			}
 			if !cmd.Done && send {
 				err = m.submitLocked(cmd)
@@ -984,7 +999,7 @@ func (m *TSOrderMgr) exitDefaultStyleLocked(pairs string, req *strat.ExitReq) er
 	}
 	style := slices.Index(core.OrderTypeEnums, defaults.orderType)
 	if style < core.OrderTypeEmpty || style > core.OrderTypeLimitMaker {
-		return errors.New("biz: unsupported configured Hub exit style")
+		return hubConfigError("biz: unsupported configured Hub exit style")
 	}
 	if !core.IsLimitOrder(style) || req.Limit != 0 {
 		if !core.IsLimitOrder(style) || req.Limit > 0 {
@@ -1007,6 +1022,9 @@ func (m *TSOrderMgr) exitDefaultStyleLocked(pairs string, req *strat.ExitReq) er
 		return nil
 	}
 	quote, err := m.Config.Client.VisibleQuote(m.Ctx, m.Config.Account, instrument.ID)
+	if m.degraded(err) {
+		return m.marketExitWithoutPrice(req, symbol, err)
+	}
 	if err != nil {
 		return err
 	}
@@ -1020,6 +1038,9 @@ func (m *TSOrderMgr) exitDefaultStyleLocked(pairs string, req *strat.ExitReq) er
 			side = ledger.Buy
 		}
 		value, err := m.Config.Bridge.DefaultLimitPrice(m.Ctx, instrument.ID, side, defaults.limitVolSecs)
+		if m.degraded(err) {
+			return m.marketExitWithoutPrice(req, symbol, err)
+		}
 		if err != nil {
 			return err
 		}
@@ -1039,7 +1060,7 @@ func (m *TSOrderMgr) exitDefaultStyleLocked(pairs string, req *strat.ExitReq) er
 
 func (m *TSOrderMgr) ExitOrder(od *ormo.InOutOrder, req *strat.ExitReq) (*ormo.InOutOrder, *errs.Error) {
 	if od == nil || req == nil {
-		return nil, tsBridgeError(errors.New("biz: missing Hub exit order"))
+		return nil, tsBridgeError(hubConfigError("biz: missing Hub exit order"))
 	}
 	copy := *req
 	copy.OrderID = od.ID
@@ -1079,11 +1100,11 @@ func (m *TSOrderMgr) ExitAndFill(ods []*ormo.InOutOrder, req *strat.ExitReq) *er
 // committer with the Relay capability (replay) allows it; a live owner needs an explicit takeover policy.
 func (m *TSOrderMgr) RelayOrders(ods []*ormo.InOutOrder) *errs.Error {
 	if len(ods) > 0 && !m.committer().capabilities().Relay {
-		return tsBridgeError(errors.New("biz: Hub relay requires explicit execution takeover policy"))
+		return tsBridgeError(hubConfigError("biz: Hub relay requires explicit execution takeover policy"))
 	}
 	for _, source := range ods {
 		if source == nil || source.IOrder == nil || source.Enter == nil {
-			return tsBridgeError(errors.New("biz: incomplete relay source"))
+			return tsBridgeError(hubConfigError("biz: incomplete relay source"))
 		}
 		amount := source.Enter.Amount
 		if source.Exit != nil {
@@ -1094,7 +1115,7 @@ func (m *TSOrderMgr) RelayOrders(ods []*ormo.InOutOrder) *errs.Error {
 		}
 		style := slices.Index(core.OrderTypeEnums, source.Enter.OrderType)
 		if style < core.OrderTypeEmpty || style > core.OrderTypeLimitMaker {
-			return tsBridgeError(errors.New("biz: unsupported relay order style"))
+			return tsBridgeError(hubConfigError("biz: unsupported relay order style"))
 		}
 		req := &strat.EnterReq{CommandID: fmt.Sprintf("relay/%d/%d", source.TaskID, source.ID), Tag: source.EnterTag, StratName: source.Strategy, Short: source.Short, Amount: amount, Leverage: source.Leverage, OrderType: style, Stop: source.Stop, OCOGroup: source.OCOGroup}
 		if core.IsLimitOrder(style) {
@@ -1131,7 +1152,7 @@ func (m *TSOrderMgr) RelayOrders(ods []*ormo.InOutOrder) *errs.Error {
 }
 
 func (m *TSOrderMgr) UpdateByDataSeries(_ []*ormo.InOutOrder, evt *orm.DataSeries) *errs.Error {
-	if err := m.observeLedgerBar(evt); err != nil {
+	if err := m.observeLedgerBar(evt); err != nil && !m.degraded(err) {
 		return tsBridgeError(err)
 	}
 	m.Mu.LockClean() // the marks are memory only
@@ -1158,12 +1179,12 @@ func (m *TSOrderMgr) UpdateByDataSeries(_ []*ormo.InOutOrder, evt *orm.DataSerie
 		}); ok {
 			if _, err := observer.ObservePendingFeed(m.Ctx, m.Config.Account, exacct.PendingFeedObservation{
 				Feed: ledger.PendingFeedID(tsFeedKey(evt.Sid, evt.TimeFrame)), EndMS: evt.EndMS, Closed: true,
-			}); err != nil {
+			}); err != nil && !m.degraded(err) {
 				return tsBridgeError(err)
 			}
 		}
 	}
-	if err := m.Poll(false); err != nil {
+	if err := m.Poll(false); err != nil && !m.degraded(err) {
 		return tsBridgeError(err)
 	}
 	return nil
@@ -1206,14 +1227,14 @@ func (m *TSOrderMgr) BindJobs(jobs []*strat.StratJob) error {
 	pending := map[TSJobIdentity]*strat.StratJob{}
 	for _, j := range jobs {
 		if j == nil || j.Strat == nil || j.Ins == nil || j.TimeFrame == "" {
-			return errors.New("biz: incomplete Hub job")
+			return hubConfigError("biz: incomplete Hub job")
 		}
 		if _, ok := m.Config.Bridge.Strategies[j.Strat.Name]; !ok {
-			return errors.New("biz: unknown Hub job strategy")
+			return hubConfigError("biz: unknown Hub job strategy")
 		}
 		key := TSJobIdentity{j.Strat.Name, j.Ins.Symbol, j.TimeFrame}
 		if pending[key] != nil {
-			return errors.New("biz: duplicate Hub job")
+			return hubConfigError("biz: duplicate Hub job")
 		}
 		pending[key] = j
 	}
@@ -1224,7 +1245,10 @@ func (m *TSOrderMgr) BindJobs(jobs []*strat.StratJob) error {
 	m.started = true
 	m.publishJobsLocked()
 	m.Mu.Unlock()
-	return m.Poll(false)
+	if err := m.Poll(false); err != nil && !m.degraded(err) {
+		return err
+	}
+	return nil
 }
 
 func (m *TSOrderMgr) ProcessOrders(job *strat.StratJob) ([]*ormo.InOutOrder, []*ormo.InOutOrder, *errs.Error) {
@@ -1242,7 +1266,10 @@ func (m *TSOrderMgr) ProcessOrders(job *strat.StratJob) ([]*ormo.InOutOrder, []*
 		m.Jobs[TSJobIdentity{job.Strat.Name, job.Ins.Symbol, job.TimeFrame}] = job
 		m.started = true
 		m.Mu.Unlock()
-		if err := m.Poll(false); err != nil {
+		if err := m.Poll(false); m.degraded(err) {
+			// stale views do not stop the queued requests: each entry reads the owner again, exits are journaled
+			m.Deps.Logger().Warn("hub: order state could not be read before processing orders", zap.Error(err))
+		} else if err != nil {
 			m.salvageQueued(job, nil, nil)
 			return nil, nil, tsBridgeError(err)
 		}
@@ -1251,6 +1278,9 @@ func (m *TSOrderMgr) ProcessOrders(job *strat.StratJob) ([]*ormo.InOutOrder, []*
 	// Orders live on actual contracts: a job on a continuous instrument trades the contract in effect, signals
 	// for it and exits on every contract it holds (hub_roll.go).
 	exs, source, pairs := hubJobTarget(job)
+	// A request the owner could not take for now does not hold back the ones behind it: an exit must not wait
+	// for a failed entry. The first such failure is reported once the queue is drained.
+	var held *errs.Error
 	for {
 		ent, ext := engine.Of(job).DrainOrderRequests()
 		if len(ent) == 0 && len(ext) == 0 {
@@ -1270,7 +1300,9 @@ func (m *TSOrderMgr) ProcessOrders(job *strat.StratJob) ([]*ormo.InOutOrder, []*
 				copy.StratName = job.Strat.Name
 			}
 			od, err := m.enter(exs, job.TimeFrame, &copy, source, false)
-			if err != nil {
+			if err != nil && m.degraded(err) {
+				held = cmp.Or(held, err)
+			} else if err != nil {
 				m.salvageQueued(job, ent[i+1:], ext)
 				return entries, exits, err
 			}
@@ -1284,14 +1316,16 @@ func (m *TSOrderMgr) ProcessOrders(job *strat.StratJob) ([]*ormo.InOutOrder, []*
 				copy.StratName = job.Strat.Name
 			}
 			ods, err := m.exit(pairs, job.TimeFrame, &copy)
-			if err != nil {
+			if err != nil && m.degraded(err) {
+				held = cmp.Or(held, err)
+			} else if err != nil {
 				m.salvageQueued(job, nil, ext[i+1:])
 				return entries, exits, err
 			}
 			exits = append(exits, ods...)
 		}
 	}
-	return entries, exits, nil
+	return entries, exits, held
 }
 
 // salvageQueued runs when ProcessOrders fails. The request that failed is

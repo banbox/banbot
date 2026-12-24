@@ -73,7 +73,9 @@ func (m *TSOrderMgr) MoveStop(orderID int64, symbol, strategy, lot string, trigg
 	case errors.Is(err, errHubEditUnconfirmed):
 		return errors.New("the order owner has not confirmed the stop")
 	case err != nil:
-		m.fail(err)
+		if !m.degraded(err) {
+			m.fail(err)
+		}
 		return err
 	}
 	for deadline := time.Now().Add(hubStopWait); ; {
@@ -96,7 +98,9 @@ func (m *TSOrderMgr) MoveStop(orderID int64, symbol, strategy, lot string, trigg
 		}
 	}
 	if err = m.Poll(false); err != nil {
-		m.fail(err)
+		if !m.degraded(err) {
+			m.fail(err)
+		}
 		return err
 	}
 	stops, err := m.ProtectedStops()

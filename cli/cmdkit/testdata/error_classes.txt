@@ -10,6 +10,9 @@
 type banexg/errs.Error =error_code
 type biz/control.ScriptIntentDenied internal
 type biz/orders.errHubEditSkipped internal
+type biz/orders.hubConfigError internal
+type biz/orders.hubUnread =error_code
+type biz/orders.sealedError =error_code
 type cli/cmdkit.ExitError =exit_status
 type cli/cmdkit.QueryError =query_code
 type cli/cmdkit.QueryExit =exit_status
@@ -23,11 +26,13 @@ type entry.BoundsError internal
 type entry.NoDecisionError internal
 type entry.PlanError internal
 type entry.UnknownPolicyError internal
+type execution/account.HubFailure =error_code
 type execution/account.RegistrationRefusedError registration_change_refused
 type execution/account.SettleDeliveryError internal
 type execution/account.SettleProtocolError internal
 type execution/account.SettleWarning internal
 type execution/account.SubmitThrottled internal
+type execution/account.UnmanagedPositionsError =error_code
 type execution/dnum.OverflowError internal
 type execution/ledger.IllegalTransitionError internal
 type execution/ledger.OrderRejection internal
@@ -37,6 +42,7 @@ type execution/ledger.UnsupportedError not_supported
 type execution/ledger.VenueMinimumError internal
 type execution/store.WorkingStateError internal
 type execution/venue.ClockSkewError internal
+type execution/venue.quoteSourceError =error_code
 type factor/core.ExprError internal
 type factor/core.SnapshotIncompleteError internal
 type factor/expr.Diagnostic internal

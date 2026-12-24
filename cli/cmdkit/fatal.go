@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"strings"
@@ -71,6 +72,9 @@ var FatalCodes = map[string]int{
 	"registration_change_refused": ExitConfig,
 	"out_of_resource":             ExitInternal, "cache_error": ExitInternal, "codec_error": ExitInternal,
 }
+
+// DetailPositionsUnmanaged is the detail of a fatal error that ended a run holding open positions.
+const DetailPositionsUnmanaged = "positions_unmanaged"
 
 // ExitStatusOf is the process exit status of a fatal error code: the FatalCodes entry, or ExitUsage for a code
 // outside the table. Only a QueryError carries such a code (the query commands own their error codes, such as
@@ -191,6 +195,14 @@ func typedCode(err error) (code, detail string) {
 // usage error, database kind, typed config issue, banexg/core error code, typed error without a code,
 // cancellation, otherwise internal. A run-plan refusal (config.RunPlanError) carries its rule in Detail.
 func ClassifyError(err error) (FatalError, int) {
+	var unmanaged *account.UnmanagedPositionsError
+	if errors.As(err, &unmanaged) {
+		// the cause keeps its own class; the report says that positions are left unwatched
+		res, status := ClassifyError(unmanaged.Err)
+		res.Message = fmt.Sprintf("%d open position(s) are UNMANAGED, their software stops are not watched: %s", unmanaged.Positions, res.Message)
+		res.Detail = DetailPositionsUnmanaged
+		return res, status
+	}
 	res := FatalError{SchemaVersion: FatalSchemaVersion, Message: oneLine(err)}
 	set := func(code string) (FatalError, int) {
 		res.Code = code

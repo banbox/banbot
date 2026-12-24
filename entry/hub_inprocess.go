@@ -122,7 +122,8 @@ func (e *LiveEnv) startInProcessHub(ctx context.Context, onExit func(error)) (*i
 		result := h.result
 		h.mu.Unlock()
 		close(h.done)
-		if !stopping && onExit != nil {
+		// a stop signal ends the Hub and the run together: that is not a failure of the Hub
+		if !stopping && ctx.Err() == nil && onExit != nil {
 			if result == nil {
 				result = errors.New("the in-process Hub stopped")
 			}

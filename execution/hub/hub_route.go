@@ -54,7 +54,12 @@ type HubNone struct{}
 type HubReply[Resp any] struct {
 	Result Resp
 	Fault  *HubFault `json:",omitempty"`
+	// failureCode is the class of a failure without a fault; it travels in the HubFailureHeader of the reply.
+	failureCode int
 }
+
+// HubFailureHeader carries the class of a generic failure (account.HubFailureCode): a number, never text.
+const HubFailureHeader = "Ban-Hub-Failure-Code"
 
 // hubFault carries only fixed codes and flags, never error text (factory and SDK errors may embed credentials).
 type HubFault struct {
@@ -140,7 +145,7 @@ func (r hubRoute[Req, Resp]) Execute(ctx context.Context, c *HubCore, req Req) (
 	if code := HubRejectionCode(err, r.EntryRejections != nil && r.EntryRejections(req)); code != "" {
 		return HubReply[Resp]{Fault: &HubFault{Rejected: code}}, true
 	}
-	return HubReply[Resp]{}, false
+	return HubReply[Resp]{failureCode: account.HubFailureCode(err)}, false
 }
 
 // callerGaveUp reports an error that is only the cancellation of the request's own context.
@@ -196,7 +201,7 @@ func callHubLocal[Req, Resp any](ctx context.Context, core *HubCore, r hubRoute[
 	defer cancel()
 	reply, ok := r.Execute(ctx, core, r.cloneReq(req))
 	if !ok {
-		return zero, ErrHubOperationFailed
+		return zero, account.NewHubFailure(reply.failureCode)
 	}
 	reply.Result = r.cloneResp(reply.Result)
 	return r.Decode(reply)

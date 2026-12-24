@@ -79,7 +79,7 @@ func (s *explicitEntrySession) runTimeSeriesHubAccount(ctx context.Context, snap
 	}
 	defer func() { installation.Stop(); result = errors.Join(result, installation.Join()) }()
 	defer journal.BeginStop()
-	return waitTimeSeriesHub(ctx, handle.Runtime, installation, c.AccountID)
+	return unmanagedPositions(handle.Runtime, c.AccountID, waitTimeSeriesHub(ctx, handle.Runtime, installation, c.AccountID))
 }
 
 // timeSeriesHubRobot assembles the launch of a Hub time-series robot: public market data and the Hub order

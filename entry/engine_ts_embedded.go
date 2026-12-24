@@ -249,7 +249,7 @@ func (s *explicitEntrySession) runTimeSeriesExecutionAccount(ctx context.Context
 		return err
 	}
 	defer journal.BeginStop()
-	return waitTimeSeriesEmbedded(ctx, handle.Runtime, account, installation, reports, c.AccountID)
+	return unmanagedPositions(handle.Runtime, c.AccountID, waitTimeSeriesEmbedded(ctx, handle.Runtime, account, installation, reports, c.AccountID))
 }
 
 // timeSeriesExecutionPlan is the validated account facts of an embedded time-series robot.
