@@ -2,8 +2,8 @@ package live
 
 import (
 	"context"
+	"errors"
 	"fmt"
-
 	"slices"
 	"sync"
 
@@ -265,8 +265,12 @@ func (s *SubscriptionInstallation) Join() error {
 	return s.firstErr
 }
 
+// ErrIntakeStopped is what a sink returns when its owner is shutting down and admits no more rows. That is a clean
+// stop, not a source failure: it wraps context.Canceled and the installation does not record it.
+var ErrIntakeStopped = fmt.Errorf("live source intake stopped: %w", context.Canceled)
+
 func (s *SubscriptionInstallation) report(err error) {
-	if err == nil {
+	if err == nil || errors.Is(err, ErrIntakeStopped) {
 		return
 	}
 	s.mu.Lock()

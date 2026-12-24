@@ -91,7 +91,7 @@ func (g *factorLiveGeneration) Warmup(sub *orm.Subscription, rows []*orm.DataRec
 }
 func (g *factorLiveGeneration) WarmupSeries(sub *orm.Subscription, rows []*orm.DataSeries) error {
 	if !g.owner.runtime.EnterCallback() {
-		return errors.New("runtime: shared source intake stopped")
+		return datalive.ErrIntakeStopped
 	}
 	defer g.owner.runtime.LeaveCallback()
 	if err := g.sink.WarmupSeries(sub, rows); err != nil {

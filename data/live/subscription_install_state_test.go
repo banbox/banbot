@@ -2,6 +2,7 @@ package live
 
 import (
 	"context"
+	"errors"
 	"testing"
 )
 
@@ -55,5 +56,22 @@ func TestSubscriptionInstallationStateMachine(t *testing.T) {
 	}
 	if err := s.activate(); err == nil {
 		t.Fatal("a closed installation was activated")
+	}
+}
+
+// A sink that refuses rows because its owner is shutting down ends the installation cleanly; any other refusal is
+// recorded as a source failure.
+func TestSubscriptionInstallationDoesNotRecordStoppedIntake(t *testing.T) {
+	s := newStateInstallation()
+	s.report(ErrIntakeStopped)
+	if err := s.Join(); err != nil {
+		t.Fatalf("a shutdown refusal was recorded as a source failure: %v", err)
+	}
+	if !errors.Is(ErrIntakeStopped, context.Canceled) {
+		t.Fatal("stopped intake is a cancellation")
+	}
+	s.report(context.Canceled)
+	if err := s.Join(); !errors.Is(err, context.Canceled) {
+		t.Fatalf("other errors must still be recorded: %v", err)
 	}
 }
