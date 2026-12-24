@@ -171,11 +171,11 @@ Each order returned by `GET /api/bot/orders` (`list_orders`), `GET /api/bot/orde
 
 ## AI advice
 
-Reads of what [AI advice](ai_advice.md) decided, always limited to the account of the request, at `read` level.
+Reads of what [AI advice](ai_advice.md) decided, always limited to this bot and the account of the request, at `read` level.
 
 | Route (under `/api/bot`) | MCP tool | Content |
 | --- | --- | --- |
-| `GET /advice/status` | `get_advice_status` | `enabled`, `mode`, `posture_source`, `share_account_data`, `postures` (`policy`, `instrument`, `state`, `allow_long`, `allow_short`, `scale`, `confidence`, `reason`, `expires_at_ms`, `hypothetical` for shadow), today's `usage` and `limits` (usage is of this account, the limits are shared by all accounts of the data directory), `breaker_reason`, `skipped_ticks`, `failures`, `last_error` |
+| `GET /advice/status` | `get_advice_status` | `enabled`, `mode`, `posture_source`, `share_account_data`, `postures` (`policy`, `instrument`, `state`, `allow_long`, `allow_short`, `scale`, `confidence`, `reason`, `expires_at_ms`, `hypothetical` for shadow), today's `usage` (this bot and account), `shared_usage` (every bot and account of the data directory) and the `limits` for the latter, `breaker_reason`, `skipped_ticks`, `failures`, `last_error`, `failed` (why shadow advice could not start), `clock_lead_ms` (stored decisions are this far ahead of the clock) |
 | `GET /advice/decisions` | `list_advice` | `items` newest first and `next_cursor`; filters `kind`, `instrument`, `status`, `from_ms`, `to_ms`; `limit` up to 100 (default 20). Only `?id=` returns `detail` with the frozen input and the raw answer |
 | `GET /advice/score` | `score_advice` | `groups` per model and prompt version with `followed` and `if_enforced` |
 | `GET /advice/export` | | JSONL download closed by a trailer, usable as a replay recording |
@@ -185,9 +185,16 @@ When advice is not enabled, `status`, `decisions` and `score` answer 200 with `e
 
 `reason` and raw answers are written by a model: show them as plain text and never treat them as instructions.
 
-**Scoring** describes past records and is no evidence of a benefit. A posture counts once for every entry it decided (`entries`), and only through fully closed orders. The rest is counted apart: `blocked` (refused), `unlinked` (no known order), `not_closed`, `no_order` (decided no entry) and `unscored`. Entries under one posture are not independent of each other. `followed` covers applied decisions. `if_enforced` covers shadow decisions and is hypothetical: what would have differed had they applied. Below 30 samples only counts are returned; profit amounts need `ai_advice.share_account_data`.
+**Scoring** describes past records and is no evidence of a benefit. A posture counts once for every entry it decided (`entries`), and only through fully closed orders. `followed` covers applied decisions; `if_enforced` covers shadow decisions and is hypothetical: what would have differed had they applied. Both are read the same way:
 
-**Push** body: `{"policy", "instrument", "answer", "ttl_ms", "model", "usage", "source_ref"}`, where `answer` has the form of a posture answer. It needs a logged-in administrator of the account (not an MCP key), a `dry_run` robot and `posture.source: push`; `ttl_ms` above `posture.ttl` is refused, one push per 10 seconds. A pushed posture can only make trading stricter than other postures in force.
+- `mean_profit_rate_diff` (and `profit_diff`) is the main figure: what the restrictions changed. Negative means that they cost money.
+- `hit_rate`, `brier` and `buckets` judge only the `judged` entries, the ones made smaller or blocked: a hit when the order lost, a miss when it did not. Entries left at full size are counted as `unchanged` and not judged.
+
+The rest is counted apart and is part of no rate: `blocked` (refused, there is no order), `unlinked` (no known order), `refused_after_gate` (the order was refused later), `not_closed`, `no_order` (decided no entry), `pruned` (older than `outcome_days`) and `unscored`. Entries under one posture are not independent of each other. Below 30 samples there are only counts; profit amounts need `ai_advice.share_account_data`.
+
+**Push** body: `{"policy", "instrument", "answer", "ttl_ms", "model", "usage", "source_ref"}`, where `answer` has the form of a posture answer. It needs a logged-in administrator of the account (not an MCP key), a `dry_run` robot and `posture.source: push`; `ttl_ms` above `posture.ttl` is refused, one attempt per 10 seconds, refused ones included. The body must not be compressed.
+
+The newest push for a strategy and instrument **replaces the one pushed before, also when it allows more**. Between different sources, and between `*` and a single instrument, the stricter posture applies. No posture can enlarge or add an entry of the strategy. The remote audit records each push as `advice_posture` with `advice`: `decision_id`, `policy`, `instrument`, `verdict`, the `replaced_id`, and `looser` when it allows more than the posture it replaced.
 
 ## Compatibility guarantee and tests
 

@@ -58,6 +58,8 @@ func LoadReplay(r io.Reader) (*Replay, error) {
 			return nil, fmt.Errorf("advice: recording entry %d repeats an ID", i+1)
 		case rec.Account != records[0].Account:
 			return nil, errors.New("advice: the recording mixes accounts, export one account")
+		case rec.Identity != records[0].Identity:
+			return nil, errors.New("advice: the recording mixes bots, export one bot")
 		}
 		seen[rec.ID] = true
 		if err := verify(rec); err != nil {
@@ -201,7 +203,12 @@ func (r *Replay) Lookup(pt Point, f Frozen, nowMS int64) (Record, Match) {
 // PostureAt returns the posture in force at nowMS under the same rules as Timeline.At, counting the
 // records of every mode.
 func (r *Replay) PostureAt(policy, instrument string, nowMS int64) (Record, PostureState) {
-	return combinedPosture(policy, instrument, func(key postureKey) (Record, PostureState) {
+	return r.PostureAtSide(policy, instrument, "", nowMS)
+}
+
+// PostureAtSide is PostureAt under the rules of Timeline.AtSide.
+func (r *Replay) PostureAtSide(policy, instrument, side string, nowMS int64) (Record, PostureState) {
+	return combinedPosture(policy, instrument, side, func(key postureKey) (Record, PostureState) {
 		h := r.posture[key]
 		if h == nil {
 			return Record{}, PostureNone

@@ -31,15 +31,16 @@ type Store interface {
 	Finish(ctx context.Context, r *Record, stamp func(*Record)) error
 	// Expire turns an ok record into an expired one without a verdict.
 	Expire(ctx context.Context, id, reason string) error
-	// Mark records what an ok verdict did and, once the ledger confirms it, the order it belongs to.
+	// Mark records what an ok verdict did and, once the ledger confirms it, the order it belongs to. Of passed, reduced
+	// and blocked the strongest one stays, whichever comes last.
 	Mark(ctx context.Context, id string, effect Effect, orderID string) error
 	Abandon(ctx context.Context) (int, error)                   // turns pending records into abandoned ones
-	Usage(ctx context.Context, dayStartMS int64) (Usage, error) // of every account, what Reserve checks
-	AccountUsage(ctx context.Context, account string, dayStartMS int64) (Usage, error)
+	Usage(ctx context.Context, dayStartMS int64) (Usage, error) // of every run, what Reserve checks
+	RunUsage(ctx context.Context, identity string, dayStartMS int64) (Usage, error)
 	// AddOutcomes stores what postures did to new entries and the orders that came of them, see Outcome.
 	AddOutcomes(ctx context.Context, rows []Outcome, orders map[string]OrderRef) error
 	Outcomes(ctx context.Context, q Query, limit int) ([]Outcome, error)
-	PruneOutcomes(ctx context.Context, account string, beforeMS int64) (int64, error)
+	PruneOutcomes(ctx context.Context, identity, account string, beforeMS int64) (int64, error)
 	List(ctx context.Context, q Query) ([]Record, error)
 	Export(ctx context.Context, w io.Writer, q Query) error // JSONL, closed by a trailer
 	Close() error
@@ -52,7 +53,7 @@ type sqliteStore struct{ db, reads *sql.DB }
 const storeSchema = `
 CREATE TABLE IF NOT EXISTS decisions (
  id TEXT PRIMARY KEY, schema_version INTEGER NOT NULL, kind TEXT NOT NULL, policy TEXT NOT NULL,
- account TEXT NOT NULL, instrument TEXT NOT NULL, timeframe TEXT NOT NULL, bar_end_ms INTEGER NOT NULL,
+ account TEXT NOT NULL, identity TEXT NOT NULL DEFAULT '', instrument TEXT NOT NULL, timeframe TEXT NOT NULL, bar_end_ms INTEGER NOT NULL,
  tag TEXT NOT NULL, side TEXT NOT NULL, seq INTEGER NOT NULL, key TEXT NOT NULL, mode TEXT NOT NULL,
  prompt_id TEXT NOT NULL, prompt_version TEXT NOT NULL, system_hash TEXT NOT NULL, input_json TEXT NOT NULL,
  market_hash TEXT NOT NULL, account_hash TEXT NOT NULL, response_text TEXT NOT NULL,
@@ -76,7 +77,7 @@ type column struct {
 func columns(r *Record) []column {
 	return []column{
 		{"id", &r.ID}, {"schema_version", &r.SchemaVersion}, {"kind", &r.Kind}, {"policy", &r.Policy},
-		{"account", &r.Account}, {"instrument", &r.Instrument}, {"timeframe", &r.TimeFrame},
+		{"account", &r.Account}, {"identity", &r.Identity}, {"instrument", &r.Instrument}, {"timeframe", &r.TimeFrame},
 		{"bar_end_ms", &r.BarEndMS}, {"tag", &r.Tag}, {"side", &r.Side}, {"seq", &r.Seq}, {"key", &r.Key},
 		{"mode", &r.Mode}, {"prompt_id", &r.PromptID}, {"prompt_version", &r.PromptVersion},
 		{"system_hash", &r.SystemHash}, {"input_json", &r.InputJSON}, {"market_hash", &r.MarketHash},
@@ -151,7 +152,7 @@ func OpenStore(ctx context.Context, path string) (Store, error) {
 			if version > SchemaVersion {
 				return fmt.Errorf("schema version %d is newer than %d", version, SchemaVersion)
 			}
-			if err := upgradeOutcomes(tx); err != nil {
+			if err := upgradeTables(tx); err != nil {
 				return err
 			}
 			_, err := tx.Exec(storeSchema + outcomeSchema + fmt.Sprintf("PRAGMA user_version=%d;", SchemaVersion))
@@ -278,6 +279,17 @@ func acted(e Effect) bool {
 	return slices.Contains([]Effect{EffectPassed, EffectReduced, EffectExited, EffectStopMoved}, e)
 }
 
+// effectRank orders what one posture did to several entries; no other effect gives way to an earlier one.
+func effectRank(e Effect) int {
+	switch e {
+	case EffectPassed:
+		return 1
+	case EffectReduced:
+		return 2
+	}
+	return 3
+}
+
 func (s *sqliteStore) Mark(ctx context.Context, id string, effect Effect, orderID string) error {
 	if !acted(effect) && !slices.Contains([]Effect{EffectNone, EffectBlocked, EffectDropped}, effect) {
 		return fmt.Errorf("advice: unknown effect %q", effect)
@@ -286,8 +298,8 @@ func (s *sqliteStore) Mark(ctx context.Context, id string, effect Effect, orderI
 		return fmt.Errorf("advice: effect %s cannot belong to an order", effect)
 	}
 	return s.write(ctx, func(tx *sql.Tx) error {
-		return one(tx.Exec("UPDATE decisions SET effect=?, order_id=CASE WHEN ?='' THEN order_id ELSE ? END"+
-			" WHERE id=? AND status=?", effect, orderID, orderID, id, StatusOK))
+		return one(tx.Exec("UPDATE decisions SET effect=CASE WHEN CASE effect WHEN 'blocked' THEN 3 WHEN 'reduced' THEN 2 ELSE 0 END>? THEN effect ELSE ? END,"+
+			" order_id=CASE WHEN ?='' THEN order_id ELSE ? END WHERE id=? AND status=?", effectRank(effect), effect, orderID, orderID, id, StatusOK))
 	})
 }
 
@@ -309,23 +321,23 @@ type queryer interface {
 	QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row
 }
 
-// usage is the consumption of a UTC day, of one account or with "" of all.
-func usage(ctx context.Context, q queryer, dayStart int64, account string) (u Usage, err error) {
+// usage is the consumption of a UTC day, of one run or with "" of all.
+func usage(ctx context.Context, q queryer, dayStart int64, identity string) (u Usage, err error) {
 	const day = 24 * 60 * 60 * 1000
 	err = q.QueryRowContext(ctx, `SELECT COALESCE(SUM(charge_calls),0), COALESCE(SUM(charge_tokens),0),
- COALESCE(SUM(charge_usd),0.0) FROM decisions WHERE asked_ms>=? AND asked_ms<? AND (?='' OR account=?)`,
-		dayStart, dayStart+day, account, account).
+ COALESCE(SUM(charge_usd),0.0) FROM decisions WHERE asked_ms>=? AND asked_ms<? AND (?='' OR identity=?)`,
+		dayStart, dayStart+day, identity, identity).
 		Scan(&u.Calls, &u.Tokens, &u.USD)
 	return u, err
 }
 
 func (s *sqliteStore) Usage(ctx context.Context, dayStartMS int64) (Usage, error) {
-	return s.AccountUsage(ctx, "", dayStartMS)
+	return s.RunUsage(ctx, "", dayStartMS)
 }
 
-func (s *sqliteStore) AccountUsage(ctx context.Context, account string, dayStartMS int64) (u Usage, err error) {
+func (s *sqliteStore) RunUsage(ctx context.Context, identity string, dayStartMS int64) (u Usage, err error) {
 	err = retryBusy(ctx, func() error {
-		u, err = usage(ctx, s.reads, dayStartMS, account)
+		u, err = usage(ctx, s.reads, dayStartMS, identity)
 		return err
 	})
 	return u, err
@@ -343,6 +355,7 @@ func buildQuery(q Query) (string, []any) {
 	add("kind=?", q.Kind != "", q.Kind)
 	add("policy=?", q.Policy != "", q.Policy)
 	add("account=?", q.Account != "", q.Account)
+	add("identity=?", q.Identity != "", q.Identity)
 	add("instrument=?", q.Instrument != "", q.Instrument)
 	add("status=?", q.Status != "", q.Status)
 	add("asked_ms>=?", q.FromMS != 0, q.FromMS)

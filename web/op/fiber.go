@@ -74,6 +74,24 @@ func fiberHandler(o Op, opts FiberOptions) fiber.Handler {
 	}
 }
 
+// PlainBody refuses a compressed request body. fiber unpacks one without a limit as soon as it is read, so its size says
+// nothing about the memory it takes. Mounted ahead of all routes it covers every reader of a body.
+func PlainBody(c *fiber.Ctx) error {
+	if _, err := RequestBody(c); err != nil {
+		return ErrHandler(c, err)
+	}
+	return c.Next()
+}
+
+// RequestBody is the body of a request as it was sent; a compressed one is refused.
+func RequestBody(c *fiber.Ctx) ([]byte, error) {
+	if encoding := strings.TrimSpace(c.Get(fiber.HeaderContentEncoding)); encoding != "" && !strings.EqualFold(encoding, "identity") {
+		return nil, &APIError{Code: mcp.CodeInvalidArgument, Stage: "validation", Field: "content_encoding", Reason: "send the request body uncompressed",
+			Status: fiber.StatusUnsupportedMediaType}
+	}
+	return c.BodyRaw(), nil
+}
+
 func decodeFiber(c *fiber.Ctx, meta Meta, dst any) error {
 	if meta.Method == http.MethodGet || meta.Method == http.MethodDelete {
 		if len(c.Context().QueryArgs().QueryString()) > 0 {
@@ -87,7 +105,15 @@ func decodeFiber(c *fiber.Ctx, meta Meta, dst any) error {
 	if len(c.Context().QueryArgs().QueryString()) > 0 {
 		return Invalid("query", "query parameters are not accepted; send a JSON body")
 	}
-	if body := c.Body(); len(body) > 0 {
+	body, err := RequestBody(c)
+	if err != nil {
+		return err
+	}
+	if meta.MaxBody > 0 && len(body) > meta.MaxBody {
+		return &APIError{Code: mcp.CodeInvalidArgument, Stage: "validation", Field: "body", Reason: "request body is too large",
+			Status: fiber.StatusRequestEntityTooLarge}
+	}
+	if len(body) > 0 {
 		// A browser form or fetch always names its content type, so only a declared non-JSON type is refused.
 		if ct := c.Get(fiber.HeaderContentType); ct != "" {
 			if mediaType, _, _ := mime.ParseMediaType(ct); mediaType != fiber.MIMEApplicationJSON {
@@ -96,7 +122,7 @@ func decodeFiber(c *fiber.Ctx, meta Meta, dst any) error {
 			}
 		}
 	}
-	return decodeJSON(bytes.NewReader(c.Body()), dst)
+	return decodeJSON(bytes.NewReader(body), dst)
 }
 
 // decodeJSON strictly decodes one JSON object; both the HTTP body and MCP

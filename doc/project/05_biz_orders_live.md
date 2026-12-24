@@ -75,7 +75,7 @@
 | `biz/control/remote_command_approval.go` | MCP 写入审批的派发：`DispatchApprovedMCP`、`checkMCPBoundary`、审批平仓与审批入场暂停（见「MCP 写入审批」） |
 | `biz/control/remote_command_enter.go` | `force_enter`（`runForceEnter`）与账户入场暂停 `set_entry_pause`（`runEntryPause`、`EntryPauseUntil`） |
 | `biz/control/remote_command_job.go` | 策略任务控制：`RemoteJobID`/`RemoteJobControl`、`set_job_params`、`set_job_enabled`（`runJobControl`、`JobControls`） |
-| `biz/control/remote_audit.go` | 远程命令审计：`RemoteAuditRecord`、异步写入队列与 JSONL 文件、按账户查询；`RecordControlEvent` 记控制面事件（急停、订单停机复位、开仓开关、脚本预授权），来源取请求实际出处（网页 `web`、Agent 工具 `mcp`、运行时自行触发 `system`） |
+| `biz/control/remote_audit.go` | 远程命令审计：`RemoteAuditRecord`、异步写入队列与 JSONL 文件、按账户查询；`RecordControlEvent` 记控制面事件（急停、订单停机复位、开仓开关、脚本预授权），来源取请求实际出处（网页 `web`、Agent 工具 `mcp`、运行时自行触发 `system`）；`RecordAdvicePush` 记推送的姿态（`advice` 字段） |
 | `biz/control/script_preauth.go` | 脚本预授权守卫 `ScriptPreAuthGuard`：规则存储、全局闸门、意图预留（`CheckIntent`/`ScriptReservation`）、随熔断闩锁；`ScriptPreAuthOf`/`BindScriptPreAuth` 存取运行时的守卫 |
 | `biz/control/killswitch_guard.go` | 熔断守卫：`CheckKillSwitch(k, source)`、`EnableKillSwitchPersistence(k, dataDir, notifier)`、`NotifyApproval` |
 | `biz/control/remote_notification_test_action.go` | 设置页通知测试动作 |
@@ -524,15 +524,16 @@ owner 在准入时拒绝不是价格 tick 整数倍的订单价（`limit_off_tic
 
 #### AI 建议服务（`runtime/advice_*.go`）
 
-`ai_advice.mode` 为 `shadow`/`paper` 的 `dry_run` 账户由 `NewRuntime` 末尾的 `bindAdviceService` 在第一根 bar 之前建立服务并 `State.BindAdvice`，任何一步失败都中止启动。`off`、回测，以及 `IsReal()` 或 `env` 为 prod/test 时什么也不建：没有 goroutine、文件或 Ext；真实账户若仍带着该配置，`paper` 下未绑定的闸门拒绝新开仓，平仓工具照常可用。决策核心与存储见 [12](12_llm_advice.md)，闸门语义见 [04](04_strategy_runtime.md)「建议闸门」。`AdviceOf(deps)` / `Runtime.Advice()` 取服务，`entry/dashboard_advice.go` 把它接到看板与 MCP。
+`ai_advice.mode` 为 `shadow`/`paper` 的 `dry_run` 账户由 `NewRuntime` 末尾的 `bindAdviceService` 在第一根 bar 之前建立服务并 `State.BindAdvice`。任何一步失败时，`paper` 中止启动；`shadow` 绝不妨碍交易：记错误日志、收回已启动的部分、什么也不绑定，照常交易，`AdviceOf` 得到只报告 `Status().Failed` 的 `failedAdvice`（`Store()` 为 nil）。`off`、回测，以及 `IsReal()` 或 `env` 为 prod/test 时什么也不建：没有 goroutine、文件或 Ext；真实账户若仍带着该配置，`paper` 下未绑定的闸门拒绝新开仓，平仓工具照常可用。决策核心与存储见 [12](12_llm_advice.md)，闸门语义见 [04](04_strategy_runtime.md)「建议闸门」。`AdviceOf(deps)` / `Runtime.Advice()` 取服务，`entry/dashboard_advice.go` 把它接到看板与 MCP。
 
-- **一轮**（`trigger`→`round`→`ask`）：`startAdvice` 注册 `@every <posture.every>` 并立即问一轮，除非上次运行留下的姿态足以撑过下一轮。每策略一问，最多 4 个并发，每问最长 2 分钟；上一轮未结束则跳过并计数。成功的姿态从落库起生效；失败、超时、panic 或没有近期已收盘 bar（`no_data`）都不改旧姿态，由它到期，之后新开仓以 `advice_stale` 拒绝。预算用尽时熔断到下一个 UTC 日，原因在 `Status().Breaker`。
-- **重启**：`restore` 取回本账户仍有效的姿态，只限与当前 `posture.source`、影子与否相同，且有效期不长于当前 `ttl` 的。
-- **闸门**（`adviceGate`）：交易协程上只查内存中的时间轴。`paper` 用 `Timeline`；`shadow` 用 `ShadowTimeline`，算出本会如何、计数，然后一律放行。每笔在姿态下的开仓得到 `EntryID`，结果与订单 ID 经容量 1024 的队列由一个 goroutine 批量写入 `outcomes` 表（影子标 `hypothetical`）；启动时与此后每天删除本账户早于 `outcome_days`（默认 180 天）的行。队列满或写入失败即丢弃并计入 `dropped_notes`，不影响交易。
-- **快照**（`adviceSnapshots`）：只读库中在提问时刻已收盘的 bar（前复权，经 `DataSeries.Values` 通用读取全部数值列），不碰策略正在使用的序列。行情：每品种周期最近 48 根的 1/5/20/全程收益、每根波动、区间位置、距高点、其余列相对均值的偏离，以及整体涨跌比例与收益中位数；逐一描述至多 20 个、读取至多 60 个，有持仓的在前；最新 bar 迟于 max(3 根, 15 分钟) 视为无数据。账户：权益相对峰值、持仓方向、敞口与盈亏比例；金额只在 `share_account_data` 时给出。另有可开方向、提问间隔与有效期。不含新闻、策略名、账户名或密钥，也不含以往回答的 `reason`。
-- **推送**（`posture.source: push`）：不建模型后端、不提问；`PushPosture` 核对账户、策略与品种，其余由决策核心校验。
+- **一轮**（`trigger`→`round`→`ask`）：`startAdvice` 注册 `@every <posture.every>` 并立即问一轮，除非上次运行留下的姿态足以撑过下一轮。每策略一问，最多 4 个并发，每问最长 2 分钟；上一轮未结束则跳过并计数。成功的姿态从落库起生效；失败、超时、panic 或没有近期已收盘 bar（`no_data`）都不改旧姿态，由它到期，之后新开仓以 `advice_stale` 拒绝。一轮后若有策略没有有效姿态，隔 30 秒、2 分钟、8 分钟只对这些策略各补问一次（`askAgain`；间隔不短于 `every` 的不补，期间有新一轮即作罢），同样占预算。预算用尽时熔断到该提问所属 UTC 日结束，原因在 `Status().Breaker`。
+- **运行身份**：每条记录带 `identity`，即 JSON 数组 `[配置 name, 账户]`（`adviceIdentity`）。恢复、状态、读取、打分、导出与清理都只涉及本身份；没有身份的记录不属于任何机器人。每日预算不分身份，由共用数据目录的全部机器人与账户合用：`Status().Usage` 计本身份，`SharedUsage` 计全部。名称与账户都相同的两个机器人仍无法区分（策略也相同时由订单日志锁拒绝）。
+- **重启**：`restore` 取回本身份仍有效的姿态，只限与当前模型条目、`posture.source`、影子与否相同，且有效期不长于当前 `ttl` 的。可见时间超前时钟 60 秒以上的记录是在错误时钟下写入的，不恢复，否则更新的回答都会被当作旧的；超前量见 `Status().ClockLeadMS`。
+- **预算是否够用**：每日提问数为 24 小时 ÷ `every`（进一）× 受约束策略在各账户上的数目（`Config.AdviceQuestions`）。`calls_per_day` 不够时 `paper` 在 `ValidateAdviceLive` 拒绝启动，`shadow` 启动时告警。token 无法事先得知：回答后若按该问用量推算一天会超过 `tokens_per_day`，告警一次。
+- **闸门**（`adviceGate`）：交易协程上只查内存中的时间轴。`paper` 用 `Timeline`；`shadow` 用 `ShadowTimeline`，算出本会如何、计数，然后一律放行。每笔在姿态下的开仓得到 `EntryID`，记在对该方向限制最严的那条姿态名下，结果与订单 ID 经容量 1024 的队列由一个 goroutine 批量写入 `outcomes` 表（影子标 `hypothetical`）；启动时与此后每天删除本身份早于 `outcome_days`（默认 180 天）的行。队列满或写入失败即丢弃并计入 `dropped_notes`，不影响交易。
+- **快照**（`adviceSnapshots`）：只读库中在提问时刻已收盘的 bar（前复权，经 `DataSeries.Values` 通用读取全部数值列），不碰策略正在使用的序列。行情：每品种周期最近 48 根的 1/5/20/全程收益、每根波动、区间位置、距高点、其余列相对均值的偏离，以及有价格的品种（`priced`）的上涨比例与收益中位数，没有价格的不计入；逐一描述至多 20 个、读取至多 60 个，有持仓的在前；最新 bar 迟于 max(3 根, 15 分钟) 视为无数据。账户：权益相对峰值、持仓方向、敞口与盈亏比例；金额只在 `share_account_data` 时给出。另有可开方向、提问间隔与有效期。不含新闻、策略名、账户名或密钥，也不含以往回答的 `reason`。
+- **推送**（`posture.source: push`）：不建模型后端、不提问；`PushPosture` 核对账户、策略与品种，其余由决策核心校验。新推送取代同策略同品种的上一条推送，也可以更宽；返回被取代的记录 ID 与是否更宽（`advice.Pushed`）。
 - **关停**：`OnClose` 取消进行中的提问，`OnCloseWait` 等待全部 goroutine、写完排队的记录后关闭存储。
-- 共用数据目录的账户共用一个库与每日预算；`Status().Usage` 只计本账户。同名账户的两个机器人共用数据目录时，策略相同者由订单日志锁拒绝，策略不同者不会被发现，记录会混在一起。
 
 #### execution 路径的维护任务（`runtime/live_crons.go`）
 

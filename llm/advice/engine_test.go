@@ -192,7 +192,7 @@ func TestAskLateAndCancelled(t *testing.T) {
 
 // The failures are provoked in the database itself, so that the real SQLite paths run.
 func TestUnrecordedDecisionIsNotUsed(t *testing.T) {
-	overflow := `INSERT INTO decisions SELECT 'o'||x, schema_version, kind, policy, account, instrument, timeframe, bar_end_ms,
+	overflow := `INSERT INTO decisions SELECT 'o'||x, schema_version, kind, policy, account, identity, instrument, timeframe, bar_end_ms,
  tag, side, seq, key, mode, prompt_id, prompt_version, system_hash, input_json, market_hash, account_hash, response_text,
  response_truncated, model_entry, model, in_tokens, out_tokens, usage_known, cost_usd, asked_ms, answered_ms, latency_ms,
  visible_at_ms, expires_at_ms, status, error, verdict_json, reason, effect, order_id, source_ref, charge_calls,

@@ -59,8 +59,17 @@ func (t *Timeline) Put(rec Record) {
 // At returns the posture in force at nowMS. The sources and the instrument's own and AllInstruments
 // postures that are in force are combined into what all of them allow.
 func (t *Timeline) At(policy, instrument string, nowMS int64) (Record, PostureState) {
-	return t.set.at(policy, instrument, nowMS)
+	return t.set.at(policy, instrument, "", nowMS)
 }
+
+// AtSide is At for a new position of one side: the record is the one that limits that side the most.
+func (t *Timeline) AtSide(policy, instrument, side string, nowMS int64) (Record, PostureState) {
+	return t.set.at(policy, instrument, side, nowMS)
+}
+
+// Replaced returns the posture of the same source that is in force when rec becomes visible and that rec, not
+// put yet, takes the place of. Within a source the newest posture counts, also when it allows more.
+func (t *Timeline) Replaced(rec Record) (Record, bool) { return t.set.replaced(rec) }
 
 // ShadowTimeline shows what shadow postures would have allowed, for reporting only. It takes no other mode.
 type ShadowTimeline struct{ set postureSet }
@@ -72,8 +81,14 @@ func (t *ShadowTimeline) Put(rec Record) {
 }
 
 func (t *ShadowTimeline) At(policy, instrument string, nowMS int64) (Record, PostureState) {
-	return t.set.at(policy, instrument, nowMS)
+	return t.set.at(policy, instrument, "", nowMS)
 }
+
+func (t *ShadowTimeline) AtSide(policy, instrument, side string, nowMS int64) (Record, PostureState) {
+	return t.set.at(policy, instrument, side, nowMS)
+}
+
+func (t *ShadowTimeline) Replaced(rec Record) (Record, bool) { return t.set.replaced(rec) }
 
 type postureSet struct {
 	mu     sync.RWMutex
@@ -95,10 +110,17 @@ func (s *postureSet) put(rec Record) {
 	}
 }
 
-func (s *postureSet) at(policy, instrument string, nowMS int64) (Record, PostureState) {
+func (s *postureSet) replaced(rec Record) (Record, bool) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	return combinedPosture(policy, instrument, func(key postureKey) (Record, PostureState) {
+	cur, ok := s.latest[keyOf(rec)]
+	return cur, ok && cur.VisibleAtMS <= rec.VisibleAtMS && rec.VisibleAtMS < cur.ExpiresAtMS
+}
+
+func (s *postureSet) at(policy, instrument, side string, nowMS int64) (Record, PostureState) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return combinedPosture(policy, instrument, side, func(key postureKey) (Record, PostureState) {
 		rec, ok := s.latest[key]
 		switch {
 		case !ok:
@@ -112,40 +134,57 @@ func (s *postureSet) at(policy, instrument string, nowMS int64) (Record, Posture
 	})
 }
 
-// combinedPosture merges the postures of an instrument, those of AllInstruments and both sources.
-func combinedPosture(policy, instrument string, find func(postureKey) (Record, PostureState)) (Record, PostureState) {
+// combinedPosture merges the postures of an instrument, those of AllInstruments and both sources: the verdict is what
+// all in force allow, for as long as they all last. Everything else (ID, reason, model) is that of the record that
+// limits the side the most, or with side "" both sides together; the newest among equals.
+func combinedPosture(policy, instrument, side string, find func(postureKey) (Record, PostureState)) (Record, PostureState) {
 	instruments := []string{instrument}
 	if instrument != AllInstruments {
 		instruments = append(instruments, AllInstruments)
 	}
-	var out Record
+	var active []Record
 	state := PostureNone
 	for _, ins := range instruments {
 		for _, pushed := range []bool{false, true} {
 			rec, found := find(postureKey{policy, ins, pushed})
 			switch {
-			case found == PostureActive && state == PostureActive:
-				out = stricter(out, rec)
 			case found == PostureActive:
-				out, state = rec, PostureActive
+				active = append(active, rec)
 			case state == PostureNone || state == PostureNotYetVisible && found == PostureExpired:
 				state = found
 			}
 		}
 	}
-	return out, state
+	if len(active) == 0 {
+		return Record{}, state
+	}
+	out := active[0]
+	for _, rec := range active[1:] {
+		if a, b := roomFor(rec, side), roomFor(out, side); a < b || a == b && olderThan(out, rec) {
+			out = rec
+		}
+	}
+	for _, rec := range active {
+		v := &out.Verdict
+		v.AllowLong = v.AllowLong && rec.Verdict.AllowLong
+		v.AllowShort = v.AllowShort && rec.Verdict.AllowShort
+		v.Ratio = min(v.Ratio, rec.Verdict.Ratio)
+		v.Allow = (v.AllowLong || v.AllowShort) && v.Ratio > 0
+		out.VisibleAtMS = max(out.VisibleAtMS, rec.VisibleAtMS)
+		out.ExpiresAtMS = min(out.ExpiresAtMS, rec.ExpiresAtMS)
+	}
+	return out, PostureActive
 }
 
-// stricter returns the newer record with the verdict narrowed to what both allow.
-func stricter(a, b Record) Record {
-	if olderThan(a, b) {
-		a, b = b, a
+// roomFor is the size a posture leaves to new positions of a side, or of both.
+func roomFor(rec Record, side string) float64 {
+	long, _ := rec.Verdict.Scale(SideLong)
+	short, _ := rec.Verdict.Scale(SideShort)
+	switch side {
+	case SideLong:
+		return long
+	case SideShort:
+		return short
 	}
-	v := &a.Verdict
-	v.AllowLong = v.AllowLong && b.Verdict.AllowLong
-	v.AllowShort = v.AllowShort && b.Verdict.AllowShort
-	v.Ratio = min(v.Ratio, b.Verdict.Ratio)
-	v.Allow = (v.AllowLong || v.AllowShort) && v.Ratio > 0
-	a.ExpiresAtMS = min(a.ExpiresAtMS, b.ExpiresAtMS)
-	return a
+	return long + short
 }

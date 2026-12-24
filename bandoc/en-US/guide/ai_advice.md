@@ -16,6 +16,8 @@ The model gives a **market posture**: whether long and short positions may be op
 - **Shrink**: the size is multiplied by the fraction and the minimum order size is checked again; an entry below it is refused with the usual reason code.
 - **Refuse**: the side is not allowed, the fraction is 0, or no posture is valid.
 
+The model only ever tightens **what the strategy asked for**; a later posture may well allow more than the one before it.
+
 It cannot enlarge a position, change a price, a stop, the leverage or the instrument, or place an order. The size left to a shrunk entry is a limit when the order fills, also when the strategy writes another amount or cost to the order. The side is fixed too: a waiting order whose side the strategy changes is refused with `advice_direction` when it would fill. The fraction applies **to each entry, not to the total exposure**: a strategy that splits a position into several entries gets every one of them shrunk, and the posture does not limit their sum. The following has nothing to do with the AI and goes on when it is unavailable:
 
 - stop-loss, take-profit and trailing stops of existing orders, and exits made by the strategy;
@@ -25,7 +27,7 @@ It cannot enlarge a position, change a price, a stop, the leverage or the instru
 
 With roll policy `manual`, what the strategy opens on the new contract is a new entry to the gate, `Orders().RollEntry` included. A posture that refuses entries can therefore end a position at the roll: the old contract is closed and the new one is not opened.
 
-These do not pass the gate at all: external positions the bot takes over, accepted entries that are sent again after a restart, and the factor and statistical arbitrage engines.
+These do not pass the gate at all: entries of signal scripts, external positions the bot takes over, accepted entries that are sent again after a restart, and the factor and statistical arbitrage engines.
 
 A refused entry sends the `EvtOrderRejected` event and is counted in `rejectCounts` of the report:
 
@@ -45,7 +47,7 @@ Only time-series strategies (`time_series`) are covered. A backtest with `replay
 | --- | --- | --- | --- |
 | `off` (default) | no part | no part | no part |
 | `replay` | applies the recording | refuses to start | refuses to start |
-| `shadow` | same as `off`; the report says that no AI took part | records what would have happened to each entry; orders are those of `off` | refuses to start |
+| `shadow` | same as `off`; the report says that no AI took part | records what would have happened to each entry; orders are those of `off`, also when the advice cannot start (see `failed` in the status) | refuses to start |
 | `paper` | same as `off`; the report says that no AI took part | limits new entries; opens nothing new without a valid posture | refuses to start |
 
 The refusals at start hold for every trading run, also one that mixes `time_series` with `factor` policies.
@@ -76,15 +78,22 @@ ai_advice:
 
 3. Follow it in `/advice/status`, `/advice/decisions` and `/advice/score` of the dashboard API or the matching MCP tools, see [Dashboard API](./dashboard_api.md#ai-advice). What `/advice/export` downloads can be replayed in a backtest.
 
-The model is asked once at start and then every `every`, once per strategy, waiting at most 2 minutes for an answer. An answer applies from the moment it arrives until `ttl` has passed; a failed question leaves the posture before it as it is. When `ttl` equals `every`, the time the answer takes leaves a short gap between two postures, in which `paper` refuses entries.
+The model is asked once at start and then every `every`, once per strategy, waiting at most 2 minutes for an answer. An answer applies from the moment it arrives until `ttl` has passed; a failed question leaves the posture before it as it is. When a strategy is left without a valid posture, it is asked about again after 30 seconds, then 2 and 8 minutes. When `ttl` equals `every`, the time the answer takes leaves a short gap between two postures, in which `paper` refuses entries.
 
 **What the model sees**: instrument symbols and timeframes; returns, volatility, position in the range and the relative change of the other numeric columns over the last 48 closed bars; the share of rising instruments; side, exposure relative to equity and profit ratio of open positions; equity relative to its peak; the sides the strategy may open. **Amounts are not sent by default**; `share_account_data: true` adds equity, available funds and position cost. Keys, account names, strategy names, strategy source and news are not sent, and neither are the reasons the model gave earlier. The data goes to the model provider you configure.
 
-**Cost**: about 24 hours / `every` calls per strategy and day. `budget` limits calls, tokens and (with prices) dollars per UTC day; once it is used up, nothing is asked for the rest of the day. Accounts that use the same data directory share this budget, while the usage in the status is that of one account. Do not let two bots with the same account name use one data directory: their records would be mixed.
+**Cost**: 24 hours / `every` calls a day **for each strategy and each account** it trades on, plus the early retries after failures. `budget` limits calls, tokens and (with prices) dollars per UTC day; once it is used up, nothing is asked for the rest of the day, and **`paper` then refuses entries until midnight UTC**. The defaults are 200 calls and 300,000 tokens and are not enough for everything:
 
-**Retention**: decisions are never deleted. What a posture did to each entry is kept for `outcome_days` (default 180); older entries no longer count in the score.
+- `every: 5m` takes 288 calls a day for one strategy and account. When `calls_per_day` cannot last for a day, `paper` refuses to start and `shadow` writes a warning.
+- A question about 20 instruments reserves about 17,000 tokens, of which only the actual use is charged. When the provider does not report the use, the whole reservation is, so that 300,000 tokens last for about 17 questions. A warning in the log tells when a day of such questions would exceed `tokens_per_day`.
 
-**Pushed postures**: with `posture.source: push` no model is called and none is needed. Your program sends postures to `POST /advice/posture`, valid for at most `ttl`.
+**Several bots in one data directory** share the store and this budget: one can use it up for all, see `shared_usage` in the status. Everything else is kept apart by the `name` of the bot and the account: no bot applies, shows, scores or exports the postures of another. So give them different names; two bots with the same `name` and account name cannot be told apart. Renaming a bot starts a new history, and records without a bot belong to none. After a restart, a bot takes up only its own postures of the same model.
+
+**Retention**: decisions are never deleted. What a posture did to each entry is kept for `outcome_days` (default 180); older entries no longer count in the score. In `shadow` mode this is one row for every entry.
+
+**Pushed postures**: with `posture.source: push` no model is called and none is needed. Your program sends postures to `POST /advice/posture`, valid for at most `ttl`. The newest one is what your program says now: it **replaces the one before it, also when it allows more**, and the audit notes when it does. The stricter one applies only between different sources and between `*` and a single instrument. As with every posture, it can never enlarge or add an entry of the strategy.
+
+**A wrong clock**: records from the future are not taken up after a restart, and `clock_lead_ms` in the status shows them. Until there is a new posture, `paper` refuses entries.
 
 ## Replay in a Backtest
 

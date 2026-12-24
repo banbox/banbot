@@ -54,19 +54,19 @@
 
 预算按 UTC 日：调用次数、token 数、可选美元额度（需要单价）。发起前按“请求每字节一个 token + 1024 固定开销 + `MaxTokens`（默认 4096，推理模型的思考计入其中）”预占，拿到用量后换成实际值；用量未知或输入 token 为 0 时保留预占值；负数或单项超过 1000 万视为异常，记 `error`。实际用量超出预占即关闭当日。检查与占用在一个写事务内（`Store.Reserve` 是接口的一部分），多进程、多连接共用一个库文件也不超额。超限记 `over_budget` 且不计费。`NewEngine(ctx, …)` 把遗留 `pending` 改为 `abandoned`，占用保留。
 
-`OpenStore(ctx, path)`（约定 `<datadir>/advice/advice.sqlite`）使用 WAL：一个写连接，读（`List`、`Export`、`Usage`）走独立连接，不阻塞写；忙等待随 ctx 结束。表 `decisions`（列名同 JSONL 字段，`charge_*` 对应 `charge`）与按哈希去重的 `prompts`。`Usage` 合计全部账户（预算以它为准），`AccountUsage` 只计一个账户。`Mark` 只改 `ok` 记录，`effect` 限定枚举，`order_id` 只能配 `passed/reduced/exited/stop_moved` 且不会被空值覆盖；`Engine` 只写 `effect=none`。`Push` 把外部算好的姿态按同一校验落库（`mode=push`，影子引擎记 `shadow`），TTL 不得超过 `PostureTTL`（本身 ≤ `MaxPostureTTL`），不占预算。
+`OpenStore(ctx, path)`（约定 `<datadir>/advice/advice.sqlite`）使用 WAL：一个写连接，读（`List`、`Export`、`Usage`）走独立连接，不阻塞写；忙等待随 ctx 结束。表 `decisions`（列名同 JSONL 字段，`charge_*` 对应 `charge`）与按哈希去重的 `prompts`。`identity` 列标明写入记录的运行（`Options.Identity`，查询用 `Query.Identity`），没有它的旧记录为空；同一个库可由多个机器人与账户共用。`Usage` 合计全部运行（预算以它为准），`RunUsage` 只计一个。`Mark` 只改 `ok` 记录，`passed`/`reduced`/`blocked` 之间只升不降（SQL 内比较，重启后同样成立），`effect` 限定枚举，`order_id` 只能配 `passed/reduced/exited/stop_moved` 且不会被空值覆盖；`Engine` 只写 `effect=none`。`Push` 把外部算好的姿态按同一校验落库（`mode=push`，影子引擎记 `shadow`），TTL 不得超过 `PostureTTL`（本身 ≤ `MaxPostureTTL`），不占预算；`model` 与 `source_ref` 须为不含换行与不可见字符的纯文本（`PlainText`），提供方返回的模型名去掉这类字符。时间戳接续本运行最新的记录；超前时钟 `MaxClockLeadMS`（60 秒）以上的不接续，由 `ClockLeadMS()` 报告。
 
-一条姿态决定许多开仓，所以它与订单的关联不在记录中，而在表 `outcomes`：每笔开仓一行 `{id, record_id, at_ms, last_ms, count, instrument, side, act, ratio, reason, hypothetical, order_id, history_key}`，`act` 为 `passed`/`reduced`/`blocked`。`AddOutcomes` 在一个事务内写入多行并补上订单（`OrderRef`：策略所见的订单 ID，与历史库中该订单的 `archive_key`）；已有的行与订单不会被改写。`Outcomes(query, limit)` 取所选记录的行，新的在前。已生效的拒绝不会有订单，故同一记录、品种、方向与原因的拒绝合为一行（`count` 与首末时间）；影子的“本会拒绝”仍会成为订单，每笔一行。`PruneOutcomes(account, before)` 分批删除该账户末次时间过早的行。它不进入导出，也不参与回放。
+一条姿态决定许多开仓，所以它与订单的关联不在记录中，而在表 `outcomes`：每笔开仓一行 `{id, record_id, at_ms, last_ms, count, instrument, side, act, ratio, reason, hypothetical, order_id, history_key}`，`act` 为 `passed`/`reduced`/`blocked`。`AddOutcomes` 在一个事务内写入多行并补上订单（`OrderRef`：策略所见的订单 ID，与历史库中该订单的 `archive_key`）；已有的行与订单不会被改写。`Outcomes(query, limit)` 取所选记录的行，新的在前。已生效的拒绝不会有订单，故同一记录、品种、方向与原因的拒绝合为一行（`count` 与首末时间）；影子的“本会拒绝”仍会成为订单，每笔一行，行数随订单数增长，到保留期为止。`PruneOutcomes(identity, account, before)` 分批删除该运行（及该账户无身份记录）末次时间过早的行。它不进入导出，也不参与回放。
 
 ## 姿态时间轴与回放
 
 姿态状态 `PostureState`：`PostureNone`、`PostureActive`、`PostureExpired`、`PostureNotYetVisible`。**生效模式下 `PostureActive` 以外一律禁止开新仓。**
 
-`Timeline`（每账户一个）只接受 `ok` 的 `paper`/`push` 姿态记录；影子记录只能进 `ShadowTimeline`（仅供报告）。按 policy × instrument × 来源（引擎自身/推送）各保留最新一条，新旧按 `asked_ms` 再按 `visible_at_ms` 比较；`visible_at_ms ≤ now < expires_at_ms` 时有效。失败的一轮不覆盖旧姿态。同时有效的具体品种与 `*`、引擎与推送，取全部都允许的部分（`Ratio` 取小、到期取早）。
+`Timeline`（每账户一个）只接受 `ok` 的 `paper`/`push` 姿态记录；影子记录只能进 `ShadowTimeline`（仅供报告）。按 policy × instrument × 来源（引擎自身/推送）各保留最新一条，新旧按 `asked_ms` 再按 `visible_at_ms` 比较；`visible_at_ms ≤ now < expires_at_ms` 时有效。失败的一轮不覆盖旧姿态。同一来源内最新一条就是该来源当前的看法，直接取代旧的，也可以更宽（`Replaced` 给出被取代的，`Verdict.Looser` 判断是否更宽）。同时有效的具体品种与 `*`、引擎与推送，取全部都允许的部分（`Ratio` 取小、到期取早）；ID、理由与模型取自限制最严的那条，`AtSide` 按一个方向、`At` 按两个方向合计。“只收紧”是相对策略而言：任何姿态组合都不会使比例大于 1，也不会放开策略或账户限制所禁止的方向，但后一条姿态可以比前一条宽。
 
-`Export` 末行是尾标：记录数与全部记录行的 SHA-256。`LoadReplay` 要求尾标、数量与摘要相符、ID 不重复、单账户；对每条 `ok` 记录按回答原文与输入中的 `Bounds` 重新校验并与存储裁决取交集，拒绝时间区间不成立（须 `asked ≤ answered ≤ visible < expires`，姿态有效期 ≤ `MaxPostureTTL`=24h）的记录；非 `ok` 记录的裁决清零。这能发现截断、损坏、自相矛盾与随手修改，不能防止重新计算摘要的伪造：录制的可信度取决于来源。
+`Export` 末行是尾标：记录数与全部记录行的 SHA-256。`LoadReplay` 要求尾标、数量与摘要相符、ID 不重复、单账户、单一身份；对每条 `ok` 记录按回答原文与输入中的 `Bounds` 重新校验并与存储裁决取交集，拒绝时间区间不成立（须 `asked ≤ answered ≤ visible < expires`，姿态有效期 ≤ `MaxPostureTTL`=24h）的记录；非 `ok` 记录的裁决清零。这能发现截断、损坏、自相矛盾与随手修改，不能防止重新计算摘要的伪造：录制的可信度取决于来源。
 
-`Replay.Lookup(point, frozen, nowMS)` 只考虑 `visible_at_ms ≤ now < expires_at_ms` 的记录（复核与提议的 `expires_at_ms` 是当时的截止时间），返回 `Exact`、`Drifted`（账户哈希不同）、`NotInForce`（有记录但此刻不可用）或 `Miss`（无记录或行情不同）；后两者不带记录。同键多条时取最早一次（账户相同者优先），后来的提问不覆盖它。查询时刻是决策时刻加录制延迟：`pt.BarEndMS + Delay(pt)`。复核与提议**必须**用 `Record.Apply(当前 Bounds)` 取裁决：录制时的止损对回放中的持仓可能是放宽；`Apply` 对任何种类都重新校验回答并与存储裁决取交集。`PostureAt` 规则同 `Timeline`（计入所有模式），新姿态过期后不回退到更早的；`Coverage` 给出首条可见到最后到期的区间。
+`Replay.Lookup(point, frozen, nowMS)` 只考虑 `visible_at_ms ≤ now < expires_at_ms` 的记录（复核与提议的 `expires_at_ms` 是当时的截止时间），返回 `Exact`、`Drifted`（账户哈希不同）、`NotInForce`（有记录但此刻不可用）或 `Miss`（无记录或行情不同）；后两者不带记录。同键多条时取最早一次（账户相同者优先），后来的提问不覆盖它。查询时刻是决策时刻加录制延迟：`pt.BarEndMS + Delay(pt)`。复核与提议**必须**用 `Record.Apply(当前 Bounds)` 取裁决：录制时的止损对回放中的持仓可能是放宽；`Apply` 对任何种类都重新校验回答并与存储裁决取交集。`PostureAt`/`PostureAtSide` 规则同 `Timeline`（计入所有模式），新姿态过期后不回退到更早的；`Coverage` 给出首条可见到最后到期的区间。
 
 ## 扩展与修改
 
@@ -80,4 +80,4 @@
 - 同一决策点不去重；调用方用 `Seq` 区分同键的多次提问。
 - 忽略 ctx 的后端在超时后其 goroutine 继续运行，直到自行返回。
 - 提交本身跨过截止、且随后的置 `expired` 写入也失败时，库中会留下调用方未采用的 `ok` 记录（写错误日志）；记录内的时间都早于截止，回放无法识别它。
-- `Export` 与 `Limit=0` 的 `List` 把匹配记录全部读入内存；决策记录不自动清理；`outcomes` 按 `ai_advice.outcome_days` 清理，更早的姿态在打分中计为 `no_order`。
+- `Export` 与 `Limit=0` 的 `List` 把匹配记录全部读入内存；决策记录不自动清理；`outcomes` 按 `ai_advice.outcome_days` 清理，更早的姿态在打分中计为 `pruned`。

@@ -107,6 +107,9 @@ type Record struct {
 	ID            string `json:"id"`
 	SchemaVersion int    `json:"schema_version"`
 	Point
+	// Identity names the run that recorded it, "" in a record of a version without it. Several bots may share a store
+	// and an account name; what one decided never belongs to another.
+	Identity      string `json:"identity,omitempty"`
 	Key           string `json:"key"`
 	Mode          Mode   `json:"mode"`
 	PromptID      string `json:"prompt_id"`
@@ -168,6 +171,7 @@ type Query struct {
 	Kind       Kind
 	Policy     string
 	Account    string
+	Identity   string
 	Instrument string
 	Status     Status
 	FromMS     int64  // asked_ms >= FromMS

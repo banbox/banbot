@@ -375,7 +375,7 @@ func TestAdviceReplaysAsItRan(t *testing.T) {
 			gate.publish(recs[0])
 			recs = recs[1:]
 		}
-		view, live, state := gate.posture("legacy", adviceLabel, ms)
+		view, live, state := gate.posture("legacy", adviceLabel, "", ms)
 		rec, want := replay.PostureAt("legacy", adviceLabel, ms)
 		if (state == advice.PostureActive) != (want == advice.PostureActive) || state == advice.PostureActive && (live.ID != rec.ID || view.AllowLong != rec.Verdict.AllowLong || live.Verdict != rec.Verdict || view.ExpiresMS != rec.ExpiresAtMS) {
 			t.Fatalf("at %d: live %v %+v, replay %v %+v", ms, state, live.Verdict, want, rec.Verdict)
@@ -443,7 +443,7 @@ func TestAdviceShadowChangesNothing(t *testing.T) {
 	}
 	enforcing := newAdviceGate(x.s.gate.cfg, false)
 	enforcing.publish(recs[0])
-	if _, _, state := enforcing.posture("legacy", adviceLabel, x.now); state != advice.PostureNone {
+	if _, _, state := enforcing.posture("legacy", adviceLabel, "", x.now); state != advice.PostureNone {
 		t.Fatal("the enforcing timeline took a shadow record")
 	}
 }
@@ -938,7 +938,7 @@ func TestAdviceStartFailsWhenItCannotBind(t *testing.T) {
 	for name, opts := range map[string]Options{
 		"store":  {Config: adviceTestConfig(config.AdvicePaper, nil), DataDir: broken},
 		"replay": {Config: adviceTestConfig(config.AdviceReplay, nil), DataDir: t.TempDir()},
-		"model":  {Config: adviceTestConfig(config.AdviceShadow, func(a *config.AIAdviceConfig) { a.Model = "gone" }), DataDir: t.TempDir()},
+		"model":  {Config: adviceTestConfig(config.AdvicePaper, func(a *config.AIAdviceConfig) { a.Model = "gone" }), DataDir: t.TempDir()},
 	} {
 		opts.Mode, opts.Env = core.RunModeLive, core.RunEnvDryRun
 		if rt, err := p.NewRuntime(opts); err == nil || !strings.Contains(err.Error(), "ai_advice") {

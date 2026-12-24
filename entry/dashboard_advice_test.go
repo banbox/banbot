@@ -18,6 +18,7 @@ func (s adviceStub) Status() runtimepkg.AdviceStatus { return s.status }
 // The dashboard shows every field it knows as the runtime reports it.
 func TestDashboardAdviceStatus(t *testing.T) {
 	in := runtimepkg.AdviceStatus{Mode: "shadow", Source: "push", Account: "acc", Usage: advice.Usage{Calls: 1, Tokens: 2, USD: 3}, UsageKnown: true,
+		SharedUsage: advice.Usage{Calls: 7, Tokens: 8, USD: 9}, Failed: "f", ClockLeadMS: 12,
 		Limits: runtimepkg.AdviceLimits{CallsPerDay: 4, TokensPerDay: 5, USDPerDay: 6}, Breaker: "b", BreakerUntilMS: 7, SkippedTicks: 8, Failures: 9, LastError: "e",
 		Postures: []runtimepkg.AdvicePosture{{Policy: "p", Instrument: "*", State: "active", Applied: true, RecordID: "r", AllowLong: true, AllowShort: true,
 			Ratio: 0.1, Confidence: 0.2, Reason: "why", Model: "m", VisibleMS: 10, ExpiresMS: 11}}}

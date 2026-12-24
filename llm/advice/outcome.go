@@ -16,7 +16,7 @@ import (
 //
 // An entry has a row of its own, except that the entries an applied posture refused for one instrument, side and
 // reason share one: no order can follow from them, and a strategy may ask again at every bar. What mode shadow would
-// have refused still becomes an order, so it keeps its row.
+// have refused still becomes an order, so it keeps its row. A row belongs to the run of its record.
 type Outcome struct {
 	ID           string  `json:"id"` // of the entry, given by the gate; made by the store for a shared row
 	RecordID     string  `json:"record_id"`
@@ -108,31 +108,41 @@ func (s *sqliteStore) AddOutcomes(ctx context.Context, rows []Outcome, orders ma
 	})
 }
 
-// upgradeOutcomes adds the columns that a table made before refusals were counted lacks.
-func upgradeOutcomes(tx *sql.Tx) error {
-	var columns, counted int
-	err := tx.QueryRow("SELECT count(*), count(CASE WHEN name='count' THEN 1 END) FROM pragma_table_info('outcomes')").Scan(&columns, &counted)
-	if err != nil || columns == 0 || counted > 0 {
-		return err
-	}
-	_, err = tx.Exec(`ALTER TABLE outcomes ADD COLUMN last_ms INTEGER NOT NULL DEFAULT 0;
+// upgradeTables adds the columns that tables of an earlier version lack. Old decisions belong to no run.
+func upgradeTables(tx *sql.Tx) error {
+	for _, add := range []struct{ table, column, change string }{
+		{"decisions", "identity", "ALTER TABLE decisions ADD COLUMN identity TEXT NOT NULL DEFAULT '';"},
+		{"outcomes", "count", `ALTER TABLE outcomes ADD COLUMN last_ms INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE outcomes ADD COLUMN count INTEGER NOT NULL DEFAULT 1;
-UPDATE outcomes SET last_ms=at_ms;`)
-	return err
+UPDATE outcomes SET last_ms=at_ms;`},
+	} {
+		var columns, there int
+		err := tx.QueryRow("SELECT count(*), count(CASE WHEN name=? THEN 1 END) FROM pragma_table_info(?)", add.column, add.table).Scan(&columns, &there)
+		if err != nil {
+			return err
+		}
+		if columns == 0 || there > 0 {
+			continue
+		}
+		if _, err = tx.Exec(add.change); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // outcomePrune is how many rows one transaction of PruneOutcomes deletes, which bounds how long others wait.
 const outcomePrune = 2000
 
-// PruneOutcomes deletes the rows of an account whose last entry was before beforeMS and returns how many. The
-// decisions stay.
-func (s *sqliteStore) PruneOutcomes(ctx context.Context, account string, beforeMS int64) (int64, error) {
+// PruneOutcomes deletes the rows of a run whose last entry was before beforeMS and returns how many. Rows of decisions
+// without an identity go with those of the account they name. The decisions stay.
+func (s *sqliteStore) PruneOutcomes(ctx context.Context, identity, account string, beforeMS int64) (int64, error) {
 	var total int64
 	for {
 		var n int64
 		err := s.write(ctx, func(tx *sql.Tx) error {
 			res, err := tx.Exec(`DELETE FROM outcomes WHERE id IN (SELECT o.id FROM outcomes o JOIN decisions d ON d.id=o.record_id
- WHERE o.last_ms<? AND d.account=? LIMIT ?)`, beforeMS, account, outcomePrune)
+ WHERE o.last_ms<? AND (d.identity=? OR d.identity='' AND d.account=?) LIMIT ?)`, beforeMS, identity, account, outcomePrune)
 			if err != nil {
 				return err
 			}

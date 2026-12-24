@@ -240,8 +240,9 @@ const (
 	adviceHit
 )
 
-// posture returns what the recording says at nowMS.
-func (a *adviceReplay) posture(sub adviceSubject, nowMS int64) (v strat.AdviceView, recordID string, match adviceMatch) {
+// posture returns what the recording says at nowMS. The record is the one that limits the side the most, or with side
+// "" both sides.
+func (a *adviceReplay) posture(sub adviceSubject, side string, nowMS int64) (v strat.AdviceView, recordID string, match adviceMatch) {
 	spans := a.spans(sub)
 	if len(spans) == 0 || nowMS < spans[0].from || nowMS >= spans[len(spans)-1].to {
 		if a.report.FirstMissMS == 0 {
@@ -252,7 +253,7 @@ func (a *adviceReplay) posture(sub adviceSubject, nowMS int64) (v strat.AdviceVi
 		}
 		return strat.AdviceView{}, "", adviceMiss
 	}
-	rec, state := a.recording.PostureAt(sub.policy, sub.instrument, nowMS)
+	rec, state := a.recording.PostureAtSide(sub.policy, sub.instrument, side, nowMS)
 	if state != advice.PostureActive {
 		return strat.AdviceView{}, "", adviceGap
 	}
@@ -283,7 +284,7 @@ func (a *adviceReplay) GateEntry(ask engine.AdviceAsk, _ *strat.EnterReq) strat.
 	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	view, id, match := a.posture(adviceSubject{ask.Policy, ask.Instrument}, ask.NowMS)
+	view, id, match := a.posture(adviceSubject{ask.Policy, ask.Instrument}, advice.SideOf(ask.Short), ask.NowMS)
 	count := &a.report.Entries
 	gate := view.Gate(ask.Short)
 	gate.RecordID = id
@@ -315,7 +316,7 @@ func (a *adviceReplay) View(sub engine.AdviceSubject) (strat.AdviceView, bool) {
 	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	view, _, match := a.posture(adviceSubject{sub.Policy, sub.Instrument}, sub.NowMS)
+	view, _, match := a.posture(adviceSubject{sub.Policy, sub.Instrument}, "", sub.NowMS)
 	a.report.Views++
 	switch match {
 	case adviceMiss:

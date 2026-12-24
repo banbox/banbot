@@ -14,7 +14,8 @@ var _ advice.Service = dashboardAdvice{}
 // Status implements advice.Service.
 func (d dashboardAdvice) Status() advice.Status {
 	s := d.AdviceService.Status()
-	out := advice.Status{Mode: s.Mode, Source: s.Source, Account: s.Account, Usage: s.Usage, UsageKnown: s.UsageKnown,
+	out := advice.Status{Mode: s.Mode, Source: s.Source, Account: s.Account, Usage: s.Usage, SharedUsage: s.SharedUsage, UsageKnown: s.UsageKnown,
+		Failed: s.Failed, ClockLeadMS: s.ClockLeadMS,
 		Limits:  llmadvice.Budget{CallsPerDay: s.Limits.CallsPerDay, TokensPerDay: s.Limits.TokensPerDay, USDPerDay: s.Limits.USDPerDay},
 		Breaker: s.Breaker, BreakerUntilMS: s.BreakerUntilMS, SkippedTicks: s.SkippedTicks, Failures: s.Failures, LastError: s.LastError}
 	for _, p := range s.Postures {

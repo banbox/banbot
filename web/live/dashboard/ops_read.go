@@ -6,7 +6,6 @@ import (
 
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/web/base"
-	"github.com/banbox/banbot/web/live/advice"
 	"github.com/banbox/banbot/web/live/common"
 	"github.com/banbox/banbot/web/op"
 	"github.com/gofiber/fiber/v2"
@@ -72,7 +71,6 @@ func (h *Dashboard) DashboardOps() []op.Op {
 
 // mountDashboardOps registers the dashboard operation routes on router.
 func (h *Dashboard) MountDashboardOps(router fiber.Router) {
-	router.Use(advice.PushPath, advice.LimitBody)
 	op.Fiber(router, op.FiberOptions{Principal: h.DashboardPrincipal, Before: []fiber.Handler{common.MarketFromRequest}},
 		slices.Concat(h.DashboardOps(), h.ToolOps(), h.DashboardOnlyOps(), h.ControlOps(), h.ConfigEditOps(), []op.Op{h.NotificationTestOp()}, h.Advice.PushOps())...)
 }

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"math"
+	"slices"
 	"strconv"
 	"strings"
 	"unicode"
@@ -60,6 +61,14 @@ type Verdict struct {
 	Side       string  `json:"side,omitempty"` // entry proposals only
 }
 
+// SideOf is the side of a position.
+func SideOf(short bool) string {
+	if short {
+		return SideShort
+	}
+	return SideLong
+}
+
 // usableRatio is Ratio when it is allowed and in (0,1].
 func (v Verdict) usableRatio() (float64, bool) {
 	if !v.Allow || !(v.Ratio > 0 && v.Ratio <= 1) {
@@ -92,6 +101,15 @@ func (v Verdict) Scale(side string) (float64, bool) {
 		return 0, false
 	}
 	return v.usableRatio()
+}
+
+// Looser reports whether v lets a new position of either side be larger than old does.
+func (v Verdict) Looser(old Verdict) bool {
+	return slices.ContainsFunc([]string{SideLong, SideShort}, func(side string) bool {
+		now, _ := v.Scale(side)
+		before, _ := old.Scale(side)
+		return now > before
+	})
 }
 
 // sane reports whether the numbers of a verdict are usable at all.
@@ -322,13 +340,16 @@ func plainText(s string) bool {
 	if utf8.RuneCountInString(s) > maxReasonRunes {
 		return false
 	}
-	for _, r := range s {
-		// line breaks, controls and invisible format or tag characters would let logged text pose as other lines
-		if unicode.IsControl(r) || unicode.In(r, unicode.Cf, unicode.Zl, unicode.Zp) || r >= 0xE0000 && r <= 0xE0FFF {
-			return false
-		}
-	}
-	return true
+	return PlainText(s)
+}
+
+// PlainText reports whether s is valid text on one line without invisible characters.
+func PlainText(s string) bool { return utf8.ValidString(s) && !strings.ContainsFunc(s, invisible) }
+
+// invisible reports line breaks, controls and format or tag characters (text direction, zero width), which would let
+// logged text pose as other lines or as other text.
+func invisible(r rune) bool {
+	return unicode.IsControl(r) || unicode.In(r, unicode.Cf, unicode.Zl, unicode.Zp) || r >= 0xE0000 && r <= 0xE0FFF
 }
 
 type need int

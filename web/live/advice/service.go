@@ -17,12 +17,15 @@ import (
 // use and answer Status from memory or from reads of the store.
 type Service interface {
 	Status() Status
-	// Store holds the decisions of every account that uses the same data directory; only List and Export are
-	// used here, always with the account of the caller.
+	// Identity marks the decisions of this bot and account in the store.
+	Identity() string
+	// Store holds the decisions of every bot and account that uses the same data directory; only List, Outcomes and
+	// Export are used here, always with the identity of the run and the account of the caller. It is nil when the
+	// service could not start.
 	Store() llm.Store
 	// PushPosture validates and records a posture computed outside and applies it. Any error refuses the
 	// posture, also one that comes with a stored record (status invalid).
-	PushPosture(p llm.PushedPosture) (llm.Record, error)
+	PushPosture(p llm.PushedPosture) (llm.Pushed, error)
 }
 
 // Status is the current state of the advice of one account. Texts may come from a model or a provider and are
@@ -33,9 +36,13 @@ type Status struct {
 	Account  string // the account the service decides for
 	Postures []Posture
 
-	Usage      llm.Usage // of the account in the current UTC day
-	UsageKnown bool
-	Limits     llm.Budget // shared by all accounts of the store
+	Failed string // why the service of mode shadow could not start, "" when it runs
+
+	Usage       llm.Usage // of the bot and account in the current UTC day
+	SharedUsage llm.Usage // of everyone who uses the store
+	UsageKnown  bool
+	Limits      llm.Budget // shared by all bots and accounts of the store
+	ClockLeadMS int64      // how far stored decisions of the run are ahead of the clock
 
 	Breaker        string // why the model is not asked at the moment, "" when it is
 	BreakerUntilMS int64
@@ -63,13 +70,13 @@ type API struct {
 	// now is the clock of the rate limit.
 	now    func() time.Time
 	mu     sync.Mutex
-	pushed map[string]time.Time // last accepted push attempt per account
+	pushed map[string]pushSlot // by account
 	export sync.Mutex
 }
 
 // New returns the handlers of a runtime; they report that advice is not enabled until Bind gives them a service.
 func New(core *common.Core) *API {
-	return &API{core: core, now: time.Now, pushed: map[string]time.Time{}}
+	return &API{core: core, now: time.Now, pushed: map[string]pushSlot{}}
 }
 
 // Bind gives the handlers the advice service of the runtime; nil unbinds it.
@@ -95,6 +102,14 @@ func (a *API) shareAccountData() bool {
 
 func unavailable(reason string) *mcp.ToolError {
 	return &mcp.ToolError{Code: mcp.CodeUnavailable, Stage: "execution", Field: "advice", Reason: reason}
+}
+
+// storeOf is the store of a service that runs.
+func storeOf(svc Service) (llm.Store, error) {
+	if store := svc.Store(); store != nil {
+		return store, nil
+	}
+	return nil, unavailable("the advice of this robot could not start, get_advice_status tells why")
 }
 
 func notEnabled() *mcp.ToolError {

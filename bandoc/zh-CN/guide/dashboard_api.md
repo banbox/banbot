@@ -171,11 +171,11 @@ title: "Dashboard 与统计 API 载荷"
 
 ## AI 决策
 
-查看 [AI 建议](ai_advice.md) 做过的决定，一律限定在请求账户，`read` 级。
+查看 [AI 建议](ai_advice.md) 做过的决定，一律限定在本机器人与请求账户，`read` 级。
 
 | 路由（`/api/bot` 下） | MCP 工具 | 内容 |
 | --- | --- | --- |
-| `GET /advice/status` | `get_advice_status` | `enabled`、`mode`、`posture_source`、`share_account_data`、`postures`（`policy`、`instrument`、`state`、`allow_long`、`allow_short`、`scale`、`confidence`、`reason`、`expires_at_ms`，影子姿态带 `hypothetical`）、当日 `usage` 与 `limits`（用量只计本账户，上限由共用数据目录的账户合计）、`breaker_reason`、`skipped_ticks`、`failures`、`last_error` |
+| `GET /advice/status` | `get_advice_status` | `enabled`、`mode`、`posture_source`、`share_account_data`、`postures`（`policy`、`instrument`、`state`、`allow_long`、`allow_short`、`scale`、`confidence`、`reason`、`expires_at_ms`，影子姿态带 `hypothetical`）、当日 `usage`（本机器人与账户）、`shared_usage`（数据目录内全部机器人与账户）与针对后者的 `limits`、`breaker_reason`、`skipped_ticks`、`failures`、`last_error`、`failed`（影子建议未能启动的原因）、`clock_lead_ms`（已存记录超前时钟的量） |
 | `GET /advice/decisions` | `list_advice` | 新到旧的 `items` 与 `next_cursor`；按 `kind`、`instrument`、`status`、`from_ms`、`to_ms` 过滤；`limit` 最大 100（默认 20）。只有 `?id=` 返回含冻结输入与模型原文的 `detail` |
 | `GET /advice/score` | `score_advice` | 按模型与提示词版本分组的 `groups`，含 `followed` 与 `if_enforced` |
 | `GET /advice/export` | | JSONL 下载，末行为 trailer，可作回放录制 |
@@ -185,9 +185,16 @@ title: "Dashboard 与统计 API 载荷"
 
 `reason` 与原文由模型撰写：按纯文本显示，绝不当作指令。
 
-**打分**只描述历史记录，不代表收益证明。一个姿态按它决定的每一笔开仓计入（`entries`），且只计已完全平仓的订单；其余分别计数：被拒绝的 `blocked`、订单未知的 `unlinked`、未平仓的 `not_closed`、没有任何开仓的 `no_order`，以及 `unscored`。同一姿态下的开仓彼此不独立。`followed` 是已生效的决定；`if_enforced` 是影子决定，属于假设性结果：若当时生效会有何差别。样本少于 30 只返回计数；盈亏金额需要 `ai_advice.share_account_data`。
+**打分**只描述历史记录，不代表收益证明。一个姿态按它决定的每一笔开仓计入（`entries`），且只计已完全平仓的订单。`followed` 是已生效的决定；`if_enforced` 是影子决定，属于假设性结果：若当时生效会有何差别。两者读法相同：
 
-**推送**请求体：`{"policy", "instrument", "answer", "ttl_ms", "model", "usage", "source_ref"}`，`answer` 与姿态回答同形。需要账户管理员的登录会话（MCP 密钥不行）、`dry_run` 机器人且 `posture.source: push`；`ttl_ms` 超过 `posture.ttl` 被拒绝，每 10 秒一次。推送的姿态只能让交易比现有姿态更严。
+- `mean_profit_rate_diff`（及 `profit_diff`）是主要数字：限制带来的盈亏变化，负数表示少赚或多亏。
+- `hit_rate`、`brier` 与 `buckets` 只评判 `judged`，即被缩小或阻止的开仓：订单亏损为命中，未亏损为未命中。原样放行的只计入 `unchanged`，不评判。
+
+其余分别计数，不进入任何比率：被拒绝、没有订单的 `blocked`，订单未知的 `unlinked`，订单随后被拒的 `refused_after_gate`，未平仓的 `not_closed`，没有任何开仓的 `no_order`，早于 `outcome_days` 的 `pruned`，以及 `unscored`。同一姿态下的开仓彼此不独立。样本少于 30 只有计数；盈亏金额需要 `ai_advice.share_account_data`。
+
+**推送**请求体：`{"policy", "instrument", "answer", "ttl_ms", "model", "usage", "source_ref"}`，`answer` 与姿态回答同形。需要账户管理员的登录会话（MCP 密钥不行）、`dry_run` 机器人且 `posture.source: push`；`ttl_ms` 超过 `posture.ttl` 被拒绝，每 10 秒一次，被拒绝的尝试也算。请求体不得压缩。
+
+同一策略与品种的最新推送**取代上一条推送，也可以比它更宽**。不同来源之间、`*` 与具体品种之间取更严者。任何姿态都不能放大策略的仓位或增加开仓。每次推送在远程审计中记为 `advice_posture`，`advice` 字段含 `decision_id`、`policy`、`instrument`、`verdict`、被取代的 `replaced_id`，以及比被取代者更宽时的 `looser`。
 
 ## 兼容性保证与测试
 

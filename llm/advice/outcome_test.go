@@ -15,9 +15,9 @@ func TestOutcomes(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, r := range []Record{
-		{ID: "r1", Point: Point{Kind: KindPosture, Account: "a"}, AskedMS: 1000, Status: StatusOK, Charge: Usage{1, 10, 0.5}},
-		{ID: "r2", Point: Point{Kind: KindPosture, Account: "a"}, AskedMS: 2000, Status: StatusOK, Charge: Usage{1, 20, 0}},
-		{ID: "r3", Point: Point{Kind: KindPosture, Account: "b"}, AskedMS: 3000, Status: StatusOK, Charge: Usage{1, 40, 0}},
+		{ID: "r1", Point: Point{Kind: KindPosture, Account: "a"}, Identity: "bot|a", AskedMS: 1000, Status: StatusOK, Charge: Usage{1, 10, 0.5}},
+		{ID: "r2", Point: Point{Kind: KindPosture, Account: "a"}, Identity: "bot|a", AskedMS: 2000, Status: StatusOK, Charge: Usage{1, 20, 0}},
+		{ID: "r3", Point: Point{Kind: KindPosture, Account: "b"}, Identity: "bot|b", AskedMS: 3000, Status: StatusOK, Charge: Usage{1, 40, 0}},
 	} {
 		if err := s.Begin(ctx, r); err != nil {
 			t.Fatal(err)
@@ -67,7 +67,7 @@ func TestOutcomes(t *testing.T) {
 			t.Errorf("stored %+v", bad)
 		}
 	}
-	if u, err := s.AccountUsage(ctx, "a", 0); err != nil || u != (Usage{2, 30, 0.5}) {
+	if u, err := s.RunUsage(ctx, "bot|a", 0); err != nil || u != (Usage{2, 30, 0.5}) {
 		t.Errorf("usage of a: %+v %v", u, err)
 	}
 	if u, err := s.Usage(ctx, 0); err != nil || u.Calls != 3 || u.Tokens != 70 {
@@ -127,7 +127,7 @@ func TestPruneOutcomes(t *testing.T) {
 	}
 	defer s.Close()
 	for _, account := range []string{"a", "b"} {
-		if err := s.Begin(ctx, Record{ID: "r" + account, Point: Point{Kind: KindPosture, Account: account}, AskedMS: 1, Status: StatusOK}); err != nil {
+		if err := s.Begin(ctx, Record{ID: "r" + account, Point: Point{Kind: KindPosture, Account: "a"}, Identity: "bot|" + account, AskedMS: 1, Status: StatusOK}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -139,7 +139,7 @@ func TestPruneOutcomes(t *testing.T) {
 	if err := s.AddOutcomes(ctx, rows, nil); err != nil {
 		t.Fatal(err)
 	}
-	if n, err := s.PruneOutcomes(ctx, "a", 1000); err != nil || n != outcomePrune+3 {
+	if n, err := s.PruneOutcomes(ctx, "bot|a", "a", 1000); err != nil || n != outcomePrune+3 {
 		t.Fatalf("deleted %d, %v", n, err)
 	}
 	left, err := s.Outcomes(ctx, Query{}, 0)

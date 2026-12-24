@@ -5,8 +5,6 @@ import (
 	"encoding/json"
 	"strings"
 	"time"
-	"unicode"
-	"unicode/utf8"
 
 	"github.com/banbox/banbot/biz/control"
 	"github.com/banbox/banbot/config"
@@ -14,7 +12,6 @@ import (
 	"github.com/banbox/banbot/web/live/common"
 	"github.com/banbox/banbot/web/mcp"
 	"github.com/banbox/banbot/web/op"
-	"github.com/gofiber/fiber/v2"
 )
 
 // PushPath is the route of the posture push, relative to the /api/bot group.
@@ -27,23 +24,14 @@ const (
 	maxName      = 128
 	maxModel     = 200
 	maxSource    = 256
-	auditAction  = "advice_posture"
 )
 
 // PushOps is the only write of the advice. It has no MCP tool: an interactive administrator login of the account
 // (a person's browser session or the bot account of a site) is the only caller.
 func (a *API) PushOps() []op.Op {
 	return []op.Op{common.AccountWriteOp(a.core, "admin", op.Meta{Name: "push_advice_posture", Path: PushPath, Method: "POST",
-		Level: op.Trade, NoMCP: true, NoStore: true,
+		Level: op.Trade, NoMCP: true, NoStore: true, MaxBody: maxBody,
 		Summary: "Push a market posture computed outside into a dry_run robot (administrator login, posture.source=push)"}, a.push)}
-}
-
-// LimitBody refuses a push body larger than any valid one, before it is decoded.
-func LimitBody(c *fiber.Ctx) error {
-	if len(c.Body()) > maxBody {
-		return fiber.NewError(fiber.StatusRequestEntityTooLarge, "request body is too large")
-	}
-	return c.Next()
 }
 
 // pushAnswer keeps the raw bytes of the answer, so that the core judges exactly what was sent; the embedded
@@ -74,10 +62,8 @@ type pushIn struct {
 	SourceRef  string     `json:"source_ref,omitempty" jsonschema:"origin of the posture, for the record"`
 }
 
-// plain reports whether s is bounded text without control characters.
-func plain(s string, limit int) bool {
-	return len(s) <= limit && utf8.ValidString(s) && !strings.ContainsFunc(s, unicode.IsControl)
-}
+// plain reports whether s is bounded text without line breaks and invisible characters.
+func plain(s string, limit int) bool { return len(s) <= limit && llm.PlainText(s) }
 
 func (in *pushIn) Validate() error {
 	for _, f := range []struct {
@@ -106,16 +92,24 @@ func refused(code, field, reason string) *mcp.ToolError {
 	return &mcp.ToolError{Code: code, Stage: "authorization", Field: field, Reason: reason}
 }
 
-// allowPush takes the single push of the interval of an account.
-func (a *API) allowPush(account string) (retryMS int64) {
+// pushSlot is the interval an account is in.
+type pushSlot struct {
+	at      time.Time
+	noticed bool // an attempt too many was audited
+}
+
+// allowPush takes the single push attempt of the interval of an account. first tells the first attempt too many, the only
+// one that is audited: the audit grows by at most two rows an interval.
+func (a *API) allowPush(account string) (retryMS int64, first bool) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	now := a.now()
-	if last, ok := a.pushed[account]; ok && now.Sub(last) < pushInterval {
-		return max((pushInterval - now.Sub(last)).Milliseconds(), 1)
+	if slot, ok := a.pushed[account]; ok && now.Sub(slot.at) < pushInterval {
+		a.pushed[account] = pushSlot{slot.at, true}
+		return max((pushInterval - now.Sub(slot.at)).Milliseconds(), 1), !slot.noticed
 	}
-	a.pushed[account] = now
-	return 0
+	a.pushed[account] = pushSlot{at: now}
+	return 0, false
 }
 
 func (a *API) push(ctx context.Context, account string, in pushIn) (pushOut, error) {
@@ -127,20 +121,30 @@ func (a *API) push(ctx context.Context, account string, in pushIn) (pushOut, err
 	}
 	// both outlive the request in the audit record and the decision
 	account, user := strings.Clone(account), strings.Clone(p.User)
-	audit := func(status string) {
-		a.core.Remote.RecordControlEvent(control.RemoteSourceWeb, account, user, auditAction, status)
+	entry := control.RemoteAdviceAudit{Policy: strings.Clone(in.Policy), Instrument: strings.Clone(in.Instrument)}
+	// every attempt counts, also one that is refused below
+	if wait, first := a.allowPush(account); wait > 0 {
+		if first {
+			a.core.Remote.RecordAdvicePush(account, user, "rate_limited", entry)
+		}
+		return pushOut{}, &mcp.ToolError{Code: mcp.CodeRateLimited, Stage: "rate_limit", Reason: "one posture push per 10 seconds",
+			Retryable: true, RetryAfterMS: wait}
 	}
-	rec, err := a.pushPosture(ctx, account, in)
+	rec, err := a.pushPosture(account, in)
+	entry.DecisionID = rec.ID
 	if err != nil {
-		audit("refused")
+		a.core.Remote.RecordAdvicePush(account, user, "refused", entry)
 		return pushOut{}, err
 	}
-	audit("recorded")
+	entry.Verdict = &control.RemoteAdviceVerdict{AllowLong: rec.Verdict.AllowLong, AllowShort: rec.Verdict.AllowShort, Ratio: rec.Verdict.Ratio}
+	entry.ReplacedID, entry.Looser = rec.ReplacedID, rec.Looser
+	a.core.Remote.RecordAdvicePush(account, user, "recorded", entry)
 	return pushOut{ID: rec.ID, Status: string(rec.Status), Mode: string(rec.Mode), Verdict: rec.Verdict, ExpiresAtMS: rec.ExpiresAtMS}, nil
 }
 
-func (a *API) pushPosture(ctx context.Context, account string, in pushIn) (llm.Record, error) {
-	var none llm.Record
+// pushPosture returns what was recorded, also together with an error.
+func (a *API) pushPosture(account string, in pushIn) (llm.Pushed, error) {
+	var none llm.Pushed
 	// dry_run is checked here as well as by the service: a real or testnet run never takes a pushed posture
 	cfg := a.core.ConfigView()
 	if state := a.core.Deps.Core; state == nil || !state.IsLive() || state.IsReal() || cfg == nil {
@@ -163,10 +167,6 @@ func (a *API) pushPosture(ctx context.Context, account string, in pushIn) (llm.R
 	if in.TTLMS > ttl.Milliseconds() {
 		return none, op.Invalid("ttl_ms", "must be at most "+ttl.String())
 	}
-	if wait := a.allowPush(account); wait > 0 {
-		return none, &mcp.ToolError{Code: mcp.CodeRateLimited, Stage: "rate_limit", Reason: "one posture push per 10 seconds",
-			Retryable: true, RetryAfterMS: wait}
-	}
 	pushed := llm.PushedPosture{Policy: in.Policy, Account: account, Instrument: in.Instrument, Answer: in.Answer.raw,
 		TTL: time.Duration(in.TTLMS) * time.Millisecond, Model: in.Model, SourceRef: in.SourceRef}
 	if u := in.Usage; u != nil {
@@ -175,9 +175,9 @@ func (a *API) pushPosture(ctx context.Context, account string, in pushIn) (llm.R
 	rec, err := svc.PushPosture(pushed)
 	switch {
 	case err != nil && rec.Status == llm.StatusInvalid:
-		return none, op.Invalid("answer", rec.Error)
+		return rec, op.Invalid("answer", rec.Error)
 	case err != nil:
-		return none, unavailable("the posture was not accepted")
+		return rec, unavailable("the posture was not accepted")
 	}
 	return rec, nil
 }

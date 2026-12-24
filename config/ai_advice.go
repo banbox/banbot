@@ -1,6 +1,7 @@
 package config
 
 import (
+	"cmp"
 	"fmt"
 	"slices"
 	"strings"
@@ -37,6 +38,8 @@ const (
 	defaultOutcomeDays  = 180
 	maxOutcomeDays      = 100_000        // fits a time.Duration
 	maxPostureTTL       = 24 * time.Hour // advice.MaxPostureTTL
+	defaultAdviceCalls  = 200
+	defaultAdviceTokens = 300_000
 )
 
 // AIAdviceConfig is the experimental ai_advice section: a model judges whether new positions may be opened, code
@@ -66,7 +69,7 @@ type AIAdviceReview struct {
 }
 
 type AIAdviceBudget struct {
-	CallsPerDay  int     `yaml:"calls_per_day,omitempty" mapstructure:"calls_per_day" schema:"default=200 min=0" doc:"Model calls per day." doc_zh:"每日模型调用次数上限"`
+	CallsPerDay  int     `yaml:"calls_per_day,omitempty" mapstructure:"calls_per_day" schema:"default=200 min=0" doc:"Model calls per day, for all policies, accounts and bots of the data directory; mode paper refuses to start when they cannot last for a day." doc_zh:"每日模型调用次数上限，由数据目录内全部策略、账户与机器人合用；不够一天所需时 paper 模式拒绝启动"`
 	TokensPerDay int64   `yaml:"tokens_per_day,omitempty" mapstructure:"tokens_per_day" schema:"default=300000 min=0" doc:"Input and output tokens per day." doc_zh:"每日输入与输出 token 上限"`
 	USDPerDay    float64 `yaml:"usd_per_day,omitempty" mapstructure:"usd_per_day" schema:"min=0" doc:"Cost per day in USD, 0 = no limit; needs price_in and price_out of the model entry." doc_zh:"每日美元费用上限，0 为不限；需要模型条目配置 price_in 与 price_out"`
 }
@@ -119,6 +122,50 @@ func (a *AIAdviceConfig) OutcomeKeep() time.Duration {
 		days = defaultOutcomeDays
 	}
 	return time.Duration(min(days, maxOutcomeDays)) * 24 * time.Hour
+}
+
+// Limits is budget with its defaults.
+func (a *AIAdviceConfig) Limits() AIAdviceBudget {
+	b := a.Budget
+	b.CallsPerDay, b.TokensPerDay = cmp.Or(b.CallsPerDay, defaultAdviceCalls), cmp.Or(b.TokensPerDay, defaultAdviceTokens)
+	return b
+}
+
+// AdviceQuestions is how many questions the builtin posture asks in a whole day when each is answered: one per
+// interval for every covered policy in every account it trades on. All of them share the budget.
+func (c *Config) AdviceQuestions() (int, error) {
+	if mode := c.AdviceMode(); mode != AdviceShadow && mode != AdvicePaper || c.AIAdvice.PostureSource() != PostureBuiltin {
+		return 0, nil
+	}
+	every, _, err := c.AIAdvice.PostureTimes()
+	if err != nil {
+		return 0, err
+	}
+	subjects := 0
+	for id, p := range c.adviceSubjects() {
+		if !c.AIAdvice.AppliesTo(id) {
+			continue
+		}
+		accounts, err := c.PolicyAccounts(p)
+		if err != nil {
+			return 0, err
+		}
+		subjects += len(accounts)
+	}
+	return subjects * int((24*time.Hour+every-1)/every), nil
+}
+
+// AdviceBudgetShortage tells why the calls of a day cannot last for the questions of a day, "" when they can.
+func (c *Config) AdviceBudgetShortage() (string, error) {
+	questions, err := c.AdviceQuestions()
+	if err != nil || questions == 0 {
+		return "", err
+	}
+	calls := c.AIAdvice.Limits().CallsPerDay
+	if questions <= calls {
+		return "", nil
+	}
+	return fmt.Sprintf("%d calls a day do not last for the %d questions of a day (every covered policy and account at every posture.every)", calls, questions), nil
 }
 
 // MissAction is replay.on_miss with its default.
@@ -178,13 +225,9 @@ func (c *Config) validateAdvice() error {
 	return err
 }
 
-// ValidateAdvicePolicies refuses a name in ai_advice.policies that is no policy of the run: a misspelt one would
-// leave the policy it means without advice and nobody would notice.
-func (c *Config) ValidateAdvicePolicies() error {
-	if c.AdviceMode() == AdviceOff {
-		return nil
-	}
-	known := map[string]bool{}
+// adviceSubjects are the time_series policies by the name ai_advice.policies has for them.
+func (c *Config) adviceSubjects() map[string]*RunPolicyConfig {
+	out := map[string]*RunPolicyConfig{}
 	counts := map[string]int{}
 	for _, p := range c.TimeSeriesPolicies() {
 		counts[p.Name]++
@@ -192,10 +235,20 @@ func (c *Config) ValidateAdvicePolicies() error {
 		if n := counts[p.Name]; n > 1 && p.Index == 0 { // not numbered yet, see NormalizeRunPolicies
 			id = fmt.Sprintf("%s_%d", p.Name, n)
 		}
-		known[id] = true
+		out[id] = p
 	}
+	return out
+}
+
+// ValidateAdvicePolicies refuses a name in ai_advice.policies that is no policy of the run: a misspelt one would
+// leave the policy it means without advice and nobody would notice.
+func (c *Config) ValidateAdvicePolicies() error {
+	if c.AdviceMode() == AdviceOff {
+		return nil
+	}
+	known := c.adviceSubjects()
 	for i, name := range c.AIAdvice.Policies {
-		if !known[name] {
+		if known[name] == nil {
 			return adviceIssue(CodeInvalidValue, fmt.Sprintf("policies[%d]", i), "%q is no time_series run_policy of this configuration", name)
 		}
 	}
@@ -277,7 +330,14 @@ func (c *Config) ValidateAdviceLive() error {
 	case PostureOff:
 		return adviceIssue(CodeInvalidValue, "posture.source", "off leaves nothing to decide, set mode: off instead")
 	}
-	return c.validateAdviceModel()
+	if err := c.validateAdviceModel(); err != nil {
+		return err
+	}
+	shortage, err := c.AdviceBudgetShortage()
+	if err == nil && shortage != "" && mode == AdvicePaper { // shadow warns when it starts
+		err = adviceIssue(CodeInvalidValue, "budget.calls_per_day", "%s; new entries would be refused for the rest of the day. Raise it, ask less often or cover fewer policies", shortage)
+	}
+	return err
 }
 
 // validateAdviceModel checks that the model entry can be asked.

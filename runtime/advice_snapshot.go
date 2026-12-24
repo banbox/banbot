@@ -135,13 +135,19 @@ func (s *adviceSnapshots) market(ctx context.Context, targets []adviceTarget, no
 			missing++
 			continue
 		}
-		moves = append(moves, move)
+		if move != nil {
+			moves = append(moves, *move)
+		}
 		if len(rows) < adviceInstruments {
 			rows = append(rows, row)
 		}
 	}
 	if len(rows) == 0 {
 		return nil
+	}
+	breadth := map[string]any{"traded": len(targets), "read": read, "without_recent_data": missing, "priced": len(moves)}
+	if len(moves) == 0 { // data without prices neither rises nor falls
+		return map[string]any{"instruments": rows, "breadth": breadth}
 	}
 	slices.Sort(moves)
 	rising, _ := slices.BinarySearchFunc(moves, 0.0, func(v, _ float64) int {
@@ -150,9 +156,9 @@ func (s *adviceSnapshots) market(ctx context.Context, targets []adviceTarget, no
 		}
 		return -1
 	})
-	return map[string]any{"instruments": rows, "breadth": map[string]any{
-		"traded": len(targets), "read": read, "without_recent_data": missing,
-		"rising_share": round6(float64(len(moves)-rising) / float64(len(moves))), "median_return": round6(moves[len(moves)/2])}}
+	breadth["rising_share"] = round6(float64(len(moves)-rising) / float64(len(moves)))
+	breadth["median_return"] = round6(moves[len(moves)/2])
+	return map[string]any{"instruments": rows, "breadth": breadth}
 }
 
 // closedBars keeps the bars that had ended at nowMS. Storage returns no others; this is where it is made sure.
@@ -163,25 +169,27 @@ func closedBars(t adviceTarget, bars []*orm.DataSeries, nowMS int64) []*orm.Data
 	})
 }
 
-// describeBars turns the closed bars of an instrument into ratios. move is its return over all of them. ok is false
+// describeBars turns the closed bars of an instrument into ratios. move is its return over all of them, nil without usable
+// prices. ok is false
 // without enough of them, or when the newest is older than the calendar of the instrument explains.
-func describeBars(t adviceTarget, bars []*orm.DataSeries, nowMS int64) (row map[string]any, move float64, ok bool) {
+func describeBars(t adviceTarget, bars []*orm.DataSeries, nowMS int64) (row map[string]any, move *float64, ok bool) {
 	bars = closedBars(t, bars, nowMS)
 	if len(bars) < adviceMinBars {
-		return nil, 0, false
+		return nil, nil, false
 	}
 	tfMS := adviceTFMS(t.timeframe)
 	grid := t.ins.Calendar().Bind(tfMS)
 	last := bars[len(bars)-1]
 	late := grid.Count(grid.Next(last.TimeMS), grid.Align(nowMS))
 	if int64(late)*tfMS > max(3*tfMS, adviceLateMin.Milliseconds()) {
-		return nil, 0, false
+		return nil, nil, false
 	}
 	row = map[string]any{"instrument": t.label, "timeframe": t.timeframe, "bars": len(bars), "late_bars": late,
 		"last_bar_closed_ms": max(last.EndMS, grid.BarEnd(last.TimeMS))}
 	closes := columnOf(bars, "close")
 	if len(closes) >= adviceMinBars && slices.Min(closes) > 0 {
-		move = describePrices(row, closes, columnOf(bars, "high"), columnOf(bars, "low"))
+		all := describePrices(row, closes, columnOf(bars, "high"), columnOf(bars, "low"))
+		move = &all
 	}
 	if fields := describeFields(bars); len(fields) > 0 {
 		row["fields"] = fields

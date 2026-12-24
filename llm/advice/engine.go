@@ -40,6 +40,7 @@ type Options struct {
 	Backend    Backend // nil = only pushed postures; Ask then fails
 	Store      Store
 	Mode       Mode
+	Identity   string // of the run, stored with every record; "" = the store has a single user
 	ModelEntry string // configuration entry name of the model
 	Budget     Budget // required with a Backend
 	// PriceInUSD and PriceOutUSD are USD per million tokens, used to charge calls whose cost is unknown.
@@ -57,6 +58,7 @@ type Engine struct {
 	o    Options
 	mu   sync.Mutex
 	last int64 // latest timestamp handed out; timestamps never go back
+	lead int64 // newest question of the run in the store when that was too far ahead of the clock to go on from
 }
 
 const (
@@ -72,11 +74,13 @@ const (
 	storeGrace     = 2 * time.Second
 	maxModelBytes  = 200
 	maxSourceBytes = 256
-	maxClockLeadMS = 24 * 60 * 60 * 1000
+	// MaxClockLeadMS is how far ahead of the clock a stored record may be and still count. A larger lead means that the
+	// clock was wrong when it was stored: going on from it would hold every deadline up until the clock is there.
+	MaxClockLeadMS = 60 * 1000
 )
 
 // NewEngine validates the options, marks records left pending by an earlier process as abandoned (their
-// reservations stay charged) and continues the timestamps of the store.
+// reservations stay charged) and continues the timestamps of the run.
 func NewEngine(ctx context.Context, o Options) (*Engine, error) {
 	if err := checkOptions(o); err != nil {
 		return nil, err
@@ -97,15 +101,32 @@ func NewEngine(ctx context.Context, o Options) (*Engine, error) {
 	if _, err := o.Store.Abandon(ctx); err != nil {
 		return nil, fmt.Errorf("advice: abandon pending decisions: %w", err)
 	}
-	newest, err := o.Store.List(ctx, Query{Newest: true, Limit: 1})
-	if err != nil {
-		return nil, fmt.Errorf("advice: read the newest decision: %w", err)
-	}
-	// a record far ahead of the clock would stall every deadline, so only a small lead is continued
-	if len(newest) == 1 && newest[0].AskedMS-o.Clock().UnixMilli() <= maxClockLeadMS {
-		e.last = newest[0].AskedMS
+	latest := o.Clock().UnixMilli() + MaxClockLeadMS
+	for _, to := range []int64{0, latest + 1} {
+		newest, err := o.Store.List(ctx, Query{Identity: o.Identity, ToMS: to, Newest: true, Limit: 1})
+		if err != nil {
+			return nil, fmt.Errorf("advice: read the newest decision: %w", err)
+		}
+		if len(newest) == 0 {
+			break
+		}
+		if e.last = newest[0].AskedMS; e.last <= latest {
+			break
+		}
+		e.lead, e.last = e.last, 0
 	}
 	return e, nil
+}
+
+// ClockLeadMS is how far the records of the run are ahead of the clock, 0 up to MaxClockLeadMS. The clock went back.
+func (e *Engine) ClockLeadMS() int64 {
+	now := e.o.Clock().UnixMilli()
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if lead := max(e.last, e.lead) - now; lead > MaxClockLeadMS {
+		return lead
+	}
+	return 0
 }
 
 func checkOptions(o Options) error {
@@ -284,7 +305,7 @@ func (e *Engine) finish(ctx context.Context, rec Record, deadlineMS int64) (Reco
 
 func (e *Engine) newRecord(pt Point, mode Mode) Record {
 	now := e.nowMS()
-	return Record{ID: e.o.NewID(time.UnixMilli(now)), SchemaVersion: SchemaVersion, Point: pt, Key: pt.Key(),
+	return Record{ID: e.o.NewID(time.UnixMilli(now)), SchemaVersion: SchemaVersion, Point: pt, Identity: e.o.Identity, Key: pt.Key(),
 		Mode: mode, AskedMS: now, Status: StatusPending, Effect: EffectNone}
 }
 
@@ -439,7 +460,12 @@ func (e *Engine) charge(rec *Record, in, out int) {
 // account copies the reply into the record and replaces the reservation with what was really used. It
 // reports counts no call can have; the record is then charged conservatively.
 func (e *Engine) account(rec *Record, r Reply) (err error) {
-	rec.Model, _ = truncateBytes(r.Model, maxModelBytes)
+	rec.Model, _ = truncateBytes(strings.Map(func(c rune) rune { // named by a provider
+		if invisible(c) {
+			return -1
+		}
+		return c
+	}, r.Model), maxModelBytes)
 	rec.ResponseText, rec.ResponseTruncated = truncateBytes(r.Text, maxAnswerBytes)
 	reserved := rec.Charge
 	if r.UsageKnown {
@@ -494,6 +520,13 @@ type PushedPosture struct {
 	SourceRef                   string
 }
 
+// Pushed is a recorded pushed posture and what it did to the one of the same source it took the place of.
+type Pushed struct {
+	Record
+	ReplacedID string // of the posture that was in force until then, "" for none
+	Looser     bool   // it allows a larger new position on some side than the replaced one
+}
+
 // Push validates and records a pushed posture. It does not count against the budget, which limits the
 // engine's own calls. The record is returned for Timeline.Put; on error there is no verdict to use. A
 // shadow engine records pushed postures as shadow, too.
@@ -510,6 +543,8 @@ func (e *Engine) Push(ctx context.Context, p PushedPosture) (Record, Verdict, er
 		return Record{}, Verdict{}, fmt.Errorf("advice: ttl must be above 0 and at most %s", e.o.PostureTTL)
 	case len(p.SourceRef) > maxSourceBytes:
 		return Record{}, Verdict{}, fmt.Errorf("advice: source ref exceeds %d bytes", maxSourceBytes)
+	case !PlainText(p.Model) || !PlainText(p.SourceRef):
+		return Record{}, Verdict{}, errors.New("advice: model and source ref must be plain text")
 	}
 	rec := e.newRecord(pt, mode)
 	rec.BarEndMS = rec.AskedMS

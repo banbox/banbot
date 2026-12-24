@@ -64,10 +64,13 @@ type statusOut struct {
 	Enabled          bool             `json:"enabled"`
 	Mode             string           `json:"mode,omitempty"`
 	PostureSource    string           `json:"posture_source,omitempty"`
+	Failed           string           `json:"failed,omitempty" jsonschema:"why shadow advice could not start; the robot trades as without it"`
 	ShareAccountData bool             `json:"share_account_data"`
 	Postures         []posturePayload `json:"postures"`
-	Usage            usagePayload     `json:"usage" jsonschema:"model use of the account in the current UTC day"`
-	Limits           limitsPayload    `json:"limits" jsonschema:"daily limits, shared by all accounts of the data directory"`
+	Usage            usagePayload     `json:"usage" jsonschema:"model use of this robot and account in the current UTC day"`
+	SharedUsage      usagePayload     `json:"shared_usage" jsonschema:"model use of every robot and account of the data directory in the current UTC day, which the limits are for"`
+	Limits           limitsPayload    `json:"limits" jsonschema:"daily limits, shared by all robots and accounts of the data directory"`
+	ClockLeadMS      int64            `json:"clock_lead_ms,omitempty" jsonschema:"stored decisions of this robot are this far ahead of its clock: the clock was or is wrong"`
 	BreakerReason    string           `json:"breaker_reason,omitempty" jsonschema:"why the model is not asked; untrusted text"`
 	BreakerUntilMS   int64            `json:"breaker_until_ms,omitempty"`
 	SkippedTicks     int64            `json:"skipped_ticks"`
@@ -113,7 +116,9 @@ func (a *API) status(_ context.Context, account string, _ struct{}) (statusOut, 
 	out.Enabled, out.Mode, out.PostureSource = true, st.Mode, st.Source
 	out.BreakerReason, out.BreakerUntilMS, out.LastError = safeText(st.Breaker), st.BreakerUntilMS, safeText(st.LastError)
 	out.SkippedTicks, out.Failures = st.SkippedTicks, st.Failures
+	out.Failed, out.ClockLeadMS = safeText(st.Failed), st.ClockLeadMS
 	out.Usage = usagePayload{st.Usage.Calls, st.Usage.Tokens, st.Usage.USD, st.UsageKnown}
+	out.SharedUsage = usagePayload{st.SharedUsage.Calls, st.SharedUsage.Tokens, st.SharedUsage.USD, st.UsageKnown}
 	out.Limits = limitsPayload{st.Limits.CallsPerDay, st.Limits.TokensPerDay, st.Limits.USDPerDay}
 	for _, p := range st.Postures {
 		item := posturePayload{Policy: p.Policy, Instrument: p.Instrument, State: p.State}
@@ -131,15 +136,19 @@ func (a *API) status(_ context.Context, account string, _ struct{}) (statusOut, 
 	return out, nil
 }
 
-// records reads decisions of the account. The store holds every account of the data directory, so the account is
-// always set by the server and checked again on what comes back.
+// records reads decisions of the run and account. The store holds every bot and account of the data directory, so both
+// are always set by the server and checked again on what comes back.
 func records(ctx context.Context, svc Service, account string, q llm.Query) ([]llm.Record, error) {
-	q.Account = account
-	found, err := svc.Store().List(ctx, q)
+	store, err := storeOf(svc)
+	if err != nil {
+		return nil, err
+	}
+	q.Account, q.Identity = account, svc.Identity()
+	found, err := store.List(ctx, q)
 	if err != nil {
 		return nil, unavailable("the decision store cannot be read")
 	}
-	return slices.DeleteFunc(found, func(r llm.Record) bool { return r.Account != account }), nil
+	return slices.DeleteFunc(found, func(r llm.Record) bool { return r.Account != account || r.Identity != q.Identity }), nil
 }
 
 // answerOf reads the action and confidence of a stored answer; a record that was not ok has none.
@@ -297,9 +306,13 @@ func (a *API) exportRecords(ctx context.Context, account string, in exportIn) (o
 		return op.Stream{}, &mcp.ToolError{Code: mcp.CodeRateLimited, Stage: "rate_limit", Reason: "another export is running", Retryable: true, RetryAfterMS: 1000}
 	}
 	defer a.export.Unlock()
+	store, err := storeOf(svc)
+	if err != nil {
+		return op.Stream{}, err
+	}
 	var body bytes.Buffer
-	q := llm.Query{Account: account, Kind: llm.Kind(in.Kind), FromMS: in.FromMS, ToMS: in.ToMS}
-	if err := svc.Store().Export(ctx, &body, q); err != nil {
+	q := llm.Query{Account: account, Identity: svc.Identity(), Kind: llm.Kind(in.Kind), FromMS: in.FromMS, ToMS: in.ToMS}
+	if err := store.Export(ctx, &body, q); err != nil {
 		return op.Stream{}, unavailable("the decision store cannot be read")
 	}
 	return op.Stream{ContentType: "application/x-ndjson", Filename: "advice.jsonl", NoSniff: true, NoStore: true,

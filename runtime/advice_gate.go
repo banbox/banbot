@@ -32,7 +32,8 @@ type adviceNote struct {
 // postureTimeline is what advice.Timeline and advice.ShadowTimeline have in common.
 type postureTimeline interface {
 	Put(advice.Record)
-	At(policy, instrument string, nowMS int64) (advice.Record, advice.PostureState)
+	AtSide(policy, instrument, side string, nowMS int64) (advice.Record, advice.PostureState)
+	Replaced(rec advice.Record) (advice.Record, bool)
 }
 
 type postureSubject struct{ policy, instrument string }
@@ -106,8 +107,9 @@ func (g *adviceGate) note(n adviceNote) {
 }
 
 // posture is the view of a policy and instrument at nowMS, the same as a replay of the recording has.
-func (g *adviceGate) posture(policy, instrument string, nowMS int64) (strat.AdviceView, advice.Record, advice.PostureState) {
-	rec, state := g.line.At(policy, instrument, nowMS)
+// The record is the one that limits the side the most, or with side "" both sides.
+func (g *adviceGate) posture(policy, instrument, side string, nowMS int64) (strat.AdviceView, advice.Record, advice.PostureState) {
+	rec, state := g.line.AtSide(policy, instrument, side, nowMS)
 	if state != advice.PostureActive {
 		return strat.AdviceView{}, advice.Record{}, state
 	}
@@ -130,7 +132,7 @@ func (g *adviceGate) GateEntry(ask engine.AdviceAsk, _ *strat.EnterReq) strat.Ad
 	if !g.cfg.AppliesTo(ask.Policy) {
 		return pass
 	}
-	view, rec, _ := g.posture(ask.Policy, ask.Instrument, ask.NowMS)
+	view, rec, _ := g.posture(ask.Policy, ask.Instrument, advice.SideOf(ask.Short), ask.NowMS)
 	gate := view.Gate(ask.Short)
 	act := g.countEntry(gate)
 	if rec.ID != "" {
@@ -147,11 +149,7 @@ func (g *adviceGate) GateEntry(ask engine.AdviceAsk, _ *strat.EnterReq) strat.Ad
 // noteEntry queues the outcome of an entry a posture decided and returns the ID it is stored under.
 func (g *adviceGate) noteEntry(ask engine.AdviceAsk, rec advice.Record, gate strat.AdviceGate, act advice.Effect) string {
 	id := g.run + "-" + strconv.FormatUint(g.entries.Add(1), 36)
-	side := advice.SideLong
-	if ask.Short {
-		side = advice.SideShort
-	}
-	g.note(adviceNote{outcome: &advice.Outcome{ID: id, RecordID: rec.ID, AtMS: ask.NowMS, Instrument: ask.Instrument, Side: side,
+	g.note(adviceNote{outcome: &advice.Outcome{ID: id, RecordID: rec.ID, AtMS: ask.NowMS, Instrument: ask.Instrument, Side: advice.SideOf(ask.Short),
 		Act: act, Ratio: gate.Ratio, Reason: gate.Reason, Hypothetical: g.shadow}})
 	return id
 }
@@ -182,7 +180,7 @@ func (g *adviceGate) View(sub engine.AdviceSubject) (strat.AdviceView, bool) {
 	if g.shadow || !g.cfg.AppliesTo(sub.Policy) {
 		return strat.AdviceView{}, false
 	}
-	view, _, _ := g.posture(sub.Policy, sub.Instrument, sub.NowMS)
+	view, _, _ := g.posture(sub.Policy, sub.Instrument, "", sub.NowMS)
 	return view, true
 }
 
@@ -214,7 +212,7 @@ var postureStates = [...]string{advice.PostureNone: "none", advice.PostureActive
 func (g *adviceGate) postures(policies []string, nowMS int64) []AdvicePosture {
 	out := []AdvicePosture{}
 	for _, sub := range g.subjectsWith(policies) {
-		view, rec, state := g.posture(sub.policy, sub.instrument, nowMS)
+		view, rec, state := g.posture(sub.policy, sub.instrument, "", nowMS)
 		out = append(out, AdvicePosture{Policy: sub.policy, Instrument: sub.instrument, State: postureStates[state],
 			Applied: view.Active && !g.shadow, RecordID: rec.ID, AllowLong: view.AllowLong, AllowShort: view.AllowShort,
 			Ratio: view.Scale, Confidence: view.Confidence, Reason: rec.Reason, Model: rec.Model,
@@ -223,7 +221,8 @@ func (g *adviceGate) postures(policies []string, nowMS int64) []AdvicePosture {
 	return out
 }
 
-// effectRank orders what a posture did to the entries it decided; a record keeps the strongest.
+// effectRank orders what a posture did to the entries it decided. The store keeps the strongest; knowing it here saves
+// most of the writes.
 var effectRank = map[advice.Effect]int{advice.EffectPassed: 1, advice.EffectReduced: 2, advice.EffectBlocked: 3}
 
 // work handles the notes until ctx ends, then stores what is still queued. Trading never waits for it.

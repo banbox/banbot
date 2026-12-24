@@ -23,6 +23,7 @@ import (
 	"github.com/banbox/banbot/web/live/common"
 	"github.com/banbox/banbot/web/live/dashboard"
 	"github.com/banbox/banbot/web/live/gwlink"
+	"github.com/banbox/banbot/web/op"
 	"github.com/banbox/banbot/web/ui"
 	"github.com/banbox/banexg/errs"
 	"github.com/banbox/banexg/log"
@@ -486,6 +487,7 @@ func (m *member) closeApprovals() { m.approvalClose.Do(m.handlers.Approvals.Clos
 // mountShared registers the routes that name no account on app: the chart data and series socket, the public
 // operations (ping, login options, login, the strategy callback) and the public pairing exchange.
 func (h *apiHandlers) mountShared(app *fiber.App, cfg *config.APIServerConfig) *base.WsHub {
+	app.Use(op.PlainBody) // first, so that it covers the account routes as well
 	auth := h.AuthMiddleware(cfg.JWTSecretKey)
 	hub := h.RegChartAPI(app, auth, cfg)
 	// the browser's account and bearer arrive as WebSocket sub-protocols: translate them before the dispatcher reads X-Account

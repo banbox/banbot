@@ -97,6 +97,17 @@ func TestValidateAdviceLive(t *testing.T) {
 		{"relay", "relay_sim_unfinish", func(c *Config) { c.RelaySimUnFinish = true }},
 		{"shadow relay", "relay_sim_unfinish", func(c *Config) { c.RelaySimUnFinish, c.AIAdvice.Mode = true, AdviceShadow }},
 		{"negative retention", "ai_advice.outcome_days", func(c *Config) { c.AIAdvice.OutcomeDays = -1 }},
+		{"calls run out", "288 questions", func(c *Config) { c.AIAdvice.Policies, c.AIAdvice.Posture.Every = []string{"a"}, "5m" }},
+		{"calls just last", "", func(c *Config) {
+			c.AIAdvice.Policies, c.AIAdvice.Posture.Every, c.AIAdvice.Budget.CallsPerDay = []string{"a"}, "5m", 288
+		}},
+		{"calls run out over policies", "budget.calls_per_day", func(c *Config) { c.AIAdvice.Policies, c.AIAdvice.Budget.CallsPerDay = []string{"a", "a_2"}, 47 }},
+		{"calls run out over accounts", "72 questions", func(c *Config) {
+			c.Accounts = map[string]*AccountConfig{"x": {}, "y": {}, "z": {}, "data": {NoTrade: true}}
+			c.AIAdvice.Policies, c.AIAdvice.Budget.CallsPerDay = []string{"a"}, 71
+		}},
+		{"shadow only warns", "", func(c *Config) { c.AIAdvice.Mode, c.AIAdvice.Budget.CallsPerDay = AdviceShadow, 1 }},
+		{"pushed postures need no calls", "", func(c *Config) { c.AIAdvice.Posture.Source, c.AIAdvice.Budget.CallsPerDay = PosturePush, 1 }},
 		{"review", "not supported yet", func(c *Config) { c.AIAdvice.Review.ExitsEvery = "4h" }},
 	} {
 		c := adviceConfig(tc.change)

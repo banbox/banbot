@@ -280,7 +280,7 @@
                 "integer",
                 "null"
               ],
-              "description": "Model calls per day.",
+              "description": "Model calls per day, for all policies, accounts and bots of the data directory; mode paper refuses to start when they cannot last for a day.",
               "default": 200,
               "minimum": 0
             },

@@ -66,6 +66,7 @@ type RemoteCommand struct {
 	AlignDigest         string
 	Approval            *RemoteMCPApproval `json:"-"` // set by the approval flow only
 	notificationContext context.Context
+	advice              *RemoteAdviceAudit // of RecordAdvicePush only
 }
 
 type RemoteCommandResult struct {

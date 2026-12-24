@@ -188,3 +188,16 @@ func (s *RemoteCommandService) RecordControlEvent(source, account, actor, action
 	s.auditLocked(RemoteCommand{Source: source, Actor: actor, Account: account, Action: action}, status, nil, nil)
 	s.Mu.Unlock()
 }
+
+// RemoteActionAdvicePosture is the audit action of a pushed market posture.
+const RemoteActionAdvicePosture = "advice_posture"
+
+// RecordAdvicePush is RecordControlEvent for a market posture pushed over the web.
+func (s *RemoteCommandService) RecordAdvicePush(account, actor, status string, push RemoteAdviceAudit) {
+	if s == nil {
+		return
+	}
+	s.Mu.Lock()
+	s.auditLocked(RemoteCommand{Source: RemoteSourceWeb, Actor: actor, Account: account, Action: RemoteActionAdvicePosture, advice: &push}, status, nil, nil)
+	s.Mu.Unlock()
+}

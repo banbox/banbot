@@ -1,6 +1,8 @@
 package live
 
 import (
+	"bytes"
+	"compress/gzip"
 	"context"
 	"encoding/json"
 	"errors"
@@ -8,6 +10,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"testing"
@@ -39,6 +42,8 @@ type fakeAdvice struct {
 	backend  *adviceBackend
 	pushes   int
 	pushErr  error
+	account  string
+	failed   string
 }
 
 func newFakeAdvice(t *testing.T) *fakeAdvice {
@@ -49,12 +54,12 @@ func newFakeAdvice(t *testing.T) *fakeAdvice {
 	}
 	t.Cleanup(func() { _ = store.Close() })
 	backend := &adviceBackend{}
-	engine, err := llm.NewEngine(t.Context(), llm.Options{Backend: backend, Store: store, Mode: llm.ModePaper,
+	engine, err := llm.NewEngine(t.Context(), llm.Options{Backend: backend, Store: store, Mode: llm.ModePaper, Identity: "bot a",
 		PostureTTL: 2 * time.Hour, Budget: llm.Budget{CallsPerDay: 100, TokensPerDay: 1_000_000}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	return &fakeAdvice{engine: engine, store: store, backend: backend}
+	return &fakeAdvice{engine: engine, store: store, backend: backend, account: "acc"}
 }
 
 // ask records a builtin posture of an account.
@@ -79,22 +84,30 @@ func (f *fakeAdvice) Status() advice.Status {
 		p.State, p.RecordID, p.Ratio, p.Reason = "active", rec.ID, rec.Verdict.Ratio, rec.Reason
 		p.AllowLong, p.AllowShort = rec.Verdict.AllowLong, rec.Verdict.AllowShort
 	}
-	return advice.Status{Mode: "paper", Source: "push", Account: "acc", Postures: []advice.Posture{p},
+	return advice.Status{Mode: "paper", Source: "push", Account: f.account, Failed: f.failed, ClockLeadMS: 5, SharedUsage: llm.Usage{Calls: 9}, Postures: []advice.Posture{p},
 		Usage: llm.Usage{Calls: 3, Tokens: 30}, Limits: llm.Budget{CallsPerDay: 100},
 		Breaker: "failed at https://u:pw@host/v1 with key sk-abcdefghijklmnopqrstuvwxyz012345", LastError: "timeout"}
 }
 
 func (f *fakeAdvice) Store() llm.Store { return f.store }
 
-func (f *fakeAdvice) PushPosture(p llm.PushedPosture) (llm.Record, error) {
+func (f *fakeAdvice) Identity() string { return "bot a" }
+
+func (f *fakeAdvice) PushPosture(p llm.PushedPosture) (llm.Pushed, error) {
 	f.pushes++
 	if f.pushErr != nil {
 		// a record that comes with an error is not a success
-		return llm.Record{ID: "partial", Status: llm.StatusOK}, f.pushErr
+		return llm.Pushed{Record: llm.Record{ID: "partial", Status: llm.StatusOK}}, f.pushErr
 	}
 	rec, _, err := f.engine.Push(context.Background(), p)
-	f.timeline.Put(rec)
-	return rec, err
+	out := llm.Pushed{Record: rec}
+	if err == nil {
+		if old, ok := f.timeline.Replaced(rec); ok {
+			out.ReplacedID, out.Looser = old.ID, rec.Verdict.Looser(old.Verdict)
+		}
+		f.timeline.Put(rec)
+	}
+	return out, err
 }
 
 const (
@@ -279,7 +292,7 @@ func TestAdvicePushPermissions(t *testing.T) {
 	if code, body = adviceCall(t, app, http.MethodPost, pushRoute, "trading-admin", "acc", pushBody); code != 429 || fake.pushes != 1 {
 		t.Fatalf("second push: %d %s", code, body)
 	}
-	h.Dashboard.Advice.Bind(nil)
+	app, _ = adviceApp(t, nil, nil)
 	if code, body = adviceCall(t, app, http.MethodPost, pushRoute, "trading-admin", "acc", pushBody); code != 409 {
 		t.Fatalf("unbound push: %d %s", code, body)
 	}
@@ -304,6 +317,9 @@ func TestAdvicePushRefusals(t *testing.T) {
 		"invalid answer":  {body: strings.Replace(pushBody, `"ratio":1`, `"ratio":2`, 1), status: 400},
 		"contradiction":   {body: strings.Replace(pushBody, `"allow_long":true`, `"allow_long":false`, 1), status: 400},
 		"no answer":       {body: `{"policy":"trend","instrument":"*","ttl_ms":1}`, status: 400},
+		"text direction":  {body: strings.Replace(pushBody, "site-1", "safe\u202egnp.exe", 1), status: 400},
+		"separator":       {body: strings.Replace(pushBody, "site-1", "a\u2028b", 1), status: 400},
+		"zero width":      {body: strings.Replace(pushBody, `"m2"`, "\"m\u200b2\"", 1), status: 400},
 		"control chars":   {body: strings.Replace(pushBody, "site-1", `a\nb`, 1), status: 400},
 		"long source":     {body: strings.Replace(pushBody, "site-1", strings.Repeat("a", 257), 1), status: 400},
 		"large body":      {body: pushBody + strings.Repeat(" ", 20<<10), status: 413},
@@ -330,16 +346,236 @@ func TestAdvicePushRefusals(t *testing.T) {
 	}
 }
 
-func TestAdvicePushCannotLoosen(t *testing.T) {
-	fake := newFakeAdvice(t)
-	fake.ask(t, "acc", noNew)
-	app, _ := adviceApp(t, fake, nil)
-	if code, body := adviceCall(t, app, http.MethodPost, pushRoute, "trading-admin", "acc", pushBody); code != 200 {
-		t.Fatalf("push: %d %s", code, body)
+// pushOnce sends a push through a robot of its own, whose rate limit is unused, and returns its audit row.
+func pushOnce(t *testing.T, fake *fakeAdvice, answer string) (code int, reply string, row control.RemoteAuditRecord) {
+	t.Helper()
+	app, h := adviceApp(t, fake, nil)
+	code, reply = adviceCall(t, app, http.MethodPost, pushRoute, "trading-admin", "acc", strings.Replace(pushBody, normal, answer, 1))
+	rows, err := h.Remote.RemoteAudit(control.RemoteAuditFilter{Account: "acc", Action: control.RemoteActionAdvicePosture})
+	if err != nil || len(rows) != 1 || rows[0].Advice == nil {
+		t.Fatalf("audit %+v %v", rows, err)
 	}
-	rec, state := fake.timeline.At("trend", "*", time.Now().UnixMilli())
-	if v := rec.Verdict; state != llm.PostureActive || v.AllowLong || v.AllowShort || v.Ratio != 0 {
-		t.Fatalf("a pushed posture loosened the builtin one: %+v", v)
+	return code, reply, rows[0]
+}
+
+// Among pushed postures the newest is what the source says now, also when it allows more; the audit tells so.
+func TestAdvicePushReplacesThePushBefore(t *testing.T) {
+	fake := newFakeAdvice(t)
+	_, _, first := pushOnce(t, fake, noNew)
+	if a := first.Advice; first.Status != "recorded" || first.Actor != "trading-admin" || first.Source != control.RemoteSourceWeb || a.DecisionID == "" || a.Policy != "trend" || a.Instrument != "*" ||
+		a.Verdict == nil || *a.Verdict != (control.RemoteAdviceVerdict{}) || a.ReplacedID != "" || a.Looser {
+		t.Fatalf("%+v %+v", first, first.Advice)
+	}
+	code, reply, second := pushOnce(t, fake, normal)
+	if a := second.Advice; code != 200 || a.ReplacedID != first.Advice.DecisionID || !a.Looser || *a.Verdict != (control.RemoteAdviceVerdict{AllowLong: true, AllowShort: true, Ratio: 1}) || !strings.Contains(reply, a.DecisionID) {
+		t.Fatalf("%d %s %+v", code, reply, a)
+	}
+	if rec, state := fake.timeline.At("trend", "*", time.Now().UnixMilli()); state != llm.PostureActive || rec.ID != second.Advice.DecisionID || rec.Verdict.Ratio != 1 || !rec.Verdict.AllowLong {
+		t.Fatalf("%v %+v", state, rec)
+	}
+	if _, _, third := pushOnce(t, fake, noNew); third.Advice.ReplacedID != second.Advice.DecisionID || third.Advice.Looser {
+		t.Fatalf("%+v", third.Advice)
+	}
+	code, _, bad := pushOnce(t, fake, strings.Replace(normal, `"ratio":1`, `"ratio":2`, 1))
+	if a := bad.Advice; code != 400 || bad.Status != "refused" || a.DecisionID == "" || a.Verdict != nil || a.ReplacedID != "" {
+		t.Fatalf("%d %+v %+v", code, bad, a)
+	}
+}
+
+// Across sources the stricter one counts, whichever is newer.
+func TestAdvicePushAndBuiltinCombine(t *testing.T) {
+	for _, builtinFirst := range []bool{true, false} {
+		fake := newFakeAdvice(t)
+		if builtinFirst {
+			fake.ask(t, "acc", noNew)
+		}
+		if _, _, row := pushOnce(t, fake, normal); row.Advice.ReplacedID != "" { // a posture of another source stays
+			t.Fatalf("%+v", row.Advice)
+		}
+		if !builtinFirst {
+			fake.ask(t, "acc", noNew)
+		}
+		rec, state := fake.timeline.At("trend", "*", time.Now().UnixMilli())
+		if v := rec.Verdict; state != llm.PostureActive || v.AllowLong || v.AllowShort || v.Ratio != 0 {
+			t.Fatalf("a pushed posture loosened the builtin one: %+v", v)
+		}
+	}
+}
+
+// Every attempt of an administrator uses up the interval, and a flood of them leaves two rows.
+func TestAdviceRefusedPushesAreLimitedAndAudited(t *testing.T) {
+	fake := newFakeAdvice(t)
+	app, h := adviceApp(t, fake, nil)
+	tooLong := strings.Replace(pushBody, "60000", "999999999", 1)
+	if code, body := adviceCall(t, app, http.MethodPost, pushRoute, "trading-admin", "acc", tooLong); code != 400 {
+		t.Fatalf("%d %s", code, body)
+	}
+	for range 5 {
+		if code, body := adviceCall(t, app, http.MethodPost, pushRoute, "trading-admin", "acc", pushBody); code != 429 {
+			t.Fatalf("%d %s", code, body)
+		}
+	}
+	rows, err := h.Remote.RemoteAudit(control.RemoteAuditFilter{Account: "acc", Action: control.RemoteActionAdvicePosture})
+	if err != nil || len(rows) != 2 || fake.pushes != 0 {
+		t.Fatalf("%d rows, %d pushes, %v", len(rows), fake.pushes, err)
+	}
+	got := map[string]bool{}
+	for _, r := range rows {
+		got[r.Status] = r.Advice != nil && r.Advice.Policy == "trend" && r.Advice.Instrument == "*" && r.Advice.DecisionID == "" && r.Advice.Verdict == nil
+	}
+	if !got["refused"] || !got["rate_limited"] {
+		t.Fatalf("%+v", rows)
+	}
+}
+
+// The role comes before the body: a caller without it learns nothing about the input, not even with the role next to it.
+func TestAdvicePushRoleComesFirst(t *testing.T) {
+	fake := newFakeAdvice(t)
+	app, h := adviceApp(t, fake, nil)
+	server := h.Deps.ConfigView().APIServer
+	server.Users = append(server.Users, &config.UserConfig{Username: "acc-trader", Password: "p", AccRoles: map[string]string{"acc": "trade"}})
+	for _, user := range []string{"reader", "acc-trader"} {
+		for _, body := range []string{"{", pushBody + strings.Repeat(" ", 20<<10), pushBody} {
+			if code, reply := adviceCall(t, app, http.MethodPost, pushRoute, user, "acc", body); code != 403 || !strings.Contains(reply, "admin account role required") {
+				t.Errorf("%s: %d %s", user, code, reply)
+			}
+		}
+	}
+	h.Deps.Core.SetMode(core.ModeBacktest)
+	if code, reply := adviceCall(t, app, http.MethodPost, pushRoute, "trading-admin", "acc", pushBody); code != 403 || fake.pushes != 0 {
+		t.Errorf("a run that is not live: %d %s", code, reply)
+	}
+}
+
+// A compressed body is refused before it is unpacked, on every route of the server.
+func TestCompressedBodiesAreRefused(t *testing.T) {
+	var packed bytes.Buffer
+	w := gzip.NewWriter(&packed)
+	for range 64 {
+		if _, err := w.Write(make([]byte, 1<<20)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := w.Close(); err != nil {
+		t.Fatal(err)
+	}
+	login := newRouteAuditApp(t)
+	push, _ := adviceApp(t, newFakeAdvice(t), nil)
+	for _, tc := range []struct {
+		app        *fiber.App
+		path, user string
+	}{{login, "/api/login", ""}, {login, "/api/strat_call", ""}, {push, pushRoute, "reader"}, {push, pushRoute, "trading-admin"}} {
+		for _, encoding := range []string{"gzip", "deflate", "br", "gzip, gzip"} {
+			req := httptest.NewRequest(http.MethodPost, tc.path, bytes.NewReader(packed.Bytes()))
+			req.Header.Set("Content-Type", "application/json")
+			req.Header.Set("Content-Encoding", encoding)
+			req.Header.Set("X-Account", "acc")
+			if tc.user != "" {
+				req.Header.Set("X-Authorization", "Bearer "+liveMCPToken(t, tc.user))
+			}
+			var before, after runtime.MemStats
+			runtime.ReadMemStats(&before)
+			resp, err := tc.app.Test(req, 120000)
+			if err != nil {
+				t.Fatal(err)
+			}
+			runtime.ReadMemStats(&after)
+			if mib := (after.TotalAlloc - before.TotalAlloc) >> 20; mib > 16 || resp.StatusCode != 415 && !(tc.user == "reader" && resp.StatusCode == 403) {
+				t.Errorf("%s as %q with %s: %d, %d MiB allocated", tc.path, tc.user, encoding, resp.StatusCode, mib)
+			}
+		}
+	}
+}
+
+// spyStore keeps the queries and, when leaky, answers as if they named no account and no run.
+type spyStore struct {
+	llm.Store
+	leaky   bool
+	queries []llm.Query
+}
+
+func (s *spyStore) seen(q llm.Query) llm.Query {
+	s.queries = append(s.queries, q)
+	if s.leaky {
+		q.Account, q.Identity = "", ""
+	}
+	return q
+}
+func (s *spyStore) List(ctx context.Context, q llm.Query) ([]llm.Record, error) {
+	return s.Store.List(ctx, s.seen(q))
+}
+func (s *spyStore) Outcomes(ctx context.Context, q llm.Query, limit int) ([]llm.Outcome, error) {
+	return s.Store.Outcomes(ctx, s.seen(q), limit)
+}
+func (s *spyStore) Export(ctx context.Context, w io.Writer, q llm.Query) error {
+	return s.Store.Export(ctx, w, s.seen(q))
+}
+
+// Another bot may use the same account name: every read names account and run, and checks what it gets.
+func TestAdviceReadsBelongToTheRun(t *testing.T) {
+	fake := newFakeAdvice(t)
+	mine := fake.ask(t, "acc", normal)
+	other := &fakeAdvice{store: fake.store, backend: fake.backend}
+	var err error
+	if other.engine, err = llm.NewEngine(t.Context(), llm.Options{Backend: fake.backend, Store: fake.store, Mode: llm.ModePaper, Identity: "bot b",
+		PostureTTL: time.Hour, Budget: llm.Budget{CallsPerDay: 100, TokensPerDay: 1_000_000}}); err != nil {
+		t.Fatal(err)
+	}
+	theirs := []string{other.ask(t, "acc", normal).ID, fake.ask(t, "foreign", normal).ID}
+	spy := &spyStore{Store: fake.store}
+	fake.store = spy
+	app, _ := adviceApp(t, fake, nil)
+	for _, leaky := range []bool{false, true} {
+		spy.leaky, spy.queries = leaky, nil
+		for _, path := range []string{"decisions", "score", "export", "decisions?id=" + theirs[0], "decisions?cursor=" + theirs[0]} {
+			code, body := adviceCall(t, app, http.MethodGet, "/api/bot/advice/"+path, "reader", "acc", "")
+			switch path {
+			case "score":
+				if code != 200 || !strings.Contains(body, `"decisions":1`) {
+					t.Errorf("leaky %v score: %d %s", leaky, code, body)
+				}
+			case "decisions", "export":
+				if leaky && path == "export" { // written by the store itself
+					continue
+				}
+				if code != 200 || !strings.Contains(body, mine.ID) || strings.Contains(body, theirs[0]) || strings.Contains(body, theirs[1]) {
+					t.Errorf("leaky %v %s: %d %s", leaky, path, code, body)
+				}
+			default:
+				if code != 404 && code != 400 {
+					t.Errorf("leaky %v %s: %d %s", leaky, path, code, body)
+				}
+			}
+		}
+		if len(spy.queries) < 6 {
+			t.Fatalf("%d queries", len(spy.queries))
+		}
+		for _, q := range spy.queries {
+			if q.Account != "acc" || q.Identity != "bot a" {
+				t.Errorf("query %+v", q)
+			}
+		}
+	}
+	// a service for another account shows nothing
+	fake.account = "foreign"
+	if _, body := adviceCall(t, app, http.MethodGet, "/api/bot/advice/status", "reader", "acc", ""); !strings.Contains(body, `"enabled":false`) || strings.Contains(body, mine.ID) {
+		t.Errorf("status: %s", body)
+	}
+}
+
+// Shadow advice that could not start says so and serves nothing.
+func TestAdviceFailedShadow(t *testing.T) {
+	fake := newFakeAdvice(t)
+	fake.store, fake.failed = nil, "ai_advice: open /secret/abcdefghijklmnopqrstuvwxyz/advice.sqlite"
+	app, _ := adviceApp(t, fake, nil)
+	code, body := adviceCall(t, app, http.MethodGet, "/api/bot/advice/status", "reader", "acc", "")
+	if code != 200 || !strings.Contains(body, `"failed":"ai_advice: open`) || strings.Contains(body, "abcdefghijkl") || !strings.Contains(body, `"clock_lead_ms":5`) || !strings.Contains(body, `"shared_usage":{"calls":9`) {
+		t.Errorf("status: %d %s", code, body)
+	}
+	for _, path := range []string{"decisions", "score", "export"} {
+		if code, body = adviceCall(t, app, http.MethodGet, "/api/bot/advice/"+path, "reader", "acc", ""); code != 503 || !strings.Contains(body, "could not start") {
+			t.Errorf("%s: %d %s", path, code, body)
+		}
 	}
 }
 
@@ -410,7 +646,7 @@ func TestAdviceScoreLinksClosedOrders(t *testing.T) {
 		t.Fatal(err)
 	}
 	code, body := adviceCall(t, app, http.MethodGet, "/api/bot/advice/score", "reader", "acc", "")
-	if code != 200 || !strings.Contains(body, `"samples":1,"wins":1`) || !strings.Contains(body, `"not_closed":1`) || strings.Contains(body, "hit_rate") {
+	if code != 200 || !strings.Contains(body, `"samples":1,"unchanged":1,"judged":0,"wins":1`) || !strings.Contains(body, `"not_closed":1`) || strings.Contains(body, "hit_rate") {
 		t.Fatalf("score: %d %s", code, body)
 	}
 }
@@ -453,7 +689,7 @@ func TestAdviceScoreJoinsTheHistoryKey(t *testing.T) {
 	archive("acc", "v|acc|USDT|s|ts/x/2", now+5000, -7)
 	archive("foreign", "v|foreign|USDT|s|ts/y/1", now, 99)
 	code, body := adviceCall(t, app, http.MethodGet, "/api/bot/advice/score", "reader", "acc", "")
-	if code != 200 || !strings.Contains(body, `"samples":2,"wins":1`) || !strings.Contains(body, `"not_closed":1`) || !strings.Contains(body, `"entries":3`) {
+	if code != 200 || !strings.Contains(body, `"samples":2,"unchanged":2,"judged":0,"wins":1`) || !strings.Contains(body, `"refused_after_gate":1`) || !strings.Contains(body, `"entries":3`) {
 		t.Fatalf("score: %d %s", code, body)
 	}
 }

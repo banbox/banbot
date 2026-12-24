@@ -57,6 +57,26 @@ type RemoteAuditRecord struct {
 	NotificationSent    int          `json:"notification_sent,omitempty"`
 	NotificationFailed  int          `json:"notification_failed,omitempty"`
 	NotificationSkipped int          `json:"notification_skipped,omitempty"`
+	// Advice describes a pushed market posture.
+	Advice *RemoteAdviceAudit `json:"advice,omitempty"`
+}
+
+// RemoteAdviceAudit is what the audit says about a pushed market posture. DecisionID is empty when it was refused before
+// it was recorded, Verdict is set only when it counts.
+type RemoteAdviceAudit struct {
+	DecisionID string               `json:"decision_id,omitempty"`
+	Policy     string               `json:"policy"`
+	Instrument string               `json:"instrument"`
+	Verdict    *RemoteAdviceVerdict `json:"verdict,omitempty"`
+	ReplacedID string               `json:"replaced_id,omitempty"` // decision of the same source that was in force until then
+	Looser     bool                 `json:"looser"`                // allows a larger new position on some side than the replaced one
+}
+
+// RemoteAdviceVerdict is what a posture allows for new positions.
+type RemoteAdviceVerdict struct {
+	AllowLong  bool    `json:"allow_long"`
+	AllowShort bool    `json:"allow_short"`
+	Ratio      float64 `json:"ratio"`
 }
 
 type RemoteAuditFilter struct {
@@ -174,7 +194,7 @@ func (s *RemoteCommandService) AppendRemoteAudit(cmd RemoteCommand, status strin
 	}
 	item := RemoteAuditRecord{
 		TimeMS: s.Now().UnixMilli(), Source: cmd.Source, Actor: cmd.Actor, Account: cmd.Account,
-		Action: cmd.Action, Status: status, OrderID: cmd.OrderID, All: cmd.All,
+		Action: cmd.Action, Status: status, OrderID: cmd.OrderID, All: cmd.All, Advice: cmd.advice,
 	}
 	if cmd.Source == RemoteSourceMCP && cmd.Approval != nil {
 		item.ApprovalID = cmd.Approval.Id
