@@ -90,6 +90,7 @@ func advisedJob(t *testing.T, port AdvicePort) (*strat.StratJob, *fakeBridge, *[
 	state.Core.SetEnv(core.EnvDryRun)
 	if port != nil {
 		state.Core.SetMode(core.ModeBacktest)
+		state.ConfigView().AIAdvice = &config.AIAdviceConfig{Mode: config.AdviceReplay}
 		if err := state.BindAdvice(config.AdviceReplay, port); err != nil {
 			t.Fatal(err)
 		}
@@ -358,6 +359,7 @@ func TestBindAdvice(t *testing.T) {
 		state := jobStateOf(job)
 		state.Core.SetMode(run)
 		state.Core.SetEnv(env)
+		state.ConfigView().AIAdvice = &config.AIAdviceConfig{Mode: mode}
 		return job, state.BindAdvice(mode, port)
 	}
 	entered := func(job *strat.StratJob) bool {
@@ -371,16 +373,16 @@ func TestBindAdvice(t *testing.T) {
 		env    core.EnvKind
 		mode   string
 		ok     bool
-		passes bool // the port refuses everything
+		passes bool // the port refuses everything, and so does a run whose mode enforces advice but is not bound
 	}{
 		{core.ModeBacktest, core.EnvDryRun, config.AdviceReplay, true, false},
 		{core.ModeBacktest, core.EnvDryRun, config.AdvicePaper, false, true},
 		{core.ModeLive, core.EnvDryRun, config.AdvicePaper, true, false},
 		{core.ModeLive, core.EnvDryRun, config.AdviceShadow, true, true},
-		{core.ModeLive, core.EnvDryRun, config.AdviceReplay, false, true},
-		{core.ModeLive, core.EnvProd, config.AdvicePaper, false, true},
+		{core.ModeLive, core.EnvDryRun, config.AdviceReplay, false, false},
+		{core.ModeLive, core.EnvProd, config.AdvicePaper, false, false},
 		{core.ModeLive, core.EnvProd, config.AdviceShadow, false, true},
-		{core.ModeLive, core.EnvTest, config.AdvicePaper, false, true},
+		{core.ModeLive, core.EnvTest, config.AdvicePaper, false, false},
 		{core.ModeLive, core.EnvDryRun, config.AdviceOff, false, true},
 		{core.ModeLive, core.EnvDryRun, "on", false, true},
 	} {
@@ -405,6 +407,25 @@ func TestBindAdvice(t *testing.T) {
 	}
 	if _, ok := job.Facts().Advice(); ok {
 		t.Fatal("shadow shows a posture")
+	}
+	// the bound mode is the configured one: a paper run cannot be bound as one that only records
+	for _, tc := range []struct {
+		configured *config.AIAdviceConfig
+		mode       string
+		passes     bool
+	}{
+		{&config.AIAdviceConfig{Mode: config.AdvicePaper}, config.AdviceShadow, false},
+		{&config.AIAdviceConfig{Mode: config.AdviceShadow}, config.AdvicePaper, true},
+		{&config.AIAdviceConfig{Mode: config.AdviceOff}, config.AdvicePaper, true},
+		{nil, config.AdvicePaper, true},
+	} {
+		job, _, _ = advisedJob(t, nil)
+		state := jobStateOf(job)
+		state.Core.SetMode(core.ModeLive)
+		state.ConfigView().AIAdvice = tc.configured
+		if err = state.BindAdvice(tc.mode, block); err == nil || entered(job) != tc.passes {
+			t.Errorf("configured %+v, bound %s: %v, passes %v", tc.configured, tc.mode, err, !tc.passes)
+		}
 	}
 	// the configuration says paper and nobody called BindAdvice
 	for run, want := range map[core.Mode]bool{core.ModeLive: false, core.ModeBacktest: true} {

@@ -154,6 +154,7 @@ func (q *EnterReq) Clone() *EnterReq {
 		ClientID:        q.ClientID,
 		Log:             q.Log,
 		DecisionTF:      q.DecisionTF,
+		advised:         q.advised,
 		capAmount:       q.capAmount,
 		capCost:         q.capCost,
 	}

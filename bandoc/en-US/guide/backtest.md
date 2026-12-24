@@ -107,7 +107,7 @@ Distortions a backtest cannot avoid up front are collected when it ends into the
 | `CONCENTRATION` | medium | fewer than 200 orders and the top 3 orders or top 3 UTC days make more than 60% of the total profit | the result is not robust |
 | `NEG_STOP_PARAM` | medium | a stop-loss / take-profit threshold was negative and its absolute value was used (the Freqtrade convention); 0 still disables it | fix the parameter range |
 | `ADVICE_REPLAY_PARTIAL` | high | the replayed recording of AI decisions does not cover the whole run and `ai_advice.replay.on_miss` is `block`: every entry outside it was skipped | shorten the time range or export a longer recording, see [AI advice](./ai_advice.md) |
-| `ADVICE_REPLAY_GAPS` | high | entries fell into holes of the replayed recording and were refused; `detail.share` is their part of all entries asked about | check whether questions failed, the recorder was off or records are missing |
+| `ADVICE_REPLAY_GAPS` | high | the replayed recording has holes: entries in them were refused, and strategies that read the posture found none. `detail.entryShare` and `detail.viewShare` are their part of all entries and reads, `share` is the larger one | check whether questions failed, the recorder was off or records are missing |
 | `ADVICE_BEFORE_MODEL_CUTOFF` | high | the replayed time lies before the knowledge cutoff of a model that answered, which may have known the outcome | replay only what was recorded after the cutoff |
 | `ADVICE_NOT_APPLIED` | low | `ai_advice.mode` is `shadow` or `paper`, which does nothing in a backtest: no AI took part and the result is the one of `off` | use `replay` to backtest AI decisions |
 
