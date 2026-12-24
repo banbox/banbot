@@ -111,6 +111,8 @@
 			notional: number | null;
 			pnl: number | null;
 			currency?: string;
+			price_currency?: string;
+			quantity_unit?: string;
 		}[];
 		error?: string;
 	}>();
@@ -1595,7 +1597,12 @@
 											>{/if}
 									</th>
 									<td><SideTag compact side={row.side === 'short' ? 'short' : 'long'} /></td>
-									<td class="num">{fmtAmount(row.quantity)}</td>
+									<td class="num">
+										{fmtAmount(row.quantity)}
+										{#if row.quantity_unit}<span class="bb-subtle"
+												>{row.quantity_unit === 'contract' ? m.ux24_unit_contract() : row.quantity_unit}</span
+											>{/if}
+									</td>
 									<td class="num">
 										{fmtAmount(row.notional, moneyDigits(row.currency), 2)}
 										{#if row.currency}<span class="bb-subtle">{row.currency}</span>{/if}

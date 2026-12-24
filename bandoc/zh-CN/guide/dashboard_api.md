@@ -154,6 +154,10 @@ title: "Dashboard 与统计 API 载荷"
 
 `position_side` 为 `long` 或 `short`，即订单所属持仓的方向（对冲模式的交易所持仓方向；单向和现货为订单方向）。角色取自创建腿时写入的 `enter` 标记，旧订单同样适用，无需迁移。
 
+## 平仓预览
+
+`GET /api/bot/close_preview?source=bot&order_id=<ID|all>`（或 `source=position`）返回 `items[]`：`symbol`、`side`、`quantity`、`notional`、`pnl`，以及它们的单位：`currency`（`notional` 与 `pnl` 的币种：反向合约为结算币，否则为计价币）、`price_currency` 和 `quantity_unit`（基础币；按张或手计数时为 `contract`）。品种未知时省略单位字段。本接口不会平任何仓位。
+
 ## 分策略分市场日净值
 
 `GET /api/bot/strategy_equity?start_ms=&end_ms=`（MCP `get_strategy_equity`，`read` 级）把账户的净值曲线按策略与市场拆分。`start_ms`、`end_ms` 限定日期范围（毫秒，缺省不限，起点晚于终点为 400）。回测 `detail.json` 的 `strategyEquity` 是同一结构。Dashboard「绩效」页和回测报告「收益」页都据此画出各策略（或各市场）的累计贡献线，并单独画出账户净值变化与 `unattributed`；没有该字段的旧回测报告只显示一行说明。

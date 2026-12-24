@@ -3910,5 +3910,6 @@
 	"ux23_exit_ent_expire": "入场单超时",
 	"ux23_exit_roll": "移仓换月",
 	"ux23_exit_expiry_guard": "到期前平仓",
-	"ux23_exit_expiry": "到期结算"
+	"ux23_exit_expiry": "到期结算",
+  "ux24_unit_contract": "张"
 }

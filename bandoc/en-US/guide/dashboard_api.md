@@ -154,6 +154,10 @@ Each order returned by `GET /api/bot/orders` (`list_orders`), `GET /api/bot/orde
 
 `position_side` is `long` or `short`, the side of the position the order belongs to (the venue position side in hedge mode, the order direction in one-way and spot markets). The role comes from the `enter` flag stored when the leg was created, so it also holds for orders stored earlier; no migration is needed.
 
+## Close preview
+
+`GET /api/bot/close_preview?source=bot&order_id=<ID|all>` (or `source=position`) returns `items[]` with `symbol`, `side`, `quantity`, `notional`, `pnl` and their units: `currency` (of `notional` and `pnl`: the settlement coin of an inverse contract, else the quote currency), `price_currency` and `quantity_unit` (the base coin, or `contract` for contracts or lots). The unit fields are omitted when the instrument is unknown. Nothing is closed by this call.
+
 ## Daily equity by strategy and market
 
 `GET /api/bot/strategy_equity?start_ms=&end_ms=` (MCP `get_strategy_equity`, `read` level) splits the account equity curve by strategy and by market. `start_ms` and `end_ms` bound the days (milliseconds, unbounded by default; a start after the end is 400). The backtest `detail.json` key `strategyEquity` has the same structure. The Dashboard Performance page and the backtest report Returns tab draw the cumulative contribution of each strategy (or market) from it, with the account equity change and `unattributed` shown as their own lines; an older backtest report without the key shows a short note instead.

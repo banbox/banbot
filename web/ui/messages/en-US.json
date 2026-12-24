@@ -3910,5 +3910,6 @@
 	"ux23_exit_ent_expire": "Entry order expired",
 	"ux23_exit_roll": "Contract roll",
 	"ux23_exit_expiry_guard": "Closed before expiry",
-	"ux23_exit_expiry": "Expiry settlement"
+	"ux23_exit_expiry": "Expiry settlement",
+  "ux24_unit_contract": "contracts"
 }

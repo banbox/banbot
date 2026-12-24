@@ -1268,7 +1268,7 @@ export interface LiveGetClosePreviewInput {
 	amount?: number;
 }
 
-export type LiveGetClosePreviewOutput = null | { account: string; items: null | Array<{ currency?: string; notional: null | number; order_id?: string; pnl: null | number; quantity: null | number; side: string; symbol: string; }>; };
+export type LiveGetClosePreviewOutput = null | { account: string; items: null | Array<{ currency?: string; notional: null | number; order_id?: string; pnl: null | number; price_currency?: string; quantity: null | number; quantity_unit?: string; side: string; symbol: string; }>; };
 
 export interface LiveGetTradeDiagnosticsInput {
 	start_ms?: number;

@@ -33,9 +33,39 @@ type CloseImpact struct {
 	Quantity *float64 `json:"quantity"`
 	Notional *float64 `json:"notional"`
 	PnL      *float64 `json:"pnl"`
-	// Currency is the settlement coin that Notional and PnL of an inverse contract are in; empty for linear and
-	// spot rows, whose amounts are in the quote currency.
-	Currency string `json:"currency,omitempty"`
+	// Currency is the coin Notional and PnL are in: the settlement coin of an inverse contract, else the quote
+	// currency. PriceCurrency is the currency prices are quoted in and QuantityUnit the unit of Quantity (the base
+	// coin, or "contract"). All three are empty when the instrument is unknown.
+	Currency      string `json:"currency,omitempty"`
+	PriceCurrency string `json:"price_currency,omitempty"`
+	QuantityUnit  string `json:"quantity_unit,omitempty"`
+}
+
+// quantityContract is the QuantityUnit of a row whose quantity counts contracts (or lots), not base coins.
+const quantityContract = "contract"
+
+// withUnits names the units of a row of instrument ins; multiplier is the base coins per quantity unit of a
+// linear form, 0 when unknown or irrelevant.
+func withUnits(row CloseImpact, ins *orm.Instrument, multiplier float64) CloseImpact {
+	if ins == nil {
+		return row
+	}
+	row.PriceCurrency = ins.Quote
+	switch {
+	case ins.Inverse:
+		if row.Currency == "" {
+			row.Currency = ins.Settle
+		}
+		row.QuantityUnit = quantityContract
+	default:
+		row.Currency = ins.Quote
+		if multiplier == 1 {
+			row.QuantityUnit = ins.Base
+		} else if multiplier > 0 {
+			row.QuantityUnit = quantityContract
+		}
+	}
+	return row
 }
 
 type closePreviewOut struct {
@@ -158,7 +188,7 @@ func (h *Orders) botCloseImpact(account string, id int64) ([]CloseImpact, error)
 				snapshot.currency = ins.Settle
 			}
 		}
-		rows = append(rows, snapshot.AtMark(price, multiplier))
+		rows = append(rows, withUnits(snapshot.AtMark(price, multiplier), ins, multiplier))
 	}
 	sort.Slice(rows, func(i, j int) bool {
 		if rows[i].Symbol == rows[j].Symbol {
@@ -252,11 +282,19 @@ func (h *Orders) positionCloseImpact(account string, args closePreviewArgs) ([]C
 	return rows, nil
 }
 
-// inSettleCoin names the currency of the venue's notional and profit of an inverse position (its settlement coin).
+// inSettleCoin names the units of a venue position: notional and profit are in the settlement coin of an inverse
+// contract, else in the quote currency; positions count contracts except on spot.
 func (h *Orders) inSettleCoin(row CloseImpact) CloseImpact {
 	if h.Deps.Symbols != nil {
-		if ins, err := h.Deps.Symbols.Resolve(row.Symbol); err == nil && ins.Inverse {
-			row.Currency = ins.Settle
+		if ins, err := h.Deps.Symbols.Resolve(row.Symbol); err == nil {
+			multiplier := 0.0
+			if ins.Kind == orm.KindSpot {
+				multiplier = 1
+			}
+			row = withUnits(row, ins, multiplier)
+			if ins.IsContract() {
+				row.QuantityUnit = quantityContract
+			}
 		}
 	}
 	return row
