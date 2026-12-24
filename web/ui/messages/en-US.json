@@ -3401,5 +3401,18 @@
 	"deploy_err_config": "cannot write deployment configuration",
 	"deploy_err_record": "cannot record deployment start",
 	"deploy_err_revision": "deployment binary revision changed",
-	"deploy_err_launch": "cannot launch deployment process"
+	"deploy_err_launch": "cannot launch deployment process",
+	"cfm_title": "Waiting for your approval",
+	"cfm_hint": "Actions an AI client asked for. Nothing runs until you approve it here and the client repeats the call.",
+	"cfm_tool_delete_reports": "Delete backtest reports",
+	"cfm_tool_delete_file": "Delete a strategy file",
+	"cfm_tool_data": "Run data maintenance",
+	"cfm_tool_start_deploy": "Start a paper deployment",
+	"cfm_tool_stop_deploy": "Stop a paper deployment",
+	"cfm_approve": "Approve",
+	"cfm_reject": "Reject",
+	"cfm_approved": "Approved. It runs when the AI client repeats the call.",
+	"cfm_expires": "Expires in {seconds} s",
+	"cfm_gone": "That request has expired, was rejected or has already run.",
+	"cfm_failed": "The decision was not recorded; the request may have expired."
 }

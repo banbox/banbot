@@ -65,7 +65,8 @@ func New(c *common.Core, preflight func(*config.Spec) error, inspect func(*confi
 			out, _ := view.(map[string]any)
 			return out, err
 		},
-		Writes: &h.McpWrites.Idempotency,
+		Writes:   &h.McpWrites.Idempotency,
+		Confirms: &h.McpWrites.Confirms,
 	}
 	return h
 }

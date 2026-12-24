@@ -1,8 +1,10 @@
 package backtest
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -13,6 +15,7 @@ import (
 	"github.com/banbox/banbot/web/op"
 	"github.com/banbox/banbot/web/workspace/artifact"
 	"github.com/banbox/banbot/web/workspace/btops"
+	"github.com/banbox/banbot/web/workspace/confirm"
 	"github.com/banbox/banbot/web/workspace/devapi"
 	"github.com/banbox/banbot/web/workspace/editor"
 	"github.com/banbox/banbot/web/workspace/fail"
@@ -101,11 +104,12 @@ func (in *mcpNewStrategyIn) Validate() error {
 }
 
 type mcpStrategyFileIn struct {
-	Op      string `json:"op" validate:"required,oneof=rename delete" jsonschema:"rename or delete"`
-	Path    string `json:"path" validate:"required" jsonschema:"Project relative .go file"`
-	Target  string `json:"target,omitempty" jsonschema:"rename only: new file name in the same folder, ending in .go"`
-	Confirm bool   `json:"confirm,omitempty" jsonschema:"Delete only: false describes the change. Set true after the user approved"`
-	Key     string `json:"idempotency_key" validate:"required,max=128"`
+	Op        string `json:"op" validate:"required,oneof=rename delete" jsonschema:"rename or delete"`
+	Path      string `json:"path" validate:"required" jsonschema:"Project relative .go file"`
+	Target    string `json:"target,omitempty" jsonschema:"rename only: new file name in the same folder, ending in .go"`
+	Confirm   bool   `json:"confirm,omitempty" jsonschema:"Rejected from MCP clients; only the built-in assistant sets it after the user agreed"`
+	ConfirmID string `json:"confirm_id,omitempty" validate:"max=64" jsonschema:"Delete only: ID of the confirmation the user approved in the Web UI"`
+	Key       string `json:"idempotency_key" validate:"required,max=128"`
 }
 
 func (in *mcpStrategyFileIn) Validate() error {
@@ -161,24 +165,41 @@ func (s *Handlers) strategyOps() []op.Op {
 					return createdOut{Created: filepath.ToSlash(filepath.Join(filepath.Clean(in.Folder), in.Name+".go"))}, nil
 				})
 			}),
-		devapi.Pure(devapi.McpMeta("manage_strategy_file", "Rename or delete one Go strategy source file in the project. Use it only on request; delete needs confirm=true after the user approved", op.Edit), s.strategyFile),
+		devapi.Pure(devapi.McpMeta("manage_strategy_file", "Rename or delete one Go strategy source file in the project. Use it only on request; delete first returns a confirmation the user approves in the Web UI (confirm_url), then repeat the identical call with confirm_id", op.Edit), s.strategyFile),
 	}
 }
 
-func (s *Handlers) strategyFile(_ context.Context, in mcpStrategyFileIn) (strategyFileOut, error) {
-	if in.Op == "delete" && !in.Confirm {
-		path, err := s.McpProjectPath(in.Path, true)
+func (s *Handlers) strategyFile(ctx context.Context, in mcpStrategyFileIn) (strategyFileOut, error) {
+	keyed := in
+	keyed.Confirm, keyed.ConfirmID = false, ""
+	var call confirm.Call
+	// Only delete needs a confirmation; confirm=true is refused from MCP clients on rename too.
+	if in.Op == "delete" || in.Confirm {
+		var path string
+		call = confirm.Call{Tool: "manage_strategy_file", Args: keyed, Confirm: in.Confirm, ID: in.ConfirmID,
+			Describe: func() (map[string]any, any, error) {
+				var err error
+				if path, err = s.McpProjectPath(in.Path, true); err != nil {
+					return nil, nil, err
+				}
+				return s.fileTarget(path)
+			}}
+		prompt, err := s.McpWrites.Confirms.Ask(ctx, call)
 		if err != nil {
 			return strategyFileOut{}, err
 		}
-		prompt, _ := btops.NeedConfirm(false, "delete_strategy_file")
-		return strategyFileOut{ConfirmOut: prompt, Path: path}, nil
+		if prompt != nil {
+			return strategyFileOut{ConfirmOut: btops.Prompt(prompt, "delete_strategy_file"), Path: path}, nil
+		}
 	}
-	keyed := in
-	keyed.Confirm = false
 	// The path is resolved inside the idempotent section so a replay after the
 	// file moved returns the first result instead of a lookup failure.
 	return btops.Idempotent(s.Report, "manage_strategy_file", in.Key, keyed, func() (strategyFileOut, error) {
+		if in.Op == "delete" {
+			if err := s.McpWrites.Confirms.Run(ctx, call); err != nil {
+				return strategyFileOut{}, err
+			}
+		}
 		path, err := s.McpProjectPath(in.Path, true)
 		if err != nil {
 			return strategyFileOut{}, err
@@ -197,4 +218,23 @@ func (s *Handlers) strategyFile(_ context.Context, in mcpStrategyFileIn) (strate
 		}
 		return strategyFileOut{OK: true}, nil
 	})
+}
+
+// fileTarget describes a strategy file for its delete confirmation: the person sees its identity and size,
+// and the content digest binds the approval to it.
+func (s *Handlers) fileTarget(path string) (map[string]any, any, error) {
+	full, err := s.ProjectPath(path)
+	if err != nil {
+		return nil, nil, devapi.McpError("lookup", "path", fail.Bounded(err.Error()))
+	}
+	content, err := os.ReadFile(full)
+	if err != nil {
+		return nil, nil, err
+	}
+	digest, err := confirm.Digest(string(content))
+	if err != nil {
+		return nil, nil, err
+	}
+	return map[string]any{"file": full, "bytes": len(content), "lines": bytes.Count(content, []byte("\n")),
+		"content_digest": digest}, []any{full, digest}, nil
 }

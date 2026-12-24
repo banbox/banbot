@@ -139,6 +139,18 @@ api_server:
 
 工具失败时，`error.next` 给出建议的下一步（权限不足、限流、状态冲突、执行中、未找到等情况）。删除数据、平仓、停用或暂停、取消任务、启停部署的工具带 `destructiveHint` 标注，客户端可据此在调用前向你确认。标注只是提示，权限级别和审批仍由服务端执行。
 
+## 研究端破坏性操作的批准
+
+`delete_bt_reports`、`manage_strategy_file`（删除）、`run_data_maintenance`（全部动作）、`start_deploy`、`stop_deploy` 不会凭 MCP 客户端一句话执行：
+
+1. 不带 `confirm` 调用。返回 `confirmation_required`、`confirm_id`、`confirm_url`（`bot web` 地址上的 `/ai#confirm=<id>`）、`expires_at_ms` 和按目标当前状态生成的 `preview`，不做任何改动。
+2. 用户打开链接批准或拒绝。只有 Web 界面能作决定，任何工具、API 令牌或 MCP 连接都不能。
+3. 原样重复同一调用（含 `idempotency_key`），加上 `confirm_id`。
+
+确认 5 分钟过期、只能用一次，绑定工具、参数和目标状态：目标变化返回 `conflict`。传 `confirm: true` 一律拒绝。stdio（`bot mcp`）下没有可批准的 Web 界面，这些工具返回 `forbidden`，请改用 `bot web`，或直接用 Web 界面和命令行。确认只存内存，每个进程最多 50 个。
+
+`apply_setup_config`（`confirm: true`）和研究端启用脚本（`confirm_fingerprint`）仍由客户端自行确认。
+
 ## 研究流程
 
 1. 用 `get_kb` 和 `list_strategies` 了解引擎和可用策略。用 `get_config_schema` 查询配置字段类型。

@@ -79,6 +79,7 @@ web/mcp/pairing/store.go 1  # default of the injectable pairing Store.Now; produ
 web/scriptmcp/backend.go 1  # scope activation stamp of the live MCP script backend
 web/scriptmcp/runlog.go 1  # run log entry stamp when the writer carries no explicit time
 web/scriptmcp/types.go 1  # default of the injectable scriptmcp Env.Now; production runs live and tests inject a clock
+web/workspace/confirm/confirm.go 1  # expiry of a pending confirmation: how long a person has to approve, in real time
 web/workspace/deploy/deploy_process.go 1  # StartedMS stamp of a deployed child process (real process start)
 web/workspace/deploy/paper.go 1  # created stamp of a paper deployment session (real time, idle expiry)
 web/workspace/pkg/service.go 1  # default of the injectable package Service.Now; production runs live and tests inject a clock

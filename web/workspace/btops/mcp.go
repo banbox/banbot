@@ -10,6 +10,7 @@ import (
 	"github.com/banbox/banbot/web/mcp"
 	"github.com/banbox/banbot/web/op"
 	"github.com/banbox/banbot/web/workspace/artifact"
+	"github.com/banbox/banbot/web/workspace/confirm"
 	"github.com/banbox/banbot/web/workspace/devapi"
 	"github.com/banbox/banbot/web/workspace/fail"
 	"github.com/banbox/banbot/web/workspace/report"
@@ -210,7 +211,7 @@ func (h Host) MCPOps() []op.Op {
 					return op.Ack{OK: true}, devapi.FiberToolError(h.SetNote(ctx, in.TaskID, in.Note))
 				})
 			}),
-		devapi.Pure(devapi.McpMeta("delete_bt_reports", "Delete finished backtest tasks and their report files. Irreversible: call without confirm to list the targets, then repeat with confirm=true once the user approved", op.Edit), h.deleteReports),
+		devapi.Pure(devapi.McpMeta("delete_bt_reports", "Delete finished backtest tasks and their report files. Irreversible: the first call returns a confirmation the user approves in the Web UI (confirm_url); then repeat the identical call with confirm_id", op.Edit), h.deleteReports),
 	}
 }
 
@@ -222,36 +223,50 @@ func bindArtifact[In, Out any](meta op.Meta, handle func(ctx context.Context, in
 	})
 }
 
-// NeedConfirm is the shared confirm gate: it returns the prompt to show while confirm is false.
-func NeedConfirm(confirm bool, action string) (report.ConfirmOut, bool) {
-	summary, ask := devapi.McpNeedConfirm(confirm, map[string]any{})
-	if !ask {
-		return report.ConfirmOut{}, false
-	}
-	next, _ := summary.(map[string]any)["next"].(string)
-	return report.ConfirmOut{ConfirmationRequired: true, Next: next, Action: action}, true
+// Prompt is the reply part of a destructive tool call that did not run.
+func Prompt(p *confirm.Prompt, action string) report.ConfirmOut {
+	return report.ConfirmOut{ConfirmationRequired: true, Next: p.Next, Action: action,
+		ConfirmID: p.ID, ConfirmURL: p.URL, ExpiresAtMS: p.ExpiresAtMS, Preview: p.Preview}
 }
 
 func (h Host) deleteReports(ctx context.Context, in report.MCPDeleteArgs) (report.DeleteReportsOut, error) {
-	targets := make([]report.DeleteTarget, 0, len(in.TaskIDs))
-	for _, id := range in.TaskIDs {
-		task, err := h.Task(ctx, id, &mcp.Source{})
-		if err != nil {
-			return report.DeleteReportsOut{}, err
+	var targets []report.DeleteTarget
+	describe := func() (map[string]any, any, error) {
+		targets = make([]report.DeleteTarget, 0, len(in.TaskIDs))
+		shown := make([]map[string]any, 0, len(in.TaskIDs))
+		state := make([]any, 0, len(in.TaskIDs))
+		for _, id := range in.TaskIDs {
+			task, err := h.Task(ctx, id, &mcp.Source{})
+			if err != nil {
+				return nil, nil, err
+			}
+			stage, terminal := tasks.Lifecycle(task.Status)
+			if !terminal {
+				return nil, nil, &mcp.ToolError{Code: mcp.CodeConflict, Stage: "validation", Field: "task_ids",
+					Reason: "task " + strconv.FormatInt(id, 10) + " is " + stage + "; cancel it first"}
+			}
+			target := report.DeleteTarget{TaskID: id, Stage: stage, Note: fail.Bounded(task.Note)}
+			targets = append(targets, target)
+			shown = append(shown, map[string]any{"task_id": id, "status": stage, "strategies": fail.Bounded(task.Strats),
+				"periods": fail.Bounded(task.Periods), "pairs": fail.Bounded(task.Pairs), "note": target.Note})
+			state = append(state, []any{id, stage, task.CreateAt, task.Path})
 		}
-		stage, terminal := tasks.Lifecycle(task.Status)
-		if !terminal {
-			return report.DeleteReportsOut{}, &mcp.ToolError{Code: mcp.CodeConflict, Stage: "validation", Field: "task_ids",
-				Reason: "task " + strconv.FormatInt(id, 10) + " is " + stage + "; cancel it first"}
-		}
-		targets = append(targets, report.DeleteTarget{TaskID: id, Stage: stage, Note: fail.Bounded(task.Note)})
-	}
-	if prompt, ask := NeedConfirm(in.Confirm, "delete_bt_reports"); ask {
-		return report.DeleteReportsOut{ConfirmOut: prompt, Targets: targets}, nil
+		return map[string]any{"data_dir": h.DataDir(), "reports": shown}, state, nil
 	}
 	keyed := in
-	keyed.Confirm = false
+	keyed.Confirm, keyed.ConfirmID = false, ""
+	call := confirm.Call{Tool: "delete_bt_reports", Args: keyed, Confirm: in.Confirm, ID: in.ConfirmID, Describe: describe}
+	prompt, err := h.Confirms.Ask(ctx, call)
+	if err != nil {
+		return report.DeleteReportsOut{}, err
+	}
+	if prompt != nil {
+		return report.DeleteReportsOut{ConfirmOut: Prompt(prompt, "delete_bt_reports"), Targets: targets}, nil
+	}
 	return Idempotent(h, "delete_bt_reports", in.Key, keyed, func() (report.DeleteReportsOut, error) {
+		if err := h.Confirms.Run(ctx, call); err != nil {
+			return report.DeleteReportsOut{}, err
+		}
 		out, err := h.DeleteReports(ctx, in.TaskIDs, nil)
 		if err != nil {
 			return report.DeleteReportsOut{}, devapi.FiberToolError(err)
