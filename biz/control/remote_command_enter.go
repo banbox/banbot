@@ -86,6 +86,10 @@ func (s *RemoteCommandService) runForceEnter(cmd RemoteCommand) (*RemoteCommandR
 				return err
 			}
 		}
+		if cmd.Action == RemoteActionScriptEnter {
+			// a script decided on this entry; the person who activated the script did not
+			return engine.Of(job).SubmitEnter(req)
+		}
 		return engine.Of(job).SubmitManualEnter(req)
 	}()
 	if err != nil {

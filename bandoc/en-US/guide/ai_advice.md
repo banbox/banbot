@@ -27,7 +27,9 @@ It cannot enlarge a position, change a price, a stop, the leverage or the instru
 
 With roll policy `manual`, what the strategy opens on the new contract is a new entry to the gate, `Orders().RollEntry` included. A posture that refuses entries can therefore end a position at the roll: the old contract is closed and the new one is not opened.
 
-These do not pass the gate at all: entries of signal scripts, external positions the bot takes over, accepted entries that are sent again after a restart, and the factor and statistical arbitrage engines.
+Entries of [signal scripts](./live_trading.md) pass the gate like those of a strategy, under the posture of the strategy that carries the script: activating a script does not make its entries manual ones.
+
+These do not pass the gate at all: external positions the bot takes over, accepted entries that are sent again after a restart, and the factor and statistical arbitrage engines.
 
 A refused entry sends the `EvtOrderRejected` event and is counted in `rejectCounts` of the report:
 
