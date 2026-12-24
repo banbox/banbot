@@ -324,10 +324,22 @@ func TestAccountMarketStreamIsolatesSlowAndFailedSnapshots(t *testing.T) {
 	exchange.failed = "ETH/USDT:USDT"
 	exchange.mu.Unlock()
 	exchange.updates <- book
-	deadline = time.After(time.Second)
+	// the held quote is served until its TTL ends, never longer
+	held, err := borrow.VisibleQuote(context.Background(), "ETH", time.Now().UnixMilli())
+	if err != nil {
+		t.Fatalf("one failed snapshot withdrew a quote within its TTL: %v", err)
+	}
+	deadline = time.After(5 * time.Second)
 	for {
-		if _, err := borrow.VisibleQuote(context.Background(), "ETH", time.Now().UnixMilli()); err != nil {
+		q, err := borrow.VisibleQuote(context.Background(), "ETH", time.Now().UnixMilli())
+		if err != nil {
+			if !errors.Is(err, account.ErrAccountQuoteNotVisible) || !account.TransientAccountReadError(err) {
+				t.Fatalf("failed source is not reported as transient: %v", err)
+			}
 			break
+		}
+		if time.Now().UnixMilli() > held.ValidUntilMS+100 || q.ValidUntilMS > held.ValidUntilMS {
+			t.Fatalf("stale quote served: %+v", q)
 		}
 		select {
 		case <-deadline:

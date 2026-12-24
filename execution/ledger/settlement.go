@@ -11,6 +11,9 @@ type VisibleQuote struct {
 	ReceivedMS   int64
 	ValidUntilMS int64
 	Bar          int64
+	// Fallback marks a quote built from the venue ticker because the depth snapshot failed. It is current enough
+	// for protections and exits; new entries treat it as stale market data.
+	Fallback bool `json:",omitempty"`
 }
 
 type InternalMatch struct {

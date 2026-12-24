@@ -79,7 +79,7 @@ func readAccountDepthQuote(ctx context.Context, exchange banexg.Venue, clock *ve
 	}
 	if err != nil {
 		// the depth endpoint is public: its failure text carries no credential and is what an operator needs
-		return ledger.VisibleQuote{}, fmt.Errorf("execution: account depth snapshot unavailable: %s", err.Short())
+		return ledger.VisibleQuote{}, &quoteSourceError{msg: "execution: account depth snapshot unavailable: " + err.Short(), cause: err}
 	}
 	if book == nil || book.Symbol != symbol {
 		return ledger.VisibleQuote{}, errors.New("execution: account depth snapshot identity mismatch")
@@ -89,8 +89,20 @@ func readAccountDepthQuote(ctx context.Context, exchange banexg.Venue, clock *ve
 	return quote, withClockOffset(quoteErr, offset, measured)
 }
 
-// accountQuoteProvider serves the latest per-instrument quote under mu, or the instrument's recorded
-// source failure, and refuses stale quotes.
+// quoteSourceError is a failed read of an account quote. It keeps the class of the venue error (errors.As finds
+// the *errs.Error) and reads as "no fresh quote" (ErrAccountQuoteNotVisible): the caller retries.
+type quoteSourceError struct {
+	msg   string
+	cause *errs.Error
+}
+
+func (e *quoteSourceError) Error() string { return e.msg }
+func (e *quoteSourceError) Unwrap() []error {
+	return []error{accountpkg.ErrAccountQuoteNotVisible, e.cause}
+}
+
+// accountQuoteProvider serves the latest per-instrument quote under mu while it is within its TTL (one failed
+// refresh does not withdraw it), else the instrument's recorded source failure, and refuses stale quotes.
 func accountQuoteProvider(ctx context.Context, mu *sync.RWMutex, quotes map[string]ledger.VisibleQuote, sourceErrors map[string]error) func(context.Context, string, int64) (ledger.VisibleQuote, error) {
 	return func(caller context.Context, id string, now int64) (ledger.VisibleQuote, error) {
 		if err := caller.Err(); err != nil {
@@ -103,10 +115,10 @@ func accountQuoteProvider(ctx context.Context, mu *sync.RWMutex, quotes map[stri
 		q, ok := quotes[id]
 		failed := sourceErrors[id]
 		mu.RUnlock()
-		if failed != nil {
-			return ledger.VisibleQuote{}, failed
-		}
 		if !ok || q.ValidUntilMS <= now {
+			if failed != nil {
+				return ledger.VisibleQuote{}, failed
+			}
 			return ledger.VisibleQuote{}, fmt.Errorf("%w: %s", accountpkg.ErrAccountQuoteNotVisible, id)
 		}
 		return q, nil
@@ -254,12 +266,11 @@ func retryStart(ctx context.Context, call func() error) error {
 	}
 }
 
-// setFailure records (or with a nil cause clears) the source failure of an instrument, withdrawing its quote
-// on failure, and republishes the joined failures as the stream's error.
+// setFailure records (or with a nil cause clears) the source failure of an instrument and republishes the joined
+// failures as the stream's error. The held quote stays until its TTL ends.
 func (r *marketRun) setFailure(id string, cause error) {
 	r.mu.Lock()
 	if cause != nil {
-		delete(r.quotes, id)
 		r.sourceErrors[id] = cause
 	} else {
 		delete(r.sourceErrors, id)
@@ -302,7 +313,45 @@ func (r *marketRun) refreshLoop(symbol string) {
 		if !r.refreshQuote(symbol, unit) {
 			return
 		}
+		// a venue rate limit: polling inside its Retry-After window can escalate into an IP ban
+		r.mu.RLock()
+		pause := accountpkg.RateLimitPause(r.sourceErrors[unit.ID])
+		r.mu.RUnlock()
+		if pause > 0 {
+			select {
+			case <-r.ctx.Done():
+				return
+			case <-time.After(pause):
+			}
+		}
 	}
+}
+
+// fallbackQuote reads the venue ticker for an instrument whose depth snapshot fails and whose held quote expired,
+// so that protections and exits still see a current price. The ticker must be at most one TTL old. Its bid and ask
+// are used, or its last price when it carries none.
+func (r *marketRun) fallbackQuote(symbol string) (ledger.VisibleQuote, bool) {
+	readCtx, done := context.WithTimeout(r.ctx, min(r.ttl, 15*time.Second))
+	defer done()
+	ticker, err := exgvenue.FetchTicker(r.exchange, symbol, r.ttl, map[string]any{banexg.ParamContext: readCtx, banexg.ParamRetry: 0})
+	if err != nil || ticker == nil || ticker.Symbol != symbol {
+		return ledger.VisibleQuote{}, false
+	}
+	received := wallNow().UnixMilli()
+	observed, fresh := observedBookMS(ticker.TimeStamp, received, r.ttl)
+	if !fresh {
+		return ledger.VisibleQuote{}, false
+	}
+	bid, ask := ticker.Bid, ticker.Ask
+	if bid <= 0 || ask <= 0 {
+		bid, ask = ticker.Last, ticker.Last
+	}
+	b, bidErr := ledger.DecimalBoundary(bid)
+	a, askErr := ledger.DecimalBoundary(ask)
+	if bidErr != nil || askErr != nil || !b.IsPositive() || a.LessThan(b) {
+		return ledger.VisibleQuote{}, false
+	}
+	return ledger.VisibleQuote{Bid: b, Ask: a, AtMS: observed, ReceivedMS: received, ValidUntilMS: observed + r.ttl.Milliseconds(), Fallback: true}, true
 }
 
 // refreshQuote reads one symbol's REST depth quote, publishes it when it is not older than the held one and
@@ -315,19 +364,40 @@ func (r *marketRun) refreshQuote(symbol string, unit ledger.Instrument) bool {
 			return false
 		}
 		r.setFailure(unit.ID, err)
+		r.mu.RLock()
+		held, ok := r.quotes[unit.ID]
+		r.mu.RUnlock()
+		if ok && !held.Fallback && held.ValidUntilMS > wallNow().UnixMilli() || accountpkg.RateLimitPause(err) > 0 {
+			return true
+		}
+		if q, ok = r.fallbackQuote(symbol); ok {
+			r.publishQuote(unit, q)
+		}
 		return true
 	}
+	r.mu.RLock()
+	stale := q.AtMS < r.quotes[unit.ID].AtMS
+	r.mu.RUnlock()
+	if !stale {
+		r.setFailure(unit.ID, nil)
+		r.publishQuote(unit, q)
+	}
+	return true
+}
+
+// publishQuote publishes q when it is not older than the held one and advances paper quotes and pending executions
+// of a reconciled account.
+func (r *marketRun) publishQuote(unit ledger.Instrument, q ledger.VisibleQuote) {
 	now := max(wallNow().UnixMilli(), q.ReceivedMS)
 	r.mu.Lock()
 	old := r.quotes[unit.ID]
 	if q.AtMS < old.AtMS {
 		r.mu.Unlock()
-		return true
+		return
 	}
 	r.quotes[unit.ID] = q
 	r.mu.Unlock()
-	r.setFailure(unit.ID, nil)
-	err = r.borrow.WithState(func(service *accountpkg.SharedAccount) error {
+	err := r.borrow.WithState(func(service *accountpkg.SharedAccount) error {
 		if !service.Reconciled() {
 			return nil
 		}
@@ -342,10 +412,9 @@ func (r *marketRun) refreshQuote(symbol string, unit ledger.Instrument) bool {
 		r.stream.mu.Lock()
 		r.stream.err = err
 		r.stream.mu.Unlock()
-		return true
+		return
 	}
 	r.account.NotifyCommitted()
-	return true
 }
 
 // supervise turns depth-subscription updates into refresh wake-ups and re-subscribes after an outage, until
