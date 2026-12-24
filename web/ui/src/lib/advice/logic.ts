@@ -31,7 +31,8 @@ export const STATUSES = [
 export const ACTIONS = ['normal', 'reduce', 'long_only', 'short_only', 'no_new'] as const;
 export type PostureAction = (typeof ACTIONS)[number];
 
-export const ENABLE_SNIPPET = `env: dry_run
+export const ENABLE_SNIPPET = `name: my-bot   # required by mode paper, different for every bot
+env: dry_run
 llm_models:
   advisor:
     name: your-model-id

@@ -13,7 +13,7 @@ import (
 
 func adviceConfig(change func(*Config)) *Config {
 	price := 3.0
-	c := &Config{Env: core.RunEnvDryRun, Policies: []*RunPolicyConfig{{Name: "a", Engine: EngineTimeSeries}, {Name: "a", Engine: EngineTimeSeries}},
+	c := &Config{Name: "bot", Env: core.RunEnvDryRun, Policies: []*RunPolicyConfig{{Name: "a", Engine: EngineTimeSeries}, {Name: "a", Engine: EngineTimeSeries}},
 		LLMModels: map[string]*LLMModelConfig{
 			"claude": {APIType: "anthropic", APIKey: "k", PriceIn: &price, PriceOut: &price},
 			"nokey":  {APIType: "anthropic"}, "local": {BaseURL: "http://127.0.0.1:1/v1"},
@@ -98,13 +98,19 @@ func TestValidateAdviceLive(t *testing.T) {
 		{"shadow relay", "relay_sim_unfinish", func(c *Config) { c.RelaySimUnFinish, c.AIAdvice.Mode = true, AdviceShadow }},
 		{"negative retention", "ai_advice.outcome_days", func(c *Config) { c.AIAdvice.OutcomeDays = -1 }},
 		{"calls run out", "288 questions", func(c *Config) { c.AIAdvice.Policies, c.AIAdvice.Posture.Every = []string{"a"}, "5m" }},
-		{"calls just last", "", func(c *Config) {
-			c.AIAdvice.Policies, c.AIAdvice.Posture.Every, c.AIAdvice.Budget.CallsPerDay = []string{"a"}, "5m", 288
+		{"calls last with room to spare", "", func(c *Config) {
+			c.AIAdvice.Policies, c.AIAdvice.Posture.Every, c.AIAdvice.Budget.CallsPerDay = []string{"a"}, "5m", 363
 		}},
-		{"calls run out over policies", "budget.calls_per_day", func(c *Config) { c.AIAdvice.Policies, c.AIAdvice.Budget.CallsPerDay = []string{"a", "a_2"}, 47 }},
+		{"calls run out over policies", "budget.calls_per_day", func(c *Config) { c.AIAdvice.Policies, c.AIAdvice.Budget.CallsPerDay = []string{"a", "a_2"}, 65 }},
+		{"calls without room for a failure", "need 33", func(c *Config) { c.AIAdvice.Policies, c.AIAdvice.Budget.CallsPerDay = []string{"a"}, 24 }},
+		{"one call short", "same data directory", func(c *Config) { c.AIAdvice.Policies, c.AIAdvice.Budget.CallsPerDay = []string{"a"}, 32 }},
+		{"room for failures", "", func(c *Config) { c.AIAdvice.Policies, c.AIAdvice.Budget.CallsPerDay = []string{"a"}, 33 }},
+		{"no name", "name", func(c *Config) { c.Name = " " }},
+		{"no name with pushed postures", "name", func(c *Config) { c.Name, c.AIAdvice.Posture.Source = "", PosturePush }},
+		{"shadow without a name only warns", "", func(c *Config) { c.Name, c.AIAdvice.Mode = "", AdviceShadow }},
 		{"calls run out over accounts", "72 questions", func(c *Config) {
 			c.Accounts = map[string]*AccountConfig{"x": {}, "y": {}, "z": {}, "data": {NoTrade: true}}
-			c.AIAdvice.Policies, c.AIAdvice.Budget.CallsPerDay = []string{"a"}, 71
+			c.AIAdvice.Policies, c.AIAdvice.Budget.CallsPerDay = []string{"a"}, 98
 		}},
 		{"shadow only warns", "", func(c *Config) { c.AIAdvice.Mode, c.AIAdvice.Budget.CallsPerDay = AdviceShadow, 1 }},
 		{"pushed postures need no calls", "", func(c *Config) { c.AIAdvice.Posture.Source, c.AIAdvice.Budget.CallsPerDay = PosturePush, 1 }},

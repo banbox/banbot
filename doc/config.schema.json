@@ -280,7 +280,7 @@
                 "integer",
                 "null"
               ],
-              "description": "Model calls per day, for all policies, accounts and bots of the data directory; mode paper refuses to start when they cannot last for a day.",
+              "description": "Model calls per day, for all policies, accounts and bots of the data directory; mode paper refuses to start when they leave no room for failed questions.",
               "default": 200,
               "minimum": 0
             },
@@ -2755,7 +2755,7 @@
         "string",
         "null"
       ],
-      "description": "Robot name, used to tell robots apart in notifications."
+      "description": "Robot name, used to tell robots apart in notifications and in the ai_advice records; required by ai_advice mode paper."
     },
     "ntp_lang_code": {
       "type": [

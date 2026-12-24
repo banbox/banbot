@@ -1,6 +1,7 @@
 package advice
 
 import (
+	"maps"
 	"sync"
 	"time"
 )
@@ -90,6 +91,12 @@ func (t *ShadowTimeline) AtSide(policy, instrument, side string, nowMS int64) (R
 
 func (t *ShadowTimeline) Replaced(rec Record) (Record, bool) { return t.set.replaced(rec) }
 
+// Forget drops the postures that become visible after untilMS. A posture is made for its own time, so one from further
+// ahead than MaxClockLeadMS was made under a wrong clock: it hides newer ones and would come into force much later.
+func (t *Timeline) Forget(untilMS int64) { t.set.forget(untilMS) }
+
+func (t *ShadowTimeline) Forget(untilMS int64) { t.set.forget(untilMS) }
+
 type postureSet struct {
 	mu     sync.RWMutex
 	latest map[postureKey]Record
@@ -108,6 +115,12 @@ func (s *postureSet) put(rec Record) {
 	if cur, ok := s.latest[key]; !ok || !olderThan(rec, cur) {
 		s.latest[key] = rec
 	}
+}
+
+func (s *postureSet) forget(untilMS int64) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	maps.DeleteFunc(s.latest, func(_ postureKey, rec Record) bool { return rec.VisibleAtMS > untilMS })
 }
 
 func (s *postureSet) replaced(rec Record) (Record, bool) {

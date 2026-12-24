@@ -4,11 +4,13 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -361,7 +363,7 @@ func TestAdviceAsksAgainSoon(t *testing.T) {
 	x.now += 13 * 3600_000
 	x.rt.Clock.SetTimeMS(x.now)
 	for name, change := range map[string]func(*config.AIAdviceConfig){
-		"budget":   func(a *config.AIAdviceConfig) { slow(a); a.Budget.CallsPerDay = 8 },
+		"budget":   func(a *config.AIAdviceConfig) { slow(a); a.Budget.CallsPerDay = x.model.calls() + 1 },
 		"interval": func(a *config.AIAdviceConfig) { a.Posture.Every = "5m" },
 	} {
 		wait := soon
@@ -470,5 +472,110 @@ func TestAdviceRefusedEntryIsNotLinked(t *testing.T) {
 	defer lock.Unlock()
 	if id, err := strconv.ParseInt(rows[2].OrderRef.ID, 10, 64); err != nil || open[id] == nil || id != od.ID {
 		t.Fatalf("order %+v is not among the open ones", rows[2].OrderRef)
+	}
+}
+
+// A clock that ran ahead and is corrected without a restart: the next question or push brings a posture that counts.
+func TestAdviceClockIsCorrectedWhileRunning(t *testing.T) {
+	for _, tc := range []struct {
+		lead   int64 // minutes
+		mode   string
+		pushed bool
+	}{{10, config.AdvicePaper, false}, {12 * 60, config.AdvicePaper, false}, {48 * 60, config.AdvicePaper, false}, {12 * 60, config.AdviceShadow, false}, {12 * 60, config.AdvicePaper, true}} {
+		var change func(*config.AIAdviceConfig)
+		if tc.pushed {
+			change = pushSource
+		}
+		x := newAdviceRun(t, tc.mode, change)
+		x.bind(t)
+		posture := func(answer string) {
+			t.Helper()
+			if !tc.pushed {
+				x.model.set(says(answer))
+				x.tick(t)
+			} else if _, err := x.s.PushPosture(advice.PushedPosture{Policy: "legacy", Instrument: "*", Answer: json.RawMessage(answer), TTL: time.Hour}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		lead := tc.lead * 60_000
+		x.rt.Clock.SetTimeMS(adviceT0 + lead)
+		posture(answerNoNew)
+		if st := x.s.Status(); st.Postures[0].State != "active" {
+			t.Fatalf("%+v: %+v", tc, st)
+		}
+		if lead > adviceDayMS && !x.s.trip(advice.Record{AskedMS: adviceT0 + lead, Error: "used up"}) { // the budget of a day that is yet to come
+			t.Fatal("no breaker")
+		}
+		x.rt.Clock.SetTimeMS(adviceT0)
+		if st := x.s.Status(); st.Postures[0].State == "active" || st.Breaker != "" {
+			t.Fatalf("%+v: %+v", tc, st)
+		}
+		if _, reason := x.try(t, "before", false); tc.mode == config.AdvicePaper && reason != strat.RejectAdviceStale {
+			t.Fatalf("%+v: %q", tc, reason)
+		}
+		posture(answerHalf)
+		st := x.s.Status()
+		if p := st.Postures[0]; p.State != "active" || p.Ratio != 0.5 || p.VisibleMS != adviceT0 || st.ClockLeadMS != lead {
+			t.Fatalf("%+v: %+v", tc, st)
+		}
+		if size, reason := x.try(t, "after", false); tc.mode == config.AdvicePaper && size != 0.5 {
+			t.Fatalf("%+v: %v %q", tc, size, reason)
+		}
+	}
+	// also when the next question fails: what was said under the wrong clock never comes into force
+	x := newAdviceRun(t, config.AdvicePaper, nil)
+	x.bind(t)
+	x.rt.Clock.SetTimeMS(adviceT0 + 12*3600_000)
+	x.tick(t)
+	x.rt.Clock.SetTimeMS(adviceT0)
+	x.model.set(func(context.Context) (advice.Reply, error) { return advice.Reply{}, errors.New("down") })
+	x.tick(t)
+	x.rt.Clock.SetTimeMS(adviceT0 + 12*3600_000)
+	if st := x.s.Status(); st.Postures[0].State != "none" {
+		t.Fatalf("%+v", st)
+	}
+}
+
+// An early retry asks about the policies without a posture only, and a round that started in the meantime takes its place.
+func TestAdviceRetriesOnlyWhatIsMissing(t *testing.T) {
+	if len(adviceRetries) != config.AdviceRetries {
+		t.Fatalf("%d early retries, the check of the budget counts %d", len(adviceRetries), config.AdviceRetries)
+	}
+	x := newAdviceRun(t, config.AdvicePaper, nil)
+	other := &strat.StratJob{Account: "default", Ins: x.job.Ins, TimeFrame: "1h", Env: x.job.Env, Strat: &strat.TradeStrat{Spec: strat.Spec{Name: "other"}}}
+	x.rt.Strategies.SetJobMap("default", strat.Key(x.job.Ins, "1h"), map[string]*strat.StratJob{"legacy": x.job, "other": other})
+	run := func(retries ...time.Duration) *adviceSupervisor {
+		cfg := adviceTestConfig(config.AdvicePaper, nil)
+		cfg.Policies = append(cfg.Policies, &config.RunPolicyConfig{Name: "other"})
+		cfg.Name = fmt.Sprint(len(retries), x.model.calls()) // starts without a posture
+		return x.service(t, cfg, adviceSetup{retries: retries})
+	}
+	var n atomic.Int32
+	x.model.set(func(context.Context) (advice.Reply, error) {
+		if n.Add(1) == 1 {
+			return advice.Reply{}, errors.New("down")
+		}
+		return says(answerNormal)(context.Background())
+	})
+	s := run(time.Millisecond, time.Millisecond, time.Millisecond)
+	s.trigger()
+	waitFor(t, "the retry", 10*time.Second, func() bool {
+		st := s.Status()
+		return !st.Running && st.Postures[0].State == "active" && st.Postures[1].State == "active"
+	})
+	if st := s.Status(); st.Ticks != 2 || x.model.calls() != 3 {
+		t.Fatalf("%d rounds, %d calls for two policies of which one failed once", st.Ticks, x.model.calls())
+	}
+
+	x.model.set(func(context.Context) (advice.Reply, error) { return advice.Reply{}, errors.New("down") })
+	const wait = 400 * time.Millisecond
+	s = run(wait)
+	s.round1(t)
+	time.Sleep(wait / 4)
+	s.round1(t)
+	waitFor(t, "the retry of the second round", 10*time.Second, func() bool { st := s.Status(); return st.Ticks >= 3 && !st.Running })
+	time.Sleep(2 * wait)
+	if st := s.Status(); st.Ticks != 3 {
+		t.Fatalf("%d rounds: the retry of a round that was over took place as well", st.Ticks)
 	}
 }

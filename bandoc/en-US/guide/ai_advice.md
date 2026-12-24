@@ -62,6 +62,7 @@ Without the `ai_advice` section, or with `off`, orders and equity are exactly wh
 2. Add a model with its key to `llm_models` and enable `ai_advice`:
 
 ```yaml
+name: my-bot            # required by paper; different for every bot
 env: dry_run
 llm_models:
   advisor:
@@ -98,16 +99,16 @@ The model is asked once at start and then every `every`, once per strategy, wait
 
 **Cost**: 24 hours / `every` calls a day **for each strategy and each account** it trades on, plus the early retries after failures. `budget` limits calls, tokens and (with prices) dollars per UTC day; once it is used up, nothing is asked for the rest of the day, and **`paper` then refuses entries until midnight UTC**. The defaults are 200 calls and 300,000 tokens and are not enough for everything:
 
-- `every: 5m` takes 288 calls a day for one strategy and account. When `calls_per_day` cannot last for a day, `paper` refuses to start and `shadow` writes a warning.
+- `every: 5m` takes 288 calls a day for one strategy and account. `calls_per_day` must leave room for failures and restarts: a quarter more than the calls of a day, plus 3 for each strategy and account (33 instead of 24 with `every: 1h`). With less, `paper` refuses to start and `shadow` writes a warning. Each bot checks this for itself only: when several share a data directory, add up what they need.
 - A question about 20 instruments reserves about 17,000 tokens, of which only the actual use is charged. When the provider does not report the use, the whole reservation is, so that 300,000 tokens last for about 17 questions. A warning in the log tells when a day of such questions would exceed `tokens_per_day`.
 
-**Several bots in one data directory** share the store and this budget: one can use it up for all, see `shared_usage` in the status. Everything else is kept apart by the `name` of the bot and the account: no bot applies, shows, scores or exports the postures of another. So give them different names; two bots with the same `name` and account name cannot be told apart. Renaming a bot starts a new history, and records without a bot belong to none. After a restart, a bot takes up only its own postures of the same model.
+**Several bots in one data directory** share the store and this budget: one can use it up for all, see `shared_usage` in the status. Everything else is kept apart by the `name` of the bot and the account: no bot applies, shows, scores or exports the postures of another. So give them different names; two bots with the same `name` and account name cannot be told apart. Without a `name`, `paper` refuses to start, and `shadow` writes a warning because its records are mixed with those of other bots without one. Renaming a bot starts a new history, and records without a bot belong to none. After a restart, a bot takes up only its own postures of the same model.
 
 **Retention**: decisions are never deleted. What a posture did to each entry is kept for `outcome_days` (default 180); older entries no longer count in the score. In `shadow` mode this is one row for every entry.
 
 **Pushed postures**: with `posture.source: push` no model is called and none is needed. Your program sends postures to `POST /advice/posture`, valid for at most `ttl`. The newest one is what your program says now: it **replaces the one before it, also when it allows more**, and the audit notes when it does. The stricter one applies only between different sources and between `*` and a single instrument. As with every posture, it can never enlarge or add an entry of the strategy.
 
-**A wrong clock**: records from the future are not taken up after a restart, and `clock_lead_ms` in the status shows them. Until there is a new posture, `paper` refuses entries.
+**A wrong clock**: when the clock ran ahead and is set back by more than a minute, postures from the wrong time are dropped, while the bot runs as well as after a restart. The next question or push brings a new one; until then `paper` refuses entries, for at most `every`. A question that was being answered at that moment expires. The records are kept, and `clock_lead_ms` in the status shows how far they are ahead until the clock has caught up.
 
 ## Replay in a Backtest
 

@@ -289,7 +289,10 @@ func newAdviceSupervisor(rt *Runtime, cfg *config.Config, setup adviceSetup) (_ 
 		return nil, errors.New("ai_advice: a data directory is required")
 	}
 	if shortage, _ := cfg.AdviceBudgetShortage(); shortage != "" { // start-up refuses it in mode paper
-		log.Warn("ai_advice.budget.calls_per_day is too low, asking stops before the end of the day", zap.String("cause", shortage))
+		log.Warn("ai_advice.budget.calls_per_day is too low, asking may stop before the end of the day", zap.String("cause", shortage))
+	}
+	if cfg.Unnamed() { // likewise
+		log.Warn("ai_advice: the bot has no name, its decisions are mixed with those of every other bot without one that uses the same data directory and account name; set name")
 	}
 	s.ctx, s.cancel = context.WithCancel(rt.Context())
 	if s.store, err = advice.OpenStore(s.ctx, filepath.Join(rt.Config.DataDir(), "advice", "advice.sqlite")); err != nil {
@@ -494,9 +497,10 @@ func (s *adviceSupervisor) trigger() { s.begin(s.policies, 0) }
 // begin starts a round about some policies; retry 0 is the one of the timer.
 func (s *adviceSupervisor) begin(policies []string, retry int) {
 	now := s.clock()
+	s.gate.forgetFuture(now)
 	s.mu.Lock()
 	switch {
-	case s.closed || now < s.breakerUntil:
+	case s.closed || s.resting(now):
 		s.mu.Unlock()
 		return
 	case s.running:
@@ -578,7 +582,7 @@ func (s *adviceSupervisor) ask(policy string, nowMS int64) {
 		}
 	}()
 	s.mu.Lock()
-	idle := s.clock() < s.breakerUntil || s.closed
+	idle := s.resting(s.clock()) || s.closed
 	s.mu.Unlock()
 	if idle {
 		return
@@ -590,7 +594,9 @@ func (s *adviceSupervisor) ask(policy string, nowMS int64) {
 	}
 	point := advice.Point{Kind: advice.KindPosture, Policy: policy, Account: s.account, Instrument: advice.AllInstruments, BarEndMS: nowMS}
 	deadline := time.UnixMilli(s.clock()).Add(adviceAskWait)
-	rec, _ := s.engine.Ask(s.ctx, point, s.prompt, snapshot, advice.Bounds{}, deadline)
+	ctx, cancel := context.WithTimeout(s.ctx, adviceAskWait+adviceStoreWait) // holds also when the clock is changed meanwhile
+	defer cancel()
+	rec, _ := s.engine.Ask(ctx, point, s.prompt, snapshot, advice.Bounds{}, deadline)
 	s.watchTokens(rec)
 	switch rec.Status {
 	case advice.StatusOK:
@@ -617,6 +623,15 @@ func (s *adviceSupervisor) failed(policy, code string) {
 	n := s.failures
 	s.mu.Unlock()
 	log.Warn("ai_advice: no new posture, the last one runs out", zap.String("policy", policy), zap.String("cause", code), zap.Int("failures", n))
+}
+
+// resting reports whether the budget of the day is used up. A breaker that lasts beyond the day was set under a clock
+// that ran ahead. s.mu is held.
+func (s *adviceSupervisor) resting(nowMS int64) bool {
+	if s.breakerUntil-nowMS > adviceDayMS {
+		s.breaker, s.breakerUntil = "", 0
+	}
+	return nowMS < s.breakerUntil
 }
 
 // trip stops asking until the end of the UTC day a question was too much for. It reports false when that day is over.
@@ -659,7 +674,7 @@ func (s *adviceSupervisor) Status() AdviceStatus {
 	out.ClockLeadMS = s.engine.ClockLeadMS()
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if now < s.breakerUntil {
+	if s.resting(now) {
 		out.Breaker, out.BreakerUntilMS = s.breaker, s.breakerUntil
 	}
 	out.Ticks, out.SkippedTicks, out.Running, out.LastTickMS = s.ticks, s.skipped, s.running, s.lastTick

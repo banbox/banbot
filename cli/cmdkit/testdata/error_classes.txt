@@ -159,6 +159,7 @@ var internal/fsroot.ErrEscape invalid_path
 var internal/registry.ErrFrozen internal
 var internal/trial.ErrUnterminated internal
 var llm/advice.ErrNoAction internal
+var llm/advice.errClockWentBack internal
 var market/pricing.ErrExpired internal
 var market/pricing.ErrNoConvergence internal
 var market/pricing.ErrPriceOutOfBounds internal

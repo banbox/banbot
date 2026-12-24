@@ -32,6 +32,7 @@ type adviceNote struct {
 // postureTimeline is what advice.Timeline and advice.ShadowTimeline have in common.
 type postureTimeline interface {
 	Put(advice.Record)
+	Forget(untilMS int64)
 	AtSide(policy, instrument, side string, nowMS int64) (advice.Record, advice.PostureState)
 	Replaced(rec advice.Record) (advice.Record, bool)
 }
@@ -81,8 +82,16 @@ func (g *adviceGate) publish(rec advice.Record) {
 		g.note(adviceNote{shadow: &rec})
 		return
 	}
+	g.renew(rec)
+}
+
+// renew puts a posture that has just become visible. What is dated further ahead than that was made under a wrong clock.
+func (g *adviceGate) renew(rec advice.Record) {
+	g.forgetFuture(rec.VisibleAtMS)
 	g.put(rec)
 }
+
+func (g *adviceGate) forgetFuture(nowMS int64) { g.line.Forget(nowMS + advice.MaxClockLeadMS) }
 
 func (g *adviceGate) put(rec advice.Record) {
 	answer, _, err := rec.Apply(advice.Bounds{})
@@ -255,7 +264,7 @@ func (g *adviceGate) handle(ctx context.Context, store advice.Store, batch []adv
 	for _, n := range batch {
 		switch {
 		case n.shadow != nil:
-			g.put(*n.shadow)
+			g.renew(*n.shadow)
 		case n.outcome != nil:
 			rows = append(rows, *n.outcome)
 		default:

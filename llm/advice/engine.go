@@ -57,8 +57,8 @@ type Options struct {
 type Engine struct {
 	o    Options
 	mu   sync.Mutex
-	last int64 // latest timestamp handed out; timestamps never go back
-	lead int64 // newest question of the run in the store when that was too far ahead of the clock to go on from
+	last int64 // latest timestamp handed out, see nowMS
+	lead int64 // latest timestamp of the run that was too far ahead of the clock to go on from
 }
 
 const (
@@ -78,6 +78,8 @@ const (
 	// clock was wrong when it was stored: going on from it would hold every deadline up until the clock is there.
 	MaxClockLeadMS = 60 * 1000
 )
+
+var errClockWentBack = errors.New("the clock was set back while this was decided")
 
 // NewEngine validates the options, marks records left pending by an earlier process as abandoned (their
 // reservations stay charged) and continues the timestamps of the run.
@@ -149,11 +151,16 @@ func checkOptions(o Options) error {
 	return nil
 }
 
-// nowMS is the clock, except that it never goes back.
+// nowMS is the clock, except that it does not go back by up to MaxClockLeadMS. A clock that goes back further was wrong
+// before: holding on to its time would let every deadline pass until the clock is there again.
 func (e *Engine) nowMS() int64 {
 	now := e.o.Clock().UnixMilli()
 	e.mu.Lock()
 	defer e.mu.Unlock()
+	if e.last-now > MaxClockLeadMS {
+		log.Warn("advice: the clock was set back, going on from its time", zap.Int64("lead_ms", e.last-now))
+		e.lead, e.last = max(e.lead, e.last), now
+	}
 	e.last = max(e.last, now)
 	return e.last
 }
@@ -225,6 +232,8 @@ func (e *Engine) Ask(ctx context.Context, pt Point, p Prompt, s Snapshot, b Boun
 	rec.AnsweredMS = e.nowMS()
 	switch {
 	case status != "":
+	case rec.AnsweredMS < rec.AskedMS:
+		status, err = StatusExpired, errClockWentBack
 	case rec.AnsweredMS >= deadlineMS:
 		status, err = StatusTimeout, errors.New("answer arrived after the deadline")
 	case usageErr != nil:
@@ -279,7 +288,7 @@ func (e *Engine) finish(ctx context.Context, rec Record, deadlineMS int64) (Reco
 	err := e.o.Store.Finish(wctx, &rec, func(r *Record) { // runs inside the write transaction
 		r.VisibleAtMS = e.nowMS()
 		r.LatencyMS = max(r.AnsweredMS-r.AskedMS, 0)
-		if r.VisibleAtMS >= deadlineMS {
+		if r.VisibleAtMS >= deadlineMS || r.VisibleAtMS < r.AnsweredMS {
 			expireLate(r)
 		}
 		if r.Kind == KindPosture && r.Status == StatusOK {
@@ -571,6 +580,10 @@ func (e *Engine) Push(ctx context.Context, p PushedPosture) (Record, Verdict, er
 		r.VisibleAtMS = e.nowMS()
 		r.LatencyMS = max(r.AnsweredMS-r.AskedMS, 0)
 		r.ExpiresAtMS = r.VisibleAtMS + p.TTL.Milliseconds()
+		if r.Status == StatusOK && (r.AnsweredMS < r.AskedMS || r.VisibleAtMS < r.AnsweredMS) {
+			r.Status, r.Verdict, r.Error = StatusExpired, Verdict{}, errClockWentBack.Error()
+			v, invalid = Verdict{}, fmt.Errorf("advice: %w, push again", errClockWentBack)
+		}
 	})
 	if err != nil {
 		return Record{}, Verdict{}, fmt.Errorf("advice: store pushed posture: %w", err)

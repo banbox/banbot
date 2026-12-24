@@ -250,3 +250,77 @@ func TestIdentityUpgrade(t *testing.T) {
 		t.Fatal(len(recs), err)
 	}
 }
+
+// A clock that ran ahead and is corrected while the engine runs holds nothing up. What was asked under the wrong clock
+// is no answer any more.
+func TestClockIsCorrectedWhileRunning(t *testing.T) {
+	const ahead = 12 * time.Hour
+	c := newClock()
+	back := false
+	good := replying(goodEntry)
+	calls := 0
+	e, _ := freshEngine(t, c, fakeBackend(func(ctx context.Context) (Reply, error) {
+		if calls++; back {
+			c.Advance(-ahead)
+			back = false
+		}
+		return good(ctx)
+	}))
+	now := c.Now().UnixMilli()
+	c.Advance(ahead)
+	if rec, _ := ask(e, c, entryPoint, time.Minute); rec.Status != StatusOK || e.ClockLeadMS() != 0 {
+		t.Fatal(rec.Status, e.ClockLeadMS())
+	}
+	back = true
+	rec, v := ask(e, c, entryPoint, time.Minute)
+	if rec.Status != StatusExpired || v.Allow || !strings.Contains(rec.Error, "clock") {
+		t.Fatalf("asked before the correction: %s %q %+v", rec.Status, rec.Error, v)
+	}
+	if rec, _ = ask(e, c, entryPoint, time.Minute); rec.Status != StatusOK || rec.AskedMS != now || calls != 3 {
+		t.Fatalf("%s %q, asked %d ms after, %d calls", rec.Status, rec.Error, rec.AskedMS-now, calls)
+	}
+	if lead := e.ClockLeadMS(); lead != ahead.Milliseconds() {
+		t.Fatalf("lead %d", lead)
+	}
+	// a small step back does not make time go back
+	c.Advance(-MaxClockLeadMS * time.Millisecond)
+	if rec, _ = ask(e, c, entryPoint, 2*time.Minute); rec.AskedMS != now {
+		t.Fatalf("asked %d ms after", rec.AskedMS-now)
+	}
+}
+
+// A posture pushed while the clock is set back would hide every newer one, so it is refused.
+func TestPushAcrossAClockCorrection(t *testing.T) {
+	c := newClock()
+	for reads := 1; reads <= 2; reads++ { // before the answer is stamped, before it is stored
+		n := 0
+		o := testOptions(openTestStore(t, ""), c, nil)
+		e := testEngine(t, o)
+		e.o.Clock = func() time.Time {
+			if n++; n <= reads {
+				return c.Now().Add(12 * time.Hour)
+			}
+			return c.Now()
+		}
+		rec, v, err := e.Push(t.Context(), PushedPosture{Policy: "p", Instrument: "a", TTL: time.Hour, Answer: json.RawMessage(postureText("normal", true, true, 1))})
+		if err == nil || rec.Status != StatusExpired || v.Allow || stored(t, e.o.Store, rec.ID).Status != StatusExpired {
+			t.Fatalf("%d: %s %v %+v", reads, rec.Status, err, v)
+		}
+	}
+}
+
+func TestForgetPosturesOfTheFuture(t *testing.T) {
+	c := newClock()
+	e, _ := freshEngine(t, c, nil)
+	var tl Timeline
+	rec := pushed(t, e, "normal", true, true)
+	tl.Put(rec)
+	tl.Forget(rec.VisibleAtMS)
+	if _, state := tl.At("p", "a", rec.VisibleAtMS); state != PostureActive {
+		t.Fatal("a posture that is visible by then was dropped")
+	}
+	tl.Forget(rec.VisibleAtMS - 1)
+	if _, state := tl.At("p", "a", rec.VisibleAtMS); state != PostureNone {
+		t.Fatal(state)
+	}
+}

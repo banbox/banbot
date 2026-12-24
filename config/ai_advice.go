@@ -42,6 +42,9 @@ const (
 	defaultAdviceTokens = 300_000
 )
 
+// AdviceRetries is how many early retries follow a question that failed.
+const AdviceRetries = 3
+
 // AIAdviceConfig is the experimental ai_advice section: a model judges whether new positions may be opened, code
 // decides, and the judgement can only pass, shrink or block an entry. A missing section is mode off.
 type AIAdviceConfig struct {
@@ -69,7 +72,7 @@ type AIAdviceReview struct {
 }
 
 type AIAdviceBudget struct {
-	CallsPerDay  int     `yaml:"calls_per_day,omitempty" mapstructure:"calls_per_day" schema:"default=200 min=0" doc:"Model calls per day, for all policies, accounts and bots of the data directory; mode paper refuses to start when they cannot last for a day." doc_zh:"每日模型调用次数上限，由数据目录内全部策略、账户与机器人合用；不够一天所需时 paper 模式拒绝启动"`
+	CallsPerDay  int     `yaml:"calls_per_day,omitempty" mapstructure:"calls_per_day" schema:"default=200 min=0" doc:"Model calls per day, for all policies, accounts and bots of the data directory; mode paper refuses to start when they leave no room for failed questions." doc_zh:"每日模型调用次数上限，由数据目录内全部策略、账户与机器人合用；没有为失败的提问留出余量时 paper 模式拒绝启动"`
 	TokensPerDay int64   `yaml:"tokens_per_day,omitempty" mapstructure:"tokens_per_day" schema:"default=300000 min=0" doc:"Input and output tokens per day." doc_zh:"每日输入与输出 token 上限"`
 	USDPerDay    float64 `yaml:"usd_per_day,omitempty" mapstructure:"usd_per_day" schema:"min=0" doc:"Cost per day in USD, 0 = no limit; needs price_in and price_out of the model entry." doc_zh:"每日美元费用上限，0 为不限；需要模型条目配置 price_in 与 price_out"`
 }
@@ -134,38 +137,46 @@ func (a *AIAdviceConfig) Limits() AIAdviceBudget {
 // AdviceQuestions is how many questions the builtin posture asks in a whole day when each is answered: one per
 // interval for every covered policy in every account it trades on. All of them share the budget.
 func (c *Config) AdviceQuestions() (int, error) {
+	subjects, rounds, err := c.adviceLoad()
+	return subjects * rounds, err
+}
+
+// adviceLoad is what the builtin posture asks about in a round, and the rounds of a day.
+func (c *Config) adviceLoad() (subjects, rounds int, err error) {
 	if mode := c.AdviceMode(); mode != AdviceShadow && mode != AdvicePaper || c.AIAdvice.PostureSource() != PostureBuiltin {
-		return 0, nil
+		return 0, 0, nil
 	}
 	every, _, err := c.AIAdvice.PostureTimes()
 	if err != nil {
-		return 0, err
+		return 0, 0, err
 	}
-	subjects := 0
 	for id, p := range c.adviceSubjects() {
 		if !c.AIAdvice.AppliesTo(id) {
 			continue
 		}
 		accounts, err := c.PolicyAccounts(p)
 		if err != nil {
-			return 0, err
+			return 0, 0, err
 		}
 		subjects += len(accounts)
 	}
-	return subjects * int((24*time.Hour+every-1)/every), nil
+	return subjects, int((24*time.Hour + every - 1) / every), nil
 }
 
-// AdviceBudgetShortage tells why the calls of a day cannot last for the questions of a day, "" when they can.
+// AdviceBudgetShortage tells why the calls of a day may not last for the questions of a day, "" when they do. A quarter
+// more than the questions must be left for failures and restarts, and the early retries of one round that failed.
 func (c *Config) AdviceBudgetShortage() (string, error) {
-	questions, err := c.AdviceQuestions()
+	subjects, rounds, err := c.adviceLoad()
+	questions := subjects * rounds
 	if err != nil || questions == 0 {
 		return "", err
 	}
 	calls := c.AIAdvice.Limits().CallsPerDay
-	if questions <= calls {
+	need := questions + (questions+3)/4 + AdviceRetries*subjects
+	if calls >= need {
 		return "", nil
 	}
-	return fmt.Sprintf("%d calls a day do not last for the %d questions of a day (every covered policy and account at every posture.every)", calls, questions), nil
+	return fmt.Sprintf("%d calls a day are too few: the %d questions of a day (every covered policy and account at every posture.every) need %d with room for failed ones and restarts, and all bots that use the same data directory share the limit", calls, questions, need), nil
 }
 
 // MissAction is replay.on_miss with its default.
@@ -324,6 +335,20 @@ func (c *Config) ValidateAdviceLive() error {
 	if err := c.ValidateAdvicePolicies(); err != nil {
 		return err
 	}
+	if err := c.validateAdviceSource(); err != nil {
+		return err
+	}
+	if mode == AdvicePaper && c.Unnamed() { // shadow warns when it starts
+		return NewIssue(CodeRequired, "name", "name: ai_advice mode paper needs a name for the bot: bots without one that use the same data directory and account name would apply each other's decisions")
+	}
+	return nil
+}
+
+// Unnamed reports whether the bot has no name to tell it apart from others.
+func (c *Config) Unnamed() bool { return strings.TrimSpace(c.Name) == "" }
+
+// validateAdviceSource checks that the configured source can bring a posture all day.
+func (c *Config) validateAdviceSource() error {
 	switch c.AIAdvice.PostureSource() {
 	case PosturePush:
 		return nil
@@ -334,8 +359,8 @@ func (c *Config) ValidateAdviceLive() error {
 		return err
 	}
 	shortage, err := c.AdviceBudgetShortage()
-	if err == nil && shortage != "" && mode == AdvicePaper { // shadow warns when it starts
-		err = adviceIssue(CodeInvalidValue, "budget.calls_per_day", "%s; new entries would be refused for the rest of the day. Raise it, ask less often or cover fewer policies", shortage)
+	if err == nil && shortage != "" && c.AdviceMode() == AdvicePaper { // shadow warns when it starts
+		err = adviceIssue(CodeInvalidValue, "budget.calls_per_day", "%s. Once they are used up, new entries are refused for the rest of the day. Raise it, ask less often or cover fewer policies", shortage)
 	}
 	return err
 }

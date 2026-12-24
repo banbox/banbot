@@ -48,7 +48,7 @@
 4. 调用 `Backend`，到截止停止等待（即使后端不理会 ctx）。只有 `StopReason=="stop"` 的回答才解析：`refusal`→`refused`，其他→`invalid`。
 5. `Store.Finish` 在写事务内取 `visible_at_ms`。裁决只有在 `visible_at_ms < 截止` 时有效；事务内或提交后发现迟了，返回零裁决并把记录置为 `expired`。写不进则丢弃裁决（记录停在 `pending`）。
 
-引擎时间戳只增不减（时钟回拨时停在最大值，重启后从库中最新记录续上，领先超过 24h 的记录忽略）。状态：`ok`、`timeout`、`invalid`、`refused`、`error`、`over_budget`、`expired`、`abandoned`；`stale`、`miss` 供调用方使用。
+引擎时间戳在时钟回拨不超过 `MaxClockLeadMS`（60 秒）时停在最大值，重启后从库中最新记录续上（领先更多的忽略）。回拨更多说明先前的时钟是错的：`nowMS` 改从当前时钟继续并告警一次，跨越校正的提问与推送记 `expired`，领先量保留在 `ClockLeadMS`；调用方用时间轴的 `Forget` 丢弃错误时钟下的姿态，否则它们会一直遮住较新的回答。状态：`ok`、`timeout`、`invalid`、`refused`、`error`、`over_budget`、`expired`、`abandoned`；`stale`、`miss` 供调用方使用。
 
 错误与日志文本先脱敏：先按原文删除 `Options.Secrets`（API 密钥等应在此列出），再按模式删除凭据样式的内容；后端 panic 在闭包内恢复后脱敏记录。`Model` 名与 `SourceRef` 有长度上限。
 
