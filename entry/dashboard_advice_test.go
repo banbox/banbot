@@ -19,11 +19,11 @@ func (s adviceStub) Status() runtimepkg.AdviceStatus { return s.status }
 // The dashboard shows every field it knows as the runtime reports it.
 func TestDashboardAdviceStatus(t *testing.T) {
 	in := runtimepkg.AdviceStatus{Mode: "shadow", Source: "push", Account: "acc", Usage: advice.Usage{Calls: 1, Tokens: 2, USD: 3}, UsageKnown: true,
-		SharedUsage: advice.Usage{Calls: 7, Tokens: 8, USD: 9}, Failed: "f", ClockLeadMS: 12, EveryMS: 13, TTLMS: 14,
+		SharedUsage: advice.Usage{Calls: 7, Tokens: 8, USD: 9, EstimatedUSD: 2}, Failed: "f", ClockLeadMS: 12, EveryMS: 13, TTLMS: 14,
 		Entries: runtimepkg.AdviceEntryCounts{Passed: 1, Scaled: 2, Blocked: 3, ByReason: map[string]int64{"advice_stale": 3}},
 		Limits:  runtimepkg.AdviceLimits{CallsPerDay: 4, TokensPerDay: 5, USDPerDay: 6}, Breaker: "b", BreakerUntilMS: 7, SkippedTicks: 8, Failures: 9, LastError: "e",
 		Postures: []runtimepkg.AdvicePosture{{Policy: "p", Instrument: "*", State: "active", Applied: true, RecordID: "r", AllowLong: true, AllowShort: true,
-			Ratio: 0.1, Confidence: 0.2, Reason: "why", Model: "m", VisibleMS: 10, ExpiresMS: 11}},
+			Ratio: 0.1, Confidence: 0.2, Reason: "why", Model: "m", VisibleMS: 10, ExpiresMS: 11, Bars: 12, BarsWanted: 48}},
 		Review: &runtimepkg.AdviceReviewStatus{Entries: true, Positions: true, Usage: advice.Usage{Calls: 1}, SharedUsage: advice.Usage{Calls: 2}, UsageKnown: true,
 			Limits: runtimepkg.AdviceLimits{CallsPerDay: 3, TokensPerDay: 4, USDPerDay: 5}, Breaker: "b", BreakerUntilMS: 6, Eligible: 7, Asked: 8, OK: 9, Failed: 10,
 			Skipped: map[string]int64{"rate": 1}, LastError: "e"}}

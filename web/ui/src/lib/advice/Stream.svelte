@@ -8,7 +8,7 @@
 	import Text from './Text.svelte';
 	import { getDecision, listDecisions } from './api';
 	import { effectOf, KINDS, STATUSES, type Decision } from './logic';
-	import { actionLabel, effectLabel, kindLabel, statusLabel } from './labels';
+	import { actionLabel, effectLabel, kindLabel, statusLabel, usd } from './labels';
 
 	// focus names one decision to show by itself; a new object asks again
 	let { refreshKey = 0, focus }: { refreshKey?: number; focus?: { id: string } } = $props();
@@ -193,9 +193,11 @@
 								</span>
 							{/if}
 							<span class="bb-muted tabular-nums"
-								>{fmtNum(d.latency_ms / 1000)} s · {d.cost_usd == null
-									? m.advice_cost_unknown()
-									: `$${fmtNum(d.cost_usd, { digits: 4 })}`}</span
+								>{fmtNum(d.latency_ms / 1000)} s · {d.cost_usd != null
+									? usd(d.cost_usd)
+									: d.estimated_cost_usd
+										? m.ux8_cost_estimated({ usd: usd(d.estimated_cost_usd) })
+										: m.advice_cost_unknown()}</span
 							>
 						</div>
 						{#if d.reason || d.error}

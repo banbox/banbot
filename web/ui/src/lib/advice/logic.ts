@@ -72,6 +72,27 @@ export function timeLeft(expiresMs: number | undefined, nowMs: number): string {
 	return h ? `${h}h ${min}m` : `${min}m`;
 }
 
+/** last_error is "<code>: <text>" with a stable code, or a bare code; entry is the llm_models entry it names. */
+export function parseError(error: string): { code: string; text: string; entry: string } {
+	const found = /^([a-z_]+)(?:: ([\s\S]*))?$/.exec(error);
+	const text = found ? (found[2] ?? '') : error;
+	return {
+		code: found?.[1] ?? '',
+		text,
+		entry: /^llm_models entry ([^:]+):/.exec(text)?.[1] ?? ''
+	};
+}
+
+/** Whether a total in USD is reported cost, partly or wholly an estimate. */
+export function costKind(
+	usd: number,
+	estimated: number | undefined
+): 'known' | 'mixed' | 'estimated' {
+	if (!estimated) return 'known';
+	// the two sums are added up separately, so compare with room for rounding
+	return estimated >= usd - 1e-9 ? 'estimated' : 'mixed';
+}
+
 /** A configured length of time, such as 1h 30m. */
 export function duration(ms: number): string {
 	return timeLeft(ms, 0);
