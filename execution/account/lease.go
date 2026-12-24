@@ -20,7 +20,8 @@ import (
 
 // The placement lease of a live bot (internal/botlease) is enforced by the account owner: the entry gate refuses
 // new entries (entry_gate.go), every send asks leaseRefusal, and resting entries are cancelled while the lease is
-// not valid. Reductions, protection and cancels go on; a superseded process sends nothing at all.
+// not valid. Reductions, protection and cancels go on, and a strategy exit the lease refuses is held, never ended
+// (lease_hold.go); a superseded process sends nothing at all.
 
 // strategyLeases are the leases bound for strategies whose processes are not this one (an external Hub's
 // robots), stored so that a restarted owner still enforces them.
@@ -28,6 +29,7 @@ type strategyLeases struct {
 	mu     sync.Mutex
 	bound  map[ledger.StrategyID]leaseBinding
 	guards map[ledger.StrategyID]*botlease.Guard
+	lapsed map[ledger.StrategyID]int64 // since when a binding has not been valid
 }
 
 type leaseBinding struct {
@@ -58,6 +60,7 @@ func (l *strategyLeases) set(strategy ledger.StrategyID, b leaseBinding) {
 		return
 	}
 	l.bound[strategy] = b
+	delete(l.lapsed, strategy)
 	l.guards[strategy] = botlease.NewBound(b.Path, b.Epoch, b.AllExits, string(strategy))
 }
 
@@ -82,7 +85,8 @@ func (l *strategyLeases) load(ctx context.Context, st *store.Store) error {
 }
 
 // BindStrategyLeases makes this owner enforce the placement lease file of a robot for its strategies. The newest
-// placement wins; binding an older one than is bound is refused with botlease.ErrSuperseded.
+// placement of a lease file wins; binding an older one of the same file than is bound is refused with
+// botlease.ErrSuperseded. Another file (another bot using the strategy ids) replaces the binding.
 func (s *SharedAccount) BindStrategyLeases(ctx context.Context, strategies []ledger.StrategyID, path string, epoch int64, allExits bool) error {
 	if path == "" || epoch <= 0 || len(strategies) == 0 {
 		return errors.New("execution: a lease binding needs strategies, an absolute path and a run epoch")
@@ -94,7 +98,7 @@ func (s *SharedAccount) BindStrategyLeases(ctx context.Context, strategies []led
 	leases.mu.Lock()
 	defer leases.mu.Unlock()
 	for _, strategy := range strategies {
-		if leases.bound[strategy].Epoch > epoch {
+		if bound := leases.bound[strategy]; bound.Path == path && bound.Epoch > epoch {
 			return botlease.ErrSuperseded
 		}
 	}
@@ -117,6 +121,98 @@ func (s *SharedAccount) BindStrategyLeases(ctx context.Context, strategies []led
 		leases.set(strategy, next[strategy])
 	}
 	return nil
+}
+
+// UnbindStrategyLeases stops enforcing any lease for strategies: a robot without a lease took them over.
+func (s *SharedAccount) UnbindStrategyLeases(ctx context.Context, strategies []ledger.StrategyID) error {
+	leases := s.Executor.Leases
+	if leases == nil {
+		return nil
+	}
+	leases.mu.Lock()
+	defer leases.mu.Unlock()
+	next := maps.Clone(leases.bound)
+	for _, strategy := range strategies {
+		delete(next, strategy)
+	}
+	if len(next) == len(leases.bound) {
+		return nil
+	}
+	body, err := json.Marshal(next)
+	if err != nil {
+		return err
+	}
+	if err := s.AccountStore.SaveStrategyCheckpoint(ctx, leaseCheckpointOwner, leaseCheckpointName, body); err != nil {
+		return err
+	}
+	for _, strategy := range strategies {
+		delete(leases.bound, strategy)
+		delete(leases.guards, strategy)
+		delete(leases.lapsed, strategy)
+	}
+	return nil
+}
+
+// leaseReleaseAfterMS is how long a bound lease must have been invalid before a binding that guards nothing is
+// removed (a deleted, stopped or moved bot).
+const leaseReleaseAfterMS = 24 * 60 * 60 * 1000
+
+// releaseStaleLeases removes the long lapsed bindings of strategies that hold no lot, no working order and no
+// pending entry or position: there is nothing left to enforce them on.
+func (s *SharedAccount) releaseStaleLeases(ctx context.Context, snapshot ledger.AccountSnapshot, now int64) error {
+	l := s.Executor.Leases
+	if l == nil {
+		return nil
+	}
+	l.mu.Lock()
+	var stale []ledger.StrategyID
+	for strategy, guard := range l.guards {
+		if guard.Check().State == botlease.Valid {
+			delete(l.lapsed, strategy)
+			continue
+		}
+		since, known := l.lapsed[strategy]
+		if !known {
+			if l.lapsed == nil {
+				l.lapsed = map[ledger.StrategyID]int64{}
+			}
+			l.lapsed[strategy] = now
+		} else if now-since >= leaseReleaseAfterMS {
+			stale = append(stale, strategy)
+		}
+	}
+	l.mu.Unlock()
+	if len(stale) == 0 {
+		return nil
+	}
+	held := map[ledger.StrategyID]bool{}
+	for _, lot := range snapshot.Lots {
+		held[lot.Strategy] = held[lot.Strategy] || lot.SignedSteps != 0
+	}
+	for _, order := range snapshot.Orders {
+		if store.TerminalOrder(string(order.State)) {
+			continue
+		}
+		for _, a := range order.Intent.Allocations {
+			held[a.Strategy] = true
+		}
+	}
+	definitions, err := s.AccountStore.LoadPendingBook(ctx)
+	if err != nil {
+		return err
+	}
+	for _, d := range definitions {
+		entry := d.Order.Entry.State
+		if d.Order.Desired != 0 || !d.Order.Canceled && entry != ledger.Filled && entry != ledger.Canceled && entry != ledger.Expired {
+			held[d.Order.Strategy] = true
+		}
+	}
+	stale = slices.DeleteFunc(stale, func(strategy ledger.StrategyID) bool { return held[strategy] })
+	if len(stale) == 0 {
+		return nil
+	}
+	log.Info("lease: released the bindings of strategies that hold nothing", zap.Int("strategies", len(stale)))
+	return s.UnbindStrategyLeases(ctx, stale)
 }
 
 // leaseVerdict is the worst lease state over the process's own lease and those bound for the strategies of an
@@ -205,7 +301,7 @@ func (s *SharedAccount) CancelLeaseEntries(ctx context.Context, now int64) error
 	if len(failed) > 0 {
 		return fmt.Errorf("execution: cancel resting entries: %v", failed)
 	}
-	return nil
+	return s.releaseStaleLeases(ctx, snapshot, now)
 }
 
 // leaseLapsed reports whether any lease this owner enforces is not valid.

@@ -32,6 +32,9 @@ func (b *SharedAccountBorrow) AdvancePendingExecution(callerCtx context.Context,
 func (s *SharedAccount) AdvancePendingExecution(ctx context.Context, now int64) error {
 	definitions, err := s.AccountStore.LoadPendingBook(ctx)
 	if err != nil || len(definitions) == 0 {
+		if err == nil {
+			s.reportHeldExits(nil, nil)
+		}
 		return err
 	}
 	return s.advancePendingDefinitions(ctx, definitions, now, nil, "")
@@ -90,7 +93,11 @@ func (s *SharedAccount) advancePendingDefinitions(ctx context.Context, definitio
 	if err := t.freezeBook(checkpoints); err != nil {
 		return err
 	}
-	return t.Commit(requests)
+	err = t.Commit(requests)
+	if err == nil {
+		s.reportHeldExits(t.defs, t.held)
+	}
+	return err
 }
 
 // pendingTick is the state of one advancePendingDefinitions call.
@@ -110,6 +117,7 @@ type pendingTick struct {
 	book          store.StrategyCheckpoint   // the pending book checkpoint, last of checkpoints
 	checkpoints   []store.StrategyCheckpoint // command checkpoints, then the book
 	identity      []store.StrategyCheckpoint // command checkpoints plus OCO records: part of an autonomous plan's identity
+	held          map[LotRef]bool            // lots whose exit the placement lease holds back (lease_hold.go)
 }
 
 // gatherQuotes reads the quote of every instrument of the book. A command (and a cancelled context) fails on the
@@ -225,8 +233,32 @@ func (t *pendingTick) refreshBook() error {
 	return nil
 }
 
-// prepare commits the combined plan of the requests (with extra records of a retry) in one transaction.
+// prepare commits the combined plan of the requests (with extra records of a retry) in one transaction. Exits the
+// placement lease holds are planned as unchanged positions; their definitions stay pending.
 func (t *pendingTick) prepare(requests []ledger.InstrumentRebalance, records []store.StrategyCheckpoint) (PreparedRebalance, error) {
+	t.s.holdExits = true
+	defer func() { t.s.holdExits = false }()
+	for {
+		if len(t.held) > 0 {
+			var err error
+			if requests, err = holdRequests(t.snapshot, requests, t.held); err != nil {
+				return PreparedRebalance{}, err
+			}
+		}
+		prepared, err := t.prepareOnce(requests, records)
+		var held *heldExitsError
+		if !errors.As(err, &held) {
+			return prepared, err
+		}
+		if !t.hold(held.lots) {
+			// an exit this tick has no definition for (a carried target): prepare it, the send refuses it
+			t.s.holdExits = false
+			return t.prepareOnce(requests, records)
+		}
+	}
+}
+
+func (t *pendingTick) prepareOnce(requests []ledger.InstrumentRebalance, records []store.StrategyCheckpoint) (PreparedRebalance, error) {
 	if len(records) > 0 {
 		if err := t.refreshBook(); err != nil {
 			return PreparedRebalance{}, err

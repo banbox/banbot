@@ -173,7 +173,10 @@ func (e *OwnerExecutor) prepareRebalance(request ledger.CombinedRebalance, check
 			}
 			result.Plan = planned.Plan
 			result.Coordinations = planned.Coordinations
-			return e.commitRebalance(ctx, planRequest, planned, &result)
+			if err := e.commitRebalance(ctx, planRequest, planned, &result); err != nil {
+				return err
+			}
+			return e.checkHeldExits(ctx, result.OrderIDs)
 		})
 	})
 	return result, err

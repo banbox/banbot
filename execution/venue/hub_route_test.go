@@ -95,6 +95,9 @@ func routeCases() []routeCase {
 		{"bind-lease", func(ctx context.Context, c *hubpkg.HubClient, k ledger.AccountKey) (any, error) {
 			return nil, c.BindStrategyLeases(ctx, k, []ledger.StrategyID{"nobody"}, "/nonexistent/lease.json", 1, false)
 		}},
+		{"unbind-lease", func(ctx context.Context, c *hubpkg.HubClient, k ledger.AccountKey) (any, error) {
+			return nil, c.BindLease(ctx, k, []ledger.StrategyID{"nobody"}) // a test process has no lease
+		}},
 		{"order-reopen", func(ctx context.Context, c *hubpkg.HubClient, k ledger.AccountKey) (any, error) {
 			return c.ReopenRejectedOrder(ctx, k, store.OrderReopen{ID: "reopen-x", OrderID: "none", ClientID: "none", By: "op", Reason: "r", Evidence: "e"})
 		}},

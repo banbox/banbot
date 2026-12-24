@@ -112,6 +112,8 @@ type SharedAccount struct {
 	Opts                 SharedExecutionOptions `json:"-"`
 	Ready                bool                   `json:"-"`
 	replayPending        bool                   // replay: see SetReplay
+	holdExits            bool                   // a pending tick is preparing: see lease_hold.go
+	heldExits            map[string]bool        // instruments with an open held-exit condition
 	PolicyCancellationID string                 `json:"-"` // only set while the serialized cancellation is executing
 	closed               bool
 	closeErr             error
@@ -733,6 +735,7 @@ func (b *SharedAccountBorrow) Rebalance(request ledger.CombinedRebalance, nowMS 
 func (s *SharedAccount) executorFor(ctx context.Context) *OwnerExecutor {
 	executor := *s.Executor
 	executor.Context = ctx
+	executor.holdExits = s.holdExits
 	return &executor
 }
 

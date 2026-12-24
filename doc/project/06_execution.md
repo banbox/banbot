@@ -69,7 +69,7 @@ dnum ← ledger ← store ← account ← {hub, venue}        sim、testkit（�
 | 结果未知 `unknown` | 其他错误（`CodeExecutionUnknown`、超时、写入后网络错误、5xx） | 永不重发；订单为 Unknown，阻断普通提交，由 owner 按 client order id 对账 | 订单视图为 pending/unknown（`TSOrderMgr.SubmitState`）；超过 `order_guard.unknown_deadline_secs` 后一次类型化失败 `venue_unknown_outcome`（订单仍为 Unknown，继续对账） |
 | 熔断 `halted` | 账户下单速率保护跳闸（`order_guard.max_orders`/`window_secs`） | 不发送，直到显式 `ResetOrderHalt`；熔断状态存入账户存储，重启后仍熔断 | 订单被 `order_halted` 拒绝；`SharedAccount.OrderHalt()`（含 `Reason`、`Restored`）与状态接口 `order_halt` 可见，ERROR 日志一次 |
 
-保护性退出（止损/止盈触发）被业务拒绝后：按 `order_guard.protection_retry_secs` 间隔重新触发，最多 `protection_attempts` 次，用尽后放弃并给出类型化拒绝；入场与普通退出被拒绝即终结，下一个策略信号才会重新入场。换月旧腿平仓被拒绝按同一规则处理：不会以毫秒节奏重发，旧腿按 bar 节奏做有界重试（见下“换月旧腿拒绝分类”）。
+保护性退出（止损/止盈触发）被业务拒绝后：按 `order_guard.protection_retry_secs` 间隔重新触发，最多 `protection_attempts` 次，用尽后放弃并给出类型化拒绝；入场与普通退出被拒绝即终结，下一个策略信号才会重新入场；下单租约的拒绝例外，它从不终结退出（见下“下单租约”）。换月旧腿平仓被拒绝按同一规则处理：不会以毫秒节奏重发，旧腿按 bar 节奏做有界重试（见下“换月旧腿拒绝分类”）。
 
 实现要点：`OwnerExecutor.Send` 对 Prepared 订单先过 `SubmitGuard.admit`（滑动窗口速率保护，跳闸后状态 `OrderHalt` 在拒绝触发订单前经 `OnTrip` 写入账户存储，见下“熔断持久化”），再 `submitWithPolicy`（限流重试同一 client id）。订单以 `Rejected` 结束时，`sendPreparedRebalance` 收集被拒订单，`endRefusedPending`（`account/pending_refusal.go`）在同一事务中终结对应 pending 入场/退出（保护性退出走 `ProtectionRefusals/ProtectionRetryAtMS` 的有界保持）并提交 `StrategyAcceptedEvent{Rejected: code}`；机器人侧 `biz/orders/ts_order_projection.go` 把它投影成 `NotifyOrderRejected`。回归测试 `biz/trader/live_fake_venue_retry_test.go` 保证被拒订单不会因 owner tick 反复重新规划而重复下单。配置键 `order_guard` 见 `config/types.go:OrderGuardConfig`，`biz/orders/order_guard.go` 转换为 `SubmitGuardConfig`。
 
@@ -77,12 +77,13 @@ dnum ← ledger ← store ← account ← {hub, venue}        sim、testkit（�
 
 | 状态 | 仍会发送 | 拒绝 / 撤销 |
 |---|---|---|
-| `Expired`（过期、缺失、读不出），默认 | 只减仓单（`ReduceOnly`，即让场内净持仓减小的腿）、原生条件保护单、撤单 | 其余订单以 `entries_closed` 拒绝（`entries paused: lease expired`），含与其它策略对冲后会让净持仓增加的出场；开仓闸门关闭；账户 worker 每个节拍撤销挂着的入场单（`CancelLeaseEntries`，结果未知的订单恢复后再撤） |
+| `Expired`（过期、缺失、读不出），默认 | 只减仓单（`ReduceOnly`，即让场内净持仓减小的腿）、原生条件保护单、撤单 | 其余订单以 `entries_closed` 拒绝（`entries paused: lease expired`），含与其它策略对冲后会让净持仓增加的出场（出场保留待发，见下）；开仓闸门关闭；账户 worker 每个节拍撤销挂着的入场单（`CancelLeaseEntries`，结果未知的订单恢复后再撤） |
 | `Expired` + 环境变量 `BanBotLeaseExpiredExits=all_exits` | 另加所有只含平仓分摊（`ExitIntent`）的订单 | 可能开仓或加仓的订单照上拒绝 |
 | `Superseded`（代次不同，锁定不可恢复） | 本进程什么都不发 | `Send`、`submitWithPolicy`、`Cancel`、杠杆设置、直接平仓接口与 `HubClient` 写命令返回 `botlease.ErrSuperseded` |
 
+- **租约从不终结退出**（`account/lease_hold.go`）：止损、止盈、追踪止损与平仓在过期或被取代时只会延后，不撤销、不丢弃、不记为拒绝。只减场内净持仓的退出照常发送。需要发出被租约拒绝的订单的退出（与其它策略对冲后会让净持仓增加），pending tick 在同一事务内回滚该计划、把这些 lot 按当前持仓重新规划（不生成订单与计划记录，不随节拍增长），挂单定义原样保留；每个节拍重新判断，续租后（或其它策略持仓变化使它成为减仓）下一节拍发出。计划后、发送前租约才过期时，撤掉未发出的订单，`endRefusedPending` 不动该退出。保留期间每个品种置一个 `stops_unwatched` 状况（key `lease:<instrument>`，字段见 [05](05_biz_orders_live.md)）。被取代的本进程什么都不发。
 - 读取缓存 1 秒；过期按单调时钟判断（同一份租约的单调截止时间不因墙钟回拨延后），墙钟比较容忍 2 秒偏差，剩余时长上限 2 分钟。
-- **外部 `bot hub`**：Hub 进程没有自己的租约。机器人注册账户后经 `HubClient.BindLease`（路由 `bind-lease`）把租约文件绝对路径、代次与出场选项绑定到自己的策略（`SharedAccount.BindStrategyLeases`，存账户检查点 `strategy-leases-v1`，重启后仍执行；代次更旧的绑定返回 `ErrSuperseded`，绑定失败机器人不启动）。订单发送点按其分摊涉及策略中最严的租约裁决：过期按上表；被取代时该策略的订单一律拒绝（含出场）。Hub 仍是这些订单的持有者，过期或被取代都会撤销其挂着的入场单。Hub 须与机器人同机可读该文件，读不到按过期处理。机器人侧 `HubClient` 同时拒绝过期后的新入场命令与被取代后的写命令。
+- **外部 `bot hub`**：Hub 进程没有自己的租约。机器人注册账户后经 `HubClient.BindLease`（路由 `bind-lease`）把租约文件绝对路径、代次与出场选项绑定到自己的策略（`SharedAccount.BindStrategyLeases`，存账户检查点 `strategy-leases-v1`，重启后仍执行；代次更旧的绑定返回 `ErrSuperseded`，绑定失败机器人不启动）。绑定按租约文件比较代次：同一文件的旧代次被拒，另一个文件（复用策略 ID 的另一个机器人）直接替换；没有租约的机器人注册时经 `unbind-lease` 删除其策略上遗留的绑定；租约失效超过 24 小时且该策略没有持仓、挂单与待发定义时绑定自动删除（`releaseStaleLeases`）。订单发送点按其分摊涉及策略中最严的租约裁决：过期按上表；被取代时该策略的订单一律拒绝（出场保留待发，新代次重新绑定后再发）。Hub 仍是这些订单的持有者，过期或被取代都会撤销其挂着的入场单。Hub 须与机器人同机可读该文件，读不到按过期处理。机器人侧 `HubClient` 同时拒绝过期后的新入场命令与被取代后的写命令。
 
 **开仓闸门（entry gate）**（`execution/store/entry_gate.go`、`execution/account/entry_gate.go`）：账户级“是否允许新开仓”，由账户 owner 执行，对该账户的所有机器人生效。它与业务层的 `orders.EntryGate`（`biz/orders/entry_gate.go`：机器人进程内按 `max_open_orders`/`max_simul_open` 等配置限额做的入场数量准入，不落盘）是两回事，后者见 [05](05_biz_orders_live.md)「核心类型与接口」。
 

@@ -30,6 +30,9 @@ type OwnerExecutor struct {
 	Lease *botlease.Guard
 	// Leases are the leases bound for strategies of other processes (BindStrategyLeases).
 	Leases *strategyLeases
+	// holdExits rolls a preparation back when the lease would refuse an order carrying strategy exits
+	// (lease_hold.go); pending ticks set it.
+	holdExits bool
 }
 
 func (e *OwnerExecutor) local(call func(context.Context) error) error {

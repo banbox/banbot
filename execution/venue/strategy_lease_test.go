@@ -2,7 +2,9 @@ package venue
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -89,5 +91,58 @@ func TestSupersededStrategyLease(t *testing.T) {
 	}
 	if err := svc.BindStrategyLeases(ctx, []ledger.StrategyID{"a"}, path, 7, false); !errors.Is(err, botlease.ErrSuperseded) {
 		t.Fatalf("an older placement bound over a newer one: %v", err)
+	}
+}
+
+// A binding goes when it guards nothing: another bot's lease file replaces it whatever its epoch, a long lapsed
+// one of a flat strategy is released, and one whose strategy still has a resting order stays.
+func TestStrategyLeaseBindingsAreRemoved(t *testing.T) {
+	adapter := &fakeExecutionAdapter{capabilities: ledger.AdapterCapabilities{QueryClientID: true, AuthoritativeNotFound: true}}
+	borrow, st := refreshBorrow(t, adapter)
+	svc := borrow.Service()
+	ctx := context.Background()
+	expired := leaseFileOf(t, leaseBody(9, -time.Minute))
+	if err := svc.BindStrategyLeases(ctx, []ledger.StrategyID{"a", "flat"}, expired, 9, false); err != nil {
+		t.Fatal(err)
+	}
+	// another bot reusing the ids, with a lower epoch of its own file
+	if err := svc.BindStrategyLeases(ctx, []ledger.StrategyID{"a"}, leaseFileOf(t, leaseBody(2, time.Minute)), 2, false); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.BindStrategyLeases(ctx, []ledger.StrategyID{"a"}, expired, 9, false); err != nil {
+		t.Fatal(err)
+	}
+	planOrder(t, st, "working", 1, ledger.Sell, ledger.ExitIntent, map[string]int64{"a": 5})
+	bound := func() []string {
+		body, err := st.StrategyCheckpoint(ctx, "account-risk", "strategy-leases-v1")
+		if err != nil {
+			t.Fatal(err)
+		}
+		var m map[string]any
+		if err := json.Unmarshal(body, &m); err != nil {
+			t.Fatal(err)
+		}
+		return slices.Sorted(maps.Keys(m))
+	}
+	day := int64(24 * 60 * 60 * 1000)
+	for _, now := range []int64{100, day - 1} {
+		if err := svc.CancelLeaseEntries(ctx, now); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got := bound(); !slices.Equal(got, []string{"a", "flat"}) {
+		t.Fatalf("released early: %v", got)
+	}
+	if err := svc.CancelLeaseEntries(ctx, day+200); err != nil {
+		t.Fatal(err)
+	}
+	if got := bound(); !slices.Equal(got, []string{"a"}) {
+		t.Fatalf("bound = %v", got)
+	}
+	if err := svc.UnbindStrategyLeases(ctx, []ledger.StrategyID{"a"}); err != nil {
+		t.Fatal(err)
+	}
+	if got := bound(); len(got) != 0 {
+		t.Fatalf("bound = %v", got)
 	}
 }

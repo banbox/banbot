@@ -33,6 +33,7 @@ type execution/account.SettleProtocolError internal
 type execution/account.SettleWarning internal
 type execution/account.SubmitThrottled internal
 type execution/account.UnmanagedPositionsError =error_code
+type execution/account.heldExitsError internal
 type execution/dnum.OverflowError internal
 type execution/ledger.IllegalTransitionError internal
 type execution/ledger.OrderRejection internal

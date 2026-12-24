@@ -240,11 +240,17 @@ func (c *HubClient) Register(ctx context.Context, request HubAccountRegistration
 }
 
 // BindLease asks the account owner to enforce this process's placement lease for its strategies, so that a Hub
-// in another process stops sending them when the lease lapses. Without a lease it does nothing.
+// in another process stops sending them when the lease lapses. Without a lease it removes any binding left under
+// these strategy ids.
 func (c *HubClient) BindLease(ctx context.Context, account ledger.AccountKey, strategies []ledger.StrategyID) error {
 	path, epoch, allExits, ok := botlease.Process().Binding()
-	if !ok || len(strategies) == 0 {
+	if len(strategies) == 0 {
 		return nil
+	}
+	if !ok {
+		// a binding left by another bot under these strategy ids must not apply to this one
+		_, err := CallHub(ctx, c, routeUnbindLease, hubLeaseReq{Account: account, Strategies: strategies})
+		return err
 	}
 	path, err := filepath.Abs(path)
 	if err != nil {

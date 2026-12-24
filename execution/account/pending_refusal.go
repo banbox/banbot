@@ -57,7 +57,8 @@ type refusedOrder struct {
 // endRefusedPending terminates the pending entries and exits whose order the venue refused (state Rejected) and
 // commits one StrategyAcceptedEvent{Rejected: code} per lot, so the robot reports a single typed rejection.
 // An exit triggered by a stop/take-profit protection is held for ProtectionRetry and attempted again up to
-// ProtectionAttempts times; every other refusal is final.
+// ProtectionAttempts times; every other refusal is final, except that a lease refusal ends no exit: it stays
+// pending and is planned again by later ticks (lease_hold.go).
 func (s *SharedAccount) endRefusedPending(ctx context.Context, refused []refusedOrder, now int64) error {
 	definitions, err := s.AccountStore.LoadPendingBook(ctx)
 	if err != nil || len(definitions) == 0 {
@@ -70,6 +71,7 @@ func (s *SharedAccount) endRefusedPending(ctx context.Context, refused []refused
 	cfg := s.Guard.Config()
 	var records []store.StrategyCheckpoint
 	var logged []refusalRecord
+	changed := false
 	for _, refusal := range refused {
 		order, code := refusal.order, refusal.code
 		for _, allocation := range order.Intent.Allocations {
@@ -90,6 +92,7 @@ func (s *SharedAccount) endRefusedPending(ctx context.Context, refused []refused
 				if pending.Canceled || pending.Entry.State == ledger.Filled || pending.Entry.State == ledger.Canceled || pending.Entry.State == ledger.Expired {
 					continue
 				}
+				changed = true
 				pending.Canceled, pending.Desired = true, held
 				pending.Entry.State = ledger.Canceled
 				pending.Entry.FilledSteps = ledger.AbsSteps(held)
@@ -99,7 +102,13 @@ func (s *SharedAccount) endRefusedPending(ctx context.Context, refused []refused
 				if pending.Exit == nil || pending.Exit.State == ledger.Filled || pending.Exit.State == ledger.Canceled || pending.Exit.State == ledger.Expired {
 					continue
 				}
-				protection := pending.LastProtection != "" && pending.Exit.ID == allocation.IntentID
+				if code == RejectEntriesClosed {
+					continue // the placement lease holds this exit; nothing about it ended
+				}
+				// the allocation names the plan's virtual intent, so the protection is told by the exit it armed
+				trigger, armed := pending.Protections[string(pending.LastProtection)]
+				protection := armed && trigger.ID == pending.Exit.ID
+				changed = true
 				pending.Exit.State = ledger.Canceled
 				pending.Exit.ReservedSteps = 0
 				pending.Exit.VenueLimit = nil
@@ -129,7 +138,8 @@ func (s *SharedAccount) endRefusedPending(ctx context.Context, refused []refused
 			logged = append(logged, refusalRecord{Code: code, Instrument: order.Intent.Instrument.ID, OrderID: order.Intent.ID, Kind: allocation.Kind})
 		}
 	}
-	if len(records) == 0 {
+	// a repeated refusal of a protection adds no record but still moves its retry state
+	if !changed {
 		return nil
 	}
 	book, err := store.PendingBookCheckpoint(definitions)
