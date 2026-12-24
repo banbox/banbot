@@ -18,6 +18,17 @@ banbot 的规则（`execution/store/money_scale.go:ReadMoneyScales`）：
 
 新版 banexg 给 OKX 衍生品市场补上了 `Base`/`Quote`（`Product` 随之改变），它们参与规则版本哈希，因此升级前已有 OKX 合约登记的账本会以描述符版本不一致被拒绝启动。没有自动兼容：升级前在场所平仓，升级后用新账本。
 
+
+## 换新账本（`tool new-ledger`）
+
+账本被拒绝启动（旧合约单位、资金尺度冲突）或现金长期对不上而冻结时，停掉机器人后在运行它的机器上执行：
+
+```
+banbot tool new-ledger <数据目录> --name <机器人名> [--dry-run] --json
+```
+
+`--name` 是配置里的 `name`（账户为该名或 `<名>_*`）。账户账本目录、策略进程记录（`execution/robots/*.json`）和订单库（`orders_<名>.db*`）一起移到 `<数据目录>/execution-archive/<名>-<时间>-*/`，什么都不删除；下次启动开新账本。只移走账本是不够的：进程记录里的游标会超过新账本，机器人一直降级。任一相关锁被持有（机器人在运行）时拒绝执行，不移动任何文件。账本里未平的仓位记录随之归档，先在场所核对并处理实盘持仓。
+
 ## 启动检查
 
 `banbot tool check-ledger <ledger.db 或 execution 目录> [--account 名] --json` 只读账本与公开市场数据，不启动、不写入、不取凭据，可与运行中的机器人并存。`data` 为：

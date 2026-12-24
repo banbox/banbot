@@ -1273,6 +1273,12 @@ args=no,ok,ok,ok
   --no-env-expand short="" type=bool default="false" hidden=false noopt="true" usage="reject ${VAR} references in the configuration (env_expand_disabled) instead of reading the process environment"
   --out short="o" type=string default="" hidden=false noopt="" usage="write the converted tree to this directory and leave the inputs untouched"
   --stake-amount short="" type=float64 default="0" hidden=false noopt="" usage="the run's stake_amount: GetStakeAmount calls in strategies become this constant (default 0: they stay manual sites)"
+## banbot tool new-ledger
+use="new-ledger <data dir> --name <robot name>" short="archive a stopped robot's ledger, journal and order database so that it starts a new ledger" aliases=[] hidden=false runnable=true
+args=no,ok,no,no
+  --dry-run short="" type=bool default="false" hidden=false noopt="true" usage="only list what would be moved"
+  --json short="" type=bool default="false" hidden=false noopt="true" usage="emit a versioned JSON result on stdout"
+  --name short="" type=string default="" hidden=false noopt="" usage="the robot's name in its configuration (its accounts are <name> and <name>_*)"
 ## banbot tool position-mode
 use="position-mode" short="switch the exchange account to one-way or hedge position mode (explicit, bot stopped)" aliases=[] hidden=false runnable=true
 args=ok,no,no,no
