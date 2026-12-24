@@ -117,6 +117,8 @@ func warmupLive(p *source.SubscriptionPlan, installation *SubscriptionInstallati
 		}
 		if err != nil {
 			err = fmt.Errorf("source %s warmup: %w", sub.Source, err)
+			// a subscription made later would run without the history it warms from
+			group.restart = nil
 			installation.reportGroup(group, err)
 			if group.required {
 				return err

@@ -103,6 +103,11 @@ func prepareLivePlan(ctx context.Context, c *source.DataSourceCatalog, plan *sou
 			}
 		}
 	}
+	for _, stream := range plan.Streams() {
+		if group := installation.groups[stream.Subscription.Source]; group != nil && !group.required && group.restart == nil {
+			group.restart = &sourceRestart{catalog: c, subs: groups[group.name], version: stream.SourceVersion, schema: stream.SchemaHash}
+		}
+	}
 	var legacy []string
 	for _, stream := range plan.Streams() {
 		name := stream.Subscription.Source
@@ -131,6 +136,7 @@ func prepareLivePlan(ctx context.Context, c *source.DataSourceCatalog, plan *sou
 					cancel()
 					return nil, err
 				}
+				group.restart = nil
 				installation.reportGroup(group, err)
 			}
 		}
@@ -171,9 +177,9 @@ func prepareLivePlan(ctx context.Context, c *source.DataSourceCatalog, plan *sou
 	}
 	installation.producers.Add(len(legacy))
 	for _, name := range legacy {
+		group := installation.groups[name]
 		goroutine.Go(ctx, "live.prepareLivePlan#2", func() {
 			defer installation.producers.Done()
-			group := installation.groups[name]
 			err := c.GetDataSource(name).SubscribeLive(group.ctx, groups[name], group)
 			if err != nil && group.ctx.Err() == nil {
 				installation.reportGroup(group, fmt.Errorf("source %s subscription: %w", name, err))

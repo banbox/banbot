@@ -6,6 +6,7 @@ import (
 
 	"slices"
 	"sync"
+	"time"
 
 	"github.com/banbox/banbot/data/source"
 	"github.com/banbox/banbot/internal/goroutine"
@@ -40,8 +41,11 @@ type liveSourceGroup struct {
 	cancel       context.CancelFunc
 	handle       LiveSourceSubscription
 	disabled     bool // guarded by installation.mu
-	joinOnce     sync.Once
-	joinErr      error
+	// restart subscribes an optional group again (subscription_retry.go); nil for one that cannot be.
+	restart    *sourceRestart
+	retryDelay time.Duration
+	joinOnce   sync.Once
+	joinErr    error
 }
 
 func (g *liveSourceGroup) Emit(sub *orm.Subscription, rows []*orm.DataRecord) error {
@@ -295,6 +299,7 @@ func (s *SubscriptionInstallation) reportGroup(group *liveSourceGroup, err error
 		return
 	}
 	group.disabled = true
+	s.degraded = slices.DeleteFunc(s.degraded, func(d source.SubscriptionDegradation) bool { return d.Source == group.name })
 	s.degraded = append(s.degraded, source.SubscriptionDegradation{Source: group.name, Consumers: slices.Clone(group.consumers), Err: err})
 	kept := s.pending[:0]
 	for _, emission := range s.pending {
@@ -306,6 +311,7 @@ func (s *SubscriptionInstallation) reportGroup(group *liveSourceGroup, err error
 	}
 	s.pending = kept
 	handle := group.handle
+	s.retryGroupLocked(group, err)
 	s.mu.Unlock()
 	group.cancel()
 	if handle != nil {
@@ -316,7 +322,9 @@ func (s *SubscriptionInstallation) reportGroup(group *liveSourceGroup, err error
 func (s *SubscriptionInstallation) Emit(sub *orm.Subscription, rows []*orm.DataRecord) error {
 	var group *liveSourceGroup
 	if sub != nil {
+		s.mu.Lock()
 		group = s.groups[sub.Source]
+		s.mu.Unlock()
 	}
 	return s.emit(sub, rows, group)
 }
