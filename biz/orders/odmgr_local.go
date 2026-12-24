@@ -65,7 +65,7 @@ type SimBroker struct {
 	decisionStamps  atomic.Int64
 	liqMarks        map[*accountpkg.LedgerInst]float64
 	adviceMu        sync.Mutex
-	adviceCaps      map[*ormo.InOutOrder]adviceCap // unfinished orders whose entry the advice gate shrank
+	adviceCaps      map[*ormo.InOutOrder]adviceCap // unfinished orders the advice gate decided on
 	seenSeriesMu    sync.RWMutex
 	seenSeriesEndMS map[observedSeriesKey]int64
 	signalLog       *BacktestSignalLog

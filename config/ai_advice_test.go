@@ -3,6 +3,7 @@ package config
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -148,21 +149,30 @@ func TestAdviceSectionLoads(t *testing.T) {
 }
 
 func TestNarrowAdvice(t *testing.T) {
-	c := adviceConfig(func(c *Config) { c.AIAdvice.Mode, c.AIAdvice.Policies = AdviceReplay, []string{"a_2"} })
-	policies := c.TimeSeriesPolicies()
-	if len(policies) < 2 {
-		t.Fatal("the fixture needs two policies")
+	c := adviceConfig(func(c *Config) {
+		c.Policies = append(c.Policies, &RunPolicyConfig{Name: "b", Engine: EngineTimeSeries})
+		c.AIAdvice.Mode, c.AIAdvice.Policies = AdviceReplay, []string{"a_2", "b"}
+	})
+	if err := c.NormalizeRunPolicies(); err != nil { // numbers the repeated names, as every run does before it is split
+		t.Fatal(err)
 	}
-	for _, p := range policies {
+	if err := c.ValidateAdvicePolicies(); err != nil {
+		t.Fatal(err)
+	}
+	covered := map[string]bool{"a": false, "a_2": true, "b": true}
+	for _, p := range c.TimeSeriesPolicies() {
 		one := *c
 		one.Policies = []*RunPolicyConfig{p.Clone()}
 		one.NarrowAdvice()
-		covered := p.ID() == "a_2"
-		if (one.AIAdvice != nil) != covered || one.ValidateAdvicePolicies() != nil {
-			t.Errorf("%s: %+v, %v", p.ID(), one.AIAdvice, one.ValidateAdvicePolicies())
+		want, known := covered[p.ID()]
+		if !known || (one.AIAdvice != nil) != want || want && !slices.Equal(one.AIAdvice.Policies, []string{p.ID()}) {
+			t.Errorf("%s: %+v", p.ID(), one.AIAdvice)
+		}
+		if err := one.ValidateAdvicePolicies(); err != nil {
+			t.Errorf("%s: %v", p.ID(), err)
 		}
 	}
-	if len(c.AIAdvice.Policies) != 1 {
+	if len(c.AIAdvice.Policies) != 2 {
 		t.Fatal("the full configuration changed")
 	}
 }

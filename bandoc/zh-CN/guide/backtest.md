@@ -107,7 +107,7 @@ bot backtest --datadir /path/to/data --config experiment.yml --separate
 | `CONCENTRATION` | medium | 订单数 <200，且利润前 3 笔订单或前 3 个 UTC 日占总利润 >60% | 结果不稳健 |
 | `NEG_STOP_PARAM` | medium | 止损/止盈阈值为负数，已按绝对值生效（Freqtrade 约定）；0 仍表示关闭 | 修正参数范围 |
 | `ADVICE_REPLAY_PARTIAL` | high | 回放的 AI 决策录制没有覆盖整个回测，且 `ai_advice.replay.on_miss` 为 `block`：范围外的开仓全部被跳过 | 缩短回测区间或导出更长的录制，见 [AI 建议](./ai_advice.md) |
-| `ADVICE_REPLAY_GAPS` | high | 有开仓落在回放录制的空档中而被拒，`detail.share` 是其占全部询问的比例 | 检查是提问失败、录制程序未运行，还是记录缺失 |
+| `ADVICE_REPLAY_GAPS` | high | 回放的录制有空档：其中的开仓被拒，策略读取姿态也落空。`detail.entryShare`、`detail.viewShare` 是各占全部开仓与读取的比例，`share` 取较大者 | 检查是提问失败、录制程序未运行，还是记录缺失 |
 | `ADVICE_BEFORE_MODEL_CUTOFF` | high | 回放区间早于作答模型的知识截止日期，模型可能已知道结果 | 只回放截止日期之后录下的决策 |
 | `ADVICE_NOT_APPLIED` | low | 配置的 `ai_advice.mode` 是 `shadow` 或 `paper`，在回测中不生效：AI 未参与，结果等同于 `off` | 需要回测 AI 决策时用 `replay` |
 

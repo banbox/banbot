@@ -335,7 +335,8 @@ type EnterReq struct {
 	StopBars        int                // If the entry limit order exceeds how many bars and is not executed, it will be cancelled 入场限价单超过多少个bar未成交则取消
 	ClientID        string             // used as suffix of ClientOrderID to exchange
 	Infos           map[string]string
-	// capAmount and capCost are set when the advice gate shrank the entry, see AdviceCap
+	// advised is set when the advice gate decided by a posture, capAmount and capCost when it shrank the entry, see AdviceCap
+	advised            bool
 	capAmount, capCost float64
 	refusal            string // set when OpenOrder refuses the request without queuing it, see JobEngine.Refusal
 	Log                bool   // 是否自动记录错误日志

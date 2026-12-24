@@ -36,7 +36,9 @@ type AdviceAsk struct {
 // answer from memory: no input or output, no model call, no waiting for another goroutine that does either. A trading
 // run warns when an answer takes longer than adviceSlow. A panic refuses the entry.
 type AdvicePort interface {
-	// GateEntry is asked once per new entry of a strategy. req is a copy.
+	// GateEntry is asked once per new entry of a strategy. req is a copy. The answer carries the RecordID of the
+	// posture it follows: a pass without one counts as "advice does not cover this policy", and the side of its order
+	// is not pinned.
 	GateEntry(ask AdviceAsk, req *strat.EnterReq) strat.AdviceGate
 	// View is the posture for a job; ok is false when advice does not cover it.
 	View(sub AdviceSubject) (v strat.AdviceView, ok bool)
@@ -59,8 +61,9 @@ type adviceBinding struct {
 var _ strat.AdviceHost = (*State)(nil)
 
 // BindAdvice sets the advice of the run: once, before the first bar, mode and port together. It refuses a second
-// call, a mode that does not belong to the run (replay needs a backtest; shadow and paper need a dry_run) and a real
-// or testnet environment, whatever the configuration was checked for before. In mode shadow the port is asked and its
+// call, a mode other than the configured ai_advice.mode or one that does not belong to the run (replay needs a backtest;
+// shadow and paper need a dry_run), and a real or testnet environment, whatever the configuration was checked for
+// before. After a refusal a run whose configuration enforces advice enters nothing new. In mode shadow the port is asked and its
 // answers change nothing. Paper and replay without a port refuse every new entry and return an error.
 func (s *State) BindAdvice(mode string, port AdvicePort) error {
 	if s == nil || s.Core == nil {
@@ -77,6 +80,9 @@ func (s *State) BindAdvice(mode string, port AdvicePort) error {
 		}
 	default:
 		return fmt.Errorf("ai_advice: mode %q cannot be bound", mode)
+	}
+	if cfg := s.ConfigView(); cfg == nil || cfg.AdviceMode() != mode {
+		return fmt.Errorf("ai_advice: mode %s is not the configured one", mode)
 	}
 	b := &adviceBinding{mode: mode, port: port, refused: map[string]int{}}
 	if s.LoadOrStoreExt(adviceKey{}, b) != any(b) {

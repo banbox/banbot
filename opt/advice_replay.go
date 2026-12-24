@@ -35,6 +35,8 @@ type AdviceReport struct {
 	RecordedMS  [2]int64      `json:"recorded_ms"` // first and last time the postures of the recording cover
 	CoveredMS   [][2]int64    `json:"covered_ms"`  // the times in between with a posture of any policy and instrument
 	Entries     AdviceEntries `json:"entries"`
+	Views       int           `json:"views"`         // reads of JobFacts.Advice by covered policies
+	ViewGaps    int           `json:"view_gaps"`     // the ones in a hole of the recording
 	ViewMisses  int           `json:"view_misses"`   // reads of JobFacts.Advice at a time the recording does not cover
 	FirstMissMS int64         `json:"first_miss_ms"` // 0 = none
 	// BeforeModelCutoff is set when a model entry of the recording has a knowledge_cutoff: true means that replayed
@@ -314,8 +316,12 @@ func (a *adviceReplay) View(sub engine.AdviceSubject) (strat.AdviceView, bool) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	view, _, match := a.posture(adviceSubject{sub.Policy, sub.Instrument}, sub.NowMS)
-	if match == adviceMiss {
+	a.report.Views++
+	switch match {
+	case adviceMiss:
 		a.report.ViewMisses++
+	case adviceGap:
+		a.report.ViewGaps++
 	}
 	return view, true
 }
@@ -348,12 +354,13 @@ func (b *BackTest) finishAdvice() {
 			MessageZh: "回放区间早于作答模型的知识截止日期：模型可能已经知道后来的行情，结果不能说明其判断能力",
 			Detail:    map[string]any{"models": rep.Models}})
 	}
-	if e := rep.Entries; e.Gap > 0 {
-		share := float64(e.Gap) / float64(e.Hit+e.Gap+e.Miss)
+	if e := rep.Entries; e.Gap+rep.ViewGaps > 0 {
+		// a strategy that reads the posture first does not try to enter in a hole, so either share alone can be zero
+		entryShare, viewShare := shareOf(e.Gap, e.Hit+e.Gap+e.Miss), shareOf(rep.ViewGaps, rep.Views)
 		b.addDistortion(DistortionWarning{Code: DistAdviceReplayGaps, Severity: SevHigh,
-			Message:   fmt.Sprintf("%d entries (%.1f%%) fell into holes of the recording and were refused: questions failed, the recorder was off, or records are missing", e.Gap, share*100),
-			MessageZh: fmt.Sprintf("%d 笔开仓（%.1f%%）落在录制的空档中而被拒：提问失败、录制程序未运行，或记录缺失", e.Gap, share*100),
-			Detail:    map[string]any{"entryGaps": e.Gap, "share": share}})
+			Message:   fmt.Sprintf("the recording has holes: %d entries (%.1f%%) were refused in them and %d reads of the posture (%.1f%%) found none. Questions failed, the recorder was off, or records are missing", e.Gap, entryShare*100, rep.ViewGaps, viewShare*100),
+			MessageZh: fmt.Sprintf("录制中有空档：%d 笔开仓（%.1f%%）因此被拒，%d 次姿态读取（%.1f%%）落空。提问失败、录制程序未运行，或记录缺失", e.Gap, entryShare*100, rep.ViewGaps, viewShare*100),
+			Detail:    map[string]any{"entryGaps": e.Gap, "entryShare": entryShare, "viewGaps": rep.ViewGaps, "viewShare": viewShare, "share": max(entryShare, viewShare)}})
 	}
 	if misses := rep.Entries.Miss + rep.ViewMisses; misses > 0 {
 		b.addDistortion(DistortionWarning{Code: DistAdviceReplayPartial, Severity: SevHigh,
@@ -371,6 +378,13 @@ func (b *BackTest) finishAdvice() {
 	if err != nil {
 		b.Logger().Error("write "+AdviceFile+" fail", zap.Error(err))
 	}
+}
+
+func shareOf(part, all int) float64 {
+	if all == 0 {
+		return 0
+	}
+	return float64(part) / float64(all)
 }
 
 // addDistortion adds a warning in the order of DetectDistortions.

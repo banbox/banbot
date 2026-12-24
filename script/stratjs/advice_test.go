@@ -40,6 +40,7 @@ func TestScriptEntriesAskForAdvice(t *testing.T) {
 	engine.Of(job).BindRuntimeState(env.state, cs, nil)
 	feedBar(t, job, 1)
 	port := &refusingAdvice{}
+	env.state.Config = config.NewSpec(&config.Config{AIAdvice: &config.AIAdviceConfig{Mode: config.AdviceReplay}})
 	if err := env.state.BindAdvice(config.AdviceReplay, port); err != nil {
 		t.Fatal(err)
 	}
