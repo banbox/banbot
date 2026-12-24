@@ -1130,6 +1130,7 @@ func (b *BackTest) RunContext(ctx context.Context) *errs.Error {
 		if err := b.printBtResult(true); err != nil {
 			return err
 		}
+		b.writeRunCard()
 	}
 	if lifecycle != nil {
 		if err := lifecycle.finish(ctx.Err() == nil); err != nil {

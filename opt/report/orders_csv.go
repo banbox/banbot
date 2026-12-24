@@ -7,6 +7,8 @@ import (
 	"os"
 	"sort"
 	"strconv"
+	"strings"
+	"unicode"
 
 	"github.com/banbox/banbot/orm/ormo"
 )
@@ -53,20 +55,20 @@ func WriteOrdersCSV(orders []*ormo.InOutOrder, outPath string, dateStr func(ms i
 	for _, od := range orders {
 		row := make([]string, colNum)
 		row[0] = fmt.Sprintf("%v", od.Sid)
-		row[1] = od.Symbol
-		row[2] = od.Timeframe
+		row[1] = csvText(od.Symbol)
+		row[2] = csvText(od.Timeframe)
 		row[3] = "long"
 		if od.Short {
 			row[3] = "short"
 		}
 		row[4] = fmt.Sprintf("%v", od.Leverage)
 		row[5] = dateStr(od.RealEnterMS())
-		row[6] = od.EnterTag
+		row[6] = csvText(od.EnterTag)
 		if od.Enter != nil {
 			row[7], row[8], row[9], row[10] = calcExOrder(od, od.Enter)
 		}
 		row[11] = dateStr(od.RealExitMS())
-		row[12] = od.ExitTag
+		row[12] = csvText(od.ExitTag)
 		if od.Exit != nil {
 			row[13], row[14], row[15], row[16] = calcExOrder(od, od.Exit)
 		}
@@ -77,12 +79,25 @@ func WriteOrdersCSV(orders []*ormo.InOutOrder, outPath string, dateStr func(ms i
 		row[18] = strconv.FormatFloat(od.MaxDrawDown, 'f', 4, 64)
 		row[19] = strconv.FormatFloat(od.ProfitRate, 'f', 4, 64)
 		row[20] = strconv.FormatFloat(od.Profit, 'f', 8, 64)
-		row[21] = od.Strategy
+		row[21] = csvText(od.Strategy)
 		if err_ = writer.Write(row); err_ != nil {
 			return err_
 		}
 	}
 	return nil
+}
+
+// csvText keeps a spreadsheet from reading a text cell as a formula: a value that starts with = + - @ (also after
+// spaces, or in full width) or with a tab or line break gets a leading apostrophe. Number columns are not passed here.
+func csvText(value string) string {
+	if value == "" {
+		return value
+	}
+	if first := []rune(strings.TrimLeftFunc(value, unicode.IsSpace)); strings.ContainsRune("\t\r\n", rune(value[0])) ||
+		len(first) > 0 && strings.ContainsRune("=+-@＝＋－＠", first[0]) {
+		return "'" + value
+	}
+	return value
 }
 
 func calcExOrder(order *ormo.InOutOrder, od *ormo.ExOrder) (string, string, string, string) {

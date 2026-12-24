@@ -204,8 +204,9 @@ The result directory of a time-series backtest contains:
 | --- | --- |
 | `detail.json` | All metrics, groups, the equity curve `plots`, `dailyEquity`, and the `annualDays`, `annualDaysSource`, `dailyReturns`, `fxUnavailable`, `rejectCounts`, `feeBreakdown` and `tfScoreMisses` of this page (pairs whose K-line score was below `min_tf_score` at the job load; each entry has `policy`, `symbol`, `minTfScore`, `scores` per timeframe (an empty object when no bars are stored) and `action`: `dropped` means every candidate timeframe is below the threshold and the pair got no job, `kept_fixed_pool` means it is a named pair of a single-timeframe policy that runs anyway; omitted when none) |
 | `card.json` | Equity curve preview for task lists, see [card.json](#card_schema) |
-| `orders.csv` | One row per order with the columns `sid, symbol, timeframe, direction, leverage, entAt, entTag, entPrice, entAmount, entCost, entFee, exitAt, exitTag, exitPrice, exitAmount, exitGot, exitFee, maxPftRate, maxDrawDown, profitRate, profit, strategy, funding`; amounts are in the order's settlement currency |
+| `orders.csv` | One row per order with the columns `sid, symbol, timeframe, direction, leverage, entAt, entTag, entPrice, entAmount, entCost, entFee, exitAt, exitTag, exitPrice, exitAmount, exitGot, exitFee, maxPftRate, maxDrawDown, profitRate, profit, strategy, funding`; amounts are in the order's settlement currency. A text cell (symbol, timeframe, tags, strategy) that a spreadsheet could read as a formula (starting with `=`, `+`, `-`, `@`, a tab or a line break) is prefixed with `'`; number columns are unchanged |
 | `orders.gob` | Binary dump of the orders |
+| `run_card.json` | What the run used, what it assumed and how sensitive the result is, see [run card](#run_card) |
 | `assets.html`, `enters.html` | Asset curve and entry distribution charts |
 | `config.yml` | Desensitized configuration of the run |
 | `out.log` | Run log and text report |
@@ -233,6 +234,32 @@ The metric table of the text report gains these rows when they apply:
 Each curve has at most 160 points (evenly sampled, first and last kept, non-finite values dropped). The file is not written when there is no Real curve. Consumers ignore unknown fields and treat a missing `schema_version` as `0` (a file from before versioning, whose fields are a subset of version 1). For an older report without `card.json` the web parses `assets.html` and caches the result as `card.json`.
 
 Factor and mixed backtests use their own NAV and ledger artifacts, see the [factor guide](./factor.md).
+
+## Run card {#run_card}
+
+A time-series backtest writes `run_card.json` (`schema_version` 1) after its result files. The backtest detail page shows it, and the report detail API and the MCP tool `get_backtest_summary` return it as `run_card`. It contains no clock time, path or duration, so two runs of the same inputs give identical bytes. It only reads the run: orders and metrics are the same with or without it. Factor and mixed backtests, and reports made before the card existed, have none.
+
+| Field | Content |
+| --- | --- |
+| `engine` | banbot version and backtest capability level |
+| `strategy_source` | SHA-256 over the `.go` files of the strategy source copies (`strat_*`) saved with the report, or `reason` when there is no snapshot (`BanStratDir` unset) |
+| `config_hash` | SHA-256 of the desensitized `config.yml` |
+| `data` | Run window and a hash of the symbols assigned to strategies at the end of the run or having orders. **Bar values are not hashed** |
+| `assumptions` | Leverage, booked fees and their rate on traded value, slippage, delist penalty, order latency, funding (how it was booked, APR, net paid), intrabar rule, `bt_compat` |
+| `determinism` | `ordered` (fixed processing order) or `strict` (`bt_strict` replay coverage); `data_pinned` is always `false`, since stored bars may change between runs |
+| `warnings` | Codes of the suspected-distortion warnings |
+| `metrics` | Headline figures of `detail.json` |
+| `robustness` | Below |
+
+Amounts are in the base currency. A figure that cannot be given is omitted and carries a `reason`; it is never written as 0.
+
+| Figure | Definition | Omitted when |
+| --- | --- | --- |
+| `sharpe_interval` | 90% percentile interval of the annualized Sharpe ratio of `dailyReturns` (mean / population standard deviation × √`annualDays`, zero risk-free rate) under a circular block bootstrap: 1000 resamples, fixed seed, block length = cube root of the number of days, rounded. `samples` is the number of days. `sharpe` is the same statistic on the observed days and can differ from `sharpeRatio`, which samples the equity curve. The interval says how much this sample varies; it is not evidence that the strategy will work | fewer than 60 daily returns (`too_few_observations`), returns that never vary (`zero_variance`), no `annualDays` |
+| `zero_cost` (estimate) | Realized profit of all orders plus booked fees plus net funding paid. No re-run: fills, sizes and trade selection stay as they were, and slippage stays inside the fill prices | `liquidated`, `fx_incomplete`, `no_orders` |
+| `without_top` (estimates) | Realized profit minus that of the 1 and the 3 most profitable symbols, and of the 5 most profitable orders. Only profitable ones are removed (`removed` may be less than `k`). No re-run | as above, `too_few_symbols` / `too_few_trades` (not more than `k`), `no_profitable_contributor` |
+
+`profit_pct` is relative to the total investment and is omitted when there is none.
 
 ## Live statistics {#live}
 

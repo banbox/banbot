@@ -204,8 +204,9 @@ pairs: [BTC/USDT, AAPL.US, 600519.SH]
 | --- | --- |
 | `detail.json` | 全部指标、分组、权益曲线 `plots`、`dailyEquity`，以及本页的 `annualDays`、`annualDaysSource`、`dailyReturns`、`feeBreakdown`、`fxUnavailable`、`rejectCounts`、`tfScoreMisses`（任务载入时 K 线评分低于 `min_tf_score` 的品种，每项含 `policy`、`symbol`、`minTfScore`、各周期的 `scores`（没有已存 K 线时为空对象）和 `action`：`dropped` 表示所有候选周期都低于阈值、该品种没有分到作业，`kept_fixed_pool` 表示它是只有一个周期的策略显式写出的固定品种，仍然运行；没有时省略） |
 | `card.json` | 权益曲线预览（任务列表用），见 [card.json](#card_schema) |
-| `orders.csv` | 逐单明细，列为 `sid, symbol, timeframe, direction, leverage, entAt, entTag, entPrice, entAmount, entCost, entFee, exitAt, exitTag, exitPrice, exitAmount, exitGot, exitFee, maxPftRate, maxDrawDown, profitRate, profit, strategy, funding`，金额为订单结算货币 |
+| `orders.csv` | 逐单明细，列为 `sid, symbol, timeframe, direction, leverage, entAt, entTag, entPrice, entAmount, entCost, entFee, exitAt, exitTag, exitPrice, exitAmount, exitGot, exitFee, maxPftRate, maxDrawDown, profitRate, profit, strategy, funding`，金额为订单结算货币。可能被电子表格当作公式的文本单元格（品种、周期、标签、策略名以 `=`、`+`、`-`、`@`、制表符或换行开头）前面加 `'`，数值列不变 |
 | `orders.gob` | 订单的二进制转储 |
+| `run_card.json` | 本次运行用了什么、假设了什么、结果有多敏感，见[运行卡](#run_card) |
 | `assets.html`、`enters.html` | 资产曲线与入场分布图 |
 | `config.yml` | 本次回测使用的脱敏配置 |
 | `out.log` | 运行日志与文本报告 |
@@ -233,6 +234,32 @@ pairs: [BTC/USDT, AAPL.US, 600519.SH]
 两条曲线各最多 160 个点（等距抽样，保留首尾，丢弃非有限值）。没有 Real 曲线时不写该文件。读取方忽略未知字段，把缺失的 `schema_version` 当作 `0`（版本化之前的旧文件，字段是版本 1 的子集）。没有 `card.json` 的旧报告由 Web 解析 `assets.html` 并缓存为 `card.json`。
 
 因子与混合回测使用它们自己的 NAV 与账本产物，见[因子指南](./factor.md)。
+
+## 运行卡 {#run_card}
+
+时序回测在写完结果文件后生成 `run_card.json`（`schema_version` 为 1）。回测详情页展示它，报告详情接口和 MCP 工具 `get_backtest_summary` 以 `run_card` 返回。其中不含时钟时间、路径和耗时，相同输入的两次运行字节一致。生成运行卡只读取运行结果，订单和指标不受影响。因子与混合回测、以及没有运行卡功能时生成的报告，没有运行卡。
+
+| 字段 | 内容 |
+| --- | --- |
+| `engine` | banbot 版本与回测能力级别 |
+| `strategy_source` | 随报告保存的策略源码副本（`strat_*`）中 `.go` 文件的 SHA-256；没有快照（未配置 `BanStratDir`）时给出 `reason` |
+| `config_hash` | 脱敏 `config.yml` 的 SHA-256 |
+| `data` | 运行区间，以及运行结束时分配给策略或有订单的品种集合哈希。**不对 K 线数值做哈希** |
+| `assumptions` | 杠杆、已记手续费及其占成交额比例、滑点、退市惩罚、下单延迟、资金费（记账方式、APR、净支出）、K 线内规则、`bt_compat` |
+| `determinism` | `ordered`（固定处理顺序）或 `strict`（`bt_strict` 回放覆盖）；`data_pinned` 恒为 `false`，因为两次运行之间已存 K 线可能变化 |
+| `warnings` | 疑似失真警告代码 |
+| `metrics` | `detail.json` 的主要指标 |
+| `robustness` | 见下 |
+
+金额为基础货币。给不出的数字会省略并附 `reason`，不会写成 0。
+
+| 项目 | 定义 | 省略条件 |
+| --- | --- | --- |
+| `sharpe_interval` | `dailyReturns` 年化夏普（均值 / 总体标准差 × √`annualDays`，无风险利率 0）的 90% 百分位区间：循环区块自助法，重采样 1000 次，固定种子，块长为天数的立方根取整。`samples` 为天数。`sharpe` 是观测样本上的同一统计量，可能与按权益曲线抽样的 `sharpeRatio` 不同。区间只说明该样本的波动，不代表策略今后有效 | 日收益少于 60 个（`too_few_observations`）、收益从不变化（`zero_variance`）、没有 `annualDays` |
+| `zero_cost`（估算） | 全部订单已实现利润加已记手续费加资金费净支出。不重跑：成交、仓位与交易选择不变，滑点仍含在成交价中 | `liquidated`、`fx_incomplete`、`no_orders` |
+| `without_top`（估算） | 已实现利润减去盈利最多的 1 个、3 个品种的利润，以及盈利最大的 5 笔订单的利润。只剔除盈利项（`removed` 可能小于 `k`）。不重跑 | 同上，另有 `too_few_symbols` / `too_few_trades`（数量不超过 `k`）、`no_profitable_contributor` |
+
+`profit_pct` 相对总投入计算，没有投入时省略。
 
 ## 实盘统计 {#live}
 
