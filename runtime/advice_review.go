@@ -1,6 +1,7 @@
 package runtime
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -62,6 +63,9 @@ const (
 	reviewSkipDeadline = "deadline"
 	reviewSkipData     = "no_data"
 	reviewSkipStore    = "store"
+	reviewSkipNoOrder  = "no_order"
+	reviewSkipHeld     = "positions_unreadable"
+	reviewSkipPanic    = "panic"
 )
 
 // Triggers of a review.
@@ -74,6 +78,9 @@ const (
 // AdviceReviewStatus is what the reviewer of single orders reports since the start of the run. Everything it records
 // is hypothetical.
 type AdviceReviewStatus struct {
+	// Unavailable is why the reviewer could not be built, "" when it runs. The postures run without it.
+	Unavailable string `json:"unavailable,omitempty"`
+
 	Entries   bool `json:"entries"`
 	Positions bool `json:"positions"`
 
@@ -91,9 +98,10 @@ type AdviceReviewStatus struct {
 	Asked    int64 `json:"asked"`
 	OK       int64 `json:"ok"`
 	Failed   int64 `json:"failed"`
-	// Skipped counts what was not reviewed by reason.
-	Skipped   map[string]int64 `json:"skipped"`
-	LastError string           `json:"last_error"`
+	// Skipped counts what was not reviewed by reason, SkippedByKind the same per kind of review.
+	Skipped       map[string]int64            `json:"skipped"`
+	SkippedByKind map[string]map[string]int64 `json:"skipped_by_kind,omitempty"`
+	LastError     string                      `json:"last_error"`
 }
 
 // reviewEntry is what the gate keeps of a new entry until it has an order: values only.
@@ -106,7 +114,9 @@ type reviewEntry struct {
 	orderType                          int
 	limit, trigger, takeProfit         float64
 	callback, amount, legalCost        float64
-	ratio                              float64 // of the posture
+	ratio                              float64  // the fraction of the size the real order has
+	hypothetical                       *float64 // what a shadow posture would have left of it
+	noPosture                          bool
 	seq                                int
 	skip                               string // why it is not asked about, "" when it is
 }
@@ -152,7 +162,8 @@ type adviceReviewer struct {
 	deadline   time.Duration
 	exitsEvery time.Duration
 	budget     advice.Budget
-	started    int64
+	started    int64 // and after a correction of the clock, the time of it
+	lastTick   int64 // the tick goroutine only
 
 	queue chan reviewItem
 	ticks chan struct{}
@@ -166,7 +177,7 @@ type adviceReviewer struct {
 	asked       int64
 	ok          int64
 	failed      int64
-	skipped     map[string]int64
+	skipped     map[advice.Kind]map[string]int64
 	lastError   string
 	failures    int
 	rest        time.Duration
@@ -189,10 +200,26 @@ func newAdviceReviewer(s *adviceSupervisor, rt *Runtime, cfg *config.Config, bac
 		return nil, err
 	}
 	limits := review.Limits()
+	entry := cfg.AIAdvice.ReviewModel()
+	model, err := cfg.GetLLMModel(entry)
+	if err != nil {
+		return nil, fmt.Errorf("ai_advice.review.model: %w", err)
+	}
+	priced := model.PriceIn != nil && model.PriceOut != nil
+	usd := limits.USD
+	if !priced && usd > 0 {
+		log.Warn("ai_advice.review: the model has no price_in and price_out, the reviews have no USD limit", zap.String("model", entry))
+		usd = 0
+	}
+	if s.mode == config.AdvicePaper && s.source == config.PostureBuiltin && entry == cfg.AIAdvice.Model {
+		log.Warn("ai_advice.review uses the model entry of the postures: they share the provider's rate limit and quota, and a posture that "+
+			"cannot be had stops new entries. Reviews stand down when postures are in trouble, but they can use the quota up first; set ai_advice.review.model",
+			zap.String("model", entry))
+	}
 	r := &adviceReviewer{s: s, cfg: review, applies: cfg.AIAdvice.AppliesTo, deadline: deadline, exitsEvery: exitsEvery, started: s.clock(),
-		budget: advice.Budget{CallsPerDay: limits.CallsPerDay, TokensPerDay: limits.TokensPerDay, USDPerDay: limits.USDPerDay},
+		budget: advice.Budget{CallsPerDay: limits.CallsPerDay, TokensPerDay: limits.TokensPerDay, USDPerDay: usd},
 		queue:  make(chan reviewItem, reviewQueue), ticks: make(chan struct{}, 1), lots: map[string]*reviewLot{},
-		named: map[string]reviewEntry{}, seqs: map[reviewSeqKey]int{}, rates: map[reviewRateKey]int64{}, skipped: map[string]int64{},
+		named: map[string]reviewEntry{}, seqs: map[reviewSeqKey]int{}, rates: map[reviewRateKey]int64{}, skipped: map[advice.Kind]map[string]int64{},
 		prompts: map[advice.Kind]advice.Prompt{}}
 	for _, kind := range []advice.Kind{advice.KindEntry, advice.KindExit} {
 		prompt, ok := advice.PromptFor(kind)
@@ -201,21 +228,17 @@ func newAdviceReviewer(s *adviceSupervisor, rt *Runtime, cfg *config.Config, bac
 		}
 		r.prompts[kind] = prompt
 	}
-	model, err := cfg.GetLLMModel(cfg.AIAdvice.Model)
-	if err != nil {
-		return nil, fmt.Errorf("ai_advice.model: %w", err)
-	}
 	if backend == nil {
 		caller, err := llm.NewStructuredCaller(model)
 		if err != nil {
-			return nil, fmt.Errorf("ai_advice.model: %w", err)
+			return nil, fmt.Errorf("ai_advice.review.model: %w", err)
 		}
 		backend = adviceModel{caller, model, reviewSchemaName}
 	}
 	// an engine of its own, in shadow mode whatever the mode of the postures: nothing it records is ever applied
-	o := advice.Options{Backend: backend, Store: s.store, Mode: advice.ModeShadow, Identity: s.identity, ModelEntry: cfg.AIAdvice.Model,
+	o := advice.Options{Backend: backend, Store: s.store, Mode: advice.ModeShadow, Identity: s.identity, ModelEntry: entry,
 		Budget: r.budget, PostureTTL: s.ttl, Secrets: []string{model.APIKey}, Clock: func() time.Time { return time.UnixMilli(s.clock()) }}
-	if model.PriceIn != nil && model.PriceOut != nil {
+	if priced {
 		o.PriceInUSD, o.PriceOutUSD = *model.PriceIn, *model.PriceOut
 	}
 	if r.engine, err = advice.NewEngine(s.ctx, o); err != nil {
@@ -230,10 +253,29 @@ func newAdviceReviewer(s *adviceSupervisor, rt *Runtime, cfg *config.Config, bac
 	return r, nil
 }
 
-func (r *adviceReviewer) skip(reason string) {
+func (r *adviceReviewer) skip(kind advice.Kind, reason string) {
 	r.mu.Lock()
-	r.skipped[reason]++
+	r.count(kind, reason)
 	r.mu.Unlock()
+}
+
+// count notes what was left out. r.mu is held.
+func (r *adviceReviewer) count(kind advice.Kind, reason string) {
+	if r.skipped[kind] == nil {
+		r.skipped[kind] = map[string]int64{}
+	}
+	r.skipped[kind][reason]++
+}
+
+// sweep counts the entries that were named and never became an order. r.mu is held.
+func (r *adviceReviewer) sweep(nowMS int64) {
+	maps.DeleteFunc(r.named, func(_ string, e reviewEntry) bool {
+		if nowMS-e.atMS < reviewNamedKeep.Milliseconds() {
+			return false
+		}
+		r.count(advice.KindEntry, cmp.Or(e.skip, reviewSkipNoOrder))
+		return true
+	})
 }
 
 // seq counts the questions with the same key, from 0. r.mu is held.
@@ -246,19 +288,39 @@ func (r *adviceReviewer) seq(key reviewSeqKey) int {
 	return n
 }
 
-// name keeps a copy of a new entry until it has an order. It runs on the trading goroutine: memory only.
-func (r *adviceReviewer) name(id string, ask engine.AdviceAsk, req *strat.EnterReq, gate strat.AdviceGate) {
-	if !r.cfg.Entries || id == "" || req == nil || !r.applies(ask.Policy) {
+// name keeps a copy of a new entry until it has an order. A refusal is counted here: it never has one. It runs on the
+// trading goroutine: memory only.
+func (r *adviceReviewer) name(id string, ask engine.AdviceAsk, req *strat.EnterReq, gate strat.AdviceGate, underPosture bool) {
+	if !r.cfg.Entries || req == nil || !r.applies(ask.Policy) {
 		return
 	}
 	defer r.recovered("note an entry")
+	shadow := r.s.mode == config.AdviceShadow
+	if !shadow && gate.Act == strat.AdviceBlock {
+		r.skip(advice.KindEntry, reviewSkipBlocked)
+		return
+	}
+	if id == "" {
+		r.skip(advice.KindEntry, reviewSkipNoOrder)
+		return
+	}
 	e := reviewEntry{policy: ask.Policy, instrument: ask.Instrument, timeframe: ask.TimeFrame, tag: req.Tag, barMS: ask.BarMS, atMS: ask.NowMS,
 		short: ask.Short, price: ask.Price, stop: ask.StopPrice, hasStop: ask.HasStop, orderType: req.OrderType, limit: req.Limit,
-		trigger: req.Stop, takeProfit: req.TakeProfit, callback: req.CallbackPct, amount: req.Amount, legalCost: req.LegalCost, ratio: gate.Ratio}
+		trigger: req.Stop, takeProfit: req.TakeProfit, callback: req.CallbackPct, amount: req.Amount, legalCost: req.LegalCost,
+		ratio: 1, noPosture: !underPosture}
+	// only an applied posture changes the order; a shadow one says what it would have done
+	switch {
+	case !shadow && gate.Act == strat.AdviceScale:
+		e.ratio = gate.Ratio
+	case shadow && underPosture:
+		would := gate.Ratio
+		if gate.Act == strat.AdviceBlock {
+			would = 0
+		}
+		e.hypothetical = &would
+	}
 	tf := time.Duration(reviewTFMS(ask.TimeFrame)) * time.Millisecond
 	switch {
-	case gate.Act == strat.AdviceBlock:
-		e.skip = reviewSkipBlocked
 	case tf < reviewMinTF:
 		e.skip = reviewSkipTF
 	case ask.DecisionTF != "":
@@ -270,9 +332,9 @@ func (r *adviceReviewer) name(id string, ask engine.AdviceAsk, req *strat.EnterR
 		e.seq = r.seq(reviewSeqKey{advice.KindEntry, e.policy, e.instrument, e.timeframe, e.barMS, e.tag, advice.SideOf(e.short)})
 	}
 	if len(r.named) >= reviewNamed {
-		maps.DeleteFunc(r.named, func(_ string, old reviewEntry) bool { return ask.NowMS-old.atMS >= reviewNamedKeep.Milliseconds() })
+		r.sweep(ask.NowMS)
 		if len(r.named) >= reviewNamed {
-			r.skipped[reviewSkipQueue]++
+			r.count(advice.KindEntry, reviewSkipQueue)
 			return
 		}
 	}
@@ -295,14 +357,14 @@ func (r *adviceReviewer) ordered(id string, order advice.OrderRef) {
 	}
 	delete(r.named, id)
 	if e.skip != "" {
-		r.skipped[e.skip]++
+		r.count(advice.KindEntry, e.skip)
 		return
 	}
 	r.eligible++
 	tfMS := adviceTFMS(e.timeframe)
 	key := reviewRateKey{e.policy, e.instrument, advice.SideOf(e.short)}
 	if last, ok := r.rates[key]; ok && now >= last && now-last < max(tfMS, reviewEntryGap.Milliseconds()) {
-		r.skipped[reviewSkipRate]++
+		r.count(advice.KindEntry, reviewSkipRate)
 		return
 	}
 	deadline := now + r.deadline.Milliseconds()
@@ -313,7 +375,7 @@ func (r *adviceReviewer) ordered(id string, order advice.OrderRef) {
 	case r.queue <- reviewItem{trigger: reviewTriggerEntry, entry: e, policy: e.policy, order: order, deadline: deadline}:
 		r.rates[key] = now
 	default:
-		r.skipped[reviewSkipQueue]++
+		r.count(advice.KindEntry, reviewSkipQueue)
 	}
 }
 
@@ -396,11 +458,14 @@ func (r *adviceReviewer) allowance(ctx context.Context, nowMS int64, position bo
 	full := r.budget
 	if used.Calls >= full.CallsPerDay || used.Tokens >= full.TokensPerDay || full.USDPerDay > 0 && used.USD >= full.USDPerDay {
 		r.mu.Lock()
-		if r.budgetUntil < dayStart+adviceDayMS {
+		tripped := r.budgetUntil < dayStart+adviceDayMS
+		if tripped {
 			r.budgetUntil = dayStart + adviceDayMS
-			log.Warn("ai_advice.review: the budget of the day is used up, not reviewing until tomorrow")
 		}
 		r.mu.Unlock()
+		if tripped { // not under the lock, which the trading goroutine takes too
+			log.Warn("ai_advice.review: the budget of the day is used up, not reviewing until tomorrow")
+		}
 		return advice.Budget{}, reviewSkipBudget
 	}
 	share := reviewPaceFloor + (1-reviewPaceFloor)*float64(nowMS-dayStart)/float64(adviceDayMS)
@@ -417,53 +482,77 @@ func (r *adviceReviewer) allowance(ctx context.Context, nowMS int64, position bo
 
 // review asks one question and records what the answer would have done. Nothing else comes of it.
 func (r *adviceReviewer) review(item reviewItem) {
-	defer r.recovered("review")
+	position := item.trigger != reviewTriggerEntry
+	kind := advice.KindEntry
+	if position {
+		kind = advice.KindExit
+	}
+	defer func() {
+		if cause := recover(); cause != nil {
+			_ = goroutine.Panicked("runtime.advice review", cause)
+			r.skip(kind, reviewSkipPanic)
+		}
+	}()
 	ctx := r.s.ctx
 	now := r.s.clock()
 	if now >= item.deadline {
-		r.skip(reviewSkipDeadline)
+		r.skip(kind, reviewSkipDeadline)
 		return
 	}
 	if why, _ := r.resting(now); why != "" {
-		r.skip(reviewSkipBreaker)
+		r.skip(kind, reviewSkipBreaker)
 		return
 	}
 	if !r.yield(item.deadline) {
 		if ctx.Err() == nil {
-			r.skip(reviewSkipDeadline)
+			r.skip(kind, reviewSkipDeadline)
 		}
 		return
 	}
-	position := item.trigger != reviewTriggerEntry
-	limit, why := r.allowance(ctx, r.s.clock(), position)
-	if why != "" {
-		r.skip(why)
+	if why := r.s.postureTrouble(r.s.clock()); why != "" {
+		r.skip(kind, why)
 		return
 	}
-	kind, q := advice.KindEntry, question{}
+	limit, why := r.allowance(ctx, r.s.clock(), position)
+	if why != "" {
+		r.skip(kind, why)
+		return
+	}
+	var q question
 	var err error
 	if position {
-		kind = advice.KindExit
 		q, err = r.s.positionQuestion(ctx, item)
 	} else {
 		q, err = r.s.entryQuestion(ctx, item)
 	}
 	if err != nil {
 		if ctx.Err() == nil {
-			r.skip(reviewSkipData)
+			reason := reviewSkipData
+			if errors.Is(err, errReviewPositions) {
+				reason = reviewSkipHeld
+			}
+			r.skip(kind, reason)
 		}
 		return
 	}
-	rec, v := r.engine.AskWithin(ctx, q.point, r.prompts[kind], q.snapshot, q.bounds, time.UnixMilli(item.deadline), limit)
+	var rec advice.Record
+	var v advice.Verdict
+	stood := r.guarded(ctx, func(ctx context.Context) {
+		rec, v = r.engine.AskWithin(ctx, q.point, r.prompts[kind], q.snapshot, q.bounds, time.UnixMilli(item.deadline), limit)
+	})
+	r.s.noteQuota(rec)
 	switch rec.Status {
 	case advice.StatusOK:
 	case advice.StatusOverBudget:
-		r.skip(reviewSkipBudget)
+		r.skip(kind, reviewSkipBudget)
 		return
 	case advice.StatusExpired:
-		r.skip(reviewSkipDeadline)
+		r.skip(kind, reviewSkipDeadline)
 		return
 	case advice.StatusAbandoned:
+		if stood != "" {
+			r.skip(kind, stood)
+		}
 		return
 	default:
 		r.failure(string(rec.Status))
@@ -483,15 +572,19 @@ func (r *adviceReviewer) failure(code string) {
 	}
 	now := r.s.clock()
 	r.mu.Lock()
-	defer r.mu.Unlock()
 	r.asked++
 	r.failed++
 	r.failures++
 	r.lastError = code
+	var rest time.Duration
 	if r.failures >= reviewFailures && now >= r.restUntil {
 		r.rest = min(max(2*r.rest, reviewRestMin), reviewRestMax)
 		r.restUntil = now + r.rest.Milliseconds()
-		log.Warn("ai_advice.review: questions keep failing, resting", zap.String("cause", code), zap.Duration("for", r.rest))
+		rest = r.rest
+	}
+	r.mu.Unlock()
+	if rest > 0 {
+		log.Warn("ai_advice.review: questions keep failing, resting", zap.String("cause", code), zap.Duration("for", rest))
 	}
 }
 
@@ -513,9 +606,9 @@ func (r *adviceReviewer) record(item reviewItem, rec advice.Record, v advice.Ver
 		}
 	} else {
 		row.OrderRef = advice.OrderRef{ID: strconv.FormatInt(item.position.OrderID, 10), HistoryKey: item.position.HistoryKey}
-		row.Held = float64(item.position.HeldSteps) / float64(item.position.EnteredSteps)
-		// the price an exit would have had once the answer was there; a position closed meanwhile has none
-		row.Quote = r.quoteOf(item.position.HistoryKey)
+		// the price an exit would have had once the answer was there, and what was still held then; a position closed
+		// meanwhile has neither
+		row.Quote, row.Held = r.fresh(item.position.HistoryKey)
 		switch {
 		case !v.Allow:
 		case v.StopPrice != 0:
@@ -529,7 +622,7 @@ func (r *adviceReviewer) record(item reviewItem, rec advice.Record, v advice.Ver
 	ctx, cancel := context.WithTimeout(r.s.ctx, adviceStoreWait)
 	defer cancel()
 	if err := r.s.store.AddOutcomes(ctx, []advice.Outcome{row}, nil); err != nil {
-		r.skip(reviewSkipStore)
+		r.skip(rec.Kind, reviewSkipStore)
 		log.Warn("ai_advice.review: cannot record what a review would have done", zap.String("id", rec.ID), zap.Error(err))
 	}
 }
@@ -570,14 +663,29 @@ func (r *adviceReviewer) positions() ([]orders.AdvicePosition, bool) {
 	return out, err == nil
 }
 
-func (r *adviceReviewer) quoteOf(historyKey string) float64 {
+// fresh reads the exit price of an open position and the share of it still held, zeros when it is not open any more.
+func (r *adviceReviewer) fresh(historyKey string) (quote, held float64) {
 	open, _ := r.positions()
 	for _, p := range open {
 		if p.HistoryKey == historyKey {
-			return p.ExitQuote
+			return p.ExitQuote, float64(p.HeldSteps) / float64(p.EnteredSteps)
 		}
 	}
-	return 0
+	return 0, 0
+}
+
+// correctClock forgets the times taken under a clock that ran ahead, which would hold position reviews back until the
+// clock had caught up with them.
+func (r *adviceReviewer) correctClock(nowMS int64) {
+	if nowMS+advice.MaxClockLeadMS < r.lastTick {
+		clear(r.lots)
+		r.started = nowMS
+		r.mu.Lock()
+		clear(r.rates)
+		r.budgetUntil, r.restUntil = 0, 0
+		r.mu.Unlock()
+	}
+	r.lastTick = nowMS
 }
 
 // tick queues the positions that are due: at every exits_every after their entry, and once when they move against the
@@ -590,6 +698,7 @@ func (r *adviceReviewer) tick() {
 	}
 	policies := r.s.reviewPolicies()
 	now := r.s.clock()
+	r.correctClock(now)
 	alive := map[string]bool{}
 	sameSide := map[reviewRateKey]int{}
 	type due struct {
@@ -634,7 +743,7 @@ func (r *adviceReviewer) tick() {
 			lot.adverse, trigger = true, reviewTriggerAdverse
 		}
 		if d.tfMS < reviewMinTF.Milliseconds() {
-			r.skip(reviewSkipTF)
+			r.skip(advice.KindExit, reviewSkipTF)
 			continue
 		}
 		if day := now - now%adviceDayMS; lot.day != day {
@@ -643,7 +752,7 @@ func (r *adviceReviewer) tick() {
 		r.mu.Lock()
 		r.eligible++
 		if lot.today >= reviewLotPerDay {
-			r.skipped[reviewSkipRate]++
+			r.count(advice.KindExit, reviewSkipRate)
 			r.mu.Unlock()
 			continue
 		}
@@ -657,7 +766,7 @@ func (r *adviceReviewer) tick() {
 			lot.lastMS = now
 			lot.today++
 		default:
-			r.skipped[reviewSkipQueue]++
+			r.count(advice.KindExit, reviewSkipQueue)
 		}
 		r.mu.Unlock()
 	}
@@ -674,7 +783,14 @@ func (r *adviceReviewer) status(ctx context.Context, nowMS int64) *AdviceReviewS
 	out.Breaker, out.BreakerUntilMS = r.resting(nowMS)
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	r.sweep(nowMS)
 	out.Eligible, out.Asked, out.OK, out.Failed = r.eligible, r.asked, r.ok, r.failed
-	out.Skipped, out.LastError = maps.Clone(r.skipped), r.lastError
+	out.Skipped, out.SkippedByKind, out.LastError = map[string]int64{}, map[string]map[string]int64{}, r.lastError
+	for kind, reasons := range r.skipped {
+		out.SkippedByKind[string(kind)] = maps.Clone(reasons)
+		for reason, n := range reasons {
+			out.Skipped[reason] += n
+		}
+	}
 	return out
 }

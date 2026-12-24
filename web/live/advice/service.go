@@ -55,6 +55,8 @@ type Status struct {
 
 // Review is the state of the reviews of single orders since the start of the run. They are only recorded.
 type Review struct {
+	Unavailable                 string // why the reviewer could not be built
+	SkippedByKind               map[string]map[string]int64
 	Entries, Positions          bool
 	Usage, SharedUsage          llm.Usage // review budget of the current UTC day
 	UsageKnown                  bool

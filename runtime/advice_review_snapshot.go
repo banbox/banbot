@@ -7,6 +7,7 @@ import (
 	"maps"
 	"math"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -29,6 +30,8 @@ const (
 var reviewHigherTF = map[string]string{"5m": "1h", "10m": "1h", "15m": "1h", "30m": "4h", "1h": "4h", "2h": "1d", "4h": "1d"}
 
 var errReviewData = errors.New("no recent data or no usable price for a review")
+
+var errReviewPositions = errors.New("the open positions cannot be read for a review")
 
 // question is one review before it is asked.
 type question struct {
@@ -161,7 +164,14 @@ func (s *adviceSupervisor) entryQuestion(ctx context.Context, item reviewItem) (
 	if e.hasStop {
 		b.StopPrice = e.stop
 	}
+	// posture_ratio is what the real order has; what a shadow posture would have left is named apart
 	entry := map[string]any{"side": b.Side, "posture_ratio": e.ratio}
+	if e.hypothetical != nil {
+		entry["hypothetical_posture_ratio"] = *e.hypothetical
+	}
+	if e.noPosture {
+		entry["posture"] = "none"
+	}
 	if e.orderType >= 0 && e.orderType < len(core.OrderTypeEnums) && core.OrderTypeEnums[e.orderType] != "" {
 		entry["order_type"] = core.OrderTypeEnums[e.orderType]
 	}
@@ -180,10 +190,14 @@ func (s *adviceSupervisor) entryQuestion(ctx context.Context, item reviewItem) (
 		entry["trailing_callback_pct"] = e.callback
 	}
 	account, equity := s.reviewAccount()
-	held, _ := s.reviewer.positions()
+	held, readable := s.reviewer.positions()
+	if !readable {
+		return question{}, errReviewPositions
+	}
 	policies, same := s.reviewPolicies(), 0
 	for _, p := range held {
-		if policies[reviewJob{p.Strategy, p.SID, p.TimeFrame}] == (reviewAt{e.policy, e.instrument}) {
+		// the order under review may be filled by now
+		if strconv.FormatInt(p.OrderID, 10) != item.order.ID && policies[reviewJob{p.Strategy, p.SID, p.TimeFrame}] == (reviewAt{e.policy, e.instrument}) {
 			same++
 		}
 	}

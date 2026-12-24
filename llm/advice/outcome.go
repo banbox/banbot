@@ -34,7 +34,7 @@ type Outcome struct {
 	Hypothetical bool    `json:"hypothetical"`
 	// The fields below belong to the rows of reviews; AtMS is then when the answer became visible.
 	Trigger string  `json:"trigger,omitempty"` // entry | cadence | adverse; "" in the row of a posture
-	Quote   float64 `json:"quote,omitempty"`   // price an exit would have had when the question was asked, 0 = unknown
+	Quote   float64 `json:"quote,omitempty"`   // price an exit would have had when the answer arrived, 0 = unknown
 	Held    float64 `json:"held,omitempty"`    // share of the position still held then
 	OrderRef
 }

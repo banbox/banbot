@@ -451,7 +451,7 @@
                     "number",
                     "null"
                   ],
-                  "description": "Cost of reviews per day in USD, 0 = no limit; needs price_in and price_out of the model entry.",
+                  "description": "Cost of reviews per day in USD; omitted = 4 when the model entry has price_in and price_out (without them cost is unknown and there is no USD limit), 0 = no limit.",
                   "minimum": 0
                 }
               },
@@ -479,6 +479,13 @@
                 "null"
               ],
               "description": "Interval of asking about each open position, 15m to 24h, e.g. 4h; empty asks about none. A position that moves half way to its stop is asked about once more."
+            },
+            "model": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "description": "llm_models entry that answers reviews; empty uses ai_advice.model. A separate entry with a key of its own keeps reviews out of the rate limit and quota of the postures."
             }
           },
           "description": "Review of single orders of a dry_run: recorded and scored as hypothetical, never applied, whatever mode says.",

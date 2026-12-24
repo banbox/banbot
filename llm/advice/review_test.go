@@ -118,3 +118,21 @@ func TestOutcomeColumnsAreAdded(t *testing.T) {
 		t.Fatal("accepted")
 	}
 }
+
+// Position reviews and proposals count with entry reviews, in the kind and in what the store sums.
+func TestExitReviewsCountAsReviews(t *testing.T) {
+	s := openTestStore(t, "")
+	for i, kind := range []Kind{KindEntry, KindExit, KindPropose} {
+		if kind.Class() != BudgetReview {
+			t.Fatal(kind, kind.Class())
+		}
+		if err := s.Begin(bg, Record{ID: string(kind), Point: Point{Kind: kind}, AskedMS: int64(i + 1), Status: "pending", Charge: Usage{Calls: 1}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	review, err := s.ClassUsage(bg, BudgetReview, "", 0)
+	posture, err2 := s.ClassUsage(bg, BudgetPosture, "", 0)
+	if err != nil || err2 != nil || review.Calls != 3 || posture.Calls != 0 {
+		t.Fatal(review, posture, err, err2)
+	}
+}

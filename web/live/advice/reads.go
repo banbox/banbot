@@ -80,6 +80,7 @@ type statusOut struct {
 }
 
 type reviewPayload struct {
+	Unavailable    string           `json:"unavailable,omitempty" jsonschema:"why reviews could not start; postures run without them"`
 	Hypothetical   bool             `json:"hypothetical" jsonschema:"always true: a review changes no order"`
 	Entries        bool             `json:"entries"`
 	Positions      bool             `json:"positions"`
@@ -139,7 +140,7 @@ func (a *API) status(_ context.Context, account string, _ struct{}) (statusOut, 
 	out.SharedUsage = usagePayload{st.SharedUsage.Calls, st.SharedUsage.Tokens, st.SharedUsage.USD, st.UsageKnown}
 	out.Limits = limitsPayload{st.Limits.CallsPerDay, st.Limits.TokensPerDay, st.Limits.USDPerDay}
 	if r := st.Review; r != nil {
-		out.Review = &reviewPayload{Hypothetical: true, Entries: r.Entries, Positions: r.Positions,
+		out.Review = &reviewPayload{Hypothetical: true, Unavailable: safeText(r.Unavailable), Entries: r.Entries, Positions: r.Positions,
 			Usage:         usagePayload{r.Usage.Calls, r.Usage.Tokens, r.Usage.USD, r.UsageKnown},
 			SharedUsage:   usagePayload{r.SharedUsage.Calls, r.SharedUsage.Tokens, r.SharedUsage.USD, r.UsageKnown},
 			Limits:        limitsPayload{r.Limits.CallsPerDay, r.Limits.TokensPerDay, r.Limits.USDPerDay},

@@ -127,7 +127,8 @@ func TestValidateAdviceLive(t *testing.T) {
 			c.AIAdvice.Model, c.AIAdvice.Posture.Source, c.AIAdvice.Review.Entries = "", PosturePush, true
 		}},
 		{"review cost limit without prices", "price_in", func(c *Config) {
-			c.AIAdvice.Model, c.AIAdvice.Review.Entries, c.AIAdvice.Review.Budget.USDPerDay = "local", true, 1
+			one := 1.0
+			c.AIAdvice.Model, c.AIAdvice.Review.Entries, c.AIAdvice.Review.Budget.USDPerDay = "local", true, &one
 		}},
 		{"review needs a name in shadow", "name", func(c *Config) { c.Name, c.AIAdvice.Mode, c.AIAdvice.Review.Entries = "", AdviceShadow, true }},
 	} {
@@ -204,5 +205,25 @@ func TestNarrowAdvice(t *testing.T) {
 	}
 	if len(c.AIAdvice.Policies) != 2 {
 		t.Fatal("the full configuration changed")
+	}
+}
+
+func TestAIAdviceReviewModelAndCostDefault(t *testing.T) {
+	r := AIAdviceReview{Entries: true}
+	if got := r.Limits(); got != (ReviewLimits{150, 400_000, 4}) {
+		t.Fatalf("%+v", got)
+	}
+	zero := 0.0
+	r.Budget.USDPerDay = &zero
+	if got := r.Limits(); got.USD != 0 {
+		t.Fatalf("an explicit 0 is no limit: %+v", got)
+	}
+	a := &AIAdviceConfig{Model: "main"}
+	if a.ReviewModel() != "main" {
+		t.Fatal(a.ReviewModel())
+	}
+	a.Review.Model = "other"
+	if a.ReviewModel() != "other" {
+		t.Fatal(a.ReviewModel())
 	}
 }

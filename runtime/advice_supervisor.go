@@ -181,7 +181,8 @@ type adviceSupervisor struct {
 	gate      *adviceGate
 	snapshots *adviceSnapshots
 	rt        *Runtime
-	reviewer  *adviceReviewer // nil when ai_advice.review is off
+	reviewer  *adviceReviewer // nil when ai_advice.review is off or could not be built
+	reviewErr string          // why it could not be built
 
 	ctx    context.Context
 	cancel context.CancelFunc
@@ -200,6 +201,8 @@ type adviceSupervisor struct {
 	breakerUntil int64
 	failures     int
 	lastError    string
+	failing      map[string]bool // policies whose last question brought no posture
+	quotaUntil   int64           // the provider refused a call for its rate or quota
 }
 
 // bindAdviceService gives a dry_run trading runtime with ai_advice its service, and the strategies the gate that
@@ -268,7 +271,7 @@ func newAdviceSupervisor(rt *Runtime, cfg *config.Config, setup adviceSetup) (_ 
 	s := &adviceSupervisor{account: rt.defaultAccount, mode: cfg.AdviceMode(), source: a.PostureSource(), every: every, ttl: ttl, keep: a.OutcomeKeep(),
 		identity: adviceIdentity(cfg, rt.defaultAccount), retries: setup.retries, rt: rt,
 		budget: advice.Budget{CallsPerDay: limits.CallsPerDay, TokensPerDay: limits.TokensPerDay, USDPerDay: limits.USDPerDay},
-		clock:  setup.clock, gate: newAdviceGate(a, cfg.AdviceMode() == config.AdviceShadow)}
+		clock:  setup.clock, gate: newAdviceGate(a, cfg.AdviceMode() == config.AdviceShadow), failing: map[string]bool{}}
 	if s.clock == nil {
 		s.clock = rt.Clock.TimeMS
 	}
@@ -322,8 +325,12 @@ func newAdviceSupervisor(rt *Runtime, cfg *config.Config, setup adviceSetup) (_ 
 	if reviewBackend == nil {
 		reviewBackend = setup.backend
 	}
-	if s.reviewer, err = newAdviceReviewer(s, rt, cfg, reviewBackend); err != nil {
-		return nil, err
+	// reviews are an extra: whatever is wrong with them, the postures run
+	if reviewer, reviewErr := newAdviceReviewer(s, rt, cfg, reviewBackend); reviewErr != nil {
+		log.Error("ai_advice.review could not start, nothing is reviewed", zap.Error(reviewErr))
+		s.reviewErr = reviewErr.Error()
+	} else {
+		s.reviewer = reviewer
 	}
 	s.gate.review = s.reviewer
 	s.spawn("runtime.advice notes", func() { s.gate.work(s.ctx, s.store) })
@@ -617,11 +624,13 @@ func (s *adviceSupervisor) ask(policy string, nowMS int64) {
 	defer cancel()
 	rec, _ := s.engine.Ask(ctx, point, s.prompt, snapshot, advice.Bounds{}, deadline)
 	s.watchTokens(rec)
+	s.noteQuota(rec)
 	switch rec.Status {
 	case advice.StatusOK:
 		s.gate.publish(rec)
 		s.mu.Lock()
 		s.failures, s.lastError = 0, ""
+		delete(s.failing, policy)
 		s.mu.Unlock()
 	case advice.StatusOverBudget:
 		if !s.trip(rec) {
@@ -639,6 +648,7 @@ func (s *adviceSupervisor) failed(policy, code string) {
 	s.mu.Lock()
 	s.failures++
 	s.lastError = code
+	s.failing[policy] = true
 	n := s.failures
 	s.mu.Unlock()
 	log.Warn("ai_advice: no new posture, the last one runs out", zap.String("policy", policy), zap.String("cause", code), zap.Int("failures", n))
@@ -693,6 +703,8 @@ func (s *adviceSupervisor) Status() AdviceStatus {
 	out.ClockLeadMS = s.engine.ClockLeadMS()
 	if s.reviewer != nil {
 		out.Review = s.reviewer.status(ctx, now)
+	} else if s.reviewErr != "" {
+		out.Review = &AdviceReviewStatus{Unavailable: s.reviewErr, Skipped: map[string]int64{}}
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()

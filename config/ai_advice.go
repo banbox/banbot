@@ -41,14 +41,26 @@ const (
 	defaultAdviceCalls  = 200
 	defaultAdviceTokens = 300_000
 
-	defaultReviewCalls    = 150
-	defaultReviewTokens   = 400_000
+	defaultReviewCalls  = 150
+	defaultReviewTokens = 400_000
+	// defaultReviewUSD is what the default tokens cost at most at 2.5 / 10 USD per million input / output tokens.
+	defaultReviewUSD      = 4.0
 	defaultReviewDeadline = 20 * time.Second
 	minReviewDeadline     = 5 * time.Second
 	maxReviewDeadline     = time.Minute
 	minReviewExitsEvery   = 15 * time.Minute
 	maxReviewExitsEvery   = 24 * time.Hour
 )
+
+// ReviewLimits are the daily limits of reviews with their defaults; USD 0 is no limit.
+type ReviewLimits struct {
+	CallsPerDay  int
+	TokensPerDay int64
+	USD          float64
+}
+
+// ReviewModel is the llm_models entry that answers reviews.
+func (a *AIAdviceConfig) ReviewModel() string { return cmp.Or(a.Review.Model, a.Model) }
 
 // AdviceRetries is how many early retries follow a question that failed.
 const AdviceRetries = 3
@@ -76,14 +88,15 @@ type AIAdvicePosture struct {
 type AIAdviceReview struct {
 	Entries    bool                 `yaml:"entries,omitempty" mapstructure:"entries" doc:"true asks what it would do with every eligible new entry, after it became an order." doc_zh:"true 时对每笔符合条件的新开仓（已成为订单）询问模型会如何处理"`
 	ExitsEvery string               `yaml:"exits_every,omitempty" mapstructure:"exits_every" doc:"Interval of asking about each open position, 15m to 24h, e.g. 4h; empty asks about none. A position that moves half way to its stop is asked about once more." doc_zh:"逐个询问持仓的间隔，15m 到 24h，如 4h；为空则不询问。浮亏达到止损距离一半的持仓会额外询问一次"`
+	Model      string               `yaml:"model,omitempty" mapstructure:"model" doc:"llm_models entry that answers reviews; empty uses ai_advice.model. A separate entry with a key of its own keeps reviews out of the rate limit and quota of the postures." doc_zh:"回答复核的 llm_models 条目；留空沿用 ai_advice.model。使用带独立密钥的条目，复核就不占用姿态的速率限制与配额"`
 	Deadline   string               `yaml:"deadline,omitempty" mapstructure:"deadline" schema:"default=20s" doc:"Longest wait for an answer, 5s to 60s; for an entry never past the next close of its bar." doc_zh:"等待回答的最长时间，5s 到 60s；开仓复核不超过该 K 线的下一次收盘"`
 	Budget     AIAdviceReviewBudget `yaml:"budget,omitempty" mapstructure:"budget" doc:"Limits of one UTC day for reviews only; ai_advice.budget and these never count against each other." doc_zh:"仅用于复核的每个 UTC 日上限；与 ai_advice.budget 互不占用"`
 }
 
 type AIAdviceReviewBudget struct {
-	CallsPerDay  int     `yaml:"calls_per_day,omitempty" mapstructure:"calls_per_day" schema:"default=150 min=0" doc:"Review calls per day, for all accounts and bots of the data directory." doc_zh:"每日复核调用次数上限，由数据目录内全部账户与机器人合用"`
-	TokensPerDay int64   `yaml:"tokens_per_day,omitempty" mapstructure:"tokens_per_day" schema:"default=400000 min=0" doc:"Input and output tokens of reviews per day." doc_zh:"每日复核的输入与输出 token 上限"`
-	USDPerDay    float64 `yaml:"usd_per_day,omitempty" mapstructure:"usd_per_day" schema:"min=0" doc:"Cost of reviews per day in USD, 0 = no limit; needs price_in and price_out of the model entry." doc_zh:"每日复核美元费用上限，0 为不限；需要模型条目配置 price_in 与 price_out"`
+	CallsPerDay  int      `yaml:"calls_per_day,omitempty" mapstructure:"calls_per_day" schema:"default=150 min=0" doc:"Review calls per day, for all accounts and bots of the data directory." doc_zh:"每日复核调用次数上限，由数据目录内全部账户与机器人合用"`
+	TokensPerDay int64    `yaml:"tokens_per_day,omitempty" mapstructure:"tokens_per_day" schema:"default=400000 min=0" doc:"Input and output tokens of reviews per day." doc_zh:"每日复核的输入与输出 token 上限"`
+	USDPerDay    *float64 `yaml:"usd_per_day,omitempty" mapstructure:"usd_per_day" schema:"min=0" doc:"Cost of reviews per day in USD; omitted = 4 when the model entry has price_in and price_out (without them cost is unknown and there is no USD limit), 0 = no limit." doc_zh:"每日复核美元费用上限；省略时，模型条目配置了 price_in 与 price_out 则为 4（未配置则费用未知、不设美元上限），0 为不限"`
 }
 
 // Enabled reports whether single orders are reviewed.
@@ -110,14 +123,17 @@ func (r AIAdviceReview) Times() (deadline, exitsEvery time.Duration, err error) 
 }
 
 // Limits is budget with its defaults.
-func (r AIAdviceReview) Limits() AIAdviceReviewBudget {
-	b := r.Budget
-	b.CallsPerDay, b.TokensPerDay = cmp.Or(b.CallsPerDay, defaultReviewCalls), cmp.Or(b.TokensPerDay, defaultReviewTokens)
-	return b
+func (r AIAdviceReview) Limits() ReviewLimits {
+	out := ReviewLimits{CallsPerDay: cmp.Or(r.Budget.CallsPerDay, defaultReviewCalls), TokensPerDay: cmp.Or(r.Budget.TokensPerDay, defaultReviewTokens),
+		USD: defaultReviewUSD}
+	if r.Budget.USDPerDay != nil {
+		out.USD = *r.Budget.USDPerDay
+	}
+	return out
 }
 
 func (r AIAdviceReview) validate() error {
-	if b := r.Budget; b.CallsPerDay < 0 || b.TokensPerDay < 0 || !(b.USDPerDay >= 0) {
+	if b := r.Budget; b.CallsPerDay < 0 || b.TokensPerDay < 0 || b.USDPerDay != nil && !(*b.USDPerDay >= 0) {
 		return adviceIssue(CodeBelowMin, "review.budget", "limits must not be negative")
 	}
 	_, _, err := r.Times()
@@ -407,13 +423,19 @@ func (c *Config) validateAdviceReview() error {
 	if !r.Enabled() {
 		return nil
 	}
-	if err := c.validateAdviceModel(); err != nil {
-		return err
+	name, path := c.AIAdvice.ReviewModel(), "review.model"
+	if name == "" {
+		return adviceIssue(CodeRequired, "model", "name the llm_models entry that answers")
 	}
-	if r.Budget.USDPerDay > 0 {
-		if model, err := c.GetLLMModel(c.AIAdvice.Model); err != nil || !positive(model.PriceIn) || !positive(model.PriceOut) {
-			return adviceIssue(CodeRequired, "review.budget.usd_per_day", "needs price_in and price_out of llm_models.%s", c.AIAdvice.Model)
-		}
+	model, err := c.GetLLMModel(name)
+	if err != nil || model == nil {
+		return adviceIssue(CodeInvalidValue, path, "llm_models has no entry %q", name)
+	}
+	if keyless := (model.APIType == "" || model.APIType == "openai") && model.BaseURL != ""; model.APIKey == "" && !keyless {
+		return adviceIssue(CodeRequired, path, "llm_models.%s has no api_key", name)
+	}
+	if usd := r.Budget.USDPerDay; usd != nil && *usd > 0 && (!positive(model.PriceIn) || !positive(model.PriceOut)) {
+		return adviceIssue(CodeRequired, "review.budget.usd_per_day", "needs price_in and price_out of llm_models.%s", name)
 	}
 	if c.Unnamed() {
 		return NewIssue(CodeRequired, "name", "name: ai_advice.review needs a name for the bot: bots without one that use the same data directory and account name would mix their reviews")

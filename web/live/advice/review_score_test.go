@@ -33,7 +33,7 @@ func TestScoreEntryReviews(t *testing.T) {
 	records := []llm.Record{reviewRecord("a", llm.KindEntry), reviewRecord("b", llm.KindEntry), reviewRecord("c", llm.KindEntry), reviewRecord("d", llm.KindEntry)}
 	rows := []llm.Outcome{
 		reviewRow("a", llm.EffectBlocked, 0, 100, "1"), // answered before the fill at 500
-		reviewRow("b", llm.EffectReduced, 0.5, 600, "2"),
+		reviewRow("b", llm.EffectReduced, 0.5, 200, "2"),
 		reviewRow("c", llm.EffectStopMoved, 1, 100, "3"),
 		reviewRow("d", llm.EffectBlocked, 0, 100, "4"), // neither open nor closed
 	}
@@ -43,9 +43,9 @@ func TestScoreEntryReviews(t *testing.T) {
 	}
 	g := groups[0]
 	e := g.IfEnforced
-	if g.Entries != 4 || g.RefusedAfterGate != 1 || e.WouldBlock != 1 || e.WouldScale != 1 || e.Unchanged != 1 || e.Samples != 3 || e.Judged != 2 ||
+	if g.Entries != 4 || g.RefusedAfterGate != 1 || e.WouldBlock != 1 || e.WouldScale != 1 || e.Unchanged != 0 || e.Samples != 2 || e.Judged != 2 ||
 		e.MeanProfitRateDiff != nil || e.HitRate != nil || !e.Hypothetical || g.Review == nil || !g.Review.Hypothetical ||
-		g.Review.BeforeFill != 2 || g.Review.AfterFill != 1 || g.Review.WouldTighten != 1 || g.Followed.Samples != 0 {
+		g.Review.BeforeFill != 3 || g.Review.AfterFill != 0 || g.Review.WouldTighten != 1 || g.Followed.Samples != 0 {
 		t.Fatalf("%+v review %+v", g, g.Review)
 	}
 }
@@ -90,6 +90,6 @@ func TestScorePositionReviews(t *testing.T) {
 		add("r"+order, llm.EffectReduced, 0.5, 100, order, 96)
 	}
 	g = scoreRecords(records, rows, links{closed: closed, open: map[string]bool{}}, true)[0]
-	near(t, "diff", g.IfEnforced.MeanProfitRateDiff, 0.03)
-	near(t, "hit rate", g.IfEnforced.HitRate, 1)
+	near(t, "diff", g.Review.Triggers[0].MeanProfitRateDiff, 0.03)
+	near(t, "hit rate", g.Review.Triggers[0].HitRate, 1)
 }

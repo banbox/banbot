@@ -3,6 +3,7 @@ package advice
 import (
 	"cmp"
 	"context"
+	"maps"
 	"math"
 	"slices"
 	"strconv"
@@ -27,9 +28,11 @@ const scoreNote = "Descriptive figures of recorded decisions linked to closed or
 	"entries left alone are counted as unchanged and not judged. Entries under one posture are not independent of each other. " +
 	"if_enforced is hypothetical: what shadow decisions would have changed had they been applied, ignoring every knock-on effect. " +
 	"Neither is evidence of a benefit. Reviews of single orders are never applied, so their figures are all hypothetical: " +
-	"a veto or a smaller entry is taken from the realised result of the order, a reduction or exit of a position from the price when the review " +
-	"was answered against the average exit price, without fees; a tighter stop is only counted. Repeated reviews of a position count once, " +
-	"the first that would have acted."
+	"a veto or a smaller entry is taken from the realised result of the order, and only when it was answered before the fill; a reduction or " +
+	"exit of a position from the price when the review was answered against the average exit price, without fees, where a hit means that leaving " +
+	"then would have been better. Position reviews are told apart by what triggered them and never pooled: review.triggers has their figures. " +
+	"A tighter stop is only counted. Of the reviews of a position with one trigger, the first that would have acted counts. coverage says " +
+	"what was asked and left out, which decides which orders the figures are about."
 
 type scoreIn struct {
 	Kind   string `json:"kind,omitempty" query:"kind" validate:"omitempty,oneof=posture entry_review exit_review entry_proposal"`
@@ -47,6 +50,8 @@ type scoreOut struct {
 	Truncated        bool         `json:"truncated" jsonschema:"only the newest decisions or entries of the range were read; narrow it"`
 	Groups           []scoreGroup `json:"groups"`
 	Note             string       `json:"note,omitempty"`
+	// Coverage says how much of the reviews of each kind was asked and answered, and what was left out.
+	Coverage []reviewCoverage `json:"coverage,omitempty"`
 }
 
 type scoreGroup struct {
@@ -72,6 +77,24 @@ type scoreGroup struct {
 	Review *reviewScore `json:"review,omitempty"`
 }
 
+type reviewCoverage struct {
+	Kind     string           `json:"kind"`
+	Asked    int              `json:"asked" jsonschema:"recorded calls of the range"`
+	Answered int              `json:"answered" jsonschema:"calls with a usable answer"`
+	Timeout  int              `json:"timeout"`
+	Failed   int              `json:"failed" jsonschema:"errors, refusals and unusable answers"`
+	Skipped  map[string]int64 `json:"skipped" jsonschema:"left out without an answer, by reason, since the start of the run"`
+}
+
+// reviewTrigger are the figures of the position reviews with one trigger.
+type reviewTrigger struct {
+	Trigger            string   `json:"trigger" jsonschema:"cadence or adverse; adverse ones are asked about losing positions only"`
+	Samples            int      `json:"samples"`
+	Judged             int      `json:"judged" jsonschema:"reductions and exits with a difference: a hit when leaving at the answer was better"`
+	MeanProfitRateDiff *float64 `json:"mean_profit_rate_diff,omitempty"`
+	rates
+}
+
 type reviewScore struct {
 	Hypothetical bool `json:"hypothetical"`
 	BeforeFill   int  `json:"before_fill" jsonschema:"entry reviews of closed orders answered before the order filled"`
@@ -79,7 +102,9 @@ type reviewScore struct {
 	WouldTighten int  `json:"would_tighten" jsonschema:"suggested a closer stop; counted only"`
 	WouldReduce  int  `json:"would_reduce" jsonschema:"positions a review would have reduced"`
 	WouldExit    int  `json:"would_exit" jsonschema:"positions a review would have closed"`
-	Repeated     int  `json:"repeated" jsonschema:"further reviews of a position, which are not counted"`
+	Repeated     int  `json:"repeated" jsonschema:"further reviews of a position with the same trigger, which are not counted"`
+	// Triggers holds the rates of position reviews, which the group as a whole has none of.
+	Triggers []reviewTrigger `json:"triggers,omitempty"`
 }
 
 // rates are taken from the judged samples and present from minSamples of them on.
@@ -137,15 +162,10 @@ type tally struct {
 // restricted the order was right when the order lost, so its profit counts the other way round; one that left the order
 // alone says nothing that could be right or wrong.
 func (t *tally) add(scale, confidence float64, od *ormo.InOutOrder, sizeDiff float64) {
-	t.addDiff(scale, confidence, od, (scale-1)*od.ProfitRate, sizeDiff)
-}
-
-// addDiff is add with the change of the profit rate given, for a decision that does not work through the size.
-func (t *tally) addDiff(scale, confidence float64, od *ormo.InOutOrder, rateDiff, sizeDiff float64) {
 	t.samples++
 	t.rate += od.ProfitRate
 	t.amount += od.Profit
-	t.rateDiff += rateDiff
+	t.rateDiff += (scale - 1) * od.ProfitRate
 	t.sizeDiff += sizeDiff
 	if scale < 1 {
 		t.judged = append(t.judged, llm.Scored{Confidence: confidence, PnL: -od.Profit})
@@ -207,6 +227,7 @@ type scoring struct {
 	links
 	groups       map[groupKey]*scoreGroup
 	follow, hypo map[groupKey]*tally
+	triggers     map[groupKey]map[string]*tally // of position reviews
 }
 
 func (s *scoring) group(r llm.Record) (groupKey, *scoreGroup) {
@@ -283,18 +304,27 @@ func (s *scoring) entry(r llm.Record, o llm.Outcome) {
 // entryReview judges the review of one entry through its own row, like an entry a shadow posture decided.
 func (s *scoring) entryReview(r llm.Record, o llm.Outcome) {
 	_, g := s.group(r)
-	s.entry(r, o)
 	od := s.closed[historyRef(o.OrderRef)]
 	if o.OrderRef == (llm.OrderRef{}) || od == nil {
+		s.entry(r, o)
 		return
 	}
-	if od.RealEnterMS() >= o.AtMS {
-		g.Review.BeforeFill++
-	} else {
+	// after the fill nothing is left of the choice the review was asked about, and after the exit of no choice at all
+	late := od.RealEnterMS() < o.AtMS || od.ExitAt <= o.AtMS
+	if late {
 		g.Review.AfterFill++
+	} else {
+		g.Review.BeforeFill++
 	}
-	if o.Act == llm.EffectStopMoved {
+	switch {
+	case o.Act == llm.EffectStopMoved: // counted only, as for positions
+		g.Entries++
 		g.Review.WouldTighten++
+	case late:
+		g.Entries++
+		g.Unscored++
+	default:
+		s.entry(r, o)
 	}
 }
 
@@ -306,13 +336,13 @@ type reviewedLot struct {
 }
 
 type lotKey struct {
-	group groupKey
-	order string
+	group          groupKey
+	order, trigger string
 }
 
 func (s *scoring) keepFirst(lots map[lotKey]*reviewedLot, r llm.Record, o llm.Outcome) {
 	key, _ := s.group(r)
-	k := lotKey{key, historyRef(o.OrderRef)}
+	k := lotKey{key, historyRef(o.OrderRef), o.Trigger}
 	lot := lots[k]
 	if lot == nil {
 		lots[k] = &reviewedLot{r, o, 1}
@@ -326,7 +356,8 @@ func (s *scoring) keepFirst(lots map[lotKey]*reviewedLot, r llm.Record, o llm.Ou
 }
 
 // position judges what the review of a position would have done. A reduction or exit is taken at the price of the
-// time of the answer against the average exit of the order; the path a tighter stop would have met is not simulated.
+// time of the answer against the average exit of the order: it was right when leaving then would have been better. The
+// path a tighter stop would have met is not simulated.
 func (s *scoring) position(lot *reviewedLot) {
 	r, o := lot.record, lot.row
 	key, g := s.group(r)
@@ -344,19 +375,19 @@ func (s *scoring) position(lot *reviewedLot) {
 		g.RefusedAfterGate++
 		return
 	}
-	confidence := answerOf(r).Confidence
 	// an order that had closed when the answer came is one nothing could be done about
 	usable := finite(od.Profit) && finite(od.ProfitRate) && od.ExitAt > o.AtMS
+	diff := 0.0
 	switch o.Act {
 	case llm.EffectStopMoved:
 		g.Review.WouldTighten++
 		return
 	case llm.EffectPassed:
-		if usable {
-			g.IfEnforced.Unchanged++
-			s.hypo[key].add(1, confidence, od, 0)
+		if !usable {
+			g.Unscored++
 			return
 		}
+		g.IfEnforced.Unchanged++
 	case llm.EffectReduced, llm.EffectExited:
 		if o.Act == llm.EffectExited {
 			g.Review.WouldExit++
@@ -364,23 +395,39 @@ func (s *scoring) position(lot *reviewedLot) {
 			g.Review.WouldReduce++
 		}
 		// an average exit that includes a part closed before the review would be no comparison
-		if usable && o.Held > 1-1e-9 && o.Quote > 0 && od.Enter != nil && od.Enter.Average > 0 && od.Exit != nil && od.Exit.Average > 0 {
-			dir := 1.0
-			if od.Short {
-				dir = -1
-			}
-			diff := o.Ratio * dir * (o.Quote - od.Exit.Average) / od.Enter.Average
-			s.hypo[key].addDiff(1-o.Ratio, confidence, od, diff, 0)
+		if !usable || o.Held <= 1-1e-9 || o.Quote <= 0 || od.Enter == nil || od.Enter.Average <= 0 || od.Exit == nil || od.Exit.Average <= 0 {
+			g.Unscored++
 			return
 		}
+		dir := 1.0
+		if od.Short {
+			dir = -1
+		}
+		diff = o.Ratio * dir * (o.Quote - od.Exit.Average) / od.Enter.Average
+	default:
+		g.Unscored++
+		return
 	}
-	g.Unscored++
+	if s.triggers[key] == nil {
+		s.triggers[key] = map[string]*tally{}
+	}
+	if s.triggers[key][o.Trigger] == nil {
+		s.triggers[key][o.Trigger] = &tally{}
+	}
+	for _, t := range []*tally{s.hypo[key], s.triggers[key][o.Trigger]} {
+		t.samples++
+		t.rateDiff += diff
+		if diff != 0 {
+			t.judged = append(t.judged, llm.Scored{Confidence: answerOf(r).Confidence, PnL: diff})
+		}
+	}
 }
 
 // scoreRecords links ok records to closed orders and groups them by model and prompt: a posture through the entries it
 // decided (outcomes), any other decision through its own order.
 func scoreRecords(records []llm.Record, outcomes []llm.Outcome, to links, share bool) []scoreGroup {
-	s := &scoring{links: to, groups: map[groupKey]*scoreGroup{}, follow: map[groupKey]*tally{}, hypo: map[groupKey]*tally{}}
+	s := &scoring{links: to, groups: map[groupKey]*scoreGroup{}, follow: map[groupKey]*tally{}, hypo: map[groupKey]*tally{},
+		triggers: map[groupKey]map[string]*tally{}}
 	byRecord := map[string][]llm.Outcome{}
 	for _, o := range outcomes {
 		byRecord[o.RecordID] = append(byRecord[o.RecordID], o)
@@ -430,8 +477,15 @@ func (s *scoring) report(share bool) []scoreGroup {
 		g.Followed.MeanProfitRateDiff, g.Followed.ProfitDiff = f.mean(f.rateDiff, f.sizeDiff, share)
 		g.IfEnforced.Samples, g.IfEnforced.Judged, g.IfEnforced.rates = h.samples, len(h.judged), h.rates()
 		g.IfEnforced.MeanProfitRateDiff, g.IfEnforced.ProfitDiff = h.mean(h.rateDiff, h.sizeDiff, share)
-		if g.PromptID == string(llm.KindExit) { // an exit has no size to take an amount from
-			g.IfEnforced.ProfitDiff = nil
+		if g.PromptID == string(llm.KindExit) {
+			// cadence and adverse reviews are different samples: the group has counts only, and no amount
+			g.IfEnforced.rates, g.IfEnforced.MeanProfitRateDiff, g.IfEnforced.ProfitDiff = rates{}, nil, nil
+			for _, trigger := range slices.Sorted(maps.Keys(s.triggers[key])) {
+				t := s.triggers[key][trigger]
+				row := reviewTrigger{Trigger: trigger, Samples: t.samples, Judged: len(t.judged), rates: t.rates()}
+				row.MeanProfitRateDiff, _ = t.mean(t.rateDiff, 0, false)
+				g.Review.Triggers = append(g.Review.Triggers, row)
+			}
 		}
 		out = append(out, *g)
 	}
@@ -524,35 +578,14 @@ func (a *API) score(ctx context.Context, account string, in scoreIn) (scoreOut, 
 	if err != nil {
 		return out, err
 	}
-	// each kind has limits of its own: reviews, which are many, must not push postures out of their score
-	kinds := []llm.Kind{llm.Kind(in.Kind)}
-	if in.Kind == "" {
-		kinds = []llm.Kind{llm.KindPosture, llm.KindEntry, llm.KindExit, llm.KindPropose}
+	found, outcomes, truncated, err := loadScored(ctx, svc, store, account, in, maxScored, maxOutcomes)
+	if err != nil {
+		return out, err
 	}
-	var found []llm.Record
-	var outcomes []llm.Outcome
-	for _, kind := range kinds {
-		part, err := records(ctx, svc, account, llm.Query{Kind: kind, Status: llm.StatusOK, FromMS: in.FromMS, ToMS: in.ToMS, Newest: true, Limit: maxScored + 1})
-		if err != nil {
-			return out, err
-		}
-		if len(part) == 0 {
-			continue
-		}
-		if len(part) > maxScored {
-			part, out.Truncated = part[:maxScored], true
-		}
-		rows, err := store.Outcomes(ctx, llm.Query{Kind: kind, Status: llm.StatusOK, Account: account, Identity: svc.Identity(),
-			FromMS: in.FromMS, ToMS: in.ToMS, Newest: true, Limit: maxScored}, maxOutcomes+1)
-		if err != nil {
-			return out, unavailable("the decision store cannot be read")
-		}
-		if len(rows) > maxOutcomes {
-			rows, out.Truncated = rows[:maxOutcomes], true
-		}
-		found, outcomes = append(found, part...), append(outcomes, rows...)
+	out.Truncated, out.Decisions = truncated, len(found)
+	if out.Coverage, err = coverage(ctx, svc, account, in); err != nil {
+		return out, err
 	}
-	out.Decisions = len(found)
 	to := links{keptSince: a.outcomesSince()}
 	// an order closes after the decision about it was asked, so older exits cannot be linked
 	if len(found) > 0 && (slices.ContainsFunc(found, func(r llm.Record) bool { return r.OrderID != "" }) ||
@@ -567,5 +600,73 @@ func (a *API) score(ctx context.Context, account string, in scoreIn) (scoreOut, 
 		}
 	}
 	out.Groups = scoreRecords(found, outcomes, to, out.ShareAccountData)
+	return out, nil
+}
+
+// loadScored reads the ok records and the outcomes a score is taken from. Each kind has limits of its own: reviews,
+// which are many, must not push postures out of their score.
+func loadScored(ctx context.Context, svc Service, store llm.Store, account string, in scoreIn, maxRecords, maxRows int) (found []llm.Record,
+	outcomes []llm.Outcome, truncated bool, err error) {
+	kinds := []llm.Kind{llm.Kind(in.Kind)}
+	if in.Kind == "" {
+		kinds = []llm.Kind{llm.KindPosture, llm.KindEntry, llm.KindExit, llm.KindPropose}
+	}
+	for _, kind := range kinds {
+		part, err := records(ctx, svc, account, llm.Query{Kind: kind, Status: llm.StatusOK, FromMS: in.FromMS, ToMS: in.ToMS, Newest: true, Limit: maxRecords + 1})
+		if err != nil {
+			return nil, nil, false, err
+		}
+		if len(part) == 0 {
+			continue
+		}
+		if len(part) > maxRecords {
+			part, truncated = part[:maxRecords], true
+		}
+		rows, err := store.Outcomes(ctx, llm.Query{Kind: kind, Status: llm.StatusOK, Account: account, Identity: svc.Identity(),
+			FromMS: in.FromMS, ToMS: in.ToMS, Newest: true, Limit: maxRecords}, maxRows+1)
+		if err != nil {
+			return nil, nil, false, unavailable("the decision store cannot be read")
+		}
+		if len(rows) > maxRows {
+			rows, truncated = rows[:maxRows], true
+		}
+		found, outcomes = append(found, part...), append(outcomes, rows...)
+	}
+	return found, outcomes, truncated, nil
+}
+
+// coverage counts the calls of reviews by how they ended and adds what the run left out, for each kind of review.
+func coverage(ctx context.Context, svc Service, account string, in scoreIn) ([]reviewCoverage, error) {
+	review := svc.Status().Review
+	var out []reviewCoverage
+	for _, kind := range []llm.Kind{llm.KindEntry, llm.KindExit} {
+		if in.Kind != "" && in.Kind != string(kind) {
+			continue
+		}
+		recs, err := records(ctx, svc, account, llm.Query{Kind: kind, FromMS: in.FromMS, ToMS: in.ToMS, Newest: true, Limit: maxScored})
+		if err != nil {
+			return nil, err
+		}
+		c := reviewCoverage{Kind: string(kind), Skipped: map[string]int64{}}
+		for _, r := range recs {
+			switch r.Status {
+			case llm.StatusOverBudget: // never asked; among the skipped
+				continue
+			case llm.StatusOK:
+				c.Answered++
+			case llm.StatusTimeout:
+				c.Timeout++
+			case llm.StatusError, llm.StatusInvalid, llm.StatusRefused:
+				c.Failed++
+			}
+			c.Asked++
+		}
+		if review != nil {
+			maps.Copy(c.Skipped, review.SkippedByKind[string(kind)])
+		}
+		if c.Asked > 0 || len(c.Skipped) > 0 {
+			out = append(out, c)
+		}
+	}
 	return out, nil
 }

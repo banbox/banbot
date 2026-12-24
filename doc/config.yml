@@ -450,11 +450,12 @@ llm_models:  # 浏览器助手使用的模型，按键排序选用首个；仅�
 #   review:  # 逐单复核（仅 dry_run）：只记录与打分“假设会怎么做”，任何 mode 下都不改订单；默认关闭，开启时 bot 需要 name
 #     entries: false  # 对每笔符合条件的新开仓询问
 #     exits_every: ""  # 持仓复核间隔，15m 到 24h，如 4h；为空不询问
+#     model: ""  # 回答复核的 llm_models 条目，空则沿用 model；独立密钥可不占用姿态的配额
 #     deadline: 20s  # 等待回答的最长时间，5s 到 60s
 #     budget:  # 复核独立的每日上限，与下面的 budget 互不占用
 #       calls_per_day: 150
 #       tokens_per_day: 400000
-#       usd_per_day: 0  # 0 为不限；需要 price_in 与 price_out
+#       usd_per_day: 4  # 默认 4（模型条目无 price_in 与 price_out 时不设）；0 为不限
 #   budget:  # 每个 UTC 日的上限，共用数据目录的账户合计
 #     calls_per_day: 200
 #     tokens_per_day: 300000

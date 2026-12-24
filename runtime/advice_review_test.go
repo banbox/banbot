@@ -45,6 +45,7 @@ func byKind(model *scriptedModel, entry, exit string) func(context.Context) (adv
 func reviewing(change func(*config.AIAdviceConfig)) func(*config.AIAdviceConfig) {
 	return func(a *config.AIAdviceConfig) {
 		a.Review = config.AIAdviceReview{Entries: true, ExitsEvery: "1h"}
+		a.Posture.TTL = "24h" // reviews stand down while a policy has no posture
 		if change != nil {
 			change(a)
 		}
@@ -287,16 +288,27 @@ func TestAdviceReviewNeverHoldsUpTrading(t *testing.T) {
 		<-release
 		return advice.Reply{}, ctx.Err()
 	})
-	start := time.Now()
-	const total = reviewQueue + 20
-	for i := range total {
-		ask := engine.AdviceAsk{AdviceSubject: engine.AdviceSubject{Policy: "legacy", Instrument: fmt.Sprint("observer_linear@", i), TimeFrame: "1h", NowMS: x.now}}
+	x.tick(t)
+	one := func(i int) {
 		id := fmt.Sprint("e", i)
-		x.s.reviewer.name(id, ask, &strat.EnterReq{Tag: "t"}, strat.AdviceGate{Act: strat.AdvicePass, Ratio: 1})
+		ask := engine.AdviceAsk{AdviceSubject: engine.AdviceSubject{Policy: "legacy", Instrument: fmt.Sprint("observer_linear@", i), TimeFrame: "1h", NowMS: x.now}}
+		x.s.reviewer.name(id, ask, &strat.EnterReq{Tag: "t"}, strat.AdviceGate{Act: strat.AdvicePass, Ratio: 1}, true)
 		x.s.gate.EntryOrdered(id, int64(i), "k")
 	}
+	// every worker hangs on a call before the queue is filled
+	for i := range reviewWorkers {
+		x.s.reviewer.name(fmt.Sprint("w", i), engine.AdviceAsk{AdviceSubject: engine.AdviceSubject{Policy: "legacy", Instrument: "observer_linear@BTC",
+			TimeFrame: "1h", NowMS: x.now}, Short: i == 1, AdviceEntry: strat.AdviceEntry{Price: 100}}, &strat.EnterReq{Tag: "t"}, strat.AdviceGate{Act: strat.AdvicePass, Ratio: 1}, true)
+		x.s.reviewer.ordered(fmt.Sprint("w", i), advice.OrderRef{ID: "1", HistoryKey: "k"})
+	}
+	waitFor(t, "both workers to hang", 10*time.Second, func() bool { return model.calls() == reviewWorkers })
+	start := time.Now()
+	const extra = 20
+	for i := range reviewQueue + extra {
+		one(i)
+	}
 	for i := range reviewNamed + 5 {
-		x.s.reviewer.name(fmt.Sprint("n", i), engine.AdviceAsk{AdviceSubject: engine.AdviceSubject{Policy: "legacy", TimeFrame: "1h", NowMS: x.now}}, &strat.EnterReq{}, strat.AdviceGate{Act: strat.AdvicePass})
+		x.s.reviewer.name(fmt.Sprint("n", i), engine.AdviceAsk{AdviceSubject: engine.AdviceSubject{Policy: "legacy", TimeFrame: "1h", NowMS: x.now}}, &strat.EnterReq{}, strat.AdviceGate{Act: strat.AdvicePass}, true)
 	}
 	x.s.reviewer.poke()
 	x.s.reviewer.poke()
@@ -304,7 +316,7 @@ func TestAdviceReviewNeverHoldsUpTrading(t *testing.T) {
 		t.Fatalf("took %v", took)
 	}
 	st := x.reviewStatus(t)
-	if st.Eligible != total || st.Skipped[reviewSkipQueue] < int64(total-reviewQueue-reviewWorkers)+5 {
+	if st.Eligible != reviewWorkers+reviewQueue+extra || st.Skipped[reviewSkipQueue] != extra+5 {
 		t.Fatalf("%+v", st)
 	}
 	done := make(chan struct{})
@@ -335,7 +347,7 @@ func TestAdviceReviewEligibility(t *testing.T) {
 	} {
 		before := x.reviewStatus(t)
 		id := fmt.Sprint("e", i)
-		x.s.reviewer.name(id, engine.AdviceAsk{AdviceSubject: engine.AdviceSubject{Policy: "legacy", Instrument: c.instrument, TimeFrame: c.tf, DecisionTF: c.decision, NowMS: x.now}}, &strat.EnterReq{}, c.gate)
+		x.s.reviewer.name(id, engine.AdviceAsk{AdviceSubject: engine.AdviceSubject{Policy: "legacy", Instrument: c.instrument, TimeFrame: c.tf, DecisionTF: c.decision, NowMS: x.now}}, &strat.EnterReq{}, c.gate, true)
 		x.s.reviewer.ordered(id, advice.OrderRef{ID: "1", HistoryKey: "k"})
 		after := x.reviewStatus(t)
 		if c.skip != "" && after.Skipped[c.skip] != before.Skipped[c.skip]+1 || c.skip == "" && after.Eligible != before.Eligible+1 {

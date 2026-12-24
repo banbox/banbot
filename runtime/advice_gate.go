@@ -149,9 +149,14 @@ func (g *adviceGate) GateEntry(ask engine.AdviceAsk, req *strat.EnterReq) strat.
 		gate.RecordID = rec.ID
 		gate.EntryID = g.noteEntry(ask, rec, gate, act)
 		pass.EntryID = gate.EntryID
-		if g.review != nil {
-			g.review.name(gate.EntryID, ask, req, gate)
+	}
+	if g.review != nil && g.review.cfg.Entries {
+		// an entry that goes on without a posture is reviewed all the same
+		if gate.EntryID == "" && (g.shadow || gate.Act != strat.AdviceBlock) {
+			gate.EntryID = g.entryID()
+			pass.EntryID = gate.EntryID
 		}
+		g.review.name(gate.EntryID, ask, req, gate, rec.ID != "")
 	}
 	if g.shadow {
 		return pass
@@ -161,11 +166,13 @@ func (g *adviceGate) GateEntry(ask engine.AdviceAsk, req *strat.EnterReq) strat.
 
 // noteEntry queues the outcome of an entry a posture decided and returns the ID it is stored under.
 func (g *adviceGate) noteEntry(ask engine.AdviceAsk, rec advice.Record, gate strat.AdviceGate, act advice.Effect) string {
-	id := g.run + "-" + strconv.FormatUint(g.entries.Add(1), 36)
+	id := g.entryID()
 	g.note(adviceNote{outcome: &advice.Outcome{ID: id, RecordID: rec.ID, AtMS: ask.NowMS, Instrument: ask.Instrument, Side: advice.SideOf(ask.Short),
 		Act: act, Ratio: gate.Ratio, Reason: gate.Reason, Hypothetical: g.shadow}})
 	return id
 }
+
+func (g *adviceGate) entryID() string { return g.run + "-" + strconv.FormatUint(g.entries.Add(1), 36) }
 
 // EntryOrdered notes the order an entry became. A lost note leaves the outcome without an order and nothing else.
 func (g *adviceGate) EntryOrdered(entryID string, orderID int64, historyKey string) {
