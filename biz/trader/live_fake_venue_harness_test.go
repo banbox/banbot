@@ -701,6 +701,8 @@ type fvWorld struct {
 	specs   []fvAccountSpec
 	funded  map[string]bool
 	loc     *time.Location
+	// wrapPort, when set, wraps the Hub port each account's robot talks to (fault injection)
+	wrapPort func(exacct.HubPort) exacct.HubPort
 	// guard is the submit policy of every account (zero = defaults)
 	guard exacct.SubmitGuardConfig
 	// us switches the world to the US equity profile (underlying, options, bond): see fvUSProfile
@@ -1249,6 +1251,9 @@ func (rt *fvRuntime) startAccount(spec fvAccountSpec, base *biz.RuntimeDeps) *fv
 		Risk:       risk}
 	a.bridge = &biz.HubOrderBridgeConfig{Client: a.hub.Port(), Account: a.key, Bridge: bridge, WriterID: "fv-" + spec.Name,
 		StatePath: filepath.Join(dir, "robot", "hub.json"), LocalAccount: true}
+	if w.wrapPort != nil {
+		a.bridge.Client = w.wrapPort(a.bridge.Client)
+	}
 	own := *base
 	a.deps = &own
 	a.deps.SharedExecution = a.borrow

@@ -354,7 +354,8 @@ func (s *SharedAccount) ApplyPendingCommand(ctx context.Context, c PendingComman
 }
 
 // replayPendingCommand answers a retry of an accepted command: only the latest immutable plan may resume
-// sends; a newer autonomous tick or revision has already carried or replaced the old allocation.
+// sends; a newer autonomous tick or revision has already carried or replaced the old allocation. A retried entry
+// whose signal went stale resumes nothing: it is confirmed as accepted and no order of it is transmitted now.
 func (s *SharedAccount) replayPendingCommand(ctx context.Context, c PendingCommand, receiptName string, hash [32]byte, now int64) (int64, bool, error) {
 	body, err := s.AccountStore.StrategyCheckpoint(ctx, c.Strategy, receiptName)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -374,7 +375,7 @@ func (s *SharedAccount) replayPendingCommand(ctx context.Context, c PendingComma
 	if err != nil {
 		return 0, true, err
 	}
-	if latest.ID != receipt.PlanID {
+	if latest.ID != receipt.PlanID || c.Create != nil && c.Metadata != nil && StaleEntry(c.Metadata, now) {
 		return receipt.Revision, true, nil
 	}
 	if !s.Ready {

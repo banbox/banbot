@@ -107,3 +107,29 @@ func TestMarketStreamDegradesThroughTransportFaults(t *testing.T) {
 		})
 	}
 }
+
+type fixedTicker struct {
+	faultyMarketExchange
+	ticker banexg.Ticker
+}
+
+func (e *fixedTicker) FetchTicker(symbol string, _ map[string]any) (*banexg.Ticker, *errs.Error) {
+	ticker := e.ticker
+	ticker.Symbol = symbol
+	return &ticker, nil
+}
+
+// The fallback never prices from a ticker without a time, older than the quote TTL, or without a usable price.
+func TestMarketStreamTickerFallbackRefusesStaleOrEmptyPrices(t *testing.T) {
+	now := time.Now().UnixMilli()
+	for name, ticker := range map[string]banexg.Ticker{
+		"no time":  {Last: 90},
+		"expired":  {Last: 90, TimeStamp: now - 2000},
+		"no price": {TimeStamp: now},
+	} {
+		run := &marketRun{ctx: context.Background(), ttl: time.Second, exchange: &fixedTicker{ticker: ticker}}
+		if q, ok := run.fallbackQuote("BTC/USDT:USDT"); ok {
+			t.Errorf("%s: priced %+v", name, q)
+		}
+	}
+}

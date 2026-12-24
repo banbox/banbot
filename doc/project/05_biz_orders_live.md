@@ -198,8 +198,10 @@
     - 错误类别不丢失：Hub 失败只跨边界传 banexg 错误码（响应头 `Ban-Hub-Failure-Code`，`account.HubFailure`）；`ts_types.go:tsBridgeError` 保留该码，只有请求/配置本身错误（`hubConfigError`）才是 `ErrBadConfig`。
     - 后台读（快照、`poll`、行情 bar 上报、`BindJobs` 首次拉取）失败即告警重试，持续 1 分钟记一次 Error（`ts_degrade.go:hubOutage`），不写 `LastError`。
     - 入场：冻结命令之前读不到盘口/账户（含只有 ticker 兜底价）时拒绝该入场（`refuseStaleEntryLocked`，拒单原因 `account_not_ready`，返回无错误）；冻结之后的失败按原命令身份重发，不盲目新发订单。
-    - `ProcessOrders` 中某个请求遇到瞬时失败不阻挡队列里后续请求（出场不因入场失败而延迟）；`biz/trader.Trader.tolerate` 在实盘/模拟盘清除数据回调里的瞬时失败。配置风格为限价的出场读不到价格时改为市价（`marketExitWithoutPrice`）。
-    - 冻结命令发送（`sendLocked`）由 `retryHub` 按 1s 起翻倍、上限 30s 退避；改单仍按 `hubEditAttempts` 限次丢弃。持续失败 1 分钟记一次 Error 并置 `hub_degraded` 状态（后台读同此，`botstatus`），恢复时解除。
+    - 发送通道（`ts_order_send.go:nextCommandLocked`）：每个策略一条通道，策略之间互不等待（owner 只要求单个策略的序号递增）。通道内按序号发送；只有发送已经失败（以及排在其后）的命令可以被等级更高的命令越过：时序出场 > 改单/止损/撤单 > 入场。因此持续失败的入场不会拖住任何出场、止损与撤单；失败的出场不会被任何命令越过，也不会有新入场越过它。越过即意味着被越过的入场序号低于 owner 已接受的序号，owner 不会再接受它。梯形止盈/OCO 后续命令直接发送，因此本策略有未发出的出场、改单或首次入场时推迟到下一轮（`freezeFollowupLocked`）。
+    - 失败入场的归宿（`confirmEntry`）：仅当信号未过期（`account.StaleEntry`：超过 max(2×周期, 2 分钟)）且 owner 的策略序号未超过它时按原身份重发；否则不再发送，改读 owner 状态（投影、挂单簿、账户 lot）：owner 持有该 lot 则记为已接受（由 owner 按 client order id 对账），否则以 `stale_entry` 拒单结束该入场。过期但尚无更高序号被接受时，再等一个 Hub 调用超时（30s）才认定缺失。owner 侧对已接受入场的过期重放不再恢复发送（`replayPendingCommand`）。出场按 owner 实际持有的 lot 定量，从未成交或从未建立的入场不会产生出场单。
+    - `ProcessOrders` 中某个请求遇到瞬时失败不阻挡队列里后续请求；`biz/trader.Trader.tolerate` 在实盘/模拟盘清除数据回调里的瞬时失败。配置风格为限价的出场读不到价格时改为市价（`marketExitWithoutPrice`）。
+    - 发送协程每次只尝试一次，失败的命令按 1s 起翻倍、上限 30s 退避后重发（`afterSendLocked`）；改单仍按 `hubEditAttempts` 限次丢弃。启动时的 `ResumeCommands` 按同样的通道各尝试一次，不阻塞启动；只有同步桥（`SyncSend`，回放与测试）在调用内用 `retryHub` 等待。持续失败 1 分钟记一次 Error 并置 `hub_degraded` 状态（后台读同此，`botstatus`），恢复时解除。
     - 改单前读不到 owner 的挂单定义或账户（什么都没冻结）时，按请求时的值另行重试（`ts_edit_retry.go`，1s 起、约两分钟），同一订单同类的更新改单取代它；止损/止盈最终未生效（含发送三次后丢弃）记 Error 并置 `stop_edit_failed` 状态，owner 原有保护继续生效。
     - 运行因其他原因结束且仍有持仓时，返回 `account.UnmanagedPositionsError`（`entry/unmanaged.go`），记 Error 并发状态通知；致命错误行保留原因的 code，`detail` 为 `positions_unmanaged`。因子与混合运行按账户账本 lot 计数（`unmanagedLots`）；`runSupervised` 再从本进程持有的账本兜底计数，并置 `positions_unmanaged` 状态。
     - 启动遇到断网：任一机器人进入交易循环之前的瞬时失败，若本进程持有的账本里有未平仓 lot，则整个启动按 2s 起翻倍（上限 30s）重试，总预算 210 秒（`entry/live_supervise.go`），期间置 `start_waiting` 状态；仍失败则按上条报无人看护。

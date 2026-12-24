@@ -16,7 +16,6 @@ import (
 	"errors"
 	"fmt"
 	"slices"
-	"sort"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -65,6 +64,9 @@ type HubFrozenCommand struct {
 	sendFails     int
 	retryAt       time.Time
 	prevAdmission *tsEntryAdmission
+	// when the sends started failing, and whether that was reported
+	failedSince time.Time
+	alarmed     bool
 }
 
 type HubOrderJournal struct {
@@ -520,20 +522,32 @@ func (m *TSOrderMgr) CleanUp() *errs.Error {
 	return nil
 }
 
+// ResumeCommands offers the unsent frozen commands, in the order of the lanes (ts_order_send.go). A synchronous
+// bridge waits for each. Otherwise each is offered once and what the owner cannot take is left to the sender, so a
+// failing command never delays the ones that may pass it.
 func (m *TSOrderMgr) ResumeCommands() error {
-	// The owner accepts a strategy's commands only with a strictly increasing
-	// sequence, so unsent frozen commands are resent in sequence order (several
-	// can be pending after exits were frozen without sending).
-	pending := make([]*HubFrozenCommand, 0, len(m.Journal.Commands))
-	for _, command := range m.Journal.Commands {
-		if !command.Done {
-			pending = append(pending, command)
+	if m.Config.SyncSend {
+		// The owner accepts a strategy's commands only with a strictly increasing
+		// sequence, so unsent frozen commands are resent in sequence order (several
+		// can be pending after exits were frozen without sending).
+		for _, command := range m.pendingCommandsLocked() {
+			m.logResend(command)
+			if err := m.sendLocked(command); err != nil && !errors.Is(err, errTSEntryRejected) && !errors.Is(err, errHubEditUnconfirmed) {
+				return err
+			}
 		}
+		return nil
 	}
-	sort.SliceStable(pending, func(i, j int) bool { return hubCommandSequence(pending[i]) < hubCommandSequence(pending[j]) })
-	for _, command := range pending {
+	// each command once: the wait a failure schedules ends after start
+	start := m.committer().now()
+	for command := m.nextCommandLocked(start); command != nil; command = m.nextCommandLocked(start) {
 		m.logResend(command)
-		if err := m.sendLocked(command); err != nil && !errors.Is(err, errTSEntryRejected) && !errors.Is(err, errHubEditUnconfirmed) {
+		err := m.sendLocked(command)
+		if err != nil && !errors.Is(err, errTSEntryRejected) && !errors.Is(err, errHubEditUnconfirmed) && !hubRetryable(err) {
+			return err
+		}
+		m.afterSendLocked(command, err)
+		if !command.Done && m.Ctx.Err() != nil {
 			return err
 		}
 	}
@@ -580,21 +594,21 @@ func (m *TSOrderMgr) sendLocked(command *HubFrozenCommand) error {
 	return m.finishSendLocked(command, results, err)
 }
 
-// callHub applies the command at the owner. Entries and exits are retried until the hub answers: the frozen
-// command keeps its CommandID/sequence, so a resend is idempotent. Edits are advisory and bounded by
-// hubEditAttempts instead. It reads only the immutable command body, so the asynchronous sender runs it without
-// m.mu.
+// callHub applies the command at the owner once; the sender offers it again. A synchronous bridge has no sender,
+// so there entries and exits are retried until the hub answers. The frozen command keeps its CommandID/sequence,
+// so a resend is idempotent. Edits are advisory and bounded by hubEditAttempts. It reads only the immutable command
+// body, so the asynchronous sender runs it without m.mu.
 func (m *TSOrderMgr) callHub(command *HubFrozenCommand) ([]exacct.TimeSeriesExitResult, error) {
 	var err error
 	var results []exacct.TimeSeriesExitResult
-	advisory := command.Pending != nil && command.Pending.Action != exacct.PendingCreate
+	once := !m.Config.SyncSend || command.Pending != nil && command.Pending.Action != exacct.PendingCreate
 	if command.Pending != nil {
-		err = m.retryHub("apply pending command", advisory, func() error {
+		err = m.retryHub("apply pending command", once, func() error {
 			_, e := m.Config.Client.ApplyPendingCommand(m.Ctx, m.Config.Account, *command.Pending)
 			return e
 		})
 	} else {
-		err = m.retryHub("apply exit", false, func() (e error) {
+		err = m.retryHub("apply exit", !m.Config.SyncSend, func() (e error) {
 			results, e = m.Config.Client.ApplyTimeSeriesExit(m.Ctx, m.Config.Account, *command.Exit)
 			return
 		})

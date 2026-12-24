@@ -137,3 +137,61 @@ func TestStaleEntryRejectionIsTransportedForCreateOnly(t *testing.T) {
 		t.Fatalf("non-create must stay generic: %q", got)
 	}
 }
+
+// A committed entry whose order never left stays unsent once its signal is stale: a late retry of the command
+// confirms it was accepted and transmits nothing.
+func TestPendingCreateStaleReplayDoesNotSend(t *testing.T) {
+	b, venue := strategyService(t, false)
+	ctx := context.Background()
+	now := time.Now().UnixMilli()
+	swapQuote(t, b, func(_ context.Context, _ string, at int64) (ledger.VisibleQuote, error) {
+		return ledger.VisibleQuote{Bid: intentPrice("100"), Ask: intentPrice("100"), AtMS: at, ReceivedMS: at, ValidUntilMS: at + 3_600_000, Bar: at}, nil
+	})
+	if _, err := b.Service().AccountStore.Db.Exec(`CREATE TRIGGER fail_pending_send BEFORE UPDATE OF state ON exec_order WHEN NEW.state='Sending' BEGIN SELECT RAISE(ABORT,'injected pre-send failure'); END`); err != nil {
+		t.Fatal(err)
+	}
+	create := staleCreate("late", staleMetadata("1m", now))
+	create.Create.Conditions.Limit = intentPrice("100")
+	if _, err := b.ApplyPendingCommand(ctx, create, now); err == nil {
+		t.Fatal("pre-send failure not exercised")
+	}
+	if _, err := b.Service().AccountStore.Db.Exec(`DROP TRIGGER fail_pending_send`); err != nil {
+		t.Fatal(err)
+	}
+	before := venue.Metrics()
+	revision, err := b.ApplyPendingCommand(ctx, create, now+10*time.Minute.Milliseconds())
+	if err != nil || revision != 1 {
+		t.Fatal("the accepted command is not confirmed", revision, err)
+	}
+	if venue.Metrics() != before {
+		t.Fatalf("a stale entry was sent: %+v -> %+v", before, venue.Metrics())
+	}
+}
+
+// A ticker fallback price closes and protects, but never triggers or sends an entry.
+func TestPendingEntryWaitsForDepth(t *testing.T) {
+	b, venue := strategyService(t, true)
+	ctx := context.Background()
+	now := time.Now().UnixMilli()
+	quote := func(fallback bool) {
+		swapQuote(t, b, func(_ context.Context, _ string, at int64) (ledger.VisibleQuote, error) {
+			return ledger.VisibleQuote{Bid: intentPrice("100"), Ask: intentPrice("100"), AtMS: at, ReceivedMS: at, ValidUntilMS: at + 3_600_000, Bar: at, Fallback: fallback}, nil
+		})
+	}
+	quote(true)
+	create := pendingCreate("waits", "a")
+	create.Create.Conditions.Limit = intentPrice("100")
+	if _, err := b.ApplyPendingCommand(ctx, create, now); err != nil {
+		t.Fatal(err)
+	}
+	if fills := venue.Metrics().Fills; fills != 0 {
+		t.Fatalf("an entry was sent on a ticker price: %d fills", fills)
+	}
+	quote(false)
+	if err := b.AdvancePendingExecution(ctx, now+1000); err != nil {
+		t.Fatal(err)
+	}
+	if fills := venue.Metrics().Fills; fills != 1 {
+		t.Fatalf("the entry did not resume with depth: %d fills", fills)
+	}
+}

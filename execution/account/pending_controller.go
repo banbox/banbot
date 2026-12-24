@@ -224,6 +224,9 @@ func (s *SharedAccount) AdvancePendingEntries(ctx context.Context, requests []Pe
 		if err != nil {
 			return err
 		}
+		if q.Fallback {
+			continue // a ticker price closes and protects positions; entries wait for depth
+		}
 		lot := pendingLot(adv.snapshot, request.Order, request.Instrument.ID)
 		exclusive := ledger.ExclusiveOrderLot(adv.snapshot, request.Instrument.ID, adv.targets, intents)
 		if err := request.Order.AdvanceEntry(price, now, q.Bar, lot.SignedSteps, request.Policy, exclusive); err != nil {

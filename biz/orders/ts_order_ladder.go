@@ -274,9 +274,18 @@ func (m *TSOrderMgr) FailFollowupLocked(k string) {
 }
 
 // freezeFollowupLocked assigns identity/sequence, journals the command, and
-// sends it. The journal is saved before the send.
+// sends it. The journal is saved before the send. A follow-up is sent past the
+// sender's lanes, so it waits while the strategy has an unsent exit, edit or
+// new entry that its higher sequence would invalidate; a failing entry does not
+// hold it back.
 func (m *TSOrderMgr) freezeFollowupLocked(k string, plan *HubLotPlan, lot *HubProjectedLot, p ledger.PendingDefinition, kind string, build func(*exacct.PendingCommand), commit func()) error {
 	strategy := lot.Record.Strategy
+	for _, c := range m.Journal.Commands {
+		if !c.Done && commandStrategy(c) == strategy && (commandRank(c) > 0 || c.sendFails == 0) {
+			m.wakeSender()
+			return nil // recomputed by a later pass
+		}
+	}
 	id, epoch, seq, err := m.nextLocked(strategy)
 	if err != nil {
 		return err

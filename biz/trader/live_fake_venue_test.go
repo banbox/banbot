@@ -244,7 +244,7 @@ func fvEventually(t *testing.T, what string, cond func() bool) {
 }
 
 func fvRetryLogs(rt *fvRuntime) int {
-	return len(rt.logs.FilterMessage("hub operation failed, retrying").All())
+	return len(rt.logs.FilterMessage("hub: a frozen command could not be applied; it is offered again").All())
 }
 
 func fvOrderStates(t *testing.T, a *fvAccountRT) []ledger.RealOrderState {
