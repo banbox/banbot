@@ -126,12 +126,18 @@ var workspaceOmit = [][]string{
 	{"markets", "*", "options"}, {"venues", "*", "options"},
 }
 
-// replacedBy lists, per workspace key, the submitted keys that replace it as a whole: merging them key by key would
-// run something neither side wrote.
-var replacedBy = map[string][]string{
-	"markets": {"markets"}, "accounts": {"accounts"}, "wallet_amounts": {"wallet_amounts"}, "pair_params": {"pair_params"},
-	"pairs": {"pairs", "pairlists"}, "pairlists": {"pairs", "pairlists"},
-	"stake_amount": {"stake_amount", "stake_pct"}, "stake_pct": {"stake_amount", "stake_pct"},
+// replaced reports whether the submitted keys declared replace the workspace key as a whole: merging them key by
+// key would run something neither side wrote.
+func replaced(key string, declared map[string]bool) bool {
+	switch key {
+	case "markets", "accounts", "wallet_amounts", "pair_params":
+		return declared[key]
+	case "pairs", "pairlists":
+		return declared["pairs"] || declared["pairlists"]
+	case "stake_amount", "stake_pct":
+		return declared["stake_amount"] || declared["stake_pct"]
+	}
+	return false
 }
 
 // WorkspaceLayer turns one workspace configuration document into the layer below a submitted one. The only
@@ -195,11 +201,7 @@ func WorkspaceLayer(data []byte, env EnvPolicy, databaseOnly bool, declared map[
 	}
 	res, _ := walk(nil, doc)
 	layer, _ := res.(map[string]any)
-	for key, others := range replacedBy {
-		if slices.ContainsFunc(others, func(other string) bool { return declared[other] }) {
-			delete(layer, key)
-		}
-	}
+	maps.DeleteFunc(layer, func(key string, _ any) bool { return replaced(key, declared) })
 	if database, ok := layer["database"].(map[string]any); ok && declared["database.url"] {
 		delete(database, "url")
 		delete(database, "sid_registry_url")
