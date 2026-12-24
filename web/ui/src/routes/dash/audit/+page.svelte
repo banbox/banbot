@@ -8,12 +8,28 @@
 	import { acc } from '$lib/dash/store';
 	import DiagnosticLinks from '$lib/dash/DiagnosticLinks.svelte';
 	import DiagnosticError from '$lib/dash/DiagnosticError.svelte';
+	import McpCalls from '$lib/dash/McpCalls.svelte';
 	import { diagnosticFailure, readDiagnostics } from '$lib/dash/diagnostics';
 	import { filterAudit } from '$lib/dash/diagnostic-evidence';
 	import { localizeHref } from '$lib/paraglide/runtime';
 	import Icon from '$lib/Icon.svelte';
 	import { PageHeader, Panel, EmptyState, StatusBadge, Trunc, normalizeStatus } from '$lib/ui';
 
+	const tabs = [
+		{ id: 'audit', title: m.live_audit },
+		{ id: 'calls', title: m.ux11_calls_tab }
+	] as const;
+	let tab = $state<'audit' | 'calls'>(
+		typeof window !== 'undefined' && page.url.searchParams.get('tab') === 'calls'
+			? 'calls'
+			: 'audit'
+	);
+	function tabKey(event: KeyboardEvent) {
+		if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
+		event.preventDefault();
+		tab = tab === 'audit' ? 'calls' : 'audit';
+		document.getElementById(`audit-tab-${tab}`)?.focus();
+	}
 	const sources = ['web', 'telegram', 'cli', 'mcp'];
 	const actions = [
 		'close_order',
@@ -184,9 +200,16 @@
 </script>
 
 <div class="bb-page">
-	<PageHeader title={m.live_audit()} description={scoped ? m.diag_audit_scope() : m.audit_desc()}>
+	<PageHeader
+		title={m.live_audit()}
+		description={tab === 'calls'
+			? m.ux11_calls_desc()
+			: scoped
+				? m.diag_audit_scope()
+				: m.audit_desc()}
+	>
 		{#snippet meta()}
-			{#if dropped !== undefined}
+			{#if dropped !== undefined && tab === 'audit'}
 				<span
 					class="badge badge-soft badge-sm h-auto {dropped > 0 ? 'badge-warning' : ''}"
 					role="status">{m.live_audit_dropped({ count: dropped })}</span
@@ -198,285 +221,321 @@
 				>{m.approvals_title()}</a
 			>
 			<a class="btn btn-sm btn-ghost" href={localizeHref('/dash/inspect')}>{m.inspect_title()}</a>
-			<button
-				type="button"
-				class="btn btn-sm"
-				onclick={() => loadAudit()}
-				disabled={loading || !$acc.token}
-			>
-				{#if loading && $acc.token}<span
-						class="loading loading-spinner loading-xs"
-						aria-hidden="true"
-					></span>{:else}<Icon name="refresh" class="size-4" />{/if}
-				{m.refresh()}
-			</button>
+			{#if tab === 'audit'}
+				<button
+					type="button"
+					class="btn btn-sm"
+					onclick={() => loadAudit()}
+					disabled={loading || !$acc.token}
+				>
+					{#if loading && $acc.token}<span
+							class="loading loading-spinner loading-xs"
+							aria-hidden="true"
+						></span>{:else}<Icon name="refresh" class="size-4" />{/if}
+					{m.refresh()}
+				</button>
+			{/if}
 		{/snippet}
 		<DiagnosticLinks current="audit" />
 	</PageHeader>
 
-	<form
-		class="bb-toolbar"
-		onsubmit={(event) => {
-			event.preventDefault();
-			loadAudit();
-		}}
-	>
-		<label class="flex items-center gap-1.5 text-xs">
-			<span class="bb-muted">{m.ux7_audit_range()}</span>
-			<select
-				class="select select-sm w-36"
-				value={String(range)}
-				onchange={(event) => {
-					range = Number(event.currentTarget.value);
-					loadAudit();
-				}}
+	<div class="tabs tabs-border" role="tablist" tabindex="-1" onkeydown={tabKey}>
+		{#each tabs as { id, title } (id)}
+			<button
+				type="button"
+				role="tab"
+				id="audit-tab-{id}"
+				class="tab"
+				class:tab-active={tab === id}
+				aria-selected={tab === id}
+				aria-controls="audit-panel"
+				tabindex={tab === id ? 0 : -1}
+				onclick={() => (tab = id)}>{title()}</button
 			>
-				<option value="0">{m.all()}</option>
-				<option value="1">{m.ux7_audit_hour()}</option>
-				<option value="24">{m.ux7_audit_day()}</option>
-			</select>
-		</label>
-		<label class="flex items-center gap-1.5 text-xs">
-			<span class="bb-muted">{m.live_audit_source()}</span>
-			<select
-				class="select select-sm w-28"
-				bind:value={filters.source}
-				onchange={(event) => {
-					filters.source = event.currentTarget.value;
-					loadAudit();
-				}}
-			>
-				<option value="">{m.all()}</option>
-				{#each sources as source (source)}
-					<option value={source}>{sourceLabel(source)}</option>
-				{/each}
-			</select>
-		</label>
-		<label class="flex items-center gap-1.5 text-xs">
-			<span class="bb-muted">{m.actions()}</span>
-			<select
-				class="select select-sm w-40"
-				bind:value={filters.action}
-				onchange={(event) => {
-					filters.action = event.currentTarget.value;
-					loadAudit();
-				}}
-			>
-				<option value="">{m.all()}</option>
-				{#each actions as action (action)}
-					<option value={action}>{actionLabel(action)}</option>
-				{/each}
-			</select>
-		</label>
-		<label class="flex items-center gap-1.5 text-xs">
-			<span class="bb-muted">{m.live_audit_actor()}</span>
-			<input
-				class="input input-sm w-36"
-				type="search"
-				bind:value={filters.actor}
-				title={m.audit_status_filter_hint()}
-				oninput={queueActor}
-			/>
-		</label>
-		{#if filtered}
-			<button type="button" class="btn btn-ghost btn-xs" onclick={clearFilters}
-				>{m.audit_clear_filters()}</button
-			>
-		{/if}
-	</form>
+		{/each}
+	</div>
 
-	<Panel
-		title={m.live_audit()}
-		count={$acc.token && !error ? visibleRecords.length : undefined}
-		flush
+	<div
+		id="audit-panel"
+		role="tabpanel"
+		aria-labelledby="audit-tab-{tab}"
+		class="flex min-w-0 flex-col gap-3"
 	>
-		{#snippet actions()}
-			<span class="bb-subtle text-xs">{$displayTimezone}</span>
-		{/snippet}
-		<p class="border-b border-base-300 px-4 py-2 text-xs bb-muted">{m.ux8_audit_writes_only()}</p>
-		{#if !$acc.token}
-			<EmptyState icon="clipboard-check" title={m.u6_hub_no_account()}>
-				<a class="btn btn-sm" href={localizeHref('/dash')}>{m.bot_list()}</a>
-			</EmptyState>
-		{:else if error}
-			<div class="p-4"><DiagnosticError state={error} /></div>
-		{:else if loading && !records.length}
-			<p class="flex items-center gap-2 p-4 text-[0.8125rem] bb-muted" role="status">
-				<span class="loading loading-spinner loading-xs" aria-hidden="true"
-				></span>{m.live_loading_audit()}
-			</p>
-		{:else if !visibleRecords.length}
-			<EmptyState
-				icon="clipboard-check"
-				title={m.no_data()}
-				description={filtered || scoped ? m.dash_audit_no_match_desc() : m.dash_audit_empty_desc()}
-			/>
+		{#if tab === 'calls'}
+			<McpCalls />
 		{:else}
-			<div
-				class="bb-scroll-x overflow-auto transition-opacity {loading
-					? 'pointer-events-none opacity-60'
-					: ''}"
-				aria-busy={loading}
+			<form
+				class="bb-toolbar"
+				onsubmit={(event) => {
+					event.preventDefault();
+					loadAudit();
+				}}
 			>
-				<table class="table table-sm table-pin-rows">
-					<thead>
-						<tr>
-							<th class="w-0"><span class="sr-only">{m.details()}</span></th>
-							<th title={$displayTimezone}>{m.time()}</th><th>{m.live_audit_source()}</th><th
-								>{m.live_audit_actor()}</th
-							>
-							<th>{m.actions()}</th><th>{m.status()}</th><th>{m.live_audit_target()}</th>
-						</tr>
-					</thead>
-					<tbody>
-						{#each visibleRecords as record (record)}
-							{@const open = expanded.has(record)}
-							{@const detail = hasDetail(record)}
-							<tr
-								class={detail ? 'cursor-pointer' : ''}
-								onclick={detail ? () => toggle(record) : undefined}
-							>
-								<td class="pr-0">
-									{#if detail}
-										<button
-											type="button"
-											class="btn btn-ghost btn-xs btn-square"
-											aria-expanded={open}
-											aria-label={open ? m.dash_hide_details() : m.dash_show_details()}
-											onclick={(event) => {
-												event.stopPropagation();
-												toggle(record);
-											}}
-										>
-											<Icon name={open ? 'chevron-down' : 'chevron-right'} class="size-3.5" />
-										</button>
-									{/if}
-								</td>
-								<td class="whitespace-nowrap">{fmtTime(record.time_ms, $displayTimezone)}</td>
-								<td
-									><span class="badge badge-soft badge-sm whitespace-nowrap" title={record.source}
-										>{sourceLabel(record.source)}</span
-									></td
-								>
-								<td><Trunc text={record.actor} max="12rem" /></td>
-								<td class="whitespace-nowrap" title={record.action}>{actionLabel(record.action)}</td
-								>
-								<td title={record.status}>
-									{#if normalizeStatus(record.status)}
-										<StatusBadge status={record.status} />
-									{:else}
-										<span
-											class="badge badge-soft badge-sm h-auto {outcomeLabels[record.status]
-												? 'whitespace-nowrap'
-												: 'max-w-48 wrap-anywhere'} {statusTone(record.status)}"
-											>{outcomeLabels[record.status]?.() ?? record.status}</span
-										>
-									{/if}
-								</td>
-								<td class="max-w-[28rem]">
-									{#if record.job}
-										<span class="flex min-w-0 items-baseline gap-2">
-											<span class="font-medium whitespace-nowrap">{record.job.pair}</span>
-											<Trunc
-												class="bb-subtle"
-												text="{record.job.tf} · {record.job.strategy}"
-												max="16rem"
-											/>
-											{#if record.order_id}<span class="font-mono text-xs whitespace-nowrap"
-													>#{record.order_id}</span
-												>{/if}
-										</span>
-									{:else if record.order_id}
-										<span class="font-mono text-xs whitespace-nowrap">#{record.order_id}</span>
-									{:else if record.parameters?.length}
-										<Trunc text={record.parameters.join(', ')} max="24rem" />
-									{:else if record.until_ms}{fmtTime(record.until_ms, $displayTimezone)}
-									{:else}<span class="bb-subtle">-</span>{/if}
-								</td>
-							</tr>
-							{#if open}
-								<tr class="bg-base-200">
-									<td></td>
-									<td colspan="6" class="py-3">
-										<dl class="bb-dl max-w-3xl">
-											{#if record.order_id}
-												<dt>{m.order_id()}</dt>
-												<dd class="flex flex-wrap items-center gap-x-3 gap-y-1">
-													<span>#{record.order_id}</span>
-													<DiagnosticLinks
-														current="audit"
-														compact
-														targets={['order']}
-														selection={{ order_id: String(record.order_id) }}
-													/>
-												</dd>
-											{/if}
-											{#if record.parameters?.length}
-												<dt>{m.live_job_parameters()}</dt>
-												<dd><pre class="bb-json">{record.parameters.join(', ')}</pre></dd>
-											{/if}
-											{#if record.enabled !== undefined}
-												<dt>{m.status()}</dt>
-												<dd>
-													{record.enabled ? m.u6_settings_enabled() : m.u6_settings_disabled()}
-												</dd>
-											{/if}
-											{#if record.side}
-												<dt>{m.side()}</dt>
-												<dd>{record.side}</dd>
-												<dt>{m.cost()}</dt>
-												<dd>{record.cost ?? '-'}</dd>
-											{/if}
-											{#if record.script}
-												<dt>{m.ux7_audit_script()}</dt>
-												<dd class="wrap-anywhere">{record.script}</dd>
-											{/if}
-											{#if record.advice}
-												<dt>{m.ux7_audit_posture()}</dt>
-												<dd class="wrap-anywhere">
-													<bdi>{record.advice.policy}</bdi> · <bdi>{record.advice.instrument}</bdi>
-													{#if record.advice.verdict}
-														· {record.advice.verdict.action} · {record.advice.verdict.ratio}
-													{:else if !record.advice.decision_id}
-														· {m.ux7_audit_refused()}
-													{/if}
-												</dd>
-											{/if}
-											{#if record.close_num || record.fail_num}
-												<dt>{m.ux7_audit_outcome()}</dt>
-												<dd>
-													{m.ux7_audit_counts({
-														close: record.close_num ?? 0,
-														fail: record.fail_num ?? 0
-													})}
-												</dd>
-											{/if}
-											{#if record.error_code}
-												<dt>{m.ux7_audit_error_code()}</dt>
-												<dd>
-													{record.error_code}
-													<span class="block text-xs bb-muted">{m.ux7_audit_error_hint()}</span>
-												</dd>
-											{/if}
-											{#if record.until_ms}
-												<dt>{m.exec_entry_until()}</dt>
-												<dd>{fmtTime(record.until_ms, $displayTimezone)}</dd>
-											{/if}
-										</dl>
-									</td>
-								</tr>
-							{/if}
+				<label class="flex items-center gap-1.5 text-xs">
+					<span class="bb-muted">{m.ux7_audit_range()}</span>
+					<select
+						class="select select-sm w-36"
+						value={String(range)}
+						onchange={(event) => {
+							range = Number(event.currentTarget.value);
+							loadAudit();
+						}}
+					>
+						<option value="0">{m.all()}</option>
+						<option value="1">{m.ux7_audit_hour()}</option>
+						<option value="24">{m.ux7_audit_day()}</option>
+					</select>
+				</label>
+				<label class="flex items-center gap-1.5 text-xs">
+					<span class="bb-muted">{m.live_audit_source()}</span>
+					<select
+						class="select select-sm w-28"
+						bind:value={filters.source}
+						onchange={(event) => {
+							filters.source = event.currentTarget.value;
+							loadAudit();
+						}}
+					>
+						<option value="">{m.all()}</option>
+						{#each sources as source (source)}
+							<option value={source}>{sourceLabel(source)}</option>
 						{/each}
-					</tbody>
-				</table>
-			</div>
+					</select>
+				</label>
+				<label class="flex items-center gap-1.5 text-xs">
+					<span class="bb-muted">{m.actions()}</span>
+					<select
+						class="select select-sm w-40"
+						bind:value={filters.action}
+						onchange={(event) => {
+							filters.action = event.currentTarget.value;
+							loadAudit();
+						}}
+					>
+						<option value="">{m.all()}</option>
+						{#each actions as action (action)}
+							<option value={action}>{actionLabel(action)}</option>
+						{/each}
+					</select>
+				</label>
+				<label class="flex items-center gap-1.5 text-xs">
+					<span class="bb-muted">{m.live_audit_actor()}</span>
+					<input
+						class="input input-sm w-36"
+						type="search"
+						bind:value={filters.actor}
+						title={m.audit_status_filter_hint()}
+						oninput={queueActor}
+					/>
+				</label>
+				{#if filtered}
+					<button type="button" class="btn btn-ghost btn-xs" onclick={clearFilters}
+						>{m.audit_clear_filters()}</button
+					>
+				{/if}
+			</form>
+
+			<Panel
+				title={m.live_audit()}
+				count={$acc.token && !error ? visibleRecords.length : undefined}
+				flush
+			>
+				{#snippet actions()}
+					<span class="bb-subtle text-xs">{$displayTimezone}</span>
+				{/snippet}
+				{#if !$acc.token}
+					<EmptyState icon="clipboard-check" title={m.u6_hub_no_account()}>
+						<a class="btn btn-sm" href={localizeHref('/dash')}>{m.bot_list()}</a>
+					</EmptyState>
+				{:else if error}
+					<div class="p-4"><DiagnosticError state={error} /></div>
+				{:else if loading && !records.length}
+					<p class="flex items-center gap-2 p-4 text-[0.8125rem] bb-muted" role="status">
+						<span class="loading loading-spinner loading-xs" aria-hidden="true"
+						></span>{m.live_loading_audit()}
+					</p>
+				{:else if !visibleRecords.length}
+					<EmptyState
+						icon="clipboard-check"
+						title={m.no_data()}
+						description={filtered || scoped
+							? m.dash_audit_no_match_desc()
+							: m.dash_audit_empty_desc()}
+					/>
+				{:else}
+					<div
+						class="bb-scroll-x overflow-auto transition-opacity {loading
+							? 'pointer-events-none opacity-60'
+							: ''}"
+						aria-busy={loading}
+					>
+						<table class="table table-sm table-pin-rows">
+							<thead>
+								<tr>
+									<th class="w-0"><span class="sr-only">{m.details()}</span></th>
+									<th title={$displayTimezone}>{m.time()}</th><th>{m.live_audit_source()}</th><th
+										>{m.live_audit_actor()}</th
+									>
+									<th>{m.actions()}</th><th>{m.status()}</th><th>{m.live_audit_target()}</th>
+								</tr>
+							</thead>
+							<tbody>
+								{#each visibleRecords as record (record)}
+									{@const open = expanded.has(record)}
+									{@const detail = hasDetail(record)}
+									<tr
+										class={detail ? 'cursor-pointer' : ''}
+										onclick={detail ? () => toggle(record) : undefined}
+									>
+										<td class="pr-0">
+											{#if detail}
+												<button
+													type="button"
+													class="btn btn-ghost btn-xs btn-square"
+													aria-expanded={open}
+													aria-label={open ? m.dash_hide_details() : m.dash_show_details()}
+													onclick={(event) => {
+														event.stopPropagation();
+														toggle(record);
+													}}
+												>
+													<Icon name={open ? 'chevron-down' : 'chevron-right'} class="size-3.5" />
+												</button>
+											{/if}
+										</td>
+										<td class="whitespace-nowrap">{fmtTime(record.time_ms, $displayTimezone)}</td>
+										<td
+											><span
+												class="badge badge-soft badge-sm whitespace-nowrap"
+												title={record.source}>{sourceLabel(record.source)}</span
+											></td
+										>
+										<td><Trunc text={record.actor} max="12rem" /></td>
+										<td class="whitespace-nowrap" title={record.action}
+											>{actionLabel(record.action)}</td
+										>
+										<td title={record.status}>
+											{#if normalizeStatus(record.status)}
+												<StatusBadge status={record.status} />
+											{:else}
+												<span
+													class="badge badge-soft badge-sm h-auto {outcomeLabels[record.status]
+														? 'whitespace-nowrap'
+														: 'max-w-48 wrap-anywhere'} {statusTone(record.status)}"
+													>{outcomeLabels[record.status]?.() ?? record.status}</span
+												>
+											{/if}
+										</td>
+										<td class="max-w-[28rem]">
+											{#if record.job}
+												<span class="flex min-w-0 items-baseline gap-2">
+													<span class="font-medium whitespace-nowrap">{record.job.pair}</span>
+													<Trunc
+														class="bb-subtle"
+														text="{record.job.tf} · {record.job.strategy}"
+														max="16rem"
+													/>
+													{#if record.order_id}<span class="font-mono text-xs whitespace-nowrap"
+															>#{record.order_id}</span
+														>{/if}
+												</span>
+											{:else if record.order_id}
+												<span class="font-mono text-xs whitespace-nowrap">#{record.order_id}</span>
+											{:else if record.parameters?.length}
+												<Trunc text={record.parameters.join(', ')} max="24rem" />
+											{:else if record.until_ms}{fmtTime(record.until_ms, $displayTimezone)}
+											{:else}<span class="bb-subtle">-</span>{/if}
+										</td>
+									</tr>
+									{#if open}
+										<tr class="bg-base-200">
+											<td></td>
+											<td colspan="6" class="py-3">
+												<dl class="bb-dl max-w-3xl">
+													{#if record.order_id}
+														<dt>{m.order_id()}</dt>
+														<dd class="flex flex-wrap items-center gap-x-3 gap-y-1">
+															<span>#{record.order_id}</span>
+															<DiagnosticLinks
+																current="audit"
+																compact
+																targets={['order']}
+																selection={{ order_id: String(record.order_id) }}
+															/>
+														</dd>
+													{/if}
+													{#if record.parameters?.length}
+														<dt>{m.live_job_parameters()}</dt>
+														<dd><pre class="bb-json">{record.parameters.join(', ')}</pre></dd>
+													{/if}
+													{#if record.enabled !== undefined}
+														<dt>{m.status()}</dt>
+														<dd>
+															{record.enabled ? m.u6_settings_enabled() : m.u6_settings_disabled()}
+														</dd>
+													{/if}
+													{#if record.side}
+														<dt>{m.side()}</dt>
+														<dd>{record.side}</dd>
+														<dt>{m.cost()}</dt>
+														<dd>{record.cost ?? '-'}</dd>
+													{/if}
+													{#if record.script}
+														<dt>{m.ux7_audit_script()}</dt>
+														<dd class="wrap-anywhere">{record.script}</dd>
+													{/if}
+													{#if record.advice}
+														<dt>{m.ux7_audit_posture()}</dt>
+														<dd class="wrap-anywhere">
+															<bdi>{record.advice.policy}</bdi> ·
+															<bdi>{record.advice.instrument}</bdi>
+															{#if record.advice.verdict}
+																· {record.advice.verdict.action} · {record.advice.verdict.ratio}
+															{:else if !record.advice.decision_id}
+																· {m.ux7_audit_refused()}
+															{/if}
+														</dd>
+													{/if}
+													{#if record.close_num || record.fail_num}
+														<dt>{m.ux7_audit_outcome()}</dt>
+														<dd>
+															{m.ux7_audit_counts({
+																close: record.close_num ?? 0,
+																fail: record.fail_num ?? 0
+															})}
+														</dd>
+													{/if}
+													{#if record.error_code}
+														<dt>{m.ux7_audit_error_code()}</dt>
+														<dd>
+															{record.error_code}
+															<span class="block text-xs bb-muted">{m.ux7_audit_error_hint()}</span>
+														</dd>
+													{/if}
+													{#if record.until_ms}
+														<dt>{m.exec_entry_until()}</dt>
+														<dd>{fmtTime(record.until_ms, $displayTimezone)}</dd>
+													{/if}
+												</dl>
+											</td>
+										</tr>
+									{/if}
+								{/each}
+							</tbody>
+						</table>
+					</div>
+				{/if}
+				{#if cursor && !error}
+					<div class="border-t border-base-300 p-2 text-center">
+						<button
+							type="button"
+							class="btn btn-sm"
+							disabled={loading}
+							onclick={() => loadAudit(true)}>{m.ux8_audit_range_more()}</button
+						>
+					</div>
+				{/if}
+			</Panel>
 		{/if}
-		{#if cursor && !error}
-			<div class="border-t border-base-300 p-2 text-center">
-				<button type="button" class="btn btn-sm" disabled={loading} onclick={() => loadAudit(true)}
-					>{m.ux8_audit_range_more()}</button
-				>
-			</div>
-		{/if}
-	</Panel>
+	</div>
 </div>

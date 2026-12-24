@@ -72,5 +72,5 @@ func (h *Dashboard) DashboardOps() []op.Op {
 // mountDashboardOps registers the dashboard operation routes on router.
 func (h *Dashboard) MountDashboardOps(router fiber.Router) {
 	op.Fiber(router, op.FiberOptions{Principal: h.DashboardPrincipal, Before: []fiber.Handler{common.MarketFromRequest}},
-		slices.Concat(h.DashboardOps(), h.ToolOps(), h.DashboardOnlyOps(), h.ControlOps(), h.ConfigEditOps(), []op.Op{h.NotificationTestOp()}, h.Advice.PushOps())...)
+		slices.Concat(h.DashboardOps(), h.ToolOps(), h.DashboardOnlyOps(), h.ControlOps(), h.ConfigEditOps(), []op.Op{h.NotificationTestOp(), h.MCPCallsOp()}, h.Advice.PushOps())...)
 }

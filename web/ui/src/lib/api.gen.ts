@@ -1575,6 +1575,18 @@ export interface LiveTestNotificationsInput {
 
 export type LiveTestNotificationsOutput = null | { idempotent: boolean; results: unknown; };
 
+export interface LiveListMcpCallsInput {
+	cursor?: string;
+	limit?: number;
+	tool?: string;
+	outcome?: string;
+	key?: string;
+	from_ms?: number;
+	to_ms?: number;
+}
+
+export type LiveListMcpCallsOutput = { calls: null | Array<{ at_ms: number; class: string; client: string; duration_ms: number; error?: string; key_id?: string; level: string; outcome: string; tool: string; }>; dropped: number; enabled: boolean; next_cursor?: string; retention_days: number; };
+
 export interface LiveScriptApiListInput {
 }
 
@@ -1813,6 +1825,7 @@ export const liveOperations = {
 	list_exchange_orders: { method: 'GET', path: '/api/bot/exchange_orders', level: 'read' },
 	list_incomes: { method: 'GET', path: '/api/bot/incomes', level: 'read' },
 	list_kline_symbols: { method: 'GET', path: '/api/kline/symbols', level: 'read' },
+	list_mcp_calls: { method: 'GET', path: '/api/bot/mcp_calls', level: 'read' },
 	list_orders: { method: 'GET', path: '/api/bot/orders', level: 'read' },
 	list_script_approvals: { method: 'GET', path: '/api/bot/script_approvals', level: 'read' },
 	list_script_preauth_rules: { method: 'GET', path: '/api/bot/script_preauth', level: 'read' },
@@ -1914,6 +1927,7 @@ export interface LiveOperationTypes {
 	list_exchange_orders: { input: LiveListExchangeOrdersInput; output: LiveListExchangeOrdersOutput };
 	list_incomes: { input: LiveListIncomesInput; output: LiveListIncomesOutput };
 	list_kline_symbols: { input: LiveListKlineSymbolsInput; output: LiveListKlineSymbolsOutput };
+	list_mcp_calls: { input: LiveListMcpCallsInput; output: LiveListMcpCallsOutput };
 	list_orders: { input: LiveListOrdersInput; output: LiveListOrdersOutput };
 	list_script_approvals: { input: LiveListScriptApprovalsInput; output: LiveListScriptApprovalsOutput };
 	list_script_preauth_rules: { input: LiveListScriptPreauthRulesInput; output: LiveListScriptPreauthRulesOutput };

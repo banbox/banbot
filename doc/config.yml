@@ -373,6 +373,10 @@ api_server:  # 供外部通过api控制机器人
     enable: false
     level: read # read | operate | trade，全局上限
     allow_real_account: false # 允许审批流操作真实（非 dry_run）账户，默认 false；还需 approvals.enable、仅一个可交易账户，且每条规则带齐真实账户的硬性限额
+    call_log: # 实盘 MCP 入口的工具调用记录（不含参数与结果），仅账户管理员在 /dash/audit 查看
+      disable: false # true 停止记录
+      retention_days: 30 # 保留天数 1-365
+      max_rows: 20000 # 每个账户的条数上限 1-200000
     approvals:
       enable: false # 开启写操作审批；需配置 node 和精确规则。真实账户另需 allow_real_account
       blocked: false # 也可在数据目录创建 mcp-approvals.block 即时阻断

@@ -443,6 +443,7 @@ banbot tool compare-backtests /path/to/left-run /path/to/right-run
 |----|------|
 | `web/live/common` | `Core`（`core.go`：`biz.RuntimeDeps`、网关读标志、远程命令服务、策略状态、生命周期、审批服务、事件 Hub、MCP 幂等日志、惰性脚本/连接服务）；`runtime.go` 的钱包/订单/价格/品种访问器，`ledger.go` 的 `biz.DashboardLedger` 辅助与 `DashboardMarket`，`gateway_metrics.go`，`principal.go`/`ops.go` 的主体与 `AccountOp`/`WithMarket` 操作辅助，MCP 桥接与错误辅助，`idempotency.go`，策略状态与交易日 |
 | `web/live/access` | 登录与 JWT（`auth.go`）、登录加固（`login_guard.go`、`turnstile.go`、`pow_captcha.go`）、图表 WebSocket 凭据（`market_auth.go`）、MCP 令牌鉴权（`mcp_auth.go`）、连接码与令牌（`connect_api.go`） |
+| `web/live/calllog` | 实盘 MCP 入口的工具调用记录：有界异步写入、按保留期与条数清理、分页读取（见「AI 客户端调用记录」） |
 | `web/live/safeguard` | 审批 REST/MCP 适配（`approval_ops.go`、`approval.go`）、熔断（`killswitch_api.go`、`mcp_killswitch.go`）、脚本预授权与提案、脚本 MCP 工具与只读页（`mcp_script*.go`、`script_*.go`）、重启期配置编辑（`config_edit.go`）、设置诊断 |
 | `web/live/portfolio` | 账户读取：余额、账户快照、权益曲线、收益统计与分组（`stats.go`）、策略任务、持仓、日志、因子持仓状态、通知状态 |
 | `web/live/orders` | 订单读取（列表、详情、交易所订单/持仓/收益）、写操作（平仓、延迟入场、行情下载、钱包刷新）、平仓预览、远程控制（`ops_remote.go`、`ops_control.go`）、下单熔断读取、Agent 下单 |
@@ -1036,6 +1037,9 @@ binance,BTC/USDT:USDT,2022-01-01,5,0.001,0.0004
 - `GET /api/bot/ops`（`get_job_controls`）提供账户写权限、入场暂停截止时间和任务参数定义。四个 POST 路由 `force_enter`、`set_job_params`、`set_job_enabled`、`set_entry_pause`（`remoteControlOps()`，`web/live/orders/ops_remote.go`，仅 REST 的 `op.Operation`）要求账户角色为 `admin`（`adminOnly`，解码前检查），经 `RemoteCommandService` 校验、限频和审计。HTTP 调用可传 `Idempotency-Key` 或 JSON `idempotency_key`，两者同时出现且不一致时 400。手动开仓确认展示账户、任务、方向及金额。
 - `POST /api/bot/exit_order` 的请求体为 `{"order_id":"<ID|all>","idempotency_key"?}`，部分失败回包保留 `closeNum`、`failNum` 和 `errMsg`。同一命令使用相同 `Idempotency-Key`（头或 `idempotency_key` 字段）重试时回传原始计数并标记 `idempotent`，单笔省略键时由订单 ID 派生。计数反映订单管理器的返回结果，成交以订单查询为准。
 - `GET /api/bot/remote_audit`（`query_audit`）和 `/dash/audit` 查询当前账户的最近操作，支持 `source`、`actor`、`action`、`from_ms`/`to_ms`（记录时间 `[from_ms, to_ms)`）筛选和 `cursor`/`limit` 翻页；`limit` 缺省 50、上限 200。不带时间范围时游标只能落在最新 200 条匹配记录内；带时间范围时可翻完整个范围（游标上限 10000 条）。页面请求 100 条（关联跳转或限定时间时 200 条）。`actor` 筛选与返回的 `actor` 字段仅对交互式登录（JWT）开放。响应的 `dropped` 字段和页面展示本次运行中该节点所有账户因队列满而丢弃的审计记录总数。页面的“最近 1 小时 / 24 小时”筛选经 `from_ms`/`to_ms` 由服务端过滤，超过一页时“加载更早记录”继续翻页；展开行显示错误码、平仓成败数、脚本名与 AI 姿态。只记录写操作，不含只读工具调用和拒绝理由文字（实盘端没有 MCP 调用日志），页面注明这一点。
+- AI 客户端调用记录（`web/live/calllog`）：`web/live/mcp_auth.go:recordMCPCalls` 只给实盘 `/api/mcp` 挂载的 registry 设置 `mcp.Registry.SetCallObserver`（仪表盘助手、网关链路与只读网关各自构建 registry，不记录；研究端不记录）。每次经 `Registry.Call` 的调用（含越级与未知工具的拒绝）记录 `at_ms`（开始时间）、账户、工具名、所需级别与 read/write、API 密钥 id（JWT 登录为空）、客户端标签（密钥标签，否则 `MCP-Client-Name`/`User-Agent`）、结果（`ok` 或错误码）、耗时与简短错误文本。参数与结果从不记录；错误文本仅拒绝类（`forbidden`、`unauthorized`、`rate_limited`、`conflict`、`in_progress`）保留服务端原因，并掩去调用的字符串参数、引号内容、路径、长凭据样串与数字，其余错误码只记出错字段名；文本去除控制与双向/不可见字符并限长（`calllog/observe.go`）。到达工具前被拒的请求（认证、账户、IP、`Origin`）没有记录。
+- 写入：观察者只向容量 1024 的队列非阻塞投递，队满丢弃并计数；首次记录时启动的单个写协程（`goroutine.Detached`，写与清理各自恢复 panic）批量写入数据目录的 `live-mcp-calls.sqlite`（0600），写失败同样计数；运行时 `OnExit` 时落盘，最多等 2 秒。过期行（`call_log.retention_days`，缺省 30）与每账户超过 `call_log.max_rows`（缺省 20000）的最旧行由写协程分批删除（首次写入、每 min(500, 上限) 条及每 10 分钟），两次清理间条数可短暂超出；过期行读取时即被过滤。
+- 读取：`GET /api/bot/mcp_calls`（`dashboard.MCPCallsOp`，`NoMCP`，不是任何 MCP 工具）要求 `X-Account` 账户的 `admin` 角色（比 `remote_audit` 严格），只返回该账户；支持 `from_ms`/`to_ms`、`tool`、`outcome`（错误码、`ok` 或 `error` 表示任意失败）、`key` 与 `cursor`/`limit`（缺省 50、上限 200）。MCP 未启用或 `call_log.disable` 时返回 `enabled:false` 且无记录；停用前已写入的文件保留，删除该文件即清除。页面在 `/dash/audit` 的「AI 客户端调用」标签（`?tab=calls`，`lib/dash/McpCalls.svelte`：最近 1 小时/24 小时/7 天，窄屏堆叠行）。
 
 **事件推送与刷新**
 
@@ -1863,7 +1867,7 @@ binance,BTC/USDT:USDT,2022-01-01,5,0.001,0.0004
 - 处理用户路径时必须做包含校验：参考 `web/workspace/task` 的 `PathWithin` 与 `filepath.IsLocal`。`editor.Project.ParsePath`/`FileOp` 等文件操作入口必须经过该校验，禁止路径穿越与符号链接逃逸。
 
 ### 7.6 新增实盘 API
-- 账户维度接口写成 `common.AccountOp(h, meta, fn)`（`web/live/common/ops.go`，`fn` 带账户、入参结构体，返回出参结构体），加入所属领域包的操作列表：`dashboard.DashboardOps` 同时是 MCP 工具，`orders.DashboardOnlyOps`、`orders.ControlOps`、`safeguard.ConfigEditOps` 仅 REST，`dashboard.ToolOps` 含仅 MCP 的工具；汇总在 `gwlink.Link.ApiMounts`。写操作用 `common.AccountWriteOp`（单一角色）或 `AccountWriteOpAny` 声明角色，然后运行 `go generate ./web/opgen`。新增路由必须同时在 `web/live/route_audit_test.go` 的 `liveRouteTable` 登记分级，否则 `TestLiveRoutesAreClassified` 失败。
+- 账户维度接口写成 `common.AccountOp(h, meta, fn)`（`web/live/common/ops.go`，`fn` 带账户、入参结构体，返回出参结构体），加入所属领域包的操作列表：`dashboard.DashboardOps` 同时是 MCP 工具，`orders.DashboardOnlyOps`、`orders.ControlOps`、`safeguard.ConfigEditOps`、`dashboard.MCPCallsOp` 仅 REST，`dashboard.ToolOps` 含仅 MCP 的工具；汇总在 `gwlink.Link.ApiMounts`。写操作用 `common.AccountWriteOp`（单一角色）或 `AccountWriteOpAny` 声明角色，然后运行 `go generate ./web/opgen`。新增路由必须同时在 `web/live/route_audit_test.go` 的 `liveRouteTable` 登记分级，否则 `TestLiveRoutesAreClassified` 失败。
 - 仍手写的路由（`strat_call`、WebSocket、MCP HTTP、网关协议端点、Agent 对话）放在 `RegApiBiz` 下并使用 `WrapAccount`；公开接口放 `Access.PublicOps`（`web/live/access/auth.go`，经 `RegApiPub` 挂载，`/strat_call` 除外）。只读历史曲线类接口（如 `equity_curve`）用 `OrderReadConn` 读订单库，不占用写连接。
 - `/api/kline` 与 `/api/ws` 仅放共用图表接口，两组可由 `api_server.allow_unauthenticated_chart_api` 公开。账户动作使用 `/api/bot` 及对应角色校验。
 

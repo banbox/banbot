@@ -192,6 +192,7 @@ var web/approval.ErrNotFound internal
 var web/dev/backtest.errPreflightUnavailable internal
 var web/live/access.errPowInvalid internal
 var web/live/access.errTurnstileUnavailable internal
+var web/live/calllog.ErrCursor internal
 var web/live/gwlink.errLinkAuth internal
 var web/live/portfolio.ErrNoLogFile internal
 var web/live/safeguard.errScriptPendingConflict internal

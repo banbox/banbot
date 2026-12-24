@@ -66,6 +66,7 @@ web/approval/store.go 2  # approval store expiry/usage windows at real time
 web/approval/view.go 3  # approval view expiry and daily-usage windows at real time
 web/dev/data/data_series_download.go 1  # download plan is anchored at the real current time (dev server downloads real exchange history)
 web/inspect/inspect.go 1  # inspection report timestamp of the live process health probe
+web/live/calllog/calllog.go 1  # call log retention cutoff: records are operator-facing wall-clock history
 web/live/gwlink/gateway_link.go 2  # gateway link clock-skew sample and replay window of signed frames: both compare against the remote gateway wall clock
 web/live/gwlink/mcp_gateway_read.go 1  # DataAt stamp of an MCP read result served to the gateway (live)
 web/live/safeguard/approval.go 1  # approval request creation stamp (operator workflow in real time)
@@ -78,6 +79,7 @@ web/mcp/gateway/node.go 2  # snapshot updatedAt and lastOK liveness stamps of a 
 web/mcp/gateway/nodeauth.go 1  # node auth token issue/expiry against the peer wall clock
 web/mcp/gateway/ws.go 4  # node liveness (lastOK/lastSeen), ping and hello stamps of the gateway websocket; compared with the peer wall clock
 web/mcp/pairing/store.go 1  # default of the injectable pairing Store.Now; production runs live and tests inject a clock
+web/mcp/registry.go 1  # start time and duration of an observed tool call: an operator-facing record, not strategy time
 web/scriptmcp/backend.go 1  # scope activation stamp of the live MCP script backend
 web/scriptmcp/runlog.go 1  # run log entry stamp when the writer carries no explicit time
 web/scriptmcp/types.go 1  # default of the injectable scriptmcp Env.Now; production runs live and tests inject a clock

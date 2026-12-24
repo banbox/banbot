@@ -96,6 +96,8 @@ func liveMCPTestAppWith(t *testing.T, cfg config.LiveMCPConfig, dataDir string, 
 	h.RegApiBiz(app.Group("/api/bot", auth))
 	h.regMCP(app, auth, cfg, nil)
 	h.regMCPShared(app, cfg)
+	// before the data directory is removed
+	t.Cleanup(h.MCPCalls.Close)
 	return app, h
 }
 

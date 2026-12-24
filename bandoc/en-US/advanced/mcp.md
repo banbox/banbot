@@ -101,6 +101,25 @@ Without a code you can install by hand: `bot mcp install --client vscode --role 
 
 If `bot` is missing: `curl -fsSL https://raw.githubusercontent.com/banbox/banbot/main/scripts/install/install.sh | sh` (Windows: `install.ps1`; both support `--dry-run` / `-DryRun` and verify `checksums.txt`). Releases must attach `banbot_<tag>_<os>_<arch>.tar.gz` (`.zip` on Windows) and `checksums.txt`; the `Release Binaries` workflow (`.github/workflows/release-binaries.yml`) builds and uploads them when a `v*` tag is pushed, and can be run manually to backfill a release. Without them the installer fails with 404.
 
+## What AI clients did (call log)
+
+With `api_server.mcp.enable`, the bot records every tool call made on its live `/api/mcp` endpoint, including reads and refused calls. A dashboard user with the `admin` role on the account sees it under **Operations audit → AI client calls** (`GET /api/bot/mcp_calls`). It is not an MCP tool, so a client cannot read it.
+
+- **Recorded:** time, account, tool name, the level it needs (read or write), API key id and label (never the key; for a login token, the name the client sent), outcome (`ok` or an error code), duration and a short error text.
+- **Not recorded:** arguments and results. Error text is kept only for refusals, with argument values, quoted text, paths and numbers masked; other errors keep just the failing field name. Requests rejected before reaching a tool (bad credentials, account or IP not allowed) are not listed, and neither are the dashboard assistant and the fleet gateway.
+- **Storage:** `live-mcp-calls.sqlite` in the data directory, at most 30 days and 20,000 records per account. Recording never delays a call; if it cannot keep up, records are dropped and the page shows how many.
+
+```yaml
+api_server:
+  mcp:
+    call_log:
+      disable: false       # true turns recording off
+      retention_days: 30   # 1-365
+      max_rows: 20000      # per account, 1-200000
+```
+
+Recording is on by default. Turning it off keeps the existing file; delete it to erase the history.
+
 ## Read-only live gateway
 
 Run the gateway in a separate process with `banbot mcp gateway --config /run/gateway/gateway.json`. The default Streamable HTTP endpoint is `http://127.0.0.1:8010/api/mcp`. The listener requires a numeric loopback address unless the gateway config sets `"behind_trusted_proxy": true`. Use that setting only where the deployment restricts access to a trusted reverse proxy. Configure clients to send `Authorization: Bearer <client-token>` on every request. For remote access, put an HTTPS reverse proxy in front of the gateway.

@@ -101,6 +101,25 @@ bot mcp skills install --client claude-code                          # 安装 sk
 
 本机没有 `bot` 时：`curl -fsSL https://raw.githubusercontent.com/banbox/banbot/main/scripts/install/install.sh | sh`（Windows 用 `install.ps1`，均支持 `--dry-run`/`-DryRun`，校验 `checksums.txt`）。需要 Release 附带 `banbot_<tag>_<os>_<arch>.tar.gz`（Windows 为 `.zip`）和 `checksums.txt`，由 `Release Binaries` 工作流（`.github/workflows/release-binaries.yml`）在推送 `v*` 标签时构建上传，也可手动触发补发；缺少这些资产时安装会 404。
 
+## 查看 AI 客户端做了什么（调用记录）
+
+启用 `api_server.mcp.enable` 后，机器人记录实盘 `/api/mcp` 入口上的每次工具调用，包括只读调用和被拒绝的调用。账户角色为 `admin` 的仪表盘用户在 **操作审计 → AI 客户端调用** 查看（`GET /api/bot/mcp_calls`）。它不是 MCP 工具，客户端无法读取。
+
+- **记录**：时间、账户、工具名、所需级别（读或写）、API 密钥 id 与标签（绝不记录密钥本身；登录令牌则为客户端自报名称）、结果（`ok` 或错误码）、耗时和简短错误文本。
+- **不记录**：参数与返回结果。错误文本仅拒绝类保留，且掩去参数值、引号内容、路径和数字；其他错误只保留出错字段名。到达工具前就被拒绝的请求（凭据错误、账户或 IP 不允许）不在列表中，仪表盘助手与多机器人网关的调用也不在其中。
+- **存储**：数据目录下的 `live-mcp-calls.sqlite`，每个账户最多 30 天、20000 条。记录不会拖慢调用；写不过来时丢弃记录并在页面显示丢失条数。
+
+```yaml
+api_server:
+  mcp:
+    call_log:
+      disable: false       # true 关闭记录
+      retention_days: 30   # 1-365
+      max_rows: 20000      # 每账户，1-200000
+```
+
+默认开启。关闭后已有文件保留，删除它即清除历史。
+
 ## 独立实盘只读网关
 
 用 `banbot mcp gateway --config /run/gateway/gateway.json` 启动独立进程。Streamable HTTP 的默认端点为 `http://127.0.0.1:8010/api/mcp`。非回环监听须显式配置 `"behind_trusted_proxy": true`，并在部署网络中限制为仅可信代理可达。客户端每次请求携带 `Authorization: Bearer <client-token>`。远程访问通过 HTTPS 反向代理接入。

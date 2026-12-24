@@ -169,6 +169,10 @@ Each order returned by `GET /api/bot/orders` (`list_orders`), `GET /api/bot/orde
 
 `series` values are cumulative contributions, not equity levels: the net profit (fees and funding included) of the strategy's (market's) orders closed by the day end plus the floating profit of its orders still open. For every day and dimension `equity[i] = initial + sum(series[*][i]) + unattributed[i]` holds exactly; The floating profit of the orders still open is attributed to the strategy and market of each order and never lands in `unattributed`. `unattributed` is the remainder and holds only what no order owns: in live/paper (the curve is the bot base plus the net profit of the orders; deposits are not in it) float rounding, orders that no longer exist in the order database or were rewritten afterwards, and the floating profit of days on which several strategies (markets) held open orders in snapshots written before the split existed (every equity snapshot now carries its open profit split per strategy and per market; old rows have none); in a backtest (account equity) also deposits, withdrawals, transfers, interest on idle cash, fees or funding that no order carries, FX revaluation, currencies without a rate and liquidation zeroing. The JSON shape is unchanged. An account without history (no task) returns empty arrays, not an error.
 
+## AI client calls
+
+`GET /api/bot/mcp_calls` returns the tool calls AI clients made on the account's live MCP endpoint, newest first; it needs the `admin` role on the account. Query: `from_ms`, `to_ms`, `tool`, `outcome` (`ok`, `error` for any failure, or an error code), `key` (API key id), `cursor`, `limit` (default 50, max 200). Reply: `enabled`, `retention_days`, `dropped`, `next_cursor` and `calls[]` with `at_ms`, `tool`, `level`, `class`, `key_id`, `client`, `outcome`, `error`, `duration_ms`. What is recorded: [call log](../advanced/mcp.md).
+
 ## AI advice
 
 Reads of what [AI advice](ai_advice.md) decided, always limited to this bot and the account of the request, at `read` level.

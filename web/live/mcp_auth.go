@@ -4,6 +4,7 @@ import (
 	"strings"
 
 	"github.com/banbox/banbot/config"
+	"github.com/banbox/banbot/web/live/calllog"
 	"github.com/banbox/banbot/web/live/common"
 	"github.com/banbox/banbot/web/mcp"
 	"github.com/banbox/banbot/web/op"
@@ -19,6 +20,7 @@ func (h *apiHandlers) regMCP(app *fiber.App, auth fiber.Handler, cfg config.Live
 		return
 	}
 	registry := h.LiveMCPRegistry(market)
+	h.recordMCPCalls(registry, cfg.CallLog)
 	var transports [mcp.Trade + 1]fiber.Handler
 	maxLevel := common.LiveMCPLevel(cfg.Level)
 	for level := mcp.Read; level <= maxLevel; level++ {
@@ -37,10 +39,31 @@ func (h *apiHandlers) regMCP(app *fiber.App, auth fiber.Handler, cfg config.Live
 				client = "mcp"
 			}
 			level := min(maxLevel, common.LiveMCPLevel(userLevel))
+			keyID, _ := c.Locals("mcp_token_id").(string)
+			label, _ := c.Locals("mcp_token_label").(string)
+			if keyID == "" {
+				label = client
+			}
+			c.Locals(calllog.ContextKey, calllog.Client{KeyID: strings.Clone(keyID), Label: strings.Clone(label)})
 			c.Locals(op.PrincipalKey{}, op.Principal{Account: strings.Clone(account), Actor: user + "/" + client, User: user, Level: level})
 			return transports[level](c)
 		})
 	})
+}
+
+// recordMCPCalls records the calls of the mounted endpoint only: the registries of the dashboard assistant
+// and the fleet gateway are built separately and stay unobserved.
+func (h *apiHandlers) recordMCPCalls(registry *mcp.Registry, cfg config.LiveMCPCallLogConfig) {
+	dir := ""
+	if h.Deps.Config != nil {
+		dir = h.Deps.Config.DataDir()
+	}
+	h.MCPCalls = calllog.New(calllog.Options{Dir: dir, Disabled: cfg.Disable || dir == "",
+		RetentionDays: cfg.RetentionDays, MaxRows: cfg.MaxRows})
+	registry.SetCallObserver(h.MCPCalls.Observer())
+	if h.Deps.Core != nil {
+		h.Deps.Core.OnExit(h.MCPCalls.Close)
+	}
 }
 
 // regMCPShared mounts the routes of the MCP feature that name no account.
