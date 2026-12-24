@@ -90,6 +90,11 @@ func (s *Handlers) artifactStore() *artifact.Store {
 		Prepare: func(c map[string]string, p []string) (string, []string, error) {
 			return runcfg.Prepare(s.ProjectPath, c, p)
 		},
+		Overlay: func(c map[string]string, p []string, databaseOnly bool) (map[string]string, []string, error) {
+			configs, paths, _, err := s.Workspace().Under(s.ProjectPath, c, p, databaseOnly)
+			return configs, paths, err
+		},
+		Hold: func(id int64, full, stored []byte) { s.Sched.HoldSecrets(id, full, stored) },
 		Load: func(files []string) (artifact.Loaded, error) {
 			spec, cfg, raw, err := s.loadBacktestRunSpec(files)
 			if err != nil {

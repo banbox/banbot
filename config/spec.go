@@ -637,7 +637,7 @@ func LoadRuntimeSpec(args *LoadOptions) (*Spec, *errs.Error) {
 	input.Configs = nil
 	input.DataDir = dataDir
 	if !input.NoDefault {
-		for _, name := range []string{"config.yml", "config.local.yml"} {
+		for _, name := range DefaultFileNames {
 			path := filepath.Join(dataDir, name)
 			if _, err := os.Stat(path); err == nil {
 				input.Configs = append(input.Configs, path)

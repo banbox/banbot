@@ -18,6 +18,7 @@ type cli/cmdkit.UsageError invalid_arguments
 type config.BadParamError bad_config
 type config.Issue =config_rule
 type config.IssueList =config_rule
+type config.MaskedValueError internal
 type config.RunPlanError bad_config
 type entry.AmbiguousPolicyError internal
 type entry.BoundsError internal

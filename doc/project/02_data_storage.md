@@ -150,7 +150,7 @@
 | questdb_bool.go | QuestDB 连接的布尔参数编码（`questBoolCodec`，由连接池 `AfterConnect` 安装） |
 | questdb.go | 启动本机**已安装**的 QuestDB（`startLocalQuestDB`，只在数据库主机为回环地址时由 `pgConnPoolForConfig` 调用）、端口等待、server.conf、`BackendMissingError`（`core.ErrStorageBackendMissing`）。不下载、不安装 |
 | questdb_install.go | 唯一的安装入口 `InstallQuestDB(ctx, InstallOptions{NetOff, Client, URL, Dir})`：已装则 `existing`；`NetOff` 在任何请求前返回 `errs.CodeNetDisable`；macOS 有 Homebrew 时 `brew install questdb`，否则下载发布包解压（`/opt/questdb` 或 `~/.local/share/questdb`）。只由 `bot tool install-questdb` 调用，`OpenStorage` 不可达 |
-| backend_report.go | `InspectBackend(dbCfg, dataDir)`：不登录数据库、不下载，静态判定后端（`db_type`/端口/假定；无 `database.url` 时为本机默认后端，`source: local_default`，警告 `storage_local_default_missing`）、是否本机、本机 QuestDB 是否已安装/在监听、`NeedsInstall`，并给出 `db_type_unset`/`db_type_ambiguous`/`storage_backend_missing` 警告；`tool validate-config --for live|backtest` 的 `storage` 字段与警告来源 |
+| backend_report.go | `InspectBackend(dbCfg, dataDir)`：不登录数据库、不下载，静态判定后端（`db_type`/端口/假定；无 `database.url` 时为本机默认后端，`source: local_default`，警告 `storage_local_default_missing`）、是否本机、本机 QuestDB 是否已安装/在监听、`NeedsInstall`，并给出 `db_type_ambiguous`（未设 `db_type` 且端口非 8812/5432）/`storage_backend_missing` 警告；`tool validate-config --for live|backtest` 的 `storage` 字段与警告来源 |
 | quest_rewrite.go | 把 `qdbx.Swapper` 接到 `*Queries`：重写快照校验、`replaceVerifiedQuestTable`、`SwapError` 到 `ErrDb*` 的映射 |
 | compact.go | 压缩 worker（`Storage.StartCompactWorker/StopCompactWorker`）、LATEST BY 去重重写、CTAS 与经 `qdbx.Swapper` 的替换；压缩状态属于 `Storage` |
 | lock_root.go | `CompactProcessLockRootForIdentity`：identity 到租约目录的映射 |

@@ -741,7 +741,7 @@
 	"cfg_acc_lvg": "期货杠杆，优先级高于默认值",
 	"cfg_acc_test": "测试网络的API密钥和密码，env设置为test时必需",
 	"cfg_exg_options": "通过banexg初始化交易所的参数，键名会自动从snake_case转换为camelCase",
-	"cfg_db_auto_create": "数据库不存在时，是否自动创建",
+	"cfg_db_auto_create": "缺表时自动建表（数据库本身须已存在）",
 	"cfg_spider": "爬虫进程监听的端口和地址",
 	"cfg_rpc_channels": "通过RPC发送消息通知的通道",
 	"cfg_rpc_name": "rpc的渠道名",

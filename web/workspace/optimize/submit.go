@@ -39,7 +39,7 @@ func (src Source) Spec(req Request) (*config.Spec, error) {
 	if len(req.Paths) != 0 || len(req.Configs) != 0 {
 		paths = req.Paths
 		if len(paths) == 0 {
-			paths = slices.Sorted(maps.Keys(req.Configs))
+			paths = config.OrderLayers(slices.Collect(maps.Keys(req.Configs)))
 		}
 		dir, resolved, err := runcfg.Prepare(src.Expand, req.Configs, paths)
 		if err != nil {

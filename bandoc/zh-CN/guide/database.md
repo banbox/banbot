@@ -155,7 +155,7 @@ bot tool sid export --from registry --out registry.json # 导出 SID 注册库�
 
 ## 自动识别
 
-未设置 `db_type` 时，banbot 会根据连接端口识别：`8812` 视为 QuestDB，`5432` 视为 PostgreSQL/TimescaleDB；其他端口时先假定为 QuestDB，连接后再探测。新配置请始终设置 `db_type`：`tool validate-config --for live`（及 `--for backtest`）的结果**总是**含 `storage`（`backend`、`source` 为 `db_type`/`port`/`assumed_probe`/`local_default`、`local`、`questdb_installed`、`questdb_listening`、`needs_install`），并对未设置的 `db_type` 给出 `db_type_unset`/`db_type_ambiguous` 警告；本机 QuestDB 既未运行也未安装时给出 `storage_backend_missing` 警告（不连库、不下载，只检查文件与本机端口），让部署方在启动前发现问题。配置没有 `database.url`（站点生成的配置把连接串放在工作机的本机层）时 `source` 为 `local_default`，报告的是运行校验的这台机器的本机默认后端（QuestDB 在 127.0.0.1:8812，`db_type: timescale` 时为 TimescaleDB），QuestDB 缺失给警告 `storage_local_default_missing`；两者都只是警告，因为启动机器可能不是校验机器。
+未设置 `db_type` 时，banbot 会根据连接端口识别：`8812` 视为 QuestDB，`5432` 视为 PostgreSQL/TimescaleDB；其他端口时先假定为 QuestDB，连接后再探测。端口不是这两个时请设置 `db_type`：`tool validate-config --for live`（及 `--for backtest`）的结果**总是**含 `storage`（`backend`、`source` 为 `db_type`/`port`/`assumed_probe`/`local_default`、`local`、`questdb_installed`、`questdb_listening`、`needs_install`），未设置 `db_type` 且端口不是默认端口时给出 `db_type_ambiguous` 警告；本机 QuestDB 既未运行也未安装时给出 `storage_backend_missing` 警告（不连库、不下载，只检查文件与本机端口），让部署方在启动前发现问题。配置没有 `database.url`（站点生成的配置把连接串放在工作机的本机层）时 `source` 为 `local_default`，报告的是运行校验的这台机器的本机默认后端（QuestDB 在 127.0.0.1:8812，`db_type: timescale` 时为 TimescaleDB），QuestDB 缺失给警告 `storage_local_default_missing`；两者都只是警告，因为启动机器可能不是校验机器。
 
 ## 时序数据语义
 

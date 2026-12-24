@@ -580,19 +580,19 @@ export type DevGetDataDerivedDiagnosticsOutput = null | { alignment?: null | { f
 export interface DevGetOnboardingStatusInput {
 }
 
-export type DevGetOnboardingStatusOutput = { backtest: string; code: number; data_dir: string; database: string; latest_backtest_id?: number; market_data: string; markets?: null | Array<{ data_venue: string; label: string; profile: string; trade_venue?: string; type?: string; }>; setup_only?: boolean; strategy: string; workspace_id: string; };
+export type DevGetOnboardingStatusOutput = { backtest: string; code: number; data_dir: string; database: string; latest_backtest_id?: number; market_data: string; markets?: null | Array<{ data_venue: string; label: string; profile: string; trade_venue?: string; type?: string; }>; setup_only?: boolean; setup_reason?: string; strategy: string; workspace_id: string; };
 
 export interface DevGetSetupModeInput {
 }
 
-export type DevGetSetupModeOutput = { setup_only: boolean; };
+export type DevGetSetupModeOutput = { setup_only: boolean; setup_reason?: string; };
 
 export interface DevGetSetupConfigInput {
 	account?: string;
 	market?: string;
 }
 
-export type DevGetSetupConfigOutput = null | { digest: string; fields: null | Array<{ effect: string; group: string; key: string; kind: string; options?: null | Array<string>; running?: unknown; source?: string; value?: unknown; }>; setup_only: boolean; };
+export type DevGetSetupConfigOutput = null | { digest: string; fields: null | Array<{ effect: string; group: string; key: string; kind: string; options?: null | Array<string>; running?: unknown; source?: string; value?: unknown; }>; setup_only: boolean; setup_reason?: string; };
 
 export interface DevSaveSetupConfigInput {
 	digest: string;
@@ -600,7 +600,7 @@ export interface DevSaveSetupConfigInput {
 	target?: "database" | "market";
 }
 
-export type DevSaveSetupConfigOutput = null | { digest: string; fields: null | Array<{ effect: string; group: string; key: string; kind: string; options?: null | Array<string>; running?: unknown; source?: string; value?: unknown; }>; setup_only: boolean; };
+export type DevSaveSetupConfigOutput = null | { digest: string; fields: null | Array<{ effect: string; group: string; key: string; kind: string; options?: null | Array<string>; running?: unknown; source?: string; value?: unknown; }>; setup_only: boolean; setup_reason?: string; };
 
 export interface DevCheckSetupConnectionInput {
 	digest: string;

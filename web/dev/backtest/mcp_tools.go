@@ -48,19 +48,41 @@ func (in *mcpBacktestSubmitIn) Validate() error {
 	return btops.ArtifactErr(artifact.ValidateConfigs(in.Configs, in.Paths))
 }
 
+// overlay lays the workspace below the client's configs; fail scrubs its credentials from a failure.
+func (s *Handlers) overlay(configs map[string]string, paths []string) (PreflightArgs, func(error) error, error) {
+	merged, order, scrub, err := s.Workspace().Under(s.ProjectPath, configs, paths, false)
+	if err != nil {
+		return PreflightArgs{}, nil, devapi.McpError("validation", "configs", err.Error())
+	}
+	return PreflightArgs{Configs: merged, Paths: order}, func(err error) error {
+		var failure *mcp.ToolError
+		if errors.As(err, &failure) {
+			failure.Reason = scrub(failure.Reason)
+		}
+		return err
+	}, nil
+}
+
 // mcpConfigsHelp says what the inline configs of a backtest must contain.
-const mcpConfigsHelp = " configs maps a file name to YAML and is not merged with the workspace files: it must be complete, including database.url (masked values such as •••••••• are not accepted; ask the user for the URL). Files apply in paths order, later over earlier (default: by name)"
+const mcpConfigsHelp = " configs maps a file name to YAML, laid over the workspace configuration: omit anything the workspace already sets, database.url included (never ask for it; a masked database.url means the workspace one, any other masked value is rejected). Files apply in paths order, later over earlier (default: config.yml, other names, config.local.yml)"
 
 func (s *Handlers) backtestToolOps() []op.Op {
 	return []op.Op{
 		devapi.Pure(devapi.McpMeta("backtest_preflight", "Check inline backtest YAML and local K-line coverage before submit_backtest."+mcpConfigsHelp, op.Read),
 			func(ctx context.Context, in mcpPreflightIn) (*common.BacktestInspection, error) {
-				inspection, err := s.BacktestPreflightInspection(ctx, &in.PreflightArgs)
+				if len(in.Paths) == 0 {
+					in.Paths = artifact.DefaultPaths(in.Configs)
+				}
+				args, scrubbed, err := s.overlay(in.Configs, in.Paths)
+				if err != nil {
+					return nil, err
+				}
+				inspection, err := s.BacktestPreflightInspection(ctx, &args)
 				if err != nil {
 					if param, ok := config.AsBadParamError(err); ok {
-						return nil, devapi.McpError("preflight", "run_policy.params", param.Error())
+						return nil, scrubbed(devapi.McpError("preflight", "run_policy.params", param.Error()))
 					}
-					return nil, devapi.McpResearchTaskError(err, "preflight", "configs")
+					return nil, scrubbed(devapi.McpResearchTaskError(err, "preflight", "configs"))
 				}
 				inspection.EffectiveConfig = ""
 				return inspection, nil
@@ -75,9 +97,15 @@ func (s *Handlers) backtestToolOps() []op.Op {
 				if err != nil {
 					return nil, err
 				}
+				// the key is bound to what the client sent: a later workspace edit must not turn a replay into a conflict
+				args, scrubbed, err := s.overlay(in.Configs, in.Paths)
+				if err != nil {
+					return nil, err
+				}
+				payload.Configs, payload.Paths = args.Configs, args.Paths
 				task, err := s.SubmitBacktest(ctx, payload, submission)
 				if err != nil {
-					return nil, devapi.McpResearchTaskError(err, "submission", "configs")
+					return nil, scrubbed(devapi.McpResearchTaskError(err, "submission", "configs"))
 				}
 				devapi.SetMCPTaskSource(op.SourceFrom(ctx), task)
 				return s.Report.View(ctx, task)

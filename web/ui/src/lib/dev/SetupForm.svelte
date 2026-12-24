@@ -116,6 +116,7 @@
 		return {
 			digest: response.digest,
 			setup_only: response.setup_only === true,
+			setup_reason: typeof response.setup_reason === 'string' ? response.setup_reason : undefined,
 			fields: fields.map((field) =>
 				isSecret(field)
 					? {
@@ -429,7 +430,11 @@
 
 {#if config?.setup_only}
 	<p class="alert alert-warning alert-soft text-sm">
-		<Icon name="alert" class="size-4" />{m.setup_only_mode()}
+		<Icon name="alert" class="size-4" />
+		<span>
+			{m.setup_only_mode()}
+			{#if config.setup_reason}<span class="block break-words font-medium">{config.setup_reason}</span>{/if}
+		</span>
 	</p>
 {/if}
 {#if config}

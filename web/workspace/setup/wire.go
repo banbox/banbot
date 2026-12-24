@@ -15,7 +15,8 @@ type OKOut struct {
 
 // ModeOut tells whether the server runs in setup-only mode.
 type ModeOut struct {
-	SetupOnly bool `json:"setup_only"`
+	SetupOnly   bool   `json:"setup_only"`
+	SetupReason string `json:"setup_reason,omitempty"`
 }
 
 // ConfigIn selects the account and market of the structured form.

@@ -1,14 +1,41 @@
 package task
 
 import (
+	"encoding/json"
 	"regexp"
 	"strings"
+
+	"github.com/banbox/banbot/web/workspace/fail"
 )
 
 // failureReasonLimit bounds the reason copied into a task record; the whole output stays in the failure log.
 const failureReasonLimit = 600
 
 var logLine = regexp.MustCompile(`^\d{4}[/-]\d{2}[/-]\d{2}[ T]`)
+
+var (
+	exitPrefix = regexp.MustCompile(`^exit status \d+: `)
+	// absoluteDir is the directory part of an absolute path (not the path of a URL), which a client is not told.
+	absoluteDir = regexp.MustCompile("(^|[\\s\"'`=(\\[])(?:[A-Za-z]:)?[/\\\\](?:[^\\s\"'`:()\\[\\]/\\\\]+[/\\\\])+")
+)
+
+// PublicFailure is the first line of the reason stored in a failed task's info (plain text, or a JSON object that
+// holds it), as a client may read it: no stack, secrets or server directories, and bounded. "" when none is stored.
+func PublicFailure(info string) string {
+	var fields struct {
+		Info  string `json:"info"`
+		Error string `json:"error"`
+	}
+	if json.Unmarshal([]byte(info), &fields) == nil {
+		info = fields.Error
+		if info == "" {
+			info = fields.Info
+		}
+	}
+	info, _, _ = strings.Cut(SafeText(info), "\n")
+	info = absoluteDir.ReplaceAllString(exitPrefix.ReplaceAllString(info, ""), "$1")
+	return fail.Bounded(strings.TrimSpace(info))
+}
 
 // FailureReason picks the last error a worker process wrote: the command's "Error: " line, else a Go panic or
 // fatal error, else the last ERROR log line. Stack frames are left out; "" when the output names no error.
