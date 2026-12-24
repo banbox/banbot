@@ -59,6 +59,8 @@
 	import RunProvenance from '$lib/backtest/RunProvenance.svelte';
 	import ReportDownload from '$lib/results/ReportDownload.svelte';
 	import ReturnAnalytics from '$lib/results/ReturnAnalytics.svelte';
+	import RunCardPanel from '$lib/results/RunCard.svelte';
+	import { readRunCard, type RunCard } from '$lib/results/run-card';
 	import StrategyEquity from '$lib/results/StrategyEquity.svelte';
 	import SeriesOverlay from '$lib/results/SeriesOverlay.svelte';
 	import {
@@ -115,6 +117,7 @@
 		totalFee?: number;
 	}>();
 	let resultSource = $state('');
+	let runCard = $state.raw<RunCard | null>(null);
 	let benchmark = $state<Benchmark | null>(null);
 	let windowStart = $state('');
 	let windowEnd = $state('');
@@ -324,6 +327,7 @@
 		if (invalidUnified) alerts.error(m.result_invalid_report());
 		task = rsp.task;
 		runInfo = rsp.research;
+		runCard = readRunCard(rsp.run_card);
 		resultSource =
 			rsp.result_source === 'run.json' || rsp.result_source === 'detail.json'
 				? rsp.result_source
@@ -1583,6 +1587,8 @@ ${m.holding()}: ${fmtDuration((td.exit_at - td.enter_at) / 1000)}`;
 							{/each}
 						</div>
 					</Panel>
+
+					{#if runCard}<RunCardPanel card={runCard} />{/if}
 
 					{@render runInfoPanel(true)}
 

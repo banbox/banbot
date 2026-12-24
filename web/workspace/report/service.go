@@ -213,6 +213,9 @@ func (s *Service) Detail(ctx context.Context, id int64, research bool) (map[stri
 	if len(configWarnings) > 0 {
 		result["config_warnings"] = configWarnings
 	}
+	if card := LoadRunCard(btPath); card != nil {
+		result["run_card"] = card
+	}
 	if research {
 		result["research"] = s.RunInfo(task)
 		result["result_source"] = source
