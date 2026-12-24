@@ -122,7 +122,7 @@ func (h Host) MCPOps() []op.Op {
 			func(ctx context.Context, in report.PersistentTask) (artifact.ConfigView, error) {
 				return h.ConfigSnapshot(ctx, in.TaskID, op.SourceFrom(ctx))
 			}),
-		bindArtifact(read("get_backtest_report_snapshot", "Read the sanitized metrics of one backtest report"),
+		bindArtifact(read("get_backtest_report_snapshot", "Read the compact metrics of one backtest report (a few KB). Start here; get_backtest_summary adds warnings and the run card"),
 			func(ctx context.Context, in artifact.ResultArgs) (artifact.ReportView, error) {
 				return h.ReportSnapshot(ctx, in.TaskID, in.Result, op.SourceFrom(ctx))
 			}),
@@ -169,7 +169,7 @@ func (h Host) MCPOps() []op.Op {
 				}
 				return page, err
 			}),
-		devapi.Pure(devapi.McpMeta("get_backtest_summary", "Read the report summary and metrics for a backtest task", op.Read),
+		devapi.Pure(devapi.McpMeta("get_backtest_summary", "Read the full report of a backtest task: warnings, run card, breakdowns and equity series. Large (can exceed 500 KB); for headline metrics use get_backtest_report_snapshot", op.Read),
 			func(ctx context.Context, in devapi.McpTaskArgs) (map[string]any, error) {
 				task, err := h.Task(ctx, in.TaskID, op.SourceFrom(ctx))
 				if err == nil {

@@ -105,6 +105,8 @@ func BuildPrompt(spec PromptSpec) string {
 	if !generic {
 		connect += " --skills"
 	}
+	// skills are installed only for the clients with a verified skills folder
+	skills := spec.Client == ClientClaudeCode || spec.Client == ClientCodex
 	if generic || spec.Client == ClientVSCode {
 		connect += " --token-env " + promptTokenEnv
 	}
@@ -124,7 +126,14 @@ func BuildPrompt(spec PromptSpec) string {
 		w("")
 		w("Connection: name %s, address %s, access level %s, one-time pairing code %s (valid until %s, single use; if it expired ask me for a new one).", spec.ServerName, spec.URL, spec.Level, spec.Code, expires)
 		w("")
-		w("1. Run `%s`. It redeems the code, writes the configuration, installs the Banbot skills and runs the connection check. If the `bot` command is missing, install it first (macOS/Linux: `curl -fsSL %s/install.sh | sh`; Windows PowerShell: `irm %s/install.ps1 | iex`) and retry.", connect, base, base)
+		steps := "writes the configuration and runs the connection check"
+		switch {
+		case skills:
+			steps = "writes the configuration, installs the Banbot skills and runs the connection check"
+		case generic:
+			steps = "saves the token, prints a configuration snippet and runs the connection check"
+		}
+		w("1. Run `%s`. It redeems the code, %s. If the `bot` command is missing, install it first (macOS/Linux: `curl -fsSL %s/install.sh | sh`; Windows PowerShell: `irm %s/install.ps1 | iex`) and retry.", connect, steps, base, base)
 		if spec.Client == ClientVSCode {
 			w("VS Code keeps MCP servers in the project's .vscode/mcp.json, so the token is not written there: after step 1, set %s (from the token file the command names, without printing it) in the environment VS Code starts from. Never add --force.", promptTokenEnv)
 		}
@@ -149,7 +158,14 @@ func BuildPrompt(spec PromptSpec) string {
 	w("")
 	w("连接信息：名称 %s，地址 %s，权限级别 %s，一次性配对码 %s（有效至 %s，只能用一次；过期请让我重新生成）。", spec.ServerName, spec.URL, spec.Level, spec.Code, expires)
 	w("")
-	w("1. 运行 `%s`。它会兑换配对码、写入配置、安装 Banbot skills 并自检。如果提示找不到 `bot` 命令，先安装（macOS/Linux：`curl -fsSL %s/install.sh | sh`；Windows PowerShell：`irm %s/install.ps1 | iex`），再重试。", connect, base, base)
+	steps := "写入配置并自检"
+	switch {
+	case skills:
+		steps = "写入配置、安装 Banbot skills 并自检"
+	case generic:
+		steps = "保存令牌、打印配置片段并自检"
+	}
+	w("1. 运行 `%s`。它会兑换配对码、%s。如果提示找不到 `bot` 命令，先安装（macOS/Linux：`curl -fsSL %s/install.sh | sh`；Windows PowerShell：`irm %s/install.ps1 | iex`），再重试。", connect, steps, base, base)
 	if spec.Client == ClientVSCode {
 		w("VS Code 的 MCP 配置在项目的 .vscode/mcp.json 里，所以令牌不会写进去：第 1 步之后，从命令提示的令牌文件（不要打印内容）设置环境变量 %s，并确保 VS Code 启动时能读到。不要添加 --force。", promptTokenEnv)
 	}

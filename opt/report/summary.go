@@ -69,7 +69,7 @@ func (s Summary) Table() string {
 	totProfitPct := strconv.FormatFloat(s.TotProfitPct, 'f', 1, 64) + "%"
 	avfProfit, avgCost := "n/a", "n/a"
 	if s.Orders > 0 {
-		avfProfit = strconv.FormatFloat(s.TotProfitPct*100/float64(s.Orders), 'f', 2, 64) + "%%"
+		avfProfit = strconv.FormatFloat(s.TotProfitPct*100/float64(s.Orders), 'f', 2, 64) + "%"
 		avgCost = strconv.FormatFloat(s.TotCost/float64(s.Orders), 'f', 2, 64)
 	}
 	if s.ReturnUnavailable != "" {
@@ -94,7 +94,7 @@ func (s Summary) Table() string {
 		{"Total Profit %", totProfitPct},
 		{"Annual Return %", s.annualReturn()},
 		{"Total Fee", strconv.FormatFloat(s.TotFee, 'f', 2, 64)},
-		{"Avg Profit %%", avfProfit},
+		{"Avg Profit %", avfProfit},
 		{"Total Cost", strconv.FormatFloat(s.TotCost, 'f', 2, 64)},
 		{"Avg Cost", avgCost},
 	}
@@ -102,7 +102,7 @@ func (s Summary) Table() string {
 		{"Max Assets", strconv.FormatFloat(s.MaxReal, 'f', 1, 64)},
 		{"Min Assets", strconv.FormatFloat(s.MinReal, 'f', 1, 64)},
 		{"Max DrawDown", fmt.Sprintf("%v / %v", drawDownRate, realDrawDown)},
-		{"Max DrawDown", fmt.Sprintf("%v / %v", drawDownVal, realDrawVal)},
+		{"Max DrawDown Value", fmt.Sprintf("%v / %v", drawDownVal, realDrawVal)},
 		{"Max Fund Occupy", strconv.FormatFloat(s.MaxFundOccup, 'f', 0, 64)},
 		{"Max Occupy by Pair", strconv.FormatFloat(s.MaxOccupForPair, 'f', 0, 64)},
 		{"TimeFrames", SortTfMap(s.TfHits)},

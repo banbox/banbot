@@ -99,7 +99,7 @@ func (s *Handlers) TaskOps() []op.Op {
 		}.Bind(s),
 		op.Operation[*Handlers, taskIDIn, tasks.StatusOut]{
 			Meta: op.Meta{Name: "get_task_center_status", Level: op.Read, Idempotent: true,
-				Summary: "Read task center status for a task ID, including builds and imports"},
+				Summary: "Read only the status fields of any task, including builds and imports. For a research task (backtest, optimization, download) poll get_task instead"},
 			Handle: func(ctx context.Context, s *Handlers, in taskIDIn) (tasks.StatusOut, error) {
 				return devapi.CenterStatus(ctx, s.LookupCenterTask, in.ID)
 			},

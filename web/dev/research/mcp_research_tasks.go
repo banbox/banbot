@@ -35,7 +35,7 @@ func (s *Handlers) RegisterMCPResearchTasks(r *mcp.Registry) { op.MCP(r, s.resea
 // researchTaskOps are the MCP tools that compare backtests and queue optimizations.
 func (s *Handlers) researchTaskOps() []op.Op {
 	return []op.Op{
-		devapi.Bind(s, devapi.McpMeta("compare_backtest_results", "Compare two completed backtest results and return the first differing JSON Pointer", op.Read),
+		devapi.Bind(s, devapi.McpMeta("compare_backtest_results", "Check whether two completed backtests give identical results, returning the first differing JSON Pointer. To compare performance use compare_backtests", op.Read),
 			func(ctx context.Context, in btops.DeterminismArgs) (repro.Comparison, error) {
 				comparison, err := s.bt.Report.Determinism(ctx, in)
 				if err != nil {
@@ -43,7 +43,7 @@ func (s *Handlers) researchTaskOps() []op.Op {
 				}
 				return comparison, nil
 			}),
-		devapi.Bind(s, devapi.McpMeta("compare_backtests", "Compare backtest inputs and metrics, with deltas against the first task", op.Read),
+		devapi.Bind(s, devapi.McpMeta("compare_backtests", "Compare the performance metrics and inputs of 2 to 8 backtests, with deltas against the first task", op.Read),
 			func(ctx context.Context, in report.CompareIn) (report.DeltaComparison, error) {
 				comparison, err := s.bt.Report.Compare(ctx, in.TaskIDs)
 				if err != nil {

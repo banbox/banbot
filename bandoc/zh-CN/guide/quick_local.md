@@ -89,6 +89,8 @@ BanStratDir=E:\quant\banstrats
 
 ## Step 4. 修改配置文件
 在策略项目下，Linux/macOS 执行 `./bot init`，Windows PowerShell 执行 `.\bot.exe init`，即可在 `BanDataDir` 下初始化 `config.yml` 和 `config.local.yml`。未设置环境变量时，可用 `./bot init --datadir /path/to/bandata`
+
+`init` 会打印下一步命令。想立即验证，可执行 `./bot backtest --datadir /path/to/bandata`：它会下载本次回测所需的公开 K 线（无需 API 密钥），打印报告并保存到 `BanDataDir/backtest`，Web UI 的「回测」页面可查看。如果报错无法连接交易所，请检查网络，或设置 `venues.binance.proxy`。
 <img style="width:780px;margin-top:10px" src="/img/init_config.jpg"/>
 
 生成的 `config.local.yml` 不需要任何环境变量：`init` 和之后的 `backtest` 等命令都可直接运行。实盘用的交易所凭据块（`accounts.user1.prod`，值为 `${BNB_API_KEY}`、`${BNB_API_SECRET}`）以注释形式附在文件末尾；做实盘时取消注释并在启动前导出这两个变量，变量未设置时实盘命令会以 `env_var_missing` 拒绝启动（见[凭据与环境变量](./configuration.md#凭据与环境变量)）。
@@ -120,9 +122,10 @@ database:
   url: postgresql://banbot:your-password@127.0.0.1:5432/banbot?sslmode=disable
   auto_create: true  # 首次运行任意命令时自动建表
 ```
+请先创建数据库本身（`createdb banbot`），banbot 只负责建表。
 
 ## Step 5. 启动WebUI
-在策略项目下，Linux/macOS 执行 `./bot web --datadir /path/to/bandata`，Windows PowerShell 执行 `.\bot.exe web --datadir E:\quant\bandata`。默认监听 `127.0.0.1:8000`；不带子命令也会进入 WebUI。监听回环地址且有桌面环境时，启动后会自动在默认浏览器打开 WebUI（容器内不会），`--open=false` 可关闭。
+在策略项目下，Linux/macOS 执行 `./bot web --datadir /path/to/bandata`，Windows PowerShell 执行 `.\bot.exe web --datadir E:\quant\bandata`。默认监听 `127.0.0.1:8000`；不带子命令也会进入 WebUI。监听回环地址且有桌面环境时，启动后会自动在默认浏览器打开 WebUI（容器内不会），`--open=false` 可关闭。首次启动会把 WebUI 文件下载到数据目录（需要网络；也可单独执行 `bot tool install-ui`）。
 
 您也可以访问`http://127.0.0.1:8000/zh-CN` 体验。
 

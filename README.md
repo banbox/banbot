@@ -39,6 +39,8 @@ Fastest: use Docker via [runbanbot](https://github.com/banbox/runbanbot), which 
 git clone https://github.com/banbox/banstrats && cd banstrats   # example strategy project
 go mod tidy && go build -o bot
 ./bot init --datadir ~/bandata        # writes config.yml / config.local.yml
+./bot tool install-questdb            # once: the default database (or set database.db_type: timescale)
+./bot backtest --datadir ~/bandata    # downloads public candles (no API key) and runs the sample strategy
 ./bot web  --datadir ~/bandata        # Web UI http://127.0.0.1:8000 + MCP http://127.0.0.1:8001/api/mcp
 ```
 

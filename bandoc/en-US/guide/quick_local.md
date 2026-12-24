@@ -96,6 +96,8 @@ Note that generally, you need to open a new terminal window for the changes to t
 
 ## Step 4. Modify the configuration file
 In the strategy project, run `./bot init` on Linux/macOS or `.\bot.exe init` in Windows PowerShell to initialize `config.yml` and `config.local.yml` in `BanDataDir`. Without the environment variable, use `./bot init --datadir /path/to/bandata`.
+
+`init` prints the next steps. To check the setup at once, run `./bot backtest --datadir /path/to/bandata`: it downloads the public candles the run needs (no API key), prints the report and saves it under `BanDataDir/backtest`, where the Web UI's **Backtest** page lists it. If an error says the exchange cannot be reached, check the network or set `venues.binance.proxy`.
 <img style="width:780px;margin-top:10px" src="/img/init_config.jpg"/>
 
 The generated `config.local.yml` needs no environment variable: `init` and later commands such as `backtest` run as they are. The exchange credential block for live trading (`accounts.user1.prod`, with the values `${BNB_API_KEY}` and `${BNB_API_SECRET}`) is appended to the file as comments; for live trading, uncomment it and export both variables before starting. A live command with an unset variable refuses to start with `env_var_missing` (see [Credentials and environment variables](./configuration.md#credentials-and-environment-variables)).
@@ -127,9 +129,10 @@ database:
   url: postgresql://banbot:your-password@127.0.0.1:5432/banbot?sslmode=disable
   auto_create: true  # create tables automatically on the first command
 ```
+Create the database itself first (`createdb banbot`); banbot creates only its tables.
 
 ## Step 5. Start WebUI
-Run `./bot web --datadir /path/to/bandata` on Linux/macOS or `.\bot.exe web --datadir E:\quant\bandata` in Windows PowerShell. The default listener is `127.0.0.1:8000`; running without a subcommand also opens WebUI. When bound to a loopback address on a desktop, the Web UI opens in your default browser after startup (never inside a container); pass `--open=false` to turn this off.
+Run `./bot web --datadir /path/to/bandata` on Linux/macOS or `.\bot.exe web --datadir E:\quant\bandata` in Windows PowerShell. The default listener is `127.0.0.1:8000`; running without a subcommand also opens WebUI. When bound to a loopback address on a desktop, the Web UI opens in your default browser after startup (never inside a container); pass `--open=false` to turn this off. The first start downloads the Web UI files into the data directory (needs network; `bot tool install-ui` does it on its own).
 
 You can also visit `http://127.0.0.1:8000/en-US` to experience it.
 

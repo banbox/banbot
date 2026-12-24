@@ -2,6 +2,7 @@ package catalog
 
 import (
 	"context"
+	"fmt"
 	"slices"
 	"strings"
 
@@ -517,7 +518,11 @@ func (s *Catalog) syncMarketVenue(ctx context.Context, market *exgmarket.MarketC
 	info := exchange.Info()
 	all, err := LoadMarkets(s, exchange, false, MarketLoad{Config: opts.Config, DataDir: opts.DataDir, Core: opts.Core, Ctx: ctx})
 	if err != nil {
-		return nil, errs.NewMsg(err.Code, "market %s: load markets of %s venue %s: %s", market.Label, role, venue.ID, err.Short())
+		hint := ""
+		if err.Code == errs.CodeNetFail || err.Code == errs.CodeConnectFail {
+			hint = fmt.Sprintf(" (check the network; behind a firewall or proxy set venues.%s.proxy in the config)", venue.ID)
+		}
+		return nil, errs.NewMsg(err.Code, "market %s: load markets of %s venue %s: %s%s", market.Label, role, venue.ID, err.Short(), hint)
 	}
 	if UsesStoredMaster(s, exchange, MarketLoad{Config: opts.Config, Core: opts.Core}) {
 		// the stored master is the source: nothing to refresh, add or complete from the table built from it

@@ -168,6 +168,12 @@ func pgConnPoolForConfig(ctx context.Context, dbCfg *config.DatabaseConfig, data
 				return nil, false, ensureErr
 			}
 		} else {
+			if isDBNotExist(err_) {
+				name := poolCfg.ConnConfig.Database
+				return nil, false, errs.NewMsg(core.ErrDbConnFail,
+					"database %q does not exist on %s:%d; create it once (createdb %s), banbot creates the tables itself: %v",
+					name, poolCfg.ConnConfig.Host, port, name, err_)
+			}
 			return nil, false, errs.New(core.ErrDbConnFail, err_) // a read-only or remote open never starts a server
 		}
 		// Retry after QuestDB is started.
