@@ -7,13 +7,13 @@
 	import { Notice, Panel } from '$lib/ui';
 	import Text from './Text.svelte';
 	import { hasRates, type AdviceStatus, type ScoreGroup } from './logic';
-	import { skipLabel } from './labels';
+	import { costText, skipLabel, usd } from './labels';
+	import Failure from './Failure.svelte';
 
 	let { status, groups, min }: { status: AdviceStatus; groups: ScoreGroup[]; min: number } =
 		$props();
 	const review = $derived(status.review);
 	const whole = (v: number) => fmtNum(v, { digits: 0 });
-	const usd = (v: number) => `$${fmtNum(v, { digits: 4 })}`;
 	const limit = (v: number, text: (v: number) => string) => (v > 0 ? text(v) : m.advice_no_limit());
 </script>
 
@@ -44,12 +44,16 @@
 				</Notice>
 			{/if}
 			<dl class="grid grid-cols-1 gap-x-6 gap-y-2 sm:grid-cols-3">
-				{#each [[m.advice_calls(), review.usage.calls, review.shared_usage.calls, review.limits.calls_per_day, whole], [m.advice_tokens(), review.usage.tokens, review.shared_usage.tokens, review.limits.tokens_per_day, whole], [m.advice_cost(), review.usage.usd, review.shared_usage.usd, review.limits.usd_per_day, usd]] as const as [label, own, shared, max, text] (label)}
+				{#each [[m.advice_calls(), review.usage.calls, review.shared_usage.calls, review.limits.calls_per_day, whole], [m.advice_tokens(), review.usage.tokens, review.shared_usage.tokens, review.limits.tokens_per_day, whole], [m.advice_cost(), review.usage.usd, review.shared_usage.usd, review.limits.usd_per_day, usd, costText(review.usage.usd, review.usage.estimated_usd), costText(review.shared_usage.usd, review.shared_usage.estimated_usd)]] as const as [label, own, shared, max, text, ownText, sharedText] (label)}
 					<div>
 						<dt class="bb-subtle text-xs">{label}</dt>
 						<dd class="tabular-nums">
 							{#if review.usage.known}
-								{m.advice_usage({ own: text(own), shared: text(shared), limit: limit(max, text) })}
+								{m.advice_usage({
+									own: ownText ?? text(own),
+									shared: sharedText ?? text(shared),
+									limit: limit(max, text)
+								})}
 							{:else}{m.advice_unknown()}{/if}
 						</dd>
 					</div>
@@ -66,12 +70,7 @@
 					</ul>
 				</div>
 			{/if}
-			{#if review.last_error}
-				<p>
-					<span class="bb-subtle">{m.advice_last_error()}</span>
-					<Text text={review.last_error} />
-				</p>
-			{/if}
+			{#if review.last_error}<Failure error={review.last_error} />{/if}
 			{#if review.acts_today}
 				<div>
 					<h3 class="font-semibold">{m.ux8_review_today()}</h3>

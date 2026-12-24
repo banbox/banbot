@@ -6,11 +6,12 @@
 	import { displayTimezone } from '$lib/stores/timezone';
 	import Text from './Text.svelte';
 	import { duration, postureState, timeLeft, type AdviceStatus } from './logic';
-	import { stateLabel } from './labels';
+	import { usd } from './labels';
+	import { costText, stateLabel } from './labels';
+	import Failure from './Failure.svelte';
 
 	let { status, now }: { status: AdviceStatus; now: number } = $props();
 	const postures = $derived(status.postures ?? []);
-	const usd = (v: number) => `$${fmtNum(v, { digits: 4 })}`;
 	const limit = (v: number, text: (v: number) => string) => (v > 0 ? text(v) : m.advice_no_limit());
 	const yesNo = (v: boolean) => (v ? m.advice_yes() : m.advice_no());
 </script>
@@ -71,22 +72,21 @@
 				<dd class="tabular-nums">{status.failures}</dd>
 			</div>
 		</dl>
-		{#if status.last_error}
-			<p>
-				<span class="bb-subtle">{m.advice_last_error()}</span>
-				<Text text={status.last_error} />
-			</p>
-		{/if}
+		{#if status.last_error}<Failure error={status.last_error} />{/if}
 
 		<div>
 			<h3 class="mb-1 font-semibold">{m.advice_today()}</h3>
 			<dl class="grid grid-cols-1 gap-x-6 gap-y-2 sm:grid-cols-3">
-				{#each [[m.advice_calls(), status.usage.calls, status.shared_usage.calls, status.limits.calls_per_day, (v: number) => fmtNum( v, { digits: 0 } )], [m.advice_tokens(), status.usage.tokens, status.shared_usage.tokens, status.limits.tokens_per_day, (v: number) => fmtNum( v, { digits: 0 } )], [m.advice_cost(), status.usage.usd, status.shared_usage.usd, status.limits.usd_per_day, usd]] as const as [label, own, shared, max, text] (label)}
+				{#each [[m.advice_calls(), status.usage.calls, status.shared_usage.calls, status.limits.calls_per_day, (v: number) => fmtNum( v, { digits: 0 } )], [m.advice_tokens(), status.usage.tokens, status.shared_usage.tokens, status.limits.tokens_per_day, (v: number) => fmtNum( v, { digits: 0 } )], [m.advice_cost(), status.usage.usd, status.shared_usage.usd, status.limits.usd_per_day, usd, costText(status.usage.usd, status.usage.estimated_usd), costText(status.shared_usage.usd, status.shared_usage.estimated_usd)]] as const as [label, own, shared, max, text, ownText, sharedText] (label)}
 					<div>
 						<dt class="bb-subtle text-xs">{label}</dt>
 						<dd class="tabular-nums">
 							{#if status.usage.known}
-								{m.advice_usage({ own: text(own), shared: text(shared), limit: limit(max, text) })}
+								{m.advice_usage({
+									own: ownText ?? text(own),
+									shared: sharedText ?? text(shared),
+									limit: limit(max, text)
+								})}
 							{:else}{m.advice_unknown()}{/if}
 						</dd>
 					</div>
@@ -114,6 +114,12 @@
 								<span class="badge badge-sm badge-warning">{m.advice_not_enforced()}</span>
 							{/if}
 						</div>
+						{#if p.bars && p.bars_wanted && p.bars < p.bars_wanted}
+							<p class="bb-muted text-xs">
+								{m.ux8_advice_bars({ bars: p.bars, wanted: p.bars_wanted })}
+								{m.ux8_advice_bars_hint()}
+							</p>
+						{/if}
 						{#if state === 'active'}
 							<p class="tabular-nums">
 								{m.advice_may_open({

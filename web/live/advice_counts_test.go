@@ -84,3 +84,57 @@ func TestAdviceStatusPostureSettingsAndRefusals(t *testing.T) {
 		t.Fatalf("status leaks: %s", body)
 	}
 }
+
+func TestAdviceShowsBarsAndEstimatedCost(t *testing.T) {
+	fake := newFakeAdvice(t)
+	cost := 0.25
+	begin := func(id, account string, known *float64) {
+		rec := llm.Record{Point: llm.Point{Kind: llm.KindPosture, Policy: "trend", Account: account, Instrument: "*"}, ID: id, Identity: "bot a",
+			Mode: llm.ModePaper, Status: llm.StatusTimeout, AskedMS: time.Now().UnixMilli(), CostUSD: known, Charge: llm.Usage{Calls: 1, USD: 0.5}}
+		if err := fake.store.Begin(context.Background(), rec); err != nil {
+			t.Fatal(err)
+		}
+	}
+	begin("estimated", "acc", nil)
+	begin("known", "acc", &cost)
+	begin("theirs", "foreign", nil)
+	app, _ := adviceApp(t, fake, nil)
+	get := func(path string) string {
+		code, body := adviceCall(t, app, http.MethodGet, "/api/bot/advice/"+path, "reader", "acc", "")
+		if code != 200 {
+			t.Fatalf("%s: %d %s", path, code, body)
+		}
+		return body
+	}
+	var page struct {
+		Items []struct {
+			ID        string
+			CostUSD   *float64 `json:"cost_usd"`
+			Estimated *float64 `json:"estimated_cost_usd"`
+		}
+	}
+	body := get("decisions")
+	if err := json.Unmarshal([]byte(body), &page); err != nil || len(page.Items) != 2 {
+		t.Fatalf("list: %v %s", err, body)
+	}
+	for _, item := range page.Items {
+		switch item.ID {
+		case "estimated":
+			if item.CostUSD != nil || item.Estimated == nil || *item.Estimated != 0.5 {
+				t.Errorf("estimated row: %s", body)
+			}
+		case "known":
+			if item.CostUSD == nil || item.Estimated != nil {
+				t.Errorf("known row: %s", body)
+			}
+		default:
+			t.Errorf("unexpected %s", item.ID)
+		}
+	}
+	body = get("status")
+	for _, want := range []string{`"bars":12,"bars_wanted":48`, `"usd":0.4,"estimated_usd":0.1`} {
+		if !strings.Contains(body, want) {
+			t.Errorf("status lacks %s: %s", want, body)
+		}
+	}
+}

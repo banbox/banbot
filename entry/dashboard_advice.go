@@ -28,7 +28,8 @@ func (d dashboardAdvice) Status() advice.Status {
 	for _, p := range s.Postures {
 		out.Postures = append(out.Postures, advice.Posture{Policy: p.Policy, Instrument: p.Instrument, State: p.State, Applied: p.Applied,
 			RecordID: p.RecordID, AllowLong: p.AllowLong, AllowShort: p.AllowShort, Ratio: p.Ratio, Confidence: p.Confidence,
-			Reason: p.Reason, Model: p.Model, VisibleMS: p.VisibleMS, ExpiresMS: p.ExpiresMS})
+			Reason: p.Reason, Model: p.Model, VisibleMS: p.VisibleMS, ExpiresMS: p.ExpiresMS,
+			Bars: p.Bars, BarsWanted: p.BarsWanted})
 	}
 	return out
 }

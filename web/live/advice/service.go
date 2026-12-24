@@ -51,7 +51,7 @@ type Status struct {
 	BreakerUntilMS int64
 	SkippedTicks   int64
 	Failures       int
-	LastError      string // code of the last failed question
+	LastError      string // of the last failed question: "<code>: <text>"
 
 	Review *Review // of single orders, nil when it is off
 }
@@ -87,6 +87,7 @@ type Posture struct {
 	Ratio, Confidence     float64
 	Reason, Model         string
 	VisibleMS, ExpiresMS  int64
+	Bars, BarsWanted      int // closed bars the last question showed, 0 when nothing was asked or counted
 }
 
 // API serves the advice of one account runtime.

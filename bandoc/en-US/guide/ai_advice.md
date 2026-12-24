@@ -128,6 +128,7 @@ curl -sS 'http://127.0.0.1:8001/api/bot/advice/decisions?limit=5' -H "X-Authoriz
 - **Entries refused today**: in `paper` mode, the entries AI advice refused in the current UTC day by reason, each linked to the decision that caused it.
 - **Scoring**: per model and prompt version, the profit difference made by the restrictions first, then hit rate and Brier score, only from 30 judged samples. Enforced decisions are shown apart from "if enforced" ones, which are hypothetical. It describes past paper decisions and is no evidence of future benefit.
 - **Review (records only)**: whether it is on, its own usage and limits, breaker, counts, what was left out (including queue drops), today’s results and scores, all hypothetical.
+- **Errors and cost**: the last error is shown with what to check for a wrong key, an unknown model or an unreachable endpoint; estimated dollars are always labelled; a posture says when it saw fewer bars than it wants.
 - **Reason codes**: the foot of the page lists the `advice_*` codes that name a refused entry in the log and in order events, with their meaning.
 - **Push a posture**: only for account administrators, on a `shadow` or `paper` bot with `posture.source: push`. A newer push replaces the previous one, also when it allows more.
 - **Export JSONL**: the recording a backtest replays.

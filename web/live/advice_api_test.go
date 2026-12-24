@@ -83,14 +83,14 @@ func (f *fakeAdvice) ask(t *testing.T, account, answer string) llm.Record {
 
 func (f *fakeAdvice) Status() advice.Status {
 	rec, state := f.timeline.At("trend", "*", time.Now().UnixMilli())
-	p := advice.Posture{Policy: "trend", Instrument: "*", State: "none", Applied: true}
+	p := advice.Posture{Policy: "trend", Instrument: "*", State: "none", Applied: true, Bars: 12, BarsWanted: 48}
 	if state == llm.PostureActive {
 		p.State, p.RecordID, p.Ratio, p.Reason = "active", rec.ID, rec.Verdict.Ratio, rec.Reason
 		p.AllowLong, p.AllowShort = rec.Verdict.AllowLong, rec.Verdict.AllowShort
 	}
 	return advice.Status{Mode: "paper", Source: "push", EveryMS: 3600_000, TTLMS: 7200_000, Review: f.review,
 		Entries: advice.EntryCounts{Passed: 4, Scaled: 1, Blocked: 2, ByReason: map[string]int64{"advice_direction": 2}}, Account: f.account, Failed: f.failed, ClockLeadMS: 5, SharedUsage: llm.Usage{Calls: 9}, Postures: []advice.Posture{p},
-		Usage: llm.Usage{Calls: 3, Tokens: 30}, Limits: llm.Budget{CallsPerDay: 100},
+		Usage: llm.Usage{Calls: 3, Tokens: 30, USD: 0.4, EstimatedUSD: 0.1}, Limits: llm.Budget{CallsPerDay: 100},
 		Breaker: "failed at https://u:pw@host/v1 with key sk-abcdefghijklmnopqrstuvwxyz012345", LastError: "timeout"}
 }
 
