@@ -257,7 +257,7 @@ func (r *Runtime) flushLiveDerived(h *liveHooks) {
 	defer h.derivedDispatch.Unlock()
 	state := r.factorTSTrader.BatchState()
 	before := state.PendingCount()
-	if err := r.factorTSTrader.FlushDerived(r.Clock.TimeMS(), true); err != nil {
+	if err := r.factorTSTrader.FlushDerived(r.Clock.TimeMS(), true); err != nil && !r.tolerates(err, "derived series") {
 		r.Core.Log().Error("flush derived series", zap.Error(err))
 		r.Stop()
 		return

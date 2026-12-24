@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/banbox/banbot/core"
+	exacct "github.com/banbox/banbot/execution/account"
 	"github.com/banbox/banbot/script"
 	"github.com/banbox/banexg/log"
 	"go.uber.org/zap"
@@ -86,6 +87,10 @@ func (r *Runner) positions(ctx context.Context, spec *Spec) ([]script.Position, 
 		return nil, fmt.Errorf("positions are unavailable")
 	}
 	rows, err := q.Positions(ctx, spec.Act.Account)
+	if exacct.DegradedError(err) {
+		// the order owner could not be reached: not the rule's fault, so it must not count towards disabling it
+		return nil, &script.ScriptError{Kind: "data_missing", Message: "positions are unavailable: " + err.Error(), Retry: true}
+	}
 	if err != nil {
 		return nil, err
 	}

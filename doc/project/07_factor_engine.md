@@ -581,3 +581,7 @@ lifecycle policy 下的 PIT：被剔标的若已有标记/持仓/policy 状态�
 - 分层回测的调仓间隔等于标签期限（期限越长期数越少），年化按经过的日历时间折算；`long_short` 层的收益是各截面 `long_short` 的一半。
 - 延迟扫描的半衰期按执行延迟（决策次数）拟合，不按标签期限；因子收益的 HAC 检验把某列实际参与回归的相邻决策视为相邻观测。
 - 面板缓存的指纹不能发现“相同发布时间原地改写”的行；`Config.Chunks` 为空的回放其基本面加载窗口不设上界。
+
+## 实盘轮次的瞬时失败
+
+实盘/模拟盘中，某一轮观测、决策或派生序列刷新遇到场所/Hub 瞬时错误（`account.DegradedError`）或决策轮超时（`ErrRoundExpired`）时只告警、由下一轮重做（`runtime/tolerate.go:Runtime.tolerates`）；其他错误仍结束运行。
