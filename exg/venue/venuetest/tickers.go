@@ -20,6 +20,8 @@ type CachingTickers struct {
 	Price  float64
 	// Requests counts the requests that reached the venue.
 	Requests int
+	// Stamp is the venue's time of the quote carried by the tickers, 0 for none.
+	Stamp int64
 
 	elapsed, cachedAt time.Duration
 	cached            float64
@@ -47,7 +49,7 @@ func (c *CachingTickers) read(params map[string]interface{}) float64 {
 
 func (c *CachingTickers) ticker(params map[string]interface{}) *banexg.Ticker {
 	price := c.read(params)
-	return &banexg.Ticker{Symbol: c.Symbol, Last: price, Bid: price, Ask: price}
+	return &banexg.Ticker{Symbol: c.Symbol, Last: price, Bid: price, Ask: price, TimeStamp: c.Stamp}
 }
 
 // FetchTicker serves the one instrument.

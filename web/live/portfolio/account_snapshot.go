@@ -186,6 +186,10 @@ type BalancePayload struct {
 	SchemaVersion int           `json:"schema_version"`
 	Items         []BalanceItem `json:"items"`
 	Total         float64       `json:"total"`
+	// Stale tells that the account value rests on a price older than the freshness bound; PriceAtMS is the time
+	// of the oldest price behind it (0 when unknown).
+	Stale     bool  `json:"stale,omitempty"`
+	PriceAtMS int64 `json:"price_at_ms,omitempty"`
 }
 
 // BalanceItem is the balance of one currency. Ledger-backed accounts (simulated, execution) add frozen /
@@ -202,6 +206,8 @@ type BalanceItem struct {
 	Unsettled  *float64 `json:"unsettled,omitempty"`
 	Receivable *float64 `json:"receivable,omitempty"`
 	Rate       *float64 `json:"rate,omitempty"`
+	// PriceMS is the time of the price behind TotalFiat of a venue balance row.
+	PriceMS int64 `json:"price_ms,omitempty"`
 }
 
 // impliedBaseMargin fills the unknown margin of the base-currency cash row from the account's available

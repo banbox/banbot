@@ -107,7 +107,7 @@ func (t *Trader) observeAccountsEquity(runs *accountRunSet, odMatch bool, accOrd
 		if run.acct.Val != nil {
 			// a shared/Hub ledger values the account
 			if state != nil {
-				if m := run.acct.Metrics(); m.Valid && m.Equity > 0 {
+				if m := run.acct.Metrics(); m.Valid && !m.Stale && m.Equity > 0 {
 					state.ObserveAccountEquity(run.name, m.Equity)
 				}
 			}

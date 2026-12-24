@@ -259,10 +259,11 @@ func (w *SeriesWatcher) setPrices(data []marketstate.PricePoint) {
 	}
 }
 
-func (w *SeriesWatcher) setPrice(pair *orm.Instrument, ask, bid float64) {
+// setPrice records the quote with the venue's time of it when the message carries one (0 = none).
+func (w *SeriesWatcher) setPrice(pair *orm.Instrument, ask, bid float64, venueMS int64) {
 	if w != nil && w.Deps != nil {
 		if state := w.Deps.PriceState(); state != nil {
-			state.SetPriceAt(w.nowMS(), pair, ask, bid)
+			state.SetPriceAt(marketstate.StampMS(w.nowMS(), venueMS), pair, ask, bid)
 		}
 		return
 	}
@@ -701,7 +702,7 @@ func (w *SeriesWatcher) onTrades(f banio.Frame) {
 	}
 	last := trades[len(trades)-1]
 	if _, ok := w.getOrderBook(ins.ID); !ok {
-		w.setPrice(ins, last.Price, last.Price)
+		w.setPrice(ins, last.Price, last.Price, last.Timestamp)
 	}
 	w.OnTrades(ins, trades)
 }
@@ -729,7 +730,7 @@ func (w *SeriesWatcher) onBook(f banio.Frame) {
 	if book.Asks == nil || book.Bids == nil || len(book.Asks.Price) == 0 || len(book.Bids.Price) == 0 {
 		return
 	}
-	w.setPrice(ins, book.Asks.Price[0], book.Bids.Price[0])
+	w.setPrice(ins, book.Asks.Price[0], book.Bids.Price[0], book.TimeStamp)
 	w.setOrderBook(ins.ID, book)
 	if w.OnDepth != nil {
 		w.OnDepth(ins, book)

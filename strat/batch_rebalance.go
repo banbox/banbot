@@ -198,6 +198,10 @@ func rebalanceEquity(jobs []*StratJob) (equity float64, warm bool) {
 			if job.IsWarmUp() {
 				return 0, true
 			}
+			if job.Wallet().valueStale() {
+				// a dust equity would read every holding as overweight and close it
+				return 0, false
+			}
 			return job.Wallet().Equity(), false
 		}
 	}
@@ -557,7 +561,7 @@ func jobMarkPrice(job *StratJob) float64 {
 			}
 		}
 	}
-	if job.Env != nil && job.Env.Close != nil && job.Env.Close.Len() > 0 {
+	if job.Env != nil && job.Env.Close != nil && job.Env.Close.Len() > 0 && (job.IsWarmUp() || job.barCloseUsable()) {
 		if px := job.Env.Close.Get(0); isFinitePositive(px) {
 			return px
 		}
@@ -580,7 +584,7 @@ func jobEntryRefPrice(job *StratJob, short bool) float64 {
 			}
 		}
 	}
-	if job.Env != nil && job.Env.Close != nil && job.Env.Close.Len() > 0 {
+	if job.Env != nil && job.Env.Close != nil && job.Env.Close.Len() > 0 && (job.IsWarmUp() || job.barCloseUsable()) {
 		if px := job.Env.Close.Get(0); isFinitePositive(px) {
 			return px
 		}

@@ -68,17 +68,26 @@ func (h *Portfolio) SyncWallet(wallet *acct.VenueBalances, force bool) error {
 	return nil
 }
 
+// ccyPriceMS is the time of the feed price of a currency, 0 for a parity currency.
+func (h *Portfolio) ccyPriceMS(coin string) int64 {
+	if h.Deps.Market == nil || h.Deps.Market.Prices == nil || h.Deps.Market.Prices.IsParityCurrency(coin) {
+		return 0
+	}
+	return h.Deps.Market.Prices.LastKnownCcyAt(coin)
+}
+
 // walletItems are the balance items of a real account: the venue's per-coin balance report (a simulated
 // account answers from its ledger instead, see walletBalance).
 func (h *Portfolio) walletItems(wallet *acct.VenueBalances) []BalanceItem {
 	items := make([]BalanceItem, 0)
 	for coin, item := range wallet.Items {
 		total := item.Total(true)
-		totalFiat := float64(0)
+		totalFiat, priceMS := float64(0), int64(0)
 		if total > 0 {
 			price := h.CcyPrice(coin)
 			if price > 0 {
 				totalFiat = total * price
+				priceMS = h.ccyPriceMS(coin)
 			}
 		}
 		items = append(items, BalanceItem{
@@ -88,6 +97,7 @@ func (h *Portfolio) walletItems(wallet *acct.VenueBalances) []BalanceItem {
 			Free:      item.Available,
 			Used:      item.Used(),
 			TotalFiat: totalFiat,
+			PriceMS:   priceMS,
 		})
 	}
 	return items

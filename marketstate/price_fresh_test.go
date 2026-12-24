@@ -40,3 +40,22 @@ func TestPriceRefreshReadsPastTheTickerCache(t *testing.T) {
 		}
 	}
 }
+
+// A ticker that carries the venue's time of its quote is recorded with that time, so an old quote does not pass
+// for a fresh one because it was just fetched.
+func TestPriceRefreshKeepsTheVenueTime(t *testing.T) {
+	btc := &orm.Instrument{ID: 7, Scope: "fake", Kind: orm.KindSpot, Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT"}
+	symbols := catalog.NewCatalogForVenue("fake")
+	if err := symbols.SetInstruments([]*orm.Instrument{btc}); err != nil {
+		t.Fatal(err)
+	}
+	venue, prices := venuetest.NewCachingTickers("BTC/USDT", 100), NewPriceState()
+	now := int64(10_000_000)
+	venue.Stamp = now - 2*PriceExpireMS
+	if err := prices.RefreshLatestPriceAt(now, venue, symbols, btc); err == nil {
+		t.Fatal("a two-minute-old quote passed as current")
+	}
+	if price, at := prices.LastKnownAt(btc.ID); price != 100 || at != venue.Stamp {
+		t.Fatalf("recorded %v at %d, want the venue time %d", price, at, venue.Stamp)
+	}
+}

@@ -95,7 +95,7 @@
 | `btime/main.go` | 真实时间函数（`UTCStamp/UTCTime/MSToTime`，不依赖运行模式）、`ParseTimeMS`、`ToDateStr*`、`ToTime`、`Setup()`（把 `time.Local` 设为 UTC，由入口显式调用，包本身没有 `init()`） |
 | `btime/common.go` | `RetryWaits`：按 key 的指数退避等待表 |
 | `marketstate/price_state.go` | `PriceState`：按 sid 的 bid/ask/bar 价格表、按币种代码的价格表、过期判断、`RefreshLatestPriceAt`（实盘价格刷新，3 秒节流） |
-| `marketstate/price.go` | 价格过期常量（`const`，不可变）：`PriceExpireMS`（60 秒）、`PriceStrictExpireMS`（10 秒）、`Day10MSecs` |
+| `marketstate/price.go` | 价格过期常量（`const`，不可变）：`PriceExpireMS`（60 秒）、`PriceStrictExpireMS`（10 秒）、`DecisionPriceMaxAgeMS`（5 分钟）、`Day10MSecs`；`StampMS` 优先用场所的行情时间 |
 | `marketstate/market_state.go` | `PairCopiedState`（爬虫进度，键为 sid，原子 max）、`MarketState`（Prices + PairCopied，Runtime 所有）；构造 `NewMarketState` |
 | `rtenv/env.go` `rtenv/account_book.go` | `Env`（共享只读句柄 `Core/Clock/Config/Symbols/Storage/Markets/Kill`、`Context()`、`ConfigView()`、`DataDir()`、`MarketOf/MarketOfSymbol`、`With(fn)`）；`AccountBook`（`NewAccountBook`、`Get/Map/Names/Len`、`StakePctAmt/SetStakePctAmt/UpdateStakePctAmt`，自带锁） |
 | `pkg/sched/cron.go` `pkg/sched/cron_expr.go` | `Scheduler` 接口与 `NewScheduler*`（每个 Runtime 一个隔离 cron 实例；没有进程级单例）；`NewCronScheduler*`、`CronAlign` |
@@ -690,6 +690,14 @@ Runtime 路径不读取下列状态；它们服务于无 Runtime 的命令行维
 - 没有无参 `GetDataDir`：数据目录由 `ResolveDataDir(--datadir)`（显式值优先于环境变量 `BanDataDir`）解析一次，经 `Spec.DataDir()`/`OpenStorage` 参数传递；回归测试 `config/flag_datadir_test.go`、`orm/storage/flag_datadir_test.go` 固定仅 `--datadir`、`BanDataDir` 为空时各路径使用该目录。
 - `colls.ParallelRun` 出错后不再启动新任务，但已启动的任务仍会执行完。
 - `GetPriceSafeExpAt` 的过期时间由调用方传入：`marketstate.PriceExpireMS`（60 秒）或 `marketstate.PriceStrictExpireMS`（10 秒），请按调用场景选择。
+- **价格新鲜度**（实盘装配 `runtime/runtime_build.go` 调 `SetDecisionBound`，回测与回放不设上限）：
+
+| 用途 | 规则 |
+|---|---|
+| 决策（下单定量、保证金、风控、止损触发、用于定量的权益） | 价格表任何读取最多 5 分钟旧（调用方要求更严的照旧，如 60 秒）；场所报价沿用自身 TTL；没有可用价格即失败关闭：权益按尘埃值、可用 0、调仓中止、入场拒绝、止损不按价格 0 触发 |
+| 展示 | 可用旧价（`LastKnownAt`/`LastKnownCcyAt`），必须带时间戳：估值 `stale` + `price_at_ms`，订单 `cur_price_ms`，余额行 `price_ms` |
+
+  时间戳取场所成交/行情时间（早于接收时间时），K 线收盘价记 bar 结束时间；哪些 `banexg` 适配器没有场所时间见 banexg `docs/upgrading.md`。
 - 币种价格 1 只属于 `PriceState` 的平价币种（`base_currency` 与 `pegged_currencies`）；`base_currency: CNY` 的账户里 USD 不是 1，`base_currency: USDT` 的账户里 USDC 需要写入 `pegged_currencies` 才按 1 计。`core.IsFiat` 仅用于判定币种代码是不是 ISO 4217 法币，不产生价格。
 - **`*errs.Error` 转 `error` 的 typed-nil 门禁**（`scripts/typednil_test.go`，根目录运行 `go test ./scripts/ -run TestNoUnguardedErrsErrorToError -count=1`）：banexg 的 `*errs.Error` 为 nil 指针时转成 `error` 接口是非 nil，会把「成功」变成「失败」（如 `func() error` 里 `return session.Start()`）。门禁一次性对整个模块做类型检查，凡静态类型 `*errs.Error` 的值未经 nil 守卫流入静态类型 `error` 的位置即失败；检查的种类为 assign、assign-tuple、return、return-tuple、var、var-tuple、field、send，不检查调用实参；`if x != nil` / `x == nil` 的 else 内对 `x` 的返回、直接的 `errs.New*(...)` 调用视为已守卫。修复优先（`if e := f(); e != nil { return e }; return nil`）；确认已被检查器看不到的方式守卫时，才加入 `typedNilAllowlist`（`文件|所在函数|种类: 表达式文本` → 理由，不含行号）。白名单里不再命中的条目同样使门禁失败，修好或改名后须删除。`testing.Short()` 时跳过；构建不通过的包会被跳过（只记日志），所以门禁只覆盖当前能编译的包。
 

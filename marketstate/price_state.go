@@ -44,6 +44,74 @@ type PriceState struct {
 	loadMu     sync.Mutex
 	lastLoadMS int64
 	parity     atomic.Pointer[map[string]struct{}]
+	bound      atomic.Pointer[decisionBound]
+}
+
+type decisionBound struct {
+	maxAgeMS int64
+	now      func() int64
+}
+
+// SetDecisionBound makes every read of this table ignore prices older than maxAgeMS by the clock now: a live
+// runtime sets it once at construction. A back-test sets none (simulated bars are the only prices).
+func (p *PriceState) SetDecisionBound(maxAgeMS int64, now func() int64) {
+	if p == nil || maxAgeMS <= 0 || now == nil {
+		return
+	}
+	p.bound.Store(&decisionBound{maxAgeMS: maxAgeMS, now: now})
+}
+
+// DecisionBoundMS is the bound set by SetDecisionBound, 0 when there is none.
+func (p *PriceState) DecisionBoundMS() int64 {
+	if p == nil {
+		return 0
+	}
+	if b := p.bound.Load(); b != nil {
+		return b.maxAgeMS
+	}
+	return 0
+}
+
+// capAge is expMS limited by the decision bound.
+func (p *PriceState) capAge(expMS int64) int64 {
+	if b := p.DecisionBoundMS(); b > 0 {
+		return min(expMS, b)
+	}
+	return expMS
+}
+
+// current reports whether a price recorded at atMS may still be used by a reader that names no age.
+func (p *PriceState) current(atMS int64) bool {
+	b := p.bound.Load()
+	return b == nil || b.now()-atMS <= b.maxAgeMS
+}
+
+// LastKnownAt is the newest price of an instrument whatever its age, with the time it was recorded: for display
+// only. It returns (-1, 0) when there is none.
+func (p *PriceState) LastKnownAt(sid int32) (float64, int64) {
+	if p == nil {
+		return -1, 0
+	}
+	p.lockPrices.RLock()
+	bid, hasBid := p.bidPrices[sid]
+	ask, hasAsk := p.askPrices[sid]
+	p.lockPrices.RUnlock()
+	price, atMS := -1.0, int64(0)
+	switch {
+	case hasBid && hasAsk:
+		price, atMS = (bid.Val+ask.Val)/2, min(bid.Int, ask.Int)
+	case hasBid:
+		price, atMS = bid.Val, bid.Int
+	case hasAsk:
+		price, atMS = ask.Val, ask.Int
+	}
+	p.lockBars.RLock()
+	bar, hasBar := p.barPrices[sid]
+	p.lockBars.RUnlock()
+	if hasBar && bar.Int > atMS {
+		price, atMS = bar.Val, bar.Int
+	}
+	return price, atMS
 }
 
 // NewPriceState creates an empty price table.
@@ -75,8 +143,8 @@ func (p *PriceState) SetParityCurrencies(codes ...string) {
 	p.parity.Store(&set)
 }
 
-// CopyParityFrom takes the parity currencies of another market state (a copy of a runtime's prices keeps the
-// account's base currency).
+// CopyParityFrom takes the parity currencies and the decision bound of another market state (a copy of a
+// runtime's prices keeps the account's base currency and the runtime's freshness policy).
 func (p *PriceState) CopyParityFrom(from *MarketState) {
 	if p == nil || from == nil || from.Prices == nil {
 		return
@@ -84,6 +152,7 @@ func (p *PriceState) CopyParityFrom(from *MarketState) {
 	if set := from.Prices.parity.Load(); set != nil {
 		p.parity.Store(set)
 	}
+	p.bound.Store(from.Prices.bound.Load())
 }
 
 // IsParityCurrency reports whether code is worth exactly one unit of the base currency (SetParityCurrencies).
@@ -125,7 +194,7 @@ func (p *PriceState) RefreshLatestPriceAt(nowMS int64, exchange banexg.Venue, sy
 			if resolveErr != nil {
 				continue
 			}
-			p.SetPriceAt(nowMS, item, ticker.Ask, ticker.Bid)
+			p.SetPriceAt(StampMS(nowMS, ticker.TimeStamp), item, ticker.Ask, ticker.Bid)
 		}
 	}
 	if p.GetPriceSafeExpAt(nowMS, ins.ID, "", PriceExpireMS) <= 0 {
@@ -167,6 +236,7 @@ func (p *PriceState) GetPriceSafeExpAt(nowMS int64, sid int32, side string, expM
 	if p == nil {
 		return -1
 	}
+	expMS = p.capAge(expMS)
 	p.lockPrices.RLock()
 	val, ok := midPrice(nowMS, expMS, side,
 		func() (core.Int64Flt, bool) { v, ok := p.bidPrices[sid]; return v, ok },
@@ -192,6 +262,7 @@ func (p *PriceState) GetCcyPriceAt(nowMS int64, code, side string, expMS int64) 
 	if p.IsParityCurrency(code) {
 		return 1
 	}
+	expMS = p.capAge(expMS)
 	p.lockPrices.RLock()
 	val, ok := midPrice(nowMS, expMS, side,
 		func() (core.Int64Flt, bool) { v, ok := p.ccyBids[code]; return v, ok },
@@ -209,7 +280,8 @@ func (p *PriceState) GetCcyPriceAt(nowMS int64, code, side string, expMS int64) 
 	return -1
 }
 
-// GetLastBarPriceAt returns the last bar price of one instrument, -1 when there is none.
+// GetLastBarPriceAt returns the last bar price of one instrument, -1 when there is none or it is older than the
+// decision bound.
 func (p *PriceState) GetLastBarPriceAt(sid int32) float64 {
 	if p == nil {
 		return -1
@@ -217,7 +289,7 @@ func (p *PriceState) GetLastBarPriceAt(sid int32) float64 {
 	p.lockBars.RLock()
 	item, ok := p.barPrices[sid]
 	p.lockBars.RUnlock()
-	if ok {
+	if ok && p.current(item.Int) {
 		return item.Val
 	}
 	return -1
@@ -234,7 +306,7 @@ func (p *PriceState) GetCcyLastBarPrice(code string) float64 {
 	p.lockBars.RLock()
 	item, ok := p.ccyBars[code]
 	p.lockBars.RUnlock()
-	if ok {
+	if ok && p.current(item.Int) {
 		return item.Val
 	}
 	return -1
@@ -378,4 +450,17 @@ func (p *PriceState) Reset() {
 	p.barPrices = make(map[int32]core.Int64Flt)
 	p.ccyBars = make(map[string]core.Int64Flt)
 	p.lockBars.Unlock()
+}
+
+// LastKnownCcyAt is the time of the newest price of a currency code, 0 when there is none.
+func (p *PriceState) LastKnownCcyAt(code string) int64 {
+	if p == nil {
+		return 0
+	}
+	p.lockPrices.RLock()
+	atMS := max(p.ccyBids[code].Int, p.ccyAsks[code].Int)
+	p.lockPrices.RUnlock()
+	p.lockBars.RLock()
+	defer p.lockBars.RUnlock()
+	return max(atMS, p.ccyBars[code].Int)
 }

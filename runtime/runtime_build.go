@@ -374,6 +374,9 @@ func (rb *runtimeBuild) assemble(coreState *core.State, clock *btime.ClockState,
 	}
 	market := marketstate.NewMarketState()
 	market.Prices.SetParityCurrencies(rb.snapshotConfig.ParityCurrencies()...)
+	if coreState.IsLive() {
+		market.Prices.SetDecisionBound(marketstate.DecisionPriceMaxAgeMS, clock.TimeMS)
+	}
 	strategies := engine.NewState()
 	stratjs.Attach(strategies, p.scripts.Load())
 	runtime := &Runtime{

@@ -60,7 +60,10 @@ type BotOrderArgs struct {
 // them instead of inferring closes from entry links.
 type BotOrder struct {
 	*ormo.InOutOrder
-	CurPrice    float64         `json:"curPrice"`
+	CurPrice float64 `json:"curPrice"`
+	// CurPriceMS is the time of the price behind CurPrice, 0 when CurPrice is not from the price feed
+	// (a closed order shows its exit price).
+	CurPriceMS  int64           `json:"cur_price_ms,omitempty"`
 	EnterIntent ormo.LegIntent  `json:"enter_intent"`
 	ExitIntent  *ormo.LegIntent `json:"exit_intent,omitempty"`
 }
@@ -220,7 +223,9 @@ func (h *Portfolio) ReadBotOrders(ctx context.Context, acc string, data BotOrder
 			// Order info is an open-ended strategy metadata map.
 			od.Info = nil
 		}
-		odList = append(odList, NewBotOrder(od, price))
+		row := NewBotOrder(od, price)
+		row.CurPriceMS = h.feedPriceMS(od, price)
+		odList = append(odList, row)
 	}
 	if scoped {
 		// Merge ledger projections and history in ID order before limiting the page.
@@ -259,6 +264,16 @@ func (h *Portfolio) projectedOpenOrders(ctx context.Context, acc string, f botOr
 }
 
 // markBotOrder returns the price an order is shown at and re-marks open orders at the current price.
+// feedPriceMS is the time of the feed price an open order is shown with, 0 when it shows no feed price.
+func (h *Portfolio) feedPriceMS(od *ormo.InOutOrder, price float64) int64 {
+	if price <= 0 || od.Status >= ormo.InOutStatusFullExit || od.ExitTag != "" ||
+		h.Deps.Market == nil || h.Deps.Market.Prices == nil {
+		return 0
+	}
+	_, atMS := h.Deps.Market.Prices.LastKnownAt(int32(od.Sid))
+	return atMS
+}
+
 func (h *Portfolio) markBotOrder(od *ormo.InOutOrder, scoped bool) (float64, error) {
 	if od.Status >= ormo.InOutStatusFullExit && od.Exit != nil && od.Exit.Average > 0 {
 		// A closed order is final: its stored profit must not be re-marked
@@ -286,6 +301,8 @@ func executionBalanceData(currency string, metrics strat.AccountMetrics) (*Balan
 		return nil, errs.NewMsg(core.ErrRunTime, "execution account balance is unavailable")
 	}
 	return &BalancePayload{
+		Stale:         metrics.Stale,
+		PriceAtMS:     metrics.PriceAtMS,
 		SchemaVersion: common.SchemaBalance,
 		Items: []BalanceItem{{
 			Symbol:    currency,

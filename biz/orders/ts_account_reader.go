@@ -164,6 +164,7 @@ func (r *HubAccountReader) fetch(deps *biz.RuntimeDeps) strat.AccountMetrics {
 		return strat.AccountMetrics{}
 	}
 	marks := make(map[string]dnum.Dec)
+	var marksAtMS int64
 	for _, pos := range snapshot.ActualPositions {
 		if pos.SignedSteps == 0 {
 			continue
@@ -174,9 +175,10 @@ func (r *HubAccountReader) fetch(deps *biz.RuntimeDeps) strat.AccountMetrics {
 		if q, qErr := r.client.VisibleQuote(ctx, r.account, pos.Instrument.ID); qErr == nil &&
 			q.Bid.IsPositive() && q.Ask.GreaterThanOrEqual(q.Bid) {
 			marks[pos.Instrument.ID] = q.Bid.Add(q.Ask).Div(dnum.NewFromInt(2))
+			marksAtMS = oldestMS(marksAtMS, q.AtMS)
 		}
 	}
-	return snapshotToAccountMetrics(deps, snapshot, marks, r.bridge)
+	return snapshotToAccountMetrics(deps, snapshot, marks, marksAtMS, r.bridge)
 }
 
 // TradingState.hubTS caches one reader per time-series Hub runtime. The reader

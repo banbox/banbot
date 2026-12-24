@@ -53,6 +53,8 @@ func (i *InOutOrder) SetExitTrigger(key string, args *ExitTrigger, price float64
 		// 触发价高于最新价：平多止盈、平空止损
 		crossed, relation = args.Price < price, ">="
 	}
+	// without a current price nothing is known to be reached: the trigger is stored and the price feed decides
+	crossed = crossed && price > 0
 	// A position whose trigger is already reached exits at market. An unfilled order has no position to
 	// exit, its trigger on the wrong side of the entry price is an input error.
 	if crossed && (i.Status < InOutStatusPartEnter || i.state != nil && i.state.rejectsCrossedTriggers()) {

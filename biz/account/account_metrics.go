@@ -15,9 +15,10 @@ import (
 // snapshot) to the strategy-facing metrics. peak is the high-water mark the caller tracks (0: none).
 func MetricsOf(v exacct.Valuation, peak float64) strat.AccountMetrics {
 	if !v.Valid {
-		return strat.AccountMetrics{}
+		return strat.AccountMetrics{Stale: v.Stale}
 	}
-	return strat.AccountMetrics{Equity: v.Equity, Available: v.Available, Peak: peak, Valid: true}
+	return strat.AccountMetrics{Equity: v.Equity, Available: v.Available, Peak: peak, Valid: true,
+		Stale: v.Stale, PriceAtMS: v.PriceAtMS}
 }
 
 // walletMetrics values a wallet-backed account from its wallet and the account's open orders.

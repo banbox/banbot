@@ -580,12 +580,22 @@ func (t *Trader) registerBarPrices(evt, mevt *orm.DataSeries, exs *orm.Instrumen
 	if market == nil || market.Prices == nil {
 		return
 	}
-	market.Prices.SetBarPriceAt(t.TimeMS(), exs, closeVal)
+	market.Prices.SetBarPriceAt(t.barStampMS(evt), exs, closeVal)
 	if mevt != evt && !evt.IsWarmUp {
 		if raw, rawErr := mevt.CloseValue(); rawErr == nil {
-			market.Prices.SetBarPriceAt(t.TimeMS(), mevt.Ins, raw)
+			market.Prices.SetBarPriceAt(t.barStampMS(mevt), mevt.Ins, raw)
 		}
 	}
+}
+
+// barStampMS is the time a bar close is recorded with: when the runtime got it, but in a live run never later than
+// the end of the bar, so that a replayed warm-up or late bar does not pass for a current price.
+func (t *Trader) barStampMS(evt *orm.DataSeries) int64 {
+	now := t.TimeMS()
+	if core := t.coreState(); core != nil && core.IsLive() {
+		return marketstate.StampMS(now, evt.EndMS)
+	}
+	return now
 }
 
 // rollStage handles contract rolls and expiry for a live bar, and tells every simulated manager that the series

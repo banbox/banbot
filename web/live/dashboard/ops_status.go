@@ -193,7 +193,9 @@ func (h *Dashboard) orderDetail(ctx context.Context, account string, in orderDet
 	if main.TaskID > 0 {
 		op.AnnotateSource(ctx, func(s *mcp.Source) { s.TaskID = &main.TaskID })
 	}
-	return portfolio.NewBotOrder(&ormo.InOutOrder{IOrder: &main, Enter: order.Enter, Exit: order.Exit}, order.CurPrice), nil
+	detail := portfolio.NewBotOrder(&ormo.InOutOrder{IOrder: &main, Enter: order.Enter, Exit: order.Exit}, order.CurPrice)
+	detail.CurPriceMS = order.CurPriceMS
+	return detail, nil
 }
 
 // orderLifecycleOut is the recorded lifecycle of a bot order; Events is one page.

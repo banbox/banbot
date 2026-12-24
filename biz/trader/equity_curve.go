@@ -50,7 +50,7 @@ func (in EquityInputs) ExchangeEquity() (float64, bool) {
 }
 
 func validEquity(m strat.AccountMetrics) bool {
-	return m.Valid && m.Equity > 0 && !math.IsNaN(m.Equity) && !math.IsInf(m.Equity, 0)
+	return m.Valid && !m.Stale && m.Equity > 0 && !math.IsNaN(m.Equity) && !math.IsInf(m.Equity, 0)
 }
 
 // sumOpenProfit sums the Profit of the open orders and splits it per strategy and per market in the same pass.

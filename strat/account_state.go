@@ -19,6 +19,11 @@ type AccountMetrics struct {
 	Available float64
 	Peak      float64
 	Valid     bool
+	// Stale tells that the figures rest on a price older than the live freshness bound (or lack one): they can be
+	// shown with PriceAtMS, and everything that sizes or admits from them fails closed.
+	Stale bool
+	// PriceAtMS is the time of the oldest price behind the figures, 0 when unknown.
+	PriceAtMS int64
 }
 
 // FuncAccountMetrics reads the current account metrics for a job's account.
@@ -185,6 +190,9 @@ func (v JobWallet) Equity() float64 {
 		return s.fallbackAccountEquity()
 	}
 	metrics := s.readAccountMetrics()
+	if metrics.Stale {
+		return core.AmtDust
+	}
 	if !metrics.Valid || math.IsNaN(metrics.Equity) || math.IsInf(metrics.Equity, 0) {
 		return s.fallbackAccountEquity()
 	}
@@ -212,6 +220,9 @@ func (v JobWallet) Available() float64 {
 		return s.fallbackAccountEquity()
 	}
 	metrics := s.readAccountMetrics()
+	if metrics.Stale {
+		return 0
+	}
 	if !metrics.Valid {
 		if s.currentPeakEquity(0) == 0 {
 			return s.fallbackAccountEquity()
@@ -227,6 +238,11 @@ func (v JobWallet) Available() float64 {
 	return metrics.Available
 }
 
+// valueStale reports that the account cannot be valued from current prices, so that nothing may be sized from it.
+func (v JobWallet) valueStale() bool {
+	return v.j != nil && !v.j.IsWarmUp() && v.j.readAccountMetrics().Stale
+}
+
 // Drawdown returns the current drawdown ratio in [0, 1] relative to the
 // account's High-Water Mark since run start (0 when at peak or during warmup).
 func (v JobWallet) Drawdown() float64 {
@@ -235,7 +251,7 @@ func (v JobWallet) Drawdown() float64 {
 		return 0
 	}
 	metrics := s.readAccountMetrics()
-	if !metrics.Valid {
+	if !metrics.Valid || metrics.Stale {
 		return 0
 	}
 	peak := s.observePeakEquity(metrics.Peak, metrics.Equity)

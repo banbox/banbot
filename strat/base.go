@@ -156,6 +156,20 @@ func (s *StratJob) addFailOpen(tag string) {
 	}
 }
 
+// barCloseUsable reports whether the close of the job's last bar may be decided from now.
+func (s *StratJob) barCloseUsable() bool {
+	bound := int64(0)
+	if prices := s.rtPrices(); prices != nil {
+		bound = prices.DecisionBoundMS()
+	}
+	return bound == 0 || barCloseCurrent(s.Env, s.NowMS(), bound)
+}
+
+// barCloseCurrent reports whether the last bar of env ended at most bound ms before nowMS (bound 0 = no limit).
+func barCloseCurrent(env *ta.BarEnv, nowMS, bound int64) bool {
+	return bound <= 0 || env != nil && nowMS-env.TimeStop <= bound
+}
+
 func (s *StratJob) currentPrice(side string) float64 {
 	if s != nil && s.rtPrices() != nil {
 		price := s.rtPrices().GetPriceSafeExpAt(s.NowMS(), s.Ins.ID, side, marketstate.PriceExpireMS)
@@ -165,7 +179,7 @@ func (s *StratJob) currentPrice(side string) float64 {
 	}
 	// A data-only job (OnData over a custom source) has no kline environment; with no live price either, the
 	// price is unknown (-1) and the caller refuses a sizing that needs it.
-	if s != nil && s.Env != nil && s.Env.Close != nil {
+	if s != nil && s.Env != nil && s.Env.Close != nil && s.barCloseUsable() {
 		return s.Env.Close.Get(0)
 	}
 	return -1

@@ -13,6 +13,11 @@ type Valuation struct {
 	Equity    float64
 	Available float64
 	Valid     bool
+	// Stale tells that a live valuation used (or lacked) a price older than the freshness bound: the figures
+	// may be shown, with PriceAtMS, but nothing may be sized, admitted or stopped from them.
+	Stale bool
+	// PriceAtMS is the time of the oldest mark whose time is known, 0 when none is.
+	PriceAtMS int64
 }
 
 // ValuationInput carries what the snapshot alone cannot know.
@@ -21,8 +26,13 @@ type ValuationInput struct {
 	Marks map[string]dnum.Dec
 	// RiskMarks is the portfolio-risk mark table of the order bridge, tried after Marks.
 	RiskMarks map[string]dnum.Dec
-	// PriceFor is the feed price of an instrument (zero: unknown), tried after the tables above.
-	PriceFor func(inst ledger.Instrument) dnum.Dec
+	// MarksAtMS is the time of the oldest of Marks, 0 when unknown.
+	MarksAtMS int64
+	// PriceFor is the feed price of an instrument (zero: unknown), tried after the tables above, with the time it
+	// was observed; stale means it is older than the freshness bound.
+	PriceFor func(inst ledger.Instrument) (mark dnum.Dec, atMS int64, stale bool)
+	// Bounded marks a live valuation: a position marked at its cost, or without a mark, makes it stale.
+	Bounded bool
 	// MarginRate is the initial-margin rate of the account, resolved once the equity is known.
 	MarginRate func() dnum.Dec
 }
@@ -39,6 +49,7 @@ func ValueSnapshot(snapshot ledger.AccountSnapshot, in ValuationInput) Valuation
 	if !hasActivity {
 		return Valuation{}
 	}
+	stale, priceAt := false, in.MarksAtMS
 	marks := in.Marks
 	if marks == nil {
 		marks = make(map[string]dnum.Dec)
@@ -54,8 +65,12 @@ func ValueSnapshot(snapshot ledger.AccountSnapshot, in ValuationInput) Valuation
 			}
 		}
 		if in.PriceFor != nil {
-			if m := in.PriceFor(inst); m.IsPositive() && inst.ValidMark(m) {
+			if m, atMS, old := in.PriceFor(inst); m.IsPositive() && inst.ValidMark(m) {
 				marks[inst.ID] = m
+				stale = stale || old
+				if atMS > 0 && (priceAt == 0 || atMS < priceAt) {
+					priceAt = atMS
+				}
 				return m
 			}
 		}
@@ -69,6 +84,7 @@ func ValueSnapshot(snapshot ledger.AccountSnapshot, in ValuationInput) Valuation
 				m := costBasis.Div(denom)
 				if inst.ValidMark(m) {
 					marks[inst.ID] = m
+					stale = stale || in.Bounded
 					return m
 				}
 			}
@@ -84,7 +100,7 @@ func ValueSnapshot(snapshot ledger.AccountSnapshot, in ValuationInput) Valuation
 	}
 	equity, err := snapshot.Equity(marks)
 	if err != nil {
-		return Valuation{}
+		return Valuation{Stale: in.Bounded}
 	}
 
 	marginRate := dnum.NewFromInt(1)
@@ -94,6 +110,20 @@ func ValueSnapshot(snapshot ledger.AccountSnapshot, in ValuationInput) Valuation
 		}
 	}
 
+	used, unpriced := usedCollateral(snapshot, marginRate, fillInstrumentMark)
+	// a working order with no price commits funds that cannot be counted
+	stale = stale || unpriced && in.Bounded
+	available := equity.Sub(used)
+	if available.IsNegative() {
+		available = dnum.Zero
+	}
+	return Valuation{Equity: equity.InexactFloat64(), Available: available.InexactFloat64(), Valid: true,
+		Stale: stale, PriceAtMS: priceAt}
+}
+
+// usedCollateral is the collateral of the net of positions and working orders at markOf; unpriced reports a
+// holding or order that markOf has no price for.
+func usedCollateral(snapshot ledger.AccountSnapshot, marginRate dnum.Dec, markOf func(ledger.Instrument, dnum.Dec, int64) dnum.Dec) (used dnum.Dec, unpriced bool) {
 	netSteps := make(map[string]int64)
 	instruments := make(map[string]ledger.Instrument)
 	for _, pos := range snapshot.ActualPositions {
@@ -123,19 +153,17 @@ func ValueSnapshot(snapshot ledger.AccountSnapshot, in ValuationInput) Valuation
 		}
 	}
 
-	used := dnum.Zero
+	used = dnum.Zero
 	for id, steps := range netSteps {
 		if steps == 0 {
 			continue
 		}
 		inst := instruments[id]
-		if mark := fillInstrumentMark(inst, dnum.Zero, steps); mark.IsPositive() {
+		if mark := markOf(inst, dnum.Zero, steps); mark.IsPositive() {
 			used = used.Add(inst.Collateral(steps, mark, marginRate))
+		} else {
+			unpriced = true
 		}
 	}
-	available := equity.Sub(used)
-	if available.IsNegative() {
-		available = dnum.Zero
-	}
-	return Valuation{Equity: equity.InexactFloat64(), Available: available.InexactFloat64(), Valid: true}
+	return used, unpriced
 }
