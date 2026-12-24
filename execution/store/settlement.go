@@ -5,10 +5,13 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 
 	"github.com/banbox/banbot/execution/dnum"
 	"github.com/banbox/banbot/execution/ledger"
 	"github.com/banbox/banbot/market/rule"
+	"github.com/banbox/banexg/log"
+	"go.uber.org/zap"
 )
 
 // ApplyInternalMatch freezes an accepted visible quote and deterministically
@@ -254,14 +257,26 @@ func (s *Store) ApplyFunding(ctx context.Context, event FundingSettlement) (bool
 				lots = append(lots, lot)
 			}
 		}
-		assigned := dnum.Zero
+		// every booked charge is money, at the instrument's scale. The modelled total is what the venue books: the
+		// charge of its position (each side of a two-sided one), rounded once.
+		scale := event.Instrument.MoneyScale
+		assigned, long, short := dnum.Zero, dnum.Zero, dnum.Zero
+		charge := func(steps int64) dnum.Dec {
+			exact := event.Instrument.Notional(steps, event.Mark).Mul(event.Rate).Neg()
+			if steps > 0 {
+				long = long.Add(exact)
+			} else {
+				short = short.Add(exact)
+			}
+			return exact.Round(scale)
+		}
 		for _, lot := range lots {
 			a, _ := ledger.Payload(lot.Instrument)
 			b, _ := ledger.Payload(event.Instrument)
 			if a != b {
 				return errors.New("execution: funding instrument revision mismatch")
 			}
-			amount := event.Instrument.Notional(lot.SignedSteps, event.Mark).Mul(event.Rate).Neg()
+			amount := charge(lot.SignedSteps)
 			lot.Funding = lot.Funding.Add(amount)
 			if err := s.WriteLot(tx, lot); err != nil {
 				return err
@@ -292,7 +307,7 @@ func (s *Store) ApplyFunding(ctx context.Context, event FundingSettlement) (bool
 				// Like virtual lots, quarantine accrues the modelled funding for
 				// its signed exposure. Only the unexplained remainder is residual;
 				// both postings remain in unassigned cash until explicit adoption.
-				amount := event.Instrument.Notional(external.SignedSteps, event.Mark).Mul(event.Rate).Neg()
+				amount := charge(external.SignedSteps)
 				external.Funding = external.Funding.Add(amount)
 				externalBody, err = ledger.Payload(external)
 				if err != nil {
@@ -313,8 +328,12 @@ func (s *Store) ApplyFunding(ctx context.Context, event FundingSettlement) (bool
 			return err
 		}
 		if event.Modelled {
-			// no venue amount: the account settles exactly what its positions were charged
-			event.AccountAmount = assigned
+			// no venue amount: the account settles what its positions were charged
+			if event.Instrument.Hedged() {
+				event.AccountAmount = long.Round(scale).Add(short.Round(scale))
+			} else {
+				event.AccountAmount = long.Add(short).Round(scale)
+			}
 		}
 		residual := event.AccountAmount.Sub(assigned)
 		if !residual.IsZero() {
@@ -470,6 +489,97 @@ var ErrReconciliationCashMismatch = errors.New("execution: reconciliation settle
 
 var ErrReconciliationPositionMismatch = errors.New("execution: reconciliation real position mismatch")
 
+// fundingRoundingPrefix identifies the correction of one modelled funding event booked without rounding.
+const fundingRoundingPrefix = "funding-rounding/"
+
+// repairFundingRounding corrects a ledger that booked modelled funding charges unrounded, while its venue rounded
+// them: when the difference to the venue's cash is exactly what rounding those events removes, it is booked as
+// their correction (unassigned cash). Venue-reported amounts are never touched, and any other difference is
+// refused. It returns the corrected account cash.
+func (s *Store) repairFundingRounding(tx *StoreTxn, event AccountReconciliation, cash dnum.Dec) (dnum.Dec, error) {
+	mismatch := fmt.Errorf("%w: venue cash %s, ledger cash %s (difference %s)", ErrReconciliationCashMismatch,
+		event.AccountCash, cash, event.AccountCash.Sub(cash))
+	type correction struct {
+		id     string
+		amount dnum.Dec
+		atMS   int64
+	}
+	var corrections []correction
+	total, after := dnum.Zero, int64(0)
+	for {
+		rows, err := tx.Repo.CommittedEvents(after, 512)
+		if err != nil {
+			return cash, err
+		}
+		if len(rows) == 0 {
+			break
+		}
+		for _, row := range rows {
+			after = row.Checkpoint
+			if row.Kind != "Funding" {
+				continue
+			}
+			body, err := EventJSON(row.Kind, []byte(row.Payload))
+			if err != nil {
+				return cash, err
+			}
+			var funding FundingSettlement
+			if err := json.Unmarshal([]byte(body), &funding); err != nil {
+				return cash, err
+			}
+			if !funding.Modelled || funding.Instrument.SettlementCurrency != s.Key.SettlementDomain {
+				continue
+			}
+			postings, err := tx.Repo.EventPostings(row.ID)
+			if err != nil {
+				return cash, err
+			}
+			posted := dnum.Zero
+			for _, p := range postings {
+				posted = posted.Add(p.Cash)
+			}
+			amount := posted.Round(funding.Instrument.MoneyScale).Sub(posted)
+			if amount.IsZero() {
+				continue
+			}
+			if _, _, err := tx.Repo.Event(fundingRoundingPrefix + row.ID); err == nil {
+				continue
+			} else if !errors.Is(err, sql.ErrNoRows) {
+				return cash, err
+			}
+			corrections = append(corrections, correction{row.ID, amount, funding.AtMS})
+			total = total.Add(amount)
+		}
+	}
+	if len(corrections) == 0 || !cash.Add(total).Equal(event.AccountCash) {
+		return cash, mismatch
+	}
+	for _, c := range corrections {
+		id := fundingRoundingPrefix + c.id
+		body, err := ledger.Payload(struct {
+			Event  string
+			Amount dnum.Dec
+		}{c.id, c.amount})
+		if err != nil {
+			return cash, err
+		}
+		if _, err := s.RecordEvent(tx, id, "FundingRounding", body); err != nil {
+			return cash, err
+		}
+		if err := s.AddCash(tx, "", c.amount); err != nil {
+			return cash, err
+		}
+		if err := s.Ledger(tx, ledger.LedgerEntry{EventID: id, Kind: "FundingReconciliation", CashDelta: c.amount, AtMS: c.atMS}); err != nil {
+			return cash, err
+		}
+		if err := s.CommitAccountEvent(tx, id, c.amount, nil); err != nil {
+			return cash, err
+		}
+		log.Warn("execution: corrected an unrounded funding charge of an older build", zap.String("event", c.id), zap.String("amount", c.amount.String()))
+	}
+	return event.AccountCash, nil
+}
+
 // Reconcile validates, rather than overwrites, the ledger against an
 // authoritative account snapshot. Unassigned open positions and uncertain
 // orders keep admission frozen; their attribution needs an explicit migration.
@@ -492,7 +602,9 @@ func (s *Store) Reconcile(ctx context.Context, event AccountReconciliation) (boo
 			return err
 		}
 		if !cash.Equal(event.AccountCash) {
-			return ErrReconciliationCashMismatch
+			if cash, err = s.repairFundingRounding(tx, event, cash); err != nil {
+				return err
+			}
 		}
 		bodies, err := tx.Repo.ActualPositions()
 		if err != nil {
