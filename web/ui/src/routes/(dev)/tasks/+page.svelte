@@ -113,6 +113,8 @@
 		const s = Math.floor(ms / 1000);
 		return s < 60 ? `${s}s` : `${Math.floor(s / 60)}m ${s % 60}s`;
 	};
+	// failed, cancelled and interrupted tasks store progress 1: it is not completion
+	const ended = (task: Task) => task.status >= 4;
 	// The assistant sees which task is open and can point at one.
 	const setAgentContext = getContext<SetAgentContext | undefined>(agentContext);
 	$effect(() => {
@@ -277,7 +279,9 @@
 {/snippet}
 
 {#snippet progressBar(task: Task)}
-	{#if task.status === 2 || task.progress > 0}
+	{#if ended(task)}
+		<span class="bb-subtle">{(statusLabels[task.status] ?? m.task_unknown)()}</span>
+	{:else if task.status === 2 || task.progress > 0}
 		<span class="flex items-center justify-end gap-2">
 			<progress
 				class="progress progress-primary h-1 w-16 max-sm:hidden"
@@ -559,7 +563,7 @@
 						{#if notice}<p role="status" class="text-[0.8125rem] bb-muted [overflow-wrap:anywhere]">
 								{notice}
 							</p>{/if}
-						{#if task.status === 2 || task.progress > 0}
+						{#if !ended(task) && (task.status === 2 || task.progress > 0)}
 							<div class="flex items-center gap-3">
 								<progress
 									class="progress progress-primary h-1 grow"
