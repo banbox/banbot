@@ -338,7 +338,13 @@ func (r *marketRun) fallbackQuote(symbol string) (ledger.VisibleQuote, bool) {
 		return ledger.VisibleQuote{}, false
 	}
 	received := wallNow().UnixMilli()
-	observed, fresh := observedBookMS(ticker.TimeStamp, received, r.ttl)
+	// A ticker says no more about who stamped it: a stamp that is not ahead after the venue offset is the venue's,
+	// else the host's.
+	stamp := ticker.TimeStamp
+	if offset, ok := r.clock.offset(readCtx, r.exchange, false); ok && stamp-offset <= received+accountClockSkewMS {
+		stamp -= offset
+	}
+	observed, fresh := observedBookMS(stamp, received, r.ttl)
 	if !fresh {
 		return ledger.VisibleQuote{}, false
 	}
@@ -524,7 +530,7 @@ func accountBookQuote(book *banexg.OrderBook, received int64, ttl time.Duration)
 	}
 	observed, fresh := observedBookMS(book.TimeStamp, received, ttl)
 	if !fresh {
-		return ledger.VisibleQuote{}, errors.New("execution: invalid or stale account depth timestamp")
+		return ledger.VisibleQuote{}, fmt.Errorf("%w: invalid or stale account depth timestamp", accountpkg.ErrAccountQuoteNotVisible)
 	}
 	bid, _ := book.Bids.Level(0)
 	ask, _ := book.Asks.Level(0)

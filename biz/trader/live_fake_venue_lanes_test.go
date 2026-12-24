@@ -2,6 +2,8 @@ package trader
 
 import (
 	"context"
+	"runtime"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -12,6 +14,7 @@ import (
 	"github.com/banbox/banbot/execution/ledger"
 	"github.com/banbox/banbot/strat"
 	"github.com/banbox/banbot/strat/engine"
+	"github.com/banbox/banexg/errs"
 )
 
 // faultyEntryPort is a Hub whose entry commands fail: lose=false never reaches the owner, lose=true reaches it
@@ -157,5 +160,52 @@ func TestLiveFakeVenueLostEntryAnswerIsNotDuplicated(t *testing.T) {
 	fvBar(rt, "BTC/USDT:USDT", "2030-03-06 12:00", 100, nil)
 	if got := fvRejections(rt); len(got) != 0 {
 		t.Fatalf("typed rejections: %+v", got)
+	}
+}
+
+// skewedQuotePort fails the owner's quote reads made while marking held positions for a new entry, as a Hub whose
+// venue books stop matching the host clock does.
+type skewedQuotePort struct{ exacct.HubPort }
+
+func (p *skewedQuotePort) InProcess() {}
+
+func (p *skewedQuotePort) VisibleQuote(ctx context.Context, key ledger.AccountKey, id string) (ledger.VisibleQuote, error) {
+	pc := make([]uintptr, 32)
+	frames := runtime.CallersFrames(pc[:runtime.Callers(2, pc)])
+	for {
+		frame, more := frames.Next()
+		if strings.HasSuffix(frame.Function, ".admitEntryLocked") {
+			return ledger.VisibleQuote{}, exacct.NewHubFailure(errs.CodeNetFail)
+		}
+		if !more {
+			return p.HubPort.VisibleQuote(ctx, key, id)
+		}
+	}
+}
+
+// A quote that cannot be judged (clock skew) with a position open refuses the new entry, wherever in building it
+// the read fails, and the robot goes on: the exit still reaches the venue.
+func TestLiveFakeVenueQuoteFaultWithAPositionRefusesTheEntry(t *testing.T) {
+	w := newFVWorld(t, fvSpecs())
+	w.setPrice("BTC/USDT:USDT", 100)
+	port := &skewedQuotePort{}
+	w.wrapPort = func(p exacct.HubPort) exacct.HubPort {
+		if port.HubPort == nil {
+			port.HubPort = p
+			return port
+		}
+		return p
+	}
+	rt := w.start()
+	t.Cleanup(rt.Stop)
+	v := w.venues["fv-crypto"]
+	fvBar(rt, "BTC/USDT:USDT", "2030-03-06 09:00", 100, fvOpenLong(t, "held", 1))
+	fvEventually(t, "the entry fill", func() bool { return v.position("BTC/USDT:USDT") == 1 })
+	fvBar(rt, "BTC/USDT:USDT", "2030-03-06 10:00", 100, fvOpenLong(t, "more", 1))
+	fvBar(rt, "BTC/USDT:USDT", "2030-03-06 11:00", 100, fvCloseTag(t, "held"))
+	fvEventually(t, "the exit to reach the venue", func() bool { return v.position("BTC/USDT:USDT") == 0 })
+	fvBar(rt, "BTC/USDT:USDT", "2030-03-06 12:00", 100, nil)
+	if got := fvRejections(rt); len(got) != 1 || !got[0].Enter || got[0].Reason != exacct.RejectAccountNotReady {
+		t.Fatalf("the refused entry must be reported once: %+v", got)
 	}
 }
