@@ -25,6 +25,7 @@ func (r *refusingAdvice) View(engine.AdviceSubject) (strat.AdviceView, bool) {
 func TestContractRollIgnoresAdvice(t *testing.T) {
 	env, feed, _, od := rollSetup(t, "")
 	port := &refusingAdvice{}
+	env.deps.Strategies.ConfigView().AIAdvice = &config.AIAdviceConfig{Mode: config.AdviceReplay}
 	if err := env.deps.Strategies.BindAdvice(config.AdviceReplay, port); err != nil {
 		t.Fatal(err)
 	}

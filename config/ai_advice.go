@@ -173,8 +173,8 @@ func (c *Config) ValidateAdvicePolicies() error {
 	counts := map[string]int{}
 	for _, p := range c.TimeSeriesPolicies() {
 		counts[p.Name]++
-		id := p.Name
-		if n := counts[p.Name]; n > 1 {
+		id := p.ID()                                    // keeps its number when it was split off from the other policies of the name
+		if n := counts[p.Name]; n > 1 && p.Index == 0 { // not numbered yet, see NormalizeRunPolicies
 			id = fmt.Sprintf("%s_%d", p.Name, n)
 		}
 		known[id] = true

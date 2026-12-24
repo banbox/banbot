@@ -16,7 +16,7 @@ The model gives a **market posture**: whether long and short positions may be op
 - **Shrink**: the size is multiplied by the fraction and the minimum order size is checked again; an entry below it is refused with the usual reason code.
 - **Refuse**: the side is not allowed, the fraction is 0, or no posture is valid.
 
-It cannot enlarge a position, change a price, a stop, the leverage or the instrument, or place an order. The size left to a shrunk entry is a limit when the order fills, also when the strategy writes another amount or cost to the order. The following has nothing to do with the AI and goes on when it is unavailable:
+It cannot enlarge a position, change a price, a stop, the leverage or the instrument, or place an order. The size left to a shrunk entry is a limit when the order fills, also when the strategy writes another amount or cost to the order. The side is fixed too: a waiting order whose side the strategy changes is refused with `advice_direction` when it would fill. The fraction applies **to each entry, not to the total exposure**: a strategy that splits a position into several entries gets every one of them shrunk, and the posture does not limit their sum. The following has nothing to do with the AI and goes on when it is unavailable:
 
 - stop-loss, take-profit and trailing stops of existing orders, and exits made by the strategy;
 - liquidation and account halts;
@@ -31,7 +31,7 @@ A refused entry sends the `EvtOrderRejected` event and is counted in `rejectCoun
 
 | Reason code | Meaning |
 | --- | --- |
-| `advice_direction` | the posture does not allow this side |
+| `advice_direction` | the posture does not allow this side, or the strategy changed the side of the waiting order |
 | `advice_stale` | no posture is valid (expired, the question failed, no answer yet, or a hole in the recording) |
 | `advice_scale_zero` | the side is allowed, at fraction 0 |
 | `advice_miss` | replay: the recording does not cover this time |
@@ -105,7 +105,7 @@ ai_advice:
 
 The recording of a strategy and instrument reaches from its first posture taking effect to the expiry of its last. A failed question extends it only when it was asked within one posture lifetime of the rest:
 
-- **A gap inside it** refuses new entries. A question may have failed or a posture expired, but the recorder may also have been off or records may be missing; the file cannot tell which. The report counts these entries as `gap` and shows their share in the warning `ADVICE_REPLAY_GAPS`.
+- **A gap inside it** refuses new entries. A question may have failed or a posture expired, but the recorder may also have been off or records may be missing; the file cannot tell which. The report counts these entries as `gap` and the reads of a strategy that looks at the posture itself as `view_gaps`; the warning `ADVICE_REPLAY_GAPS` shows the share of both.
 - **Outside it** nothing is known. `on_miss: error` fails the backtest and names the recorded time and the first missing moment; `block` skips those entries, and the report states their number in the warning `ADVICE_REPLAY_PARTIAL`.
 
 Postures recorded in `shadow` mode take effect in a replay too, so you can record first and see later what they would have done. `replay` cannot be combined with `relay_sim_unfinish`.
@@ -119,7 +119,7 @@ The result directory has one more file, `advice.json`:
 | `file`, `file_hash`, `records`, `models` | name and hash of the recording, number of records, models that answered |
 | `recorded_ms`, `covered_ms` | start and end of the recorded time; the periods in it with a posture of any strategy or instrument |
 | `entries` | `hit` (a posture was valid), `gap` (hole in the recording), `miss` (outside it); `passed`, `scaled`, `scaled_refused` (shrunk, then refused below the minimum order), `blocked` (gaps and misses included) and `by_reason` |
-| `view_misses`, `first_miss_ms` | reads of the posture by a strategy outside the recording; first missing moment, 0 when there is none |
+| `views`, `view_gaps`, `view_misses`, `first_miss_ms` | reads of the posture by a strategy: all, in a hole of the recording, outside it; first missing moment, 0 when there is none |
 | `before_model_cutoff` | `true` when replayed time lies before the model's knowledge cutoff: it may have known the outcome, so the result is not reliable and the report warns with `ADVICE_BEFORE_MODEL_CUTOFF`. Present only when the `llm_models` entry has a `knowledge_cutoff` |
 | `latency_ms` | distribution of the recorded time from question to answer |
 

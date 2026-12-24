@@ -28,6 +28,7 @@ func TestRemoteEntryIgnoresAdvice(t *testing.T) {
 	port := &refusingAdvice{}
 	state := engine.Of(job).Eng().Host().(*engine.State)
 	state.Core = core.NewStateWith(core.WithMode(core.ModeBacktest))
+	state.Config = config.NewSpec(&config.Config{AIAdvice: &config.AIAdviceConfig{Mode: config.AdviceReplay}})
 	if err := state.BindAdvice(config.AdviceReplay, port); err != nil {
 		t.Fatal(err)
 	}

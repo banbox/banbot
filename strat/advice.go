@@ -61,7 +61,7 @@ type AdviceGate struct {
 	Act      AdviceAct
 	Ratio    float64 // AdvicePass: 1; AdviceScale: [0,1]; anything else refuses the entry
 	Reason   string  // AdviceBlock: stable code
-	RecordID string  // decision record behind the answer, "" when there is none
+	RecordID string  // decision record behind the answer, "" when no posture covers the entry
 }
 
 // AdviceEntry is the resolved entry the gate decides on. A caller always learns whether there is a stop price: 0 is
@@ -103,6 +103,7 @@ func (s *StratJob) passAdvice(req *EnterReq, price float64) bool {
 	reason, qty := gate.Reason, 0.0
 	switch {
 	case gate.Ratio == 1 && (gate.Act == AdvicePass || gate.Act == AdviceScale):
+		req.advised = gate.Act == AdviceScale || gate.RecordID != ""
 		return true
 	case gate.Act == AdviceScale && gate.Ratio == 0:
 		reason = RejectAdviceScaleZero
@@ -114,7 +115,7 @@ func (s *StratJob) passAdvice(req *EnterReq, price float64) bool {
 			break
 		}
 		req.Amount, req.LegalCost = amount, cost
-		req.capAmount, req.capCost = amount, cost
+		req.advised, req.capAmount, req.capCost = true, amount, cost
 		if reason, qty = s.probeEntry(req, price); reason == "" {
 			return true
 		}
@@ -130,10 +131,11 @@ func (s *StratJob) passAdvice(req *EnterReq, price float64) bool {
 	return false
 }
 
-// AdviceCap is the size the gate left to an entry it shrank; ok is false for every other entry. The order manager
-// sizes the order by it, whatever the strategy writes to the order or its info afterwards.
+// AdviceCap is what the order manager holds an entry to, whatever the strategy writes to the order or its info
+// afterwards. ok is true when the gate decided on the entry by a posture: its side must stay the one of the request.
+// amount and cost are the size left to an entry the gate shrank, both 0 when it did not.
 func (q *EnterReq) AdviceCap() (amount, cost float64, ok bool) {
-	return q.capAmount, q.capCost, q.capAmount > 0 || q.capCost > 0
+	return q.capAmount, q.capCost, q.advised
 }
 
 // passRollAdvice asks the gate about a RollEntry the strategy itself called: which order and what size it continues is
