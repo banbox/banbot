@@ -38,7 +38,7 @@ Claude Code plugin (workflow skills plus the read-only research MCP server; need
 claude plugin install banbot --marketplace banbox/banbot
 ```
 
-All three plugin paths are optional. The binary defaults to `banbot` on `PATH` (set the absolute path of the executable built with your strategies under `/plugin configure banbot@banbot`), and the project and data directories are detected as described below. The workspace must have finished first-run setup (a usable config in the data directory and a reachable database), or the server fails to start.
+All three plugin paths are optional. The binary defaults to `banbot` on `PATH` (a release install or your own strategy build is usually named `bot`: set its absolute path under `/plugin configure banbot@banbot`), and the project and data directories are detected as described below. The workspace must have finished first-run setup (a usable config in the data directory and a reachable database), or the server fails to start.
 
 Without the plugin, one command in the strategy project writes the MCP entry and installs the skills (use `--client codex` for Codex, which gets the skills in the user directory; Claude Code gets them in the project's `.claude/skills`):
 
@@ -94,7 +94,7 @@ bot mcp doctor --name banbot-research [--client codex]               # handshake
 bot mcp skills install --client claude-code                          # install skills (codex too; other clients need --dir)
 ```
 
-`--client` is `claude-code`, `codex`, `cursor`, `claude-desktop`, `vscode`, `gemini`, `windsurf`, `generic` (prints a snippet) or `auto` (detect installed clients). By default the token is written in plain text to the client's user-level config (mode 0600) and to `~/.banbot/mcp/<name>.token`; `--token-env VAR` writes only an environment-variable reference. Project-level configs (VS Code `.vscode/mcp.json`, ...) may be committed, so a plain token needs an explicit `--force`. Plain http to a non-local host needs `--allow-insecure-http`; prefer https.
+`--client` is `claude-code`, `codex`, `cursor`, `claude-desktop`, `vscode`, `gemini`, `windsurf`, `generic` (prints a snippet) or `auto` (detect installed clients). By default the token is written in plain text to the client's user-level config (mode 0600) and to `~/.banbot/mcp/<name>.token`; `--token-env VAR` writes only an environment-variable reference. Project-level configs may be committed, so `--scope project` refuses a plain token without `--force`. VS Code is different: its default location is already the project's `.vscode/mcp.json` and is not refused, so pass `--token-env VAR` or keep that file out of git. `--skills` installs for `claude-code` and `codex` only. Plain http to a non-local host needs `--allow-insecure-http`; prefer https.
 
 Without a code you can install by hand: `bot mcp install --client vscode --role live --name main --url https://host --token-env BANBOT_TOKEN [--account main] --apply` (`--yes` equals `--apply`, `--uninstall --apply` removes it). `bot mcp config --url ...` only prints a snippet. Local research tokens: `bot mcp token create|list|revoke --datadir ...`; raising to `operate` needs an interactive terminal. The installer only edits `banbot-*` HTTP entries it created and keeps (and refuses to overwrite) hand-written entries with the same name.
 

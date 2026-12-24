@@ -38,7 +38,7 @@ Claude Code 插件（工作流 skills 加只读研究端 MCP，需要 Claude Cod
 claude plugin install banbot --marketplace banbox/banbot
 ```
 
-插件的三个路径都可留空：二进制默认用 `PATH` 中的 `banbot`（要用自己策略编译出的程序时，在 `/plugin configure banbot@banbot` 里填它的绝对路径），项目目录和数据目录按下文规则探测。工作区需已完成首次设置（数据目录里有可用配置、数据库可连接），否则服务启动失败。
+插件的三个路径都可留空：二进制默认用 `PATH` 中的 `banbot`（发布包安装或自己编译的策略程序通常名为 `bot`，请在 `/plugin configure banbot@banbot` 里填它的绝对路径），项目目录和数据目录按下文规则探测。工作区需已完成首次设置（数据目录里有可用配置、数据库可连接），否则服务启动失败。
 
 不用插件时，在策略项目目录执行一条命令写入 MCP 配置并安装 skills（Codex 换成 `--client codex`，skills 写入用户级目录；Claude Code 写入项目的 `.claude/skills`）：
 
@@ -94,7 +94,7 @@ bot mcp doctor --name banbot-research [--client codex]               # 再次检
 bot mcp skills install --client claude-code                          # 安装 skills（codex 同理，其它客户端用 --dir）
 ```
 
-`--client` 取 `claude-code`、`codex`、`cursor`、`claude-desktop`、`vscode`、`gemini`、`windsurf`、`generic`（只输出配置片段）或 `auto`（探测本机已装客户端）。令牌默认以明文写入客户端用户级配置（文件权限 0600，并保存到 `~/.banbot/mcp/<名称>.token`）；加 `--token-env VAR` 则配置里只写环境变量引用。项目级配置（VS Code 的 `.vscode/mcp.json` 等）可能被提交到 git，明文令牌须显式加 `--force`。非本机的 http 地址须加 `--allow-insecure-http`，建议使用 https。
+`--client` 取 `claude-code`、`codex`、`cursor`、`claude-desktop`、`vscode`、`gemini`、`windsurf`、`generic`（只输出配置片段）或 `auto`（探测本机已装客户端）。令牌默认以明文写入客户端用户级配置（文件权限 0600，并保存到 `~/.banbot/mcp/<名称>.token`）；加 `--token-env VAR` 则配置里只写环境变量引用。项目级配置可能被提交到 git，因此 `--scope project` 写明文令牌须显式加 `--force`。VS Code 例外：它的默认位置就是项目内的 `.vscode/mcp.json`，不会拦截，请用 `--token-env VAR` 或避免把该文件提交到 git。`--skills` 只支持 `claude-code` 和 `codex`。非本机的 http 地址须加 `--allow-insecure-http`，建议使用 https。
 
 没有配对码时可手动安装：`bot mcp install --client vscode --role live --name main --url https://host --token-env BANBOT_TOKEN [--account main] --apply`（`--yes` 等同 `--apply`，`--uninstall --apply` 卸载）。`bot mcp config --url ...` 只打印片段。研究端本机令牌：`bot mcp token create|list|revoke --datadir ...`，提升到 `operate` 需要交互式终端。安装器只修改自己创建的 `banbot-*` HTTP 条目，手写的同名条目保留并报错。
 

@@ -88,7 +88,7 @@ bot backtest --datadir /path/to/data --config experiment.yml --separate
 
 ### 疑似失真警告 (`distortionWarnings`)
 
-回测不能提前规避的失真，会在结束时汇总进 `detail.json` 顶层的 `distortionWarnings`（无警告为 `[]`；旧文件没有这个键），同时以红色（high）/黄色（medium）/青色（low）醒目行打印在 CLI 汇总里，并显示在 `assets.html` 页面顶部横幅。每项：`code`、`severity`（`high`/`medium`/`low`）、`message`（英文）、`messageZh`、`detail`（数字证据）、可选 `suggest`（如 `{"refine_tf":"1m"}`）。阈值是引擎常量（`opt/distortion.go`）。
+回测不能提前规避的失真，会在结束时汇总进 `detail.json` 顶层的 `distortionWarnings`（无警告为 `[]`；旧文件没有这个键），同时以红色（high）/黄色（medium）/青色（low）醒目行打印在 CLI 汇总里，显示在 `assets.html` 页面顶部横幅，并列在 Web 回测报告概况页的指标上方（advice 类警告显示在 AI 参与块中）。每项：`code`、`severity`（`high`/`medium`/`low`）、`message`（英文）、`messageZh`、`detail`（数字证据）、可选 `suggest`（如 `{"refine_tf":"1m"}`）。阈值是引擎常量（`opt/distortion.go`）。
 
 | code | 严重度 | 触发 | 处置 |
 |---|---|---|---|

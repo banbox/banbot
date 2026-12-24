@@ -1,6 +1,6 @@
 <script lang="ts">
 	import * as m from '$lib/paraglide/messages.js';
-	import { Panel, Disclosure } from '$lib/ui';
+	import { Panel, Disclosure, Tip } from '$lib/ui';
 	import { fmtNum, fmtPct } from '$lib/format';
 	import { fmtTime } from '$lib/dateutil';
 	import { displayTimezone } from '$lib/stores/timezone';
@@ -70,11 +70,20 @@
 <Panel title={m.rc_title()} hint={m.rc_hint()}>
 	<div class="flex flex-col gap-3 text-[0.8125rem]">
 		<div>
-			<div class="bb-subtle text-xs">{m.rc_sharpe_interval({ level: sharpe.level * 100 })}</div>
+			<div class="bb-subtle text-xs">
+				{m.rc_sharpe_interval({ level: sharpe.level * 100 })}<Tip
+					text={m.ux3_rc_interval_help({ level: sharpe.level * 100 })}
+				/>
+			</div>
 			{#if sharpe.lower != null && sharpe.upper != null}
 				<div class="text-sm font-semibold tabular-nums">
 					{fmtNum(sharpe.lower)} – {fmtNum(sharpe.upper)}
 				</div>
+				{#if sharpe.upper < 0}
+					<div class="text-xs text-error">{m.ux3_rc_interval_negative()}</div>
+				{:else if sharpe.lower <= 0}
+					<div class="text-xs font-medium">{m.ux3_rc_interval_zero()}</div>
+				{/if}
 				<div class="bb-muted text-xs">
 					{m.rc_sharpe_method({
 						sharpe: fmtNum(sharpe.sharpe),
@@ -92,7 +101,7 @@
 			<table class="table table-xs">
 				<thead>
 					<tr>
-						<th>{m.rc_scenario()}</th>
+						<th>{m.rc_scenario()}<Tip text={m.ux3_rc_scenario_help()} /></th>
 						<th class="num">{m.rc_profit()}</th>
 						<th class="num">{m.rc_return()}</th>
 					</tr>
