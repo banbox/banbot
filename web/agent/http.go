@@ -14,7 +14,7 @@ import (
 	"time"
 
 	"github.com/banbox/banbot/internal/goroutine"
-	agentmodel "github.com/banbox/banbot/web/agent/model"
+	agentmodel "github.com/banbox/banbot/llm"
 	"github.com/cloudwego/eino/components/model"
 	"github.com/gofiber/fiber/v2"
 )

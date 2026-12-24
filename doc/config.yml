@@ -420,8 +420,8 @@ api_server:  # 供外部通过api控制机器人
 
 llm_models:  # 浏览器助手使用的模型，按键排序选用首个；仅添加配置不会让回测或实盘调用 LLM
   base:
-    api_type: openai  # openai（默认，任意 OpenAI 兼容端点）或 glm-plan
-    timeout: 180  # 请求超时秒数；只能缩短内置的 90 秒，0 保持 90 秒
+    api_type: openai  # openai（默认，任意 OpenAI 兼容端点）、glm-plan 或 anthropic（仅结构化调用，不支持浏览器助手）
+    timeout: 180  # 请求超时秒数；浏览器助手只能缩短内置的 90 秒，0 为 90 秒
   gpt4:
     name: gpt-4  # 发给提供方的模型 id；映射键只是本地条目名
     agent_share_trading_data: false # 浏览器助手默认仅在本地显示交易类工具结果。仅在助手使用的模型上显式设 true 才可外发。
@@ -433,6 +433,10 @@ llm_models:  # 浏览器助手使用的模型，按键排序选用首个；仅�
     temperature: 0.7  # 采样温度；不设置用提供方默认值
     concurrency: 10  # 并发请求上限；只能调低内置的 4，0 保持 4
     payload: {}  # 合并进每个请求体的额外字段
+    # price_in: 2.5  # 每百万输入 token 的美元单价；与 price_out 都设置才能估算费用
+    # price_out: 10
+    # price_cache_read: 1.25  # 缓存命中输入单价，不设置=price_in
+    # knowledge_cutoff: "2025-01-31"  # 模型训练数据截止日期
 
 # === 可选场景 A：普通存储上的因子 weights 研究 ===
 # 这是覆盖示例；替换上方 run_policy，并按实际市场修改 pairs、markets 和时间范围。

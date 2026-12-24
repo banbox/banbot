@@ -1,4 +1,4 @@
-package model
+package llm
 
 import (
 	"bufio"
@@ -171,22 +171,34 @@ func glmRole(m *schema.Message) string {
 	return "user"
 }
 
+func glmMessages(input []*schema.Message) []map[string]any {
+	msgs := make([]map[string]any, 0, len(input))
+	for _, m := range input {
+		if m == nil {
+			continue
+		}
+		msg := map[string]any{
+			"role":    glmRole(m),
+			"content": m.Content,
+		}
+		if len(m.ToolCalls) > 0 {
+			msg["tool_calls"] = m.ToolCalls
+		}
+		if m.Role == schema.Tool {
+			msg["tool_call_id"] = m.ToolCallID
+		}
+		msgs = append(msgs, msg)
+	}
+	return msgs
+}
+
 func (g *GLMChatModel) Generate(ctx context.Context, input []*schema.Message, opts ...model.Option) (*schema.Message, error) {
 	common, impl, mdl, err := g.resolveCall(opts)
 	if err != nil {
 		return nil, err
 	}
 
-	msgs := make([]map[string]any, 0, len(input))
-	for _, m := range input {
-		if m == nil {
-			continue
-		}
-		msgs = append(msgs, map[string]any{
-			"role":    glmRole(m),
-			"content": m.Content,
-		})
-	}
+	msgs := glmMessages(input)
 	appendNoThink(msgs, impl)
 
 	req := map[string]any{
@@ -223,7 +235,11 @@ func (g *GLMChatModel) Generate(ctx context.Context, input []*schema.Message, op
 // non-streaming response.
 func glmMessageFromResponse(parsed map[string]any) (*schema.Message, error) {
 	content, finishReason := glmContentAndFinishReason(parsed)
-	if content == "" {
+	toolCalls, err := glmToolCalls(parsed)
+	if err != nil {
+		return nil, err
+	}
+	if content == "" && len(toolCalls) == 0 {
 		return nil, fmt.Errorf("empty content in response")
 	}
 	usage := glmUsage(parsed)
@@ -239,6 +255,7 @@ func glmMessageFromResponse(parsed map[string]any) (*schema.Message, error) {
 	out := &schema.Message{
 		Role:         schema.Assistant,
 		Content:      content,
+		ToolCalls:    toolCalls,
 		ResponseMeta: responseMeta,
 	}
 	if extra := glmResponseExtra(parsed); len(extra) > 0 {
@@ -273,6 +290,27 @@ func glmContentAndFinishReason(parsed map[string]any) (string, string) {
 		}
 	}
 	return content, finishReason
+}
+
+func glmToolCalls(parsed map[string]any) ([]schema.ToolCall, error) {
+	choices, _ := parsed["choices"].([]any)
+	if len(choices) == 0 {
+		return nil, nil
+	}
+	choice, _ := choices[0].(map[string]any)
+	msg, _ := choice["message"].(map[string]any)
+	if msg["tool_calls"] == nil {
+		return nil, nil
+	}
+	raw, err := json.Marshal(msg["tool_calls"])
+	if err != nil {
+		return nil, err
+	}
+	var calls []schema.ToolCall
+	if err := json.Unmarshal(raw, &calls); err != nil {
+		return nil, fmt.Errorf("invalid tool calls: %w", err)
+	}
+	return calls, nil
 }
 
 func glmUsage(parsed map[string]any) *schema.TokenUsage {
@@ -321,23 +359,7 @@ func (g *GLMChatModel) Stream(ctx context.Context, input []*schema.Message, opts
 		return nil, err
 	}
 
-	msgs := make([]map[string]any, 0, len(input))
-	for _, m := range input {
-		if m == nil {
-			continue
-		}
-		msg := map[string]any{
-			"role":    glmRole(m),
-			"content": m.Content,
-		}
-		if len(m.ToolCalls) > 0 {
-			msg["tool_calls"] = m.ToolCalls
-		}
-		if m.Role == schema.Tool {
-			msg["tool_call_id"] = m.ToolCallID
-		}
-		msgs = append(msgs, msg)
-	}
+	msgs := glmMessages(input)
 	appendNoThink(msgs, impl)
 
 	req := map[string]any{
@@ -366,7 +388,7 @@ func (g *GLMChatModel) Stream(ctx context.Context, input []*schema.Message, opts
 	}
 
 	reader, writer := schema.Pipe[*schema.Message](32)
-	goroutine.Go(ctx, "model.GLMChatModel.Stream", func() {
+	goroutine.Go(ctx, "llm.GLMChatModel.Stream", func() {
 		defer func() {
 			_ = resp.Body.Close()
 			writer.Close()

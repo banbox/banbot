@@ -1,4 +1,4 @@
-package model
+package llm
 
 import (
 	"github.com/banbox/banbot/config"

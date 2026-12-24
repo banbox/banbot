@@ -20,4 +20,20 @@ Keep field definitions, warmup, missing values and data availability rules consi
 
 Model settings live under `llm_models` and support inheritance, environment substitution, timeouts and concurrency limits; see [Configuration](../guide/configuration.md). The browser assistant (`web/agent`) and the `inspect` command use them, taking the first valid entry in key order.
 
+Set `api_type` to `openai` (default, any OpenAI-compatible endpoint), `glm-plan`, or `anthropic` for the native Claude API:
+
+```yaml
+llm_models:
+  claude:
+    api_type: anthropic
+    name: your-claude-model-id
+    api_key: ${ANTHROPIC_API_KEY}
+    price_in: 2          # USD per million tokens, optional
+    price_out: 10
+    price_cache_read: 0.1
+    knowledge_cutoff: "2026-01-31"
+```
+
+`anthropic` entries serve one-off structured (JSON Schema) calls only. The browser assistant and `inspect` cannot use them, so give the assistant entry a key that sorts before the Claude entry. `price_in` and `price_out` must both be set for call costs to be estimated.
+
 Ordinary backtest and live entry points do not automatically call LLMs. Adding configuration alone does not create predictions or trading signals. External requests have latency and may fail; the caller controls timeouts, retries and delivery of results to strategies. Do not assume external model responses repeat identically in a backtest rerun.

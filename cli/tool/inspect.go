@@ -14,8 +14,8 @@ import (
 
 	"github.com/banbox/banbot/cli/cmdkit"
 	"github.com/banbox/banbot/config"
+	agentmodel "github.com/banbox/banbot/llm"
 	rpc "github.com/banbox/banbot/notify/channel"
-	agentmodel "github.com/banbox/banbot/web/agent/model"
 	"github.com/banbox/banbot/web/inspect"
 	"github.com/cloudwego/eino/schema"
 	"github.com/spf13/cobra"

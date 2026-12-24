@@ -11,7 +11,7 @@ require (
 	github.com/banbox/banexg v1.0.5
 	github.com/banbox/banta v0.5.2
 	github.com/c-bata/goptuna v0.9.0
-	github.com/cloudwego/eino v0.9.22
+	github.com/cloudwego/eino v0.9.24
 	github.com/cloudwego/eino-ext/components/model/openai v0.1.13
 	github.com/google/jsonschema-go v0.4.3
 	github.com/jackc/pgx/v5 v5.12.0

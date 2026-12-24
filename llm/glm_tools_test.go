@@ -1,4 +1,4 @@
-package model
+package llm
 
 import (
 	"context"
@@ -65,5 +65,30 @@ func TestGLMStreamToolMessages(t *testing.T) {
 	if err != nil || msg.Content != "" || len(msg.ToolCalls) != 1 || msg.ToolCalls[0].ID != "next" ||
 		msg.ToolCalls[0].Function.Arguments != `{"id":1}` {
 		t.Fatalf("unexpected GLM response: %+v, %v", msg, err)
+	}
+}
+
+func TestGLMGenerateToolFields(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		raw, err := io.ReadAll(r.Body)
+		if err != nil || !strings.Contains(string(raw), `"tool_call_id":"prior"`) ||
+			!strings.Contains(string(raw), `"tool_calls":[{`) {
+			t.Errorf("tool history dropped: %s, %v", raw, err)
+		}
+		fmt.Fprint(w, `{"choices":[{"message":{"role":"assistant","content":null,"tool_calls":[{"id":"next","type":"function","function":{"name":"probe","arguments":"{}"}}]},"finish_reason":"tool_calls"}]}`)
+	}))
+	defer server.Close()
+	msg, err := NewGLMChatModel("local-test", server.URL, "test").Generate(context.Background(), []*schema.Message{
+		schema.UserMessage("probe"),
+		{Role: schema.Assistant, ToolCalls: []schema.ToolCall{
+			{ID: "prior", Type: "function", Function: schema.FunctionCall{Name: "probe", Arguments: "{}"}},
+		}},
+		schema.ToolMessage("prior result", "prior"),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(msg.ToolCalls) != 1 || msg.ToolCalls[0].ID != "next" || msg.ToolCalls[0].Function.Name != "probe" {
+		t.Fatalf("tool calls dropped: %+v", msg)
 	}
 }
