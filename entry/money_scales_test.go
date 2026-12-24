@@ -93,6 +93,10 @@ func newScaleRun(t *testing.T, code string, precision int) *scaleRun {
 	return r
 }
 
+func (r *scaleRun) newVenue() venueFactory {
+	return func(string, map[string]interface{}) (banexg.Venue, *errs.Error) { return r.exchange, nil }
+}
+
 // unit is the descriptor a robot derives for symbol with the scales it was told.
 func (r *scaleRun) unit(symbol string, scales store.MoneyScales) venue.BanexgInstrument {
 	m, _ := r.exchange.GetMarket(symbol)
@@ -319,4 +323,75 @@ func TestRobotPublicBindingDerivesWithTheHubScales(t *testing.T) {
 	if asked != got.Account || got.scales == nil || c.Execution.Instruments[1].MoneyScale != 16 || got.units[0].Unit.Instrument.MoneyScale != 16 {
 		t.Fatalf("robot did not adopt the ledger's scale: %+v %+v %+v", asked, got.Account, c.Execution.Instruments[1])
 	}
+}
+
+// The two ways a declared money_scale is used start the robot (doc/upgrading.md): a full declaration that agrees with
+// the ledger but not with today's venue precision, and a bare {id, money_scale} for a Hub whose credentialed venue
+// states a finer precision than the robot reads publicly.
+func TestRobotDeclaredMoneyScaleStarts(t *testing.T) {
+	bind := func(r *scaleRun, declared ledger.Instrument, scales ledgerScaleSource) (FactorLiveBinding, error) {
+		spec := config.NewSpecWithDirs(&config.Config{Env: "dry_run", Markets: config.SingleMarket("crypto", "binance", "linear"), Accounts: map[string]*config.AccountConfig{"default": {}}}, r.t.TempDir(), "")
+		public, err := robotPublicSnapshot(spec)
+		if err != nil {
+			r.t.Fatal(err)
+		}
+		markets := fakeAccountMarkets(r.exchange, "linear", "default")
+		session, venueErr := resolveAccountVenue(spec.View(), markets, "default")
+		if venueErr != nil {
+			r.t.Fatal(venueErr)
+		}
+		c := runner.Config{
+			AccountConfig: runner.AccountConfig{AccountID: "default", Execution: faccount.ExecutionConfig{Instruments: map[int32]ledger.Instrument{1: declared}}},
+			InputConfig:   runner.InputConfig{Snapshot: fcore.SnapshotSpec{SIDMap: map[int32]string{1: r.exchange.symbols()[0]}}},
+		}
+		c.Manifest.Currency = "USDT"
+		return robotPublicBinding(context.Background(), session, markets, public, &c, scales)
+	}
+	t.Run("full declaration of an existing ledger", func(t *testing.T) {
+		r := newScaleRun(t, "USDT", 16)
+		old := r.unit(r.exchange.symbols()[0], r.scales())
+		binding, err := r.start(old)
+		if err != nil {
+			t.Fatal(err)
+		}
+		r.trade(binding, old, "open", 100)
+		if err := binding.Shutdown(); err != nil {
+			t.Fatal(err)
+		}
+		scales := func(context.Context, ledger.AccountKey) (store.MoneyScales, error) { return r.scales(), nil }
+		bare, err := bind(r, ledger.Instrument{ID: old.Instrument.ID}, scales)
+		if err != nil {
+			t.Fatal(err)
+		}
+		full := bare.units[0].Unit.Instrument // what the robot's configuration declares
+		r.precision = 8
+		got, err := bind(r, full, scales)
+		if err != nil || len(got.units) != 1 || got.units[0].Unit.Instrument.MoneyScale != 16 {
+			t.Fatalf("%v %+v", err, got.units)
+		}
+	})
+	t.Run("new ledger with a finer credentialed precision", func(t *testing.T) {
+		r := newScaleRun(t, "USDT", 8)
+		none := func(context.Context, ledger.AccountKey) (store.MoneyScales, error) { return store.MoneyScales{}, nil }
+		id := r.unit(r.exchange.symbols()[0], store.MoneyScales{}).Instrument.ID
+		start := func(declared ledger.Instrument) error {
+			r.precision = 8 // the robot's public read
+			got, err := bind(r, declared, none)
+			if err != nil {
+				return err
+			}
+			r.precision = 10 // the Hub's credentialed read
+			binding, err := r.start(got.units[0].Unit)
+			if err == nil {
+				err = binding.Shutdown()
+			}
+			return err
+		}
+		if err := start(ledger.Instrument{ID: id}); err == nil || !strings.Contains(err.Error(), "money_scale") {
+			t.Fatalf("want the money_scale refusal, got %v", err)
+		}
+		if err := start(ledger.Instrument{ID: id, MoneyScale: 10}); err != nil {
+			t.Fatalf("the documented remedy does not work: %v", err)
+		}
+	})
 }

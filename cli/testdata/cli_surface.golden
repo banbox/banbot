@@ -997,6 +997,11 @@ args=ok,no,no,no
   --no-default short="" type=bool default="false" hidden=false noopt="true" usage="ignore config.yml and config.local.yml"
   --no-env-expand short="" type=bool default="false" hidden=false noopt="true" usage="reject ${VAR} references in the configuration (env_expand_disabled) instead of reading the process environment"
   --type short="" type=stringSlice default="[]" hidden=false noopt="" usage="venue market types every account is checked on, each reported separately: spot, margin, linear, inverse, option (repeatable or comma separated), or all for every type whose account the venue reads (default: the types of the markets the configuration binds to the account)"
+## banbot tool check-ledger
+use="check-ledger <ledger.db | execution dir>" short="check whether stored account ledgers would be refused at start, read-only" aliases=[] hidden=false runnable=true
+args=no,ok,no,no
+  --account short="" type=string default="" hidden=false noopt="" usage="check only this account's ledgers"
+  --json short="" type=bool default="false" hidden=false noopt="true" usage="emit a versioned JSON result on stdout"
 ## banbot tool cmp-orders
 use="cmp-orders" short="compare exchange orders with a backtest" aliases=[cmp_orders] hidden=false runnable=true
 args=ok,no,no,no

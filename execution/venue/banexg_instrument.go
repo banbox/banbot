@@ -32,6 +32,9 @@ type BanexgRules struct {
 	// Scales are the money scales the account's ledger was written with (store.ReadMoneyScales); they win over
 	// the venue's current currency precision. The zero value is a new ledger.
 	Scales store.MoneyScales
+	// MoneyScale, when positive, is the declared money scale of an instrument the ledger says nothing about, instead
+	// of the venue's current precision; one that contradicts the ledger is refused.
+	MoneyScale int32
 	// Zone is the IANA time zone the civil dates of a bond's terms are in; "" takes Market.TimeZone, then UTC.
 	Zone string
 }
@@ -82,7 +85,14 @@ func InstrumentFromBanexgMarket(id string, market *banexg.Market, settlement *ba
 	}
 	// A persisted scale is never re-derived or rounded away (banexg Currency.LedgerDecimals is the same rule).
 	moneyScale, stored := rules.Scales.Lookup(id, settlement.Code)
-	if !stored {
+	switch {
+	case rules.MoneyScale < 0 || rules.MoneyScale > 18:
+		return none, fmt.Errorf("execution: declared money_scale %d is outside 0..18", rules.MoneyScale)
+	case rules.MoneyScale > 0 && stored && rules.MoneyScale != moneyScale:
+		return none, fmt.Errorf("execution: declared money_scale %d disagrees with the account ledger, which books %s at %d: declare %d or drop it", rules.MoneyScale, id, moneyScale, moneyScale)
+	case rules.MoneyScale > 0:
+		moneyScale = rules.MoneyScale
+	case !stored:
 		if moneyScale, err = settlementMoneyScale(settlement); err != nil {
 			return none, err
 		}
@@ -109,6 +119,9 @@ func InstrumentFromBanexgMarket(id string, market *banexg.Market, settlement *ba
 	return instrument, nil
 }
 
+// ErrOldContractUnits refuses a ledger booked with the venue's contract size on top of base-unit quantities.
+var ErrOldContractUnits = errors.New("execution: ledger booked with the old contract unit convention")
+
 // checkStoredUnits refuses a ledger that booked a linear crypto contract with the venue's contract size as
 // multiplier although banexg states its quantities in base units. Its money figures (cost, notional, margin, risk,
 // PnL) are off by that factor and its records pin the old descriptor, so no order of the instrument could be
@@ -119,8 +132,8 @@ func checkStoredUnits(market *banexg.Market, instrument ledger.Instrument, store
 	}
 	for _, size := range stored.ContractSizes(instrument.ID) {
 		if !size.Equal(instrument.ContractSize) {
-			return fmt.Errorf("execution: the account ledger booked %s with contract size %s, the old unit convention for %s: quantities are base units, so its cost, notional, margin, risk and PnL figures are off by a factor of %s, and an order sized from a stake was sent at 1/%s times the stake. The account is not started. Compare the venue position with the ledger (scripts/check_contract_units.py), close or take it over by hand at the venue, move the account's ledger directory aside and start a new ledger (doc/upgrading.md)",
-				instrument.ID, size, market.Symbol, size, size)
+			return fmt.Errorf("%w: it booked %s with contract size %s, not the unit of %s: quantities are base units, so its cost, notional, margin, risk and PnL figures are off by a factor of %s, and an order sized from a stake was sent at 1/%s times the stake. The account is not started. Compare the venue position with the ledger (scripts/check_contract_units.py), close or take it over by hand at the venue, move the account's ledger directory aside and start a new ledger (doc/upgrading.md)",
+				ErrOldContractUnits, instrument.ID, size, market.Symbol, size, size)
 		}
 	}
 	return nil

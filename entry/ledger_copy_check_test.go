@@ -2,12 +2,10 @@ package entry
 
 import (
 	"context"
-	"database/sql"
 	"encoding/json"
 	"fmt"
 	"io"
 	"io/fs"
-	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
@@ -19,8 +17,6 @@ import (
 	hubpkg "github.com/banbox/banbot/execution/hub"
 	"github.com/banbox/banbot/execution/ledger"
 	"github.com/banbox/banbot/execution/store"
-	"github.com/banbox/banbot/execution/venue"
-	"github.com/banbox/banexg"
 )
 
 // ledgerCopyEnv names a directory of account ledgers to start-check against the banexg this binary is built with
@@ -64,22 +60,6 @@ func (c ledgerCheck) amounts(stage string, s ledger.AccountSnapshot) {
 	}
 }
 
-func readLedgerKey(t *testing.T, path string) (key ledger.AccountKey) {
-	db, err := openReadOnlySQLite(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer db.Close()
-	var body string
-	if err := db.QueryRow("SELECT key_json FROM exec_account LIMIT 1").Scan(&body); err != nil {
-		t.Fatal(path, err)
-	}
-	if err := json.Unmarshal([]byte(body), &key); err != nil {
-		t.Fatal(err)
-	}
-	return key
-}
-
 // storedFigures reads the figures of a ledger copy without starting anything.
 func storedFigures(t *testing.T, path string, key ledger.AccountKey) ledger.AccountSnapshot {
 	s, err := store.OpenStoreWithLeaseDir(path, key, filepath.Join(filepath.Dir(path), "check-leases"))
@@ -92,60 +72,6 @@ func storedFigures(t *testing.T, path string, key ledger.AccountKey) ledger.Acco
 		t.Fatal(path, err)
 	}
 	return snapshot
-}
-
-// checkDeclared derives every registered instrument as the Hub does at start and compares it with the registration.
-func checkDeclared(c ledgerCheck, declaration hubHostDeclaration, key ledger.AccountKey, scales store.MoneyScales) (failures []string) {
-	env := declaration.Env
-	marketType, _ := sessionMarketType(key.VenueSessionIdentity, declaration.Exchange, env)
-	request := hubpkg.HubAccountRegistration{Account: key, Env: env}
-	config := declaration.config()
-	config.Credential = nil
-	dry := config
-	if core.RealEnv(env) {
-		// public market metadata only: no credential is needed or used to derive instruments
-		request.Env = core.RunEnvDryRun
-		request.Account.VenueSessionIdentity = venueSessionIdentity(declaration.Exchange, marketType, core.RunEnvDryRun)
-	}
-	markets, exchange, err := openHubVenue(request, dry, false, nil)
-	if err != nil {
-		return []string{"open venue: " + err.Error()}
-	}
-	defer markets.Close()
-	if _, err := exchange.LoadMarkets(false, map[string]any{banexg.ParamContext: context.Background()}); err != nil {
-		return []string{"load markets: " + err.Error()}
-	}
-	for _, unit := range declaration.Instruments {
-		m, marketErr := exchange.GetMarket(unit.Symbol)
-		if marketErr != nil || m == nil {
-			failures = append(failures, fmt.Sprintf("%s: no market: %v", unit.Symbol, marketErr))
-			continue
-		}
-		override, err := declaration.Markets[unit.Symbol].override()
-		if err != nil {
-			failures = append(failures, unit.Symbol+": "+err.Error())
-			continue
-		}
-		rules := withUnderlying(exchange, m, profileRules(declaration.Exchange, declaration.Markets[unit.Symbol].Profile, unit.Instrument.Calendar, override))
-		current, err := venue.InstrumentFromBanexgMarket(unit.Instrument.ID, m, settleCurrency(exchange, m), rules)
-		if err != nil {
-			c.line("venue-scale "+unit.Symbol, "unavailable: "+err.Error())
-		} else {
-			c.line("venue-scale "+unit.Symbol, current.MoneyScale)
-		}
-		expected, err := venue.InstrumentFromBanexgMarket(unit.Instrument.ID, m, settleCurrency(exchange, m), withScales(scales, rules))
-		if err != nil {
-			failures = append(failures, unit.Symbol+": "+err.Error())
-			continue
-		}
-		c.line("ledger-scale "+unit.Symbol, expected.MoneyScale)
-		if diff := hubInstrumentDiff(unit.Instrument, expected); diff != "" {
-			failures = append(failures, unit.Symbol+": "+diff)
-		} else if unit.Instrument.RuleBound() && unit.Instrument.Version != expected.Version {
-			failures = append(failures, fmt.Sprintf("%s: rule version differs (registered %s, derived %s): the market metadata or rules changed", unit.Symbol, unit.Instrument.Version, expected.Version))
-		}
-	}
-	return failures
 }
 
 // startDryRun starts the paper account of a ledger copy exactly as the Hub does and records its figures.
@@ -225,7 +151,10 @@ func TestLedgerCopyStartCheck(t *testing.T) {
 			copyFile(t, path+suffix, filepath.Join(scratch, "ledger.db"+suffix))
 		}
 		copied := filepath.Join(scratch, "ledger.db")
-		key := readLedgerKey(t, copied)
+		key, err := readLedgerKey(context.Background(), copied)
+		if err != nil {
+			t.Fatal(path, err)
+		}
 		name, _ := filepath.Rel(source, filepath.Dir(path))
 		c := ledgerCheck{t: t, out: &report, account: key.VenueSessionIdentity + ":" + key.Account + " [" + name + "]"}
 		scales, err := ledgerMoneyScales(context.Background(), copied)
@@ -249,7 +178,14 @@ func TestLedgerCopyStartCheck(t *testing.T) {
 		if err := json.Unmarshal(body, &declaration); err != nil {
 			t.Fatal(path, err)
 		}
-		failures := checkDeclared(c, declaration, key, scales)
+		problems, err := checkDeclared(context.Background(), declaration, key, scales, nil, c.line)
+		var failures []string
+		if err != nil {
+			failures = append(failures, err.Error())
+		}
+		for _, problem := range problems {
+			failures = append(failures, problem.Instrument+": "+problem.Code+": "+problem.Message)
+		}
 		if len(failures) == 0 && declaration.Env == core.RunEnvDryRun {
 			directory := hubAccountDirectory(root, key)
 			if err := os.MkdirAll(directory, 0700); err != nil {
@@ -282,8 +218,4 @@ func TestLedgerCopyStartCheck(t *testing.T) {
 	if failed > 0 {
 		t.Errorf("%d of %d ledgers would not start; see the FAIL lines", failed, len(ledgers))
 	}
-}
-
-func openReadOnlySQLite(path string) (*sql.DB, error) {
-	return sql.Open("sqlite", (&url.URL{Scheme: "file", Path: filepath.ToSlash(path), RawQuery: "mode=ro&_pragma=busy_timeout(10000)"}).String())
 }

@@ -72,6 +72,7 @@ type web/workspace/task/sched.Fault internal
 var biz/orders.ErrCommandRetired internal
 var biz/orders.errAmbiguousFeeCorrection internal
 var biz/orders.errEntrySizeRejected internal
+var biz/orders.errEntryUnconfirmed internal
 var biz/orders.errHubEditUnconfirmed internal
 var biz/orders.errInvalidFeeCorrection internal
 var biz/orders.errMissingFeeCorrection internal
@@ -136,6 +137,7 @@ var execution/ledger.ErrUnsupported not_supported
 var execution/ledger.ErrValueUnavailable internal
 var execution/ledger.ErrVenueMinimum internal
 var execution/store.ErrLeaseHeld internal
+var execution/store.ErrMoneyScaleConflict internal
 var execution/store.ErrPolicyCancellationRecoveryRequired internal
 var execution/store.ErrReconciliationCashMismatch internal
 var execution/store.ErrReconciliationPositionMismatch internal
@@ -143,6 +145,7 @@ var execution/store.ErrWorkingState internal
 var execution/store.errPayloadFormat internal
 var execution/venue.ErrClockSkew internal
 var execution/venue.ErrCrossVenueDepth internal
+var execution/venue.ErrOldContractUnits internal
 var factor/core.ErrRoundExpired internal
 var factor/core.ErrRoundFrozen internal
 var factor/core.ErrRoundStale internal

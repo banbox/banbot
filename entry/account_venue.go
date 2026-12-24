@@ -222,7 +222,12 @@ func accountUnits(venue *accountVenue, all *exgmarket.Markets, declared map[int3
 			units = append(units, accountUnit{SID: sid, Market: owner, Symbol: ins})
 			continue
 		}
-		expected, deriveErr := venuepkg.InstrumentFromBanexgMarket(unit.ID, market, settleCurrency(exchange, market), withUnderlying(exchange, market, withScales(venue.scales, marketRules(venue.VenueID, owner, ins, venue.positionLayer(ins)))))
+		rules := withScales(venue.scales, marketRules(venue.VenueID, owner, ins, venue.positionLayer(ins)))
+		if derivedUnit(unit) {
+			// a bare declaration may still state the money scale the ledger's owner uses (doc/upgrading.md)
+			rules.MoneyScale = unit.MoneyScale
+		}
+		expected, deriveErr := venuepkg.InstrumentFromBanexgMarket(unit.ID, market, settleCurrency(exchange, market), withUnderlying(exchange, market, rules))
 		if deriveErr != nil {
 			if errors.Is(deriveErr, ledger.ErrUnsupported) {
 				refused[symbol] = deriveErr

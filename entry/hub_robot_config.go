@@ -86,6 +86,13 @@ func robotPublicBinding(ctx context.Context, venue *accountVenue, markets *exgma
 	}
 	declared := *c
 	var scales store.MoneyScales
+	if hubScales != nil {
+		// this pass only resolves the account key: a declared unit is compared once the ledger's scales are known
+		c.Execution.Instruments = make(map[int32]ledger.Instrument, len(declared.Execution.Instruments))
+		for sid, unit := range declared.Execution.Instruments {
+			c.Execution.Instruments[sid] = ledger.Instrument{ID: unit.ID}
+		}
+	}
 	symbols, units, refused, err := bindingUnits(venue, markets, c, cfg.BaseCurrency, scales)
 	if err != nil {
 		return binding, fmt.Errorf("hub robot: %w", err)
@@ -97,11 +104,9 @@ func robotPublicBinding(ctx context.Context, venue *accountVenue, markets *exgma
 		if scales, err = hubScales(ctx, key); err != nil {
 			return binding, fmt.Errorf("hub robot: read the money scales of the account ledger from the Hub: %w", err)
 		}
-		if !scales.Empty() {
-			*c = declared
-			if symbols, units, refused, err = bindingUnits(venue, markets, c, cfg.BaseCurrency, scales); err != nil {
-				return binding, fmt.Errorf("hub robot: %w", err)
-			}
+		*c = declared
+		if symbols, units, refused, err = bindingUnits(venue, markets, c, cfg.BaseCurrency, scales); err != nil {
+			return binding, fmt.Errorf("hub robot: %w", err)
 		}
 		binding.scales = &scales
 	}

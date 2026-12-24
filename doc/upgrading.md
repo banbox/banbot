@@ -11,14 +11,25 @@ banbot 的规则（`execution/store/money_scale.go:ReadMoneyScales`）：
 - 账本里出现过的品种沿用自己保存的 `money_scale`；同一结算币种首次出现的品种取该币种已存的最大值；账本里没有该币种时才用场所当前精度。已存金额不舍入、不改写。
 - 同一品种在未平的持仓/登记里存有两个不同的值时拒绝启动，按报错提示从备份恢复账本，或在场所平仓后删除该账本。
 - Hub 的机器人经 `money-scales` 路由向 Hub 取同一组值，所以 Hub 与机器人要一起升级。
-- `execution.instruments` 里显式声明的 `money_scale` 仍须与账本一致。
-- Hub 尚无账本、且带凭据读到的币种精度细于机器人公开读到的精度时，注册会以 `money_scale` 不一致被拒绝；在 `execution.instruments` 里声明该值。
+- `execution.instruments` 里显式声明的 `money_scale` 仍须与账本一致（不必与场所当前精度一致）。
+- Hub 尚无账本、且带凭据读到的币种精度细于机器人公开读到的精度时，注册会以 `money_scale declared X, exchange Y` 被拒绝；在该品种的 `execution.instruments` 条目里加 `money_scale: Y`（只写 `id` 与 `money_scale` 即可，其余单位仍由场所推导）。
 
 ## OKX 衍生品账本
 
 新版 banexg 给 OKX 衍生品市场补上了 `Base`/`Quote`（`Product` 随之改变），它们参与规则版本哈希，因此升级前已有 OKX 合约登记的账本会以描述符版本不一致被拒绝启动。没有自动兼容：升级前在场所平仓，升级后用新账本。
 
 ## 启动检查
+
+`banbot tool check-ledger <ledger.db 或 execution 目录> [--account 名] --json` 只读账本与公开市场数据，不启动、不写入、不取凭据，可与运行中的机器人并存。`data` 为：
+
+```json
+{"schema_version":1,"refused":true,"ledgers":[{"path":"…/ledger.db","venue_session":"binance/linear","account":"default","settlement":"USDT","env":"prod","refused":true,
+  "problems":[{"code":"old_contract_units","instrument":"BTC/USDT:USDT","message":"…"}],"unchecked":[],"note":""}]}
+```
+
+`problems[].code`：`unreadable`、`money_scale_conflict`、`old_contract_units`、`rule_version_changed`（如 OKX 衍生品）、`instrument_mismatch`、`instrument_unusable`、`inverse_real_trading`。`unchecked` 非空（`money_scale`、`instruments`：账本旁没有 Hub 登记，或场所市场表取不到，原因见 `note`）时 `refused=false` 不代表这些项通过。有账本会被拒时退出码为 2。
+
+升级 banexg 前另用脚本对比数字：
 
 ```bash
 # 账本副本：停机后复制，或 sqlite3 ledger.db ".backup copy.db"；保持每个账户一个目录
