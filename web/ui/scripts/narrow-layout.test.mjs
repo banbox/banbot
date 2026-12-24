@@ -14,3 +14,14 @@ test('script example prompts wrap their buttons instead of squeezing the sentenc
 	assert.match(manager, /flex-wrap items-center justify-end/);
 	assert.match(manager, /basis-48 wrap-anywhere/);
 });
+
+test('a phone sees the status and pause control of a strategy job under its pair', () => {
+	const page = read('../src/routes/dash/strat_job/+page.svelte');
+	assert.match(
+		page,
+		/<div class="md:hidden[^"]*">\s*\{@render jobState\(control\)\}\s*\{@render jobActions\(item, control\)\}/
+	);
+	// the columns they replace are not drawn twice
+	assert.match(page, /<th class="max-md:hidden">\{m\.status\(\)\}<\/th>/);
+	assert.match(page, /<th class="w-0 max-md:hidden">/);
+});
