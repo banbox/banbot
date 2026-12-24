@@ -1054,19 +1054,19 @@ binance,BTC/USDT:USDT,2022-01-01,5,0.001,0.0004
 
 #### AI 决策接口
 
-`web/live/advice` 只依赖自己的窄接口 `Service`（`Status()`、`Store()`、`PushPosture()`）；运行时的实现经 `live.Attachment.BindAdvice` 绑定到账户的处理器。未绑定（未启用）时 `status`、`decisions`、`score` 返回 200 与 `enabled=false`，`export` 返回 404；`Status.Account` 不是请求账户时同样视为未启用。没有该功能的引擎没有这些路由（404）。
+`web/live/advice` 只依赖自己的窄接口 `Service`（`Status()`、`Store()`、`PushPosture()`）；运行时的实现（`runtime.AdviceOf`，经 `entry/dashboard_advice.go` 转换）由 `entry/launcher.go:webStarter` 用 `live.Attachment.BindAdvice` 绑定到账户的处理器。未绑定（未启用）时 `status`、`decisions`、`score` 返回 200 与 `enabled=false`，`export` 返回 404；`Status.Account` 不是请求账户时同样视为未启用。没有该功能的引擎没有这些路由（404）。
 
 | 路由（`/api/bot`） | MCP 工具 | 内容 |
 | --- | --- | --- |
-| `GET /advice/status` | `get_advice_status` | 模式、姿态来源、各策略姿态（`state` 为 `none`/`active`/`expired`/`not_yet_visible`，影子姿态 `hypothetical`）、当日用量与上限、熔断原因、跳拍与连续失败数、末次错误码。用量按数据目录内全部账户累计 |
+| `GET /advice/status` | `get_advice_status` | 模式、姿态来源、各策略姿态（`state` 为 `none`/`active`/`expired`/`not_yet_visible`，影子姿态 `hypothetical`）、当日用量与上限、熔断原因、跳拍与连续失败数、末次错误码。用量只计本账户，上限由数据目录内全部账户共用 |
 | `GET /advice/decisions` | `list_advice` | 新到旧分页（默认 20，上限 100，游标为记录 ID），按 `kind`/`instrument`/`status`/`from_ms`/`to_ms` 过滤；仅带 `id` 时返回 `detail`（冻结输入，超 64 KiB 截断；模型原文） |
-| `GET /advice/score` | `score_advice` | 见下；最多读最新 5000 条 `ok` 记录（超出置 `truncated`） |
+| `GET /advice/score` | `score_advice` | 见下；最多读最新 5000 条 `ok` 记录与 20000 笔开仓（超出置 `truncated`） |
 | `GET /advice/export` | — | 调用者账户的 JSONL 导出（带 trailer，可直接回放）；同时只允许一个导出，内容在内存中生成后发送，不占用存储连接 |
 | `POST /advice/posture` | 从不注册 | `{policy, instrument, answer, ttl_ms, model?, usage?: {in_tokens, out_tokens, cost_usd?}, source_ref?}`，返回 `{id, status, mode, verdict, expires_at_ms}` |
 
 - **账户隔离**：`Store` 保存同一数据目录内全部账户的记录；读取一律由服务端以认证账户设置 `Query.Account` 并复核返回记录，单条读取与游标不属于本账户时按不存在处理。
 - **不可信文本**：`reason`、模型原文是模型写的纯文本；熔断原因与错误码可能引用供应商文本，返回前限长并去除 URL 与疑似密钥。冻结输入按记录时的 `ai_advice.share_account_data` 原样返回。
-- **打分**：决策只按 `order_id` 关联本账户任务中已完全平仓的订单；未关联、未平仓（或不在本任务历史）分别计 `no_order`、`not_closed`，持仓复核与非有限盈亏计 `unscored`。按模型、提示词与版本分组。`followed`（非影子）以订单盈利为命中；`if_enforced`（影子，假设性）：阻止（系数 0）时亏损为命中，其余盈利为命中，差额为 `(系数-1)×盈亏`。样本少于 30 只给计数，不给命中率、Brier、分桶、均值与差额；金额字段（`profit_sum`、`profit_diff`）仅在 `share_account_data` 时返回。
+- **打分**：姿态按它决定的每笔开仓（`outcomes`）打分，其他决策按自身 `order_id`，只关联本账户任务中已完全平仓的订单。`entries` 为姿态决定的开仓数，其中已生效的拒绝计 `blocked`，放行但没有已知订单的计 `unlinked`；没有决定任何开仓也没有订单的决策计 `no_order`，未平仓（或不在本任务历史）计 `not_closed`，持仓复核与非有限盈亏计 `unscored`。按模型、提示词与版本分组。`followed`（非影子）以订单盈利为命中；`if_enforced`（影子，假设性）：阻止（系数 0）时亏损为命中，其余盈利为命中，差额为 `(系数-1)×盈亏`。样本少于 30 只给计数，不给命中率、Brier、分桶、均值与差额；金额字段（`profit_sum`、`profit_diff`）仅在 `share_account_data` 时返回。
 - **推送门禁**（依次）：交互登录（JWT）且为该账户 `admin`（MCP API Key 在 REST 上即 401，委托嵌入调用无角色被拒）→ 运行环境为实盘流程的 `dry_run`（`prod`/`testnet` 拒绝，处理函数与服务各查一次）→ 已启用且 `posture.source: push` → `ttl_ms` 不超过 `posture.ttl`（超出即拒绝，不截断）→ 每账户 10 秒 1 次。请求体上限 16 KiB、`answer` 4 KiB、`source_ref` 256、`model` 200 字节纯文本，未知字段拒绝；答案由引擎 `advice.Validate` 校验，服务返回任何错误都视为拒绝。姿态与内置姿态取更严者，推送无法放宽。通过角色与请求格式检查后的每次推送尝试（含被环境、配置、限频或引擎拒绝的）都写远程审计（`advice_posture`，`recorded`/`refused`）。
 
 #### 只读定时巡检

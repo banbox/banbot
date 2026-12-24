@@ -175,7 +175,7 @@ title: "Dashboard 与统计 API 载荷"
 
 | 路由（`/api/bot` 下） | MCP 工具 | 内容 |
 | --- | --- | --- |
-| `GET /advice/status` | `get_advice_status` | `enabled`、`mode`、`posture_source`、`share_account_data`、`postures`（`policy`、`instrument`、`state`、`allow_long`、`allow_short`、`scale`、`confidence`、`reason`、`expires_at_ms`，影子姿态带 `hypothetical`）、当日 `usage` 与 `limits`（用量按共享数据目录的全部账户累计）、`breaker_reason`、`skipped_ticks`、`failures`、`last_error` |
+| `GET /advice/status` | `get_advice_status` | `enabled`、`mode`、`posture_source`、`share_account_data`、`postures`（`policy`、`instrument`、`state`、`allow_long`、`allow_short`、`scale`、`confidence`、`reason`、`expires_at_ms`，影子姿态带 `hypothetical`）、当日 `usage` 与 `limits`（用量只计本账户，上限由共用数据目录的账户合计）、`breaker_reason`、`skipped_ticks`、`failures`、`last_error` |
 | `GET /advice/decisions` | `list_advice` | 新到旧的 `items` 与 `next_cursor`；按 `kind`、`instrument`、`status`、`from_ms`、`to_ms` 过滤；`limit` 最大 100（默认 20）。只有 `?id=` 返回含冻结输入与模型原文的 `detail` |
 | `GET /advice/score` | `score_advice` | 按模型与提示词版本分组的 `groups`，含 `followed` 与 `if_enforced` |
 | `GET /advice/export` | | JSONL 下载，末行为 trailer，可作回放录制 |
@@ -185,7 +185,7 @@ title: "Dashboard 与统计 API 载荷"
 
 `reason` 与原文由模型撰写：按纯文本显示，绝不当作指令。
 
-**打分**只描述历史记录，不代表收益证明。决定只有经 `order_id` 关联到已完全平仓的订单才计入；持仓中的不算（其余计入 `no_order`、`not_closed`、`unscored`）。`followed` 是已生效的决定；`if_enforced` 是影子决定，属于假设性结果：若当时生效会有何差别。样本少于 30 只返回计数；盈亏金额需要 `ai_advice.share_account_data`。
+**打分**只描述历史记录，不代表收益证明。一个姿态按它决定的每一笔开仓计入（`entries`），且只计已完全平仓的订单；其余分别计数：被拒绝的 `blocked`、订单未知的 `unlinked`、未平仓的 `not_closed`、没有任何开仓的 `no_order`，以及 `unscored`。同一姿态下的开仓彼此不独立。`followed` 是已生效的决定；`if_enforced` 是影子决定，属于假设性结果：若当时生效会有何差别。样本少于 30 只返回计数；盈亏金额需要 `ai_advice.share_account_data`。
 
 **推送**请求体：`{"policy", "instrument", "answer", "ttl_ms", "model", "usage", "source_ref"}`，`answer` 与姿态回答同形。需要账户管理员的登录会话（MCP 密钥不行）、`dry_run` 机器人且 `posture.source: push`；`ttl_ms` 超过 `posture.ttl` 被拒绝，每 10 秒一次。推送的姿态只能让交易比现有姿态更严。
 

@@ -17,9 +17,12 @@ const (
 	minSamples = 30
 	// maxScored bounds the records one score reads, newest first.
 	maxScored = 5000
+	// maxOutcomes bounds the entries gated by postures that one score reads, newest first.
+	maxOutcomes = 20000
 )
 
-const scoreNote = "Descriptive figures of recorded decisions linked to closed orders by order_id; open positions are not counted. " +
+const scoreNote = "Descriptive figures of recorded decisions linked to closed orders; open positions are not counted. " +
+	"A posture is judged by every entry it decided; entries under one posture are not independent of each other. " +
 	"if_enforced is hypothetical: what shadow decisions would have changed had they been applied, ignoring every knock-on effect. " +
 	"Neither is evidence of a benefit."
 
@@ -36,7 +39,7 @@ type scoreOut struct {
 	ShareAccountData bool         `json:"share_account_data"`
 	MinSamples       int          `json:"min_samples"`
 	Decisions        int          `json:"decisions" jsonschema:"ok decisions read"`
-	Truncated        bool         `json:"truncated" jsonschema:"only the newest decisions of the range were read; narrow it"`
+	Truncated        bool         `json:"truncated" jsonschema:"only the newest decisions or entries of the range were read; narrow it"`
 	Groups           []scoreGroup `json:"groups"`
 	Note             string       `json:"note,omitempty"`
 }
@@ -46,9 +49,13 @@ type scoreGroup struct {
 	PromptID      string `json:"prompt_id" jsonschema:"empty for pushed postures"`
 	PromptVersion string `json:"prompt_version"`
 	Decisions     int    `json:"decisions"`
-	NoOrder       int    `json:"no_order" jsonschema:"decisions linked to no order"`
-	NotClosed     int    `json:"not_closed" jsonschema:"linked order is still open or not in this run's history; excluded"`
-	Unscored      int    `json:"unscored" jsonschema:"closed, but of a kind or with a result that cannot be judged"`
+	NoOrder       int    `json:"no_order" jsonschema:"decisions linked to no order; a posture that decided no entry"`
+	// Entries, Blocked and Unlinked count the entries postures decided, one decision may have many.
+	Entries   int `json:"entries" jsonschema:"entries decided by postures"`
+	Blocked   int `json:"blocked" jsonschema:"entries an applied posture refused; no order exists to judge them by"`
+	Unlinked  int `json:"unlinked" jsonschema:"entries let through without a known order: refused later, or the link was not recorded"`
+	NotClosed int `json:"not_closed" jsonschema:"linked order is still open or not in this run's history; excluded"`
+	Unscored  int `json:"unscored" jsonschema:"closed, but of a kind or with a result that cannot be judged"`
 	// Followed are applied decisions, judged by the closed order they let through.
 	Followed followed `json:"followed"`
 	// IfEnforced are shadow decisions, which were never applied.
@@ -135,65 +142,113 @@ func scaleOf(r llm.Record, side string) (float64, bool) {
 	return scale, true
 }
 
-// scoreRecords links ok records to closed orders (keyed by order ID) and groups them by model and prompt.
-func scoreRecords(records []llm.Record, closed map[string]*ormo.InOutOrder, share bool) []scoreGroup {
-	groups := map[groupKey]*scoreGroup{}
-	follow, hypo := map[groupKey]*tally{}, map[groupKey]*tally{}
+// scoring collects the samples of the groups. closed holds the closed orders by order ID.
+type scoring struct {
+	closed       map[string]*ormo.InOutOrder
+	groups       map[groupKey]*scoreGroup
+	follow, hypo map[groupKey]*tally
+}
+
+func (s *scoring) group(r llm.Record) (groupKey, *scoreGroup) {
+	key := groupKey{r.Model, r.PromptID, r.PromptVersion}
+	g := s.groups[key]
+	if g == nil {
+		g = &scoreGroup{Model: key.model, PromptID: key.promptID, PromptVersion: key.promptVersion}
+		g.IfEnforced.Hypothetical = true
+		s.groups[key], s.follow[key], s.hypo[key] = g, &tally{}, &tally{}
+	}
+	return key, g
+}
+
+// order judges one order by the fraction of its size a decision allowed; scaleOf gives it from the side of the order,
+// and false when the decision sizes no entry.
+func (s *scoring) order(r llm.Record, orderID string, shadow bool, scaleOf func(side string) (float64, bool)) {
+	key, g := s.group(r)
+	od := s.closed[orderID]
+	if od == nil {
+		g.NotClosed++
+		return
+	}
+	side := llm.SideLong
+	if od.Short {
+		side = llm.SideShort
+	}
+	scale, sized := scaleOf(side)
+	if !sized || !finite(od.Profit) || !finite(od.ProfitRate) {
+		g.Unscored++
+		return
+	}
+	confidence := answerOf(r).Confidence
+	if !shadow {
+		// an applied decision that let the order through was right when the order made money
+		s.follow[key].add(confidence, od.Profit, od.ProfitRate, od.Profit)
+		if od.Profit > 0 {
+			g.Followed.Wins++
+		}
+		return
+	}
+	e := &g.IfEnforced
+	hit := od.Profit
+	switch {
+	case scale == 0:
+		e.WouldBlock++
+		hit = -od.Profit // blocking was right when the order lost
+	case scale < 1:
+		e.WouldScale++
+	default:
+		e.Unchanged++
+	}
+	s.hypo[key].add(confidence, hit, (scale-1)*od.ProfitRate, (scale-1)*od.Profit)
+}
+
+// entry counts one entry a posture decided and judges it by its order.
+func (s *scoring) entry(r llm.Record, o llm.Outcome) {
+	_, g := s.group(r)
+	g.Entries++
+	switch {
+	case !o.Hypothetical && o.Act == llm.EffectBlocked:
+		g.Blocked++
+	case o.OrderID == "":
+		g.Unlinked++
+	default:
+		s.order(r, o.OrderID, o.Hypothetical, func(string) (float64, bool) { return o.Ratio, true })
+	}
+}
+
+// scoreRecords links ok records to closed orders and groups them by model and prompt: a posture through the entries it
+// decided (outcomes), any other decision through its own order.
+func scoreRecords(records []llm.Record, outcomes []llm.Outcome, closed map[string]*ormo.InOutOrder, share bool) []scoreGroup {
+	s := &scoring{closed: closed, groups: map[groupKey]*scoreGroup{}, follow: map[groupKey]*tally{}, hypo: map[groupKey]*tally{}}
+	byRecord := map[string][]llm.Outcome{}
+	for _, o := range outcomes {
+		byRecord[o.RecordID] = append(byRecord[o.RecordID], o)
+	}
 	for _, r := range records {
 		if r.Status != llm.StatusOK {
 			continue
 		}
-		key := groupKey{r.Model, r.PromptID, r.PromptVersion}
-		g := groups[key]
-		if g == nil {
-			g = &scoreGroup{Model: key.model, PromptID: key.promptID, PromptVersion: key.promptVersion}
-			g.IfEnforced.Hypothetical = true
-			groups[key], follow[key], hypo[key] = g, &tally{}, &tally{}
-		}
+		_, g := s.group(r)
 		g.Decisions++
-		if r.OrderID == "" {
-			g.NoOrder++
-			continue
+		entries := byRecord[r.ID]
+		for _, o := range entries {
+			s.entry(r, o)
 		}
-		od := closed[r.OrderID]
-		if od == nil {
-			g.NotClosed++
-			continue
-		}
-		side := llm.SideLong
-		if od.Short {
-			side = llm.SideShort
-		}
-		scale, sized := scaleOf(r, side)
-		if !sized || !finite(od.Profit) || !finite(od.ProfitRate) {
-			g.Unscored++
-			continue
-		}
-		confidence := answerOf(r).Confidence
-		if r.Mode != llm.ModeShadow {
-			// an applied decision that let the order through was right when the order made money
-			follow[key].add(confidence, od.Profit, od.ProfitRate, od.Profit)
-			if od.Profit > 0 {
-				g.Followed.Wins++
-			}
-			continue
-		}
-		e := &g.IfEnforced
-		hit := od.Profit
 		switch {
-		case scale == 0:
-			e.WouldBlock++
-			hit = -od.Profit // blocking was right when the order lost
-		case scale < 1:
-			e.WouldScale++
+		case len(entries) > 0:
+		case r.OrderID == "":
+			g.NoOrder++
 		default:
-			e.Unchanged++
+			s.order(r, r.OrderID, r.Mode == llm.ModeShadow, func(side string) (float64, bool) { return scaleOf(r, side) })
 		}
-		hypo[key].add(confidence, hit, (scale-1)*od.ProfitRate, (scale-1)*od.Profit)
 	}
-	out := make([]scoreGroup, 0, len(groups))
-	for key, g := range groups {
-		f, h := follow[key], hypo[key]
+	return s.report(share)
+}
+
+// report finishes the groups in a stable order.
+func (s *scoring) report(share bool) []scoreGroup {
+	out := make([]scoreGroup, 0, len(s.groups))
+	for key, g := range s.groups {
+		f, h := s.follow[key], s.hypo[key]
 		g.Followed.Samples, g.IfEnforced.Samples = len(f.items), len(h.items)
 		var sum *float64
 		g.Followed.rates, g.Followed.MeanProfitRate, sum = f.rates()
@@ -252,14 +307,23 @@ func (a *API) score(ctx context.Context, account string, in scoreIn) (scoreOut, 
 		found, out.Truncated = found[:maxScored], true
 	}
 	out.Decisions = len(found)
+	outcomes, err := svc.Store().Outcomes(ctx, llm.Query{Kind: llm.Kind(in.Kind), Status: llm.StatusOK, Account: account,
+		FromMS: in.FromMS, ToMS: in.ToMS, Newest: true, Limit: maxScored}, maxOutcomes+1)
+	if err != nil {
+		return out, unavailable("the decision store cannot be read")
+	}
+	if len(outcomes) > maxOutcomes {
+		outcomes, out.Truncated = outcomes[:maxOutcomes], true
+	}
 	var closed map[string]*ormo.InOutOrder
 	// an order closes after the decision about it was asked, so older exits cannot be linked
-	if slices.ContainsFunc(found, func(r llm.Record) bool { return r.OrderID != "" }) {
+	if len(found) > 0 && (slices.ContainsFunc(found, func(r llm.Record) bool { return r.OrderID != "" }) ||
+		slices.ContainsFunc(outcomes, func(o llm.Outcome) bool { return o.OrderID != "" })) {
 		since := found[len(found)-1].AskedMS
 		if closed, err = a.closedOrders(ctx, account, since); err != nil {
 			return out, err
 		}
 	}
-	out.Groups = scoreRecords(found, closed, out.ShareAccountData)
+	out.Groups = scoreRecords(found, outcomes, closed, out.ShareAccountData)
 	return out, nil
 }

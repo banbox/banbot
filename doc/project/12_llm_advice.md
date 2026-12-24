@@ -1,6 +1,6 @@
 # 12 模型决策核心（llm/advice）
 
-`llm/advice/` 定义模型提议如何影响交易：**模型只提议，代码裁决**。裁决只能收紧风险（入场提议除外，它在代码给定的上限内开仓）；任何失败都没有动作。它是 L1 包，不依赖 `strat`、`biz`、`web` 与任何模型 SDK，模型调用经 `Backend` 接口注入。调用方是回测回放（`opt/advice_replay.go`）与实盘 API 的决策读接口和姿态推送（`web/live/advice`，见 [08](08_entry_opt_web_rpc.md)），回放经策略闸门（[04](04_strategy_runtime.md)「建议闸门」）生效；配置段为 `ai_advice`（[01](01_foundation.md)）。没有组件在实盘或模拟盘进程中提问，也没有导出录制的命令。
+`llm/advice/` 定义模型提议如何影响交易：**模型只提议，代码裁决**。裁决只能收紧风险（入场提议除外，它在代码给定的上限内开仓）；任何失败都没有动作。它是 L1 包，不依赖 `strat`、`biz`、`web` 与任何模型 SDK，模型调用经 `Backend` 接口注入。调用方是模拟盘的建议服务（`runtime/advice_supervisor.go`，见 [05](05_biz_orders_live.md)「AI 建议服务」）、回测回放（`opt/advice_replay.go`）与实盘 API 的决策读接口和姿态推送（`web/live/advice`，见 [08](08_entry_opt_web_rpc.md)），服务与回放经策略闸门（[04](04_strategy_runtime.md)「建议闸门」）生效；配置段为 `ai_advice`（[01](01_foundation.md)）。真实账户与测试网的进程从不提问。录制经看板 API 导出，没有导出命令。
 
 ## 文件地图
 
@@ -12,6 +12,7 @@
 | `prompt.go`、`prompts/`、`schema/` | 内嵌系统提示模板与答案 JSON Schema：`PromptFor`、`Schema` |
 | `engine.go` | `Backend`、`Reply`、`Options`、`Engine`（`Ask`、`Push`） |
 | `store.go`、`column.go` | `Store` 与 SQLite 实现 `OpenStore` |
+| `outcome.go` | `Outcome`：姿态对每笔开仓做了什么 |
 | `timeline.go`、`replay.go` | `Timeline`、`Replay`（`LoadReplay`、`Lookup`、`PostureAt`、`Coverage`） |
 | `score.go` | `Score`：命中率、10 桶校准、Brier |
 
@@ -53,7 +54,9 @@
 
 预算按 UTC 日：调用次数、token 数、可选美元额度（需要单价）。发起前按“请求每字节一个 token + 1024 固定开销 + `MaxTokens`（默认 4096，推理模型的思考计入其中）”预占，拿到用量后换成实际值；用量未知或输入 token 为 0 时保留预占值；负数或单项超过 1000 万视为异常，记 `error`。实际用量超出预占即关闭当日。检查与占用在一个写事务内（`Store.Reserve` 是接口的一部分），多进程、多连接共用一个库文件也不超额。超限记 `over_budget` 且不计费。`NewEngine(ctx, …)` 把遗留 `pending` 改为 `abandoned`，占用保留。
 
-`OpenStore(ctx, path)`（约定 `<datadir>/advice/advice.sqlite`）使用 WAL：一个写连接，读（`List`、`Export`、`Usage`）走独立连接，不阻塞写；忙等待随 ctx 结束。表 `decisions`（列名同 JSONL 字段，`charge_*` 对应 `charge`）与按哈希去重的 `prompts`。`Mark` 只改 `ok` 记录，`effect` 限定枚举，`order_id` 只能配 `passed/reduced/exited/stop_moved` 且不会被空值覆盖；`Engine` 只写 `effect=none`。`Push` 把外部算好的姿态按同一校验落库（`mode=push`，影子引擎记 `shadow`），TTL 不得超过 `PostureTTL`（本身 ≤ `MaxPostureTTL`），不占预算。
+`OpenStore(ctx, path)`（约定 `<datadir>/advice/advice.sqlite`）使用 WAL：一个写连接，读（`List`、`Export`、`Usage`）走独立连接，不阻塞写；忙等待随 ctx 结束。表 `decisions`（列名同 JSONL 字段，`charge_*` 对应 `charge`）与按哈希去重的 `prompts`。`Usage` 合计全部账户（预算以它为准），`AccountUsage` 只计一个账户。`Mark` 只改 `ok` 记录，`effect` 限定枚举，`order_id` 只能配 `passed/reduced/exited/stop_moved` 且不会被空值覆盖；`Engine` 只写 `effect=none`。`Push` 把外部算好的姿态按同一校验落库（`mode=push`，影子引擎记 `shadow`），TTL 不得超过 `PostureTTL`（本身 ≤ `MaxPostureTTL`），不占预算。
+
+一条姿态决定许多开仓，所以它与订单的关联不在记录中，而在表 `outcomes`：每笔开仓一行 `{id, record_id, at_ms, instrument, side, act, ratio, reason, hypothetical, order_id}`，`act` 为 `passed`/`reduced`/`blocked`。`AddOutcomes` 在一个事务内写入多行并补订单 ID；已有的行与订单 ID 不会被改写。`Outcomes(query, limit)` 取所选记录的行，新的在前。它不进入导出，也不参与回放。
 
 ## 姿态时间轴与回放
 
@@ -77,4 +80,4 @@
 - 同一决策点不去重；调用方用 `Seq` 区分同键的多次提问。
 - 忽略 ctx 的后端在超时后其 goroutine 继续运行，直到自行返回。
 - 提交本身跨过截止、且随后的置 `expired` 写入也失败时，库中会留下调用方未采用的 `ok` 记录（写错误日志）；记录内的时间都早于截止，回放无法识别它。
-- `Export` 与 `Limit=0` 的 `List` 把匹配记录全部读入内存；记录不自动清理。
+- `Export` 与 `Limit=0` 的 `List` 把匹配记录全部读入内存；记录与 `outcomes` 都不自动清理；每根 bar 都重复发出的开仓请求各占一行。

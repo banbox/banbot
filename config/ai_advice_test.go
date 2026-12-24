@@ -98,12 +98,9 @@ func TestValidateAdviceLive(t *testing.T) {
 		{"review", "not supported yet", func(c *Config) { c.AIAdvice.Review.ExitsEvery = "4h" }},
 	} {
 		c := adviceConfig(tc.change)
-		err := c.validateAdviceLive()
+		err := c.ValidateAdviceLive()
 		if tc.want == "" && err != nil || tc.want != "" && (err == nil || !strings.Contains(err.Error(), tc.want)) {
 			t.Errorf("%s: %v", tc.name, err)
-		}
-		if c.ValidateAdviceLive() == nil {
-			t.Errorf("%s: a trading run started although nothing applies the advice", tc.name)
 		}
 	}
 }

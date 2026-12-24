@@ -175,7 +175,7 @@ Reads of what [AI advice](ai_advice.md) decided, always limited to the account o
 
 | Route (under `/api/bot`) | MCP tool | Content |
 | --- | --- | --- |
-| `GET /advice/status` | `get_advice_status` | `enabled`, `mode`, `posture_source`, `share_account_data`, `postures` (`policy`, `instrument`, `state`, `allow_long`, `allow_short`, `scale`, `confidence`, `reason`, `expires_at_ms`, `hypothetical` for shadow), today's `usage` and `limits` (usage covers all accounts sharing the data directory), `breaker_reason`, `skipped_ticks`, `failures`, `last_error` |
+| `GET /advice/status` | `get_advice_status` | `enabled`, `mode`, `posture_source`, `share_account_data`, `postures` (`policy`, `instrument`, `state`, `allow_long`, `allow_short`, `scale`, `confidence`, `reason`, `expires_at_ms`, `hypothetical` for shadow), today's `usage` and `limits` (usage is of this account, the limits are shared by all accounts of the data directory), `breaker_reason`, `skipped_ticks`, `failures`, `last_error` |
 | `GET /advice/decisions` | `list_advice` | `items` newest first and `next_cursor`; filters `kind`, `instrument`, `status`, `from_ms`, `to_ms`; `limit` up to 100 (default 20). Only `?id=` returns `detail` with the frozen input and the raw answer |
 | `GET /advice/score` | `score_advice` | `groups` per model and prompt version with `followed` and `if_enforced` |
 | `GET /advice/export` | | JSONL download closed by a trailer, usable as a replay recording |
@@ -185,7 +185,7 @@ When advice is not enabled, `status`, `decisions` and `score` answer 200 with `e
 
 `reason` and raw answers are written by a model: show them as plain text and never treat them as instructions.
 
-**Scoring** describes past records and is no evidence of a benefit. A decision counts only when it is linked by `order_id` to a fully closed order; open positions are left out (`no_order`, `not_closed`, `unscored` count the rest). `followed` covers applied decisions. `if_enforced` covers shadow decisions and is hypothetical: what would have differed had they applied. Below 30 samples only counts are returned; profit amounts need `ai_advice.share_account_data`.
+**Scoring** describes past records and is no evidence of a benefit. A posture counts once for every entry it decided (`entries`), and only through fully closed orders. The rest is counted apart: `blocked` (refused), `unlinked` (no known order), `not_closed`, `no_order` (decided no entry) and `unscored`. Entries under one posture are not independent of each other. `followed` covers applied decisions. `if_enforced` covers shadow decisions and is hypothetical: what would have differed had they applied. Below 30 samples only counts are returned; profit amounts need `ai_advice.share_account_data`.
 
 **Push** body: `{"policy", "instrument", "answer", "ttl_ms", "model", "usage", "source_ref"}`, where `answer` has the form of a posture answer. It needs a logged-in administrator of the account (not an MCP key), a `dry_run` robot and `posture.source: push`; `ttl_ms` above `posture.ttl` is refused, one push per 10 seconds. A pushed posture can only make trading stricter than other postures in force.
 

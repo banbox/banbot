@@ -399,7 +399,8 @@ func TestAdviceScoreLinksClosedOrders(t *testing.T) {
 		if _, dbErr = queries.AddExOrder(t.Context(), ormo.AddExOrderParams{TaskID: task, InoutID: id, Symbol: "ETH/USDT", Enter: true, Side: "buy"}); dbErr != nil {
 			t.Fatal(dbErr)
 		}
-		if err := fake.store.Mark(t.Context(), rec.ID, llm.EffectPassed, strconv.FormatInt(id, 10)); err != nil {
+		entry := "e" + strconv.FormatInt(id, 10)
+		if err := fake.store.AddOutcomes(t.Context(), []llm.Outcome{{ID: entry, RecordID: rec.ID, Act: llm.EffectPassed, Ratio: 1}}, map[string]string{entry: strconv.FormatInt(id, 10)}); err != nil {
 			t.Fatal(err)
 		}
 	}

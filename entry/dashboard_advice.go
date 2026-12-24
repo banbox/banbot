@@ -1,0 +1,26 @@
+package entry
+
+import (
+	llmadvice "github.com/banbox/banbot/llm/advice"
+	runtimepkg "github.com/banbox/banbot/runtime"
+	"github.com/banbox/banbot/web/live/advice"
+)
+
+// dashboardAdvice shows the ai_advice service of a runtime to the dashboard and MCP reads of its account.
+type dashboardAdvice struct{ runtimepkg.AdviceService }
+
+var _ advice.Service = dashboardAdvice{}
+
+// Status implements advice.Service.
+func (d dashboardAdvice) Status() advice.Status {
+	s := d.AdviceService.Status()
+	out := advice.Status{Mode: s.Mode, Source: s.Source, Account: s.Account, Usage: s.Usage, UsageKnown: s.UsageKnown,
+		Limits:  llmadvice.Budget{CallsPerDay: s.Limits.CallsPerDay, TokensPerDay: s.Limits.TokensPerDay, USDPerDay: s.Limits.USDPerDay},
+		Breaker: s.Breaker, BreakerUntilMS: s.BreakerUntilMS, SkippedTicks: s.SkippedTicks, Failures: s.Failures, LastError: s.LastError}
+	for _, p := range s.Postures {
+		out.Postures = append(out.Postures, advice.Posture{Policy: p.Policy, Instrument: p.Instrument, State: p.State, Applied: p.Applied,
+			RecordID: p.RecordID, AllowLong: p.AllowLong, AllowShort: p.AllowShort, Ratio: p.Ratio, Confidence: p.Confidence,
+			Reason: p.Reason, Model: p.Model, VisibleMS: p.VisibleMS, ExpiresMS: p.ExpiresMS})
+	}
+	return out
+}

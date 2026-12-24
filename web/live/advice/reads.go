@@ -66,8 +66,8 @@ type statusOut struct {
 	PostureSource    string           `json:"posture_source,omitempty"`
 	ShareAccountData bool             `json:"share_account_data"`
 	Postures         []posturePayload `json:"postures"`
-	Usage            usagePayload     `json:"usage" jsonschema:"model use of the current UTC day over all accounts of the data directory"`
-	Limits           limitsPayload    `json:"limits"`
+	Usage            usagePayload     `json:"usage" jsonschema:"model use of the account in the current UTC day"`
+	Limits           limitsPayload    `json:"limits" jsonschema:"daily limits, shared by all accounts of the data directory"`
 	BreakerReason    string           `json:"breaker_reason,omitempty" jsonschema:"why the model is not asked; untrusted text"`
 	BreakerUntilMS   int64            `json:"breaker_until_ms,omitempty"`
 	SkippedTicks     int64            `json:"skipped_ticks"`

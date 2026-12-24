@@ -176,6 +176,7 @@
 | `runtime/live_hooks.go` | execution 路径的运行时钩子 `liveHooks`（`BindFactorTSJobs` 末尾的 `bindLiveHooks`）：加载策略绩效、批量回调触发、策略关停钩子、向仪表盘转发行情行的观察者队列 |
 | `runtime/script_signal.go` / `script_signal_reader.go` | `StartScriptSignal`：把 `script/signal` 信号运行器接入运行时（注册表订阅、远程命令控制器、Telegram 提供者、通知与意图出口、已收盘 K 线读取器） |
 | `script/signal/` | 信号运行器内核（`runner.go` 触发与每脚本串行队列、全局并发上限；`effects.go` 通知与交易意图闸门；`throttle.go` 通知节流；`state.go` ctx.state 文件存储；`activations.go` 启用配置存储）；只依赖 `script` 契约与小接口 |
+| `runtime/advice_supervisor.go`、`advice_gate.go`、`advice_snapshot.go` | `dry_run` 账户的 AI 建议服务 `AdviceService`：定时提问、开仓闸门、给模型看的快照，见「AI 建议服务」 |
 | `runtime/live_crons.go` | 维护任务的唯一注册点：`StartExecutionRobotCrons`/`ExecutionRobotCronOptions`/`registerExecutionRobotCrons`（execution 路径的任务集合，见「execution 路径的维护任务」）与各任务实现，cron 注册（`*WithRuntime` 版本）：小时线补齐 `fetchHourKlinesFromWithRuntime`、市场加载、K 线延迟监控（含 `close_on_stuck`）、10 分钟收数汇总、策略输出落盘；`runtimeRunGate` 防止同一任务重入；`sendRuntimeMessage` |
 
 均为非测试文件；测试见 `runtime/live_*_test.go` 与 `runtime/script_signal_test.go`。
@@ -521,9 +522,21 @@ owner 在准入时拒绝不是价格 tick 整数倍的订单价（`limit_off_tic
 - 限价改单：Hub `editLocked` 的入场/出场限价。
 - 不取整：触发价（`Stop`、`StopLoss`、`TakeProfit`、阶梯各级 `Price`、追踪激活价），它们只与行情比较，可落在 tick 之间。
 
+#### AI 建议服务（`runtime/advice_*.go`）
+
+`ai_advice.mode` 为 `shadow`/`paper` 的 `dry_run` 账户由 `NewRuntime` 末尾的 `bindAdviceService` 在第一根 bar 之前建立服务并 `State.BindAdvice`，任何一步失败都中止启动。`off`、回测，以及 `IsReal()` 或 `env` 为 prod/test 时什么也不建：没有 goroutine、文件或 Ext；真实账户若仍带着该配置，`paper` 下未绑定的闸门拒绝新开仓，平仓工具照常可用。决策核心与存储见 [12](12_llm_advice.md)，闸门语义见 [04](04_strategy_runtime.md)「建议闸门」。`AdviceOf(deps)` / `Runtime.Advice()` 取服务，`entry/dashboard_advice.go` 把它接到看板与 MCP。
+
+- **一轮**（`trigger`→`round`→`ask`）：`startAdvice` 注册 `@every <posture.every>` 并立即问一轮，除非上次运行留下的姿态足以撑过下一轮。每策略一问，最多 4 个并发，每问最长 2 分钟；上一轮未结束则跳过并计数。成功的姿态从落库起生效；失败、超时、panic 或没有近期已收盘 bar（`no_data`）都不改旧姿态，由它到期，之后新开仓以 `advice_stale` 拒绝。预算用尽时熔断到下一个 UTC 日，原因在 `Status().Breaker`。
+- **重启**：`restore` 取回本账户仍有效的姿态，只限与当前 `posture.source`、影子与否相同，且有效期不长于当前 `ttl` 的。
+- **闸门**（`adviceGate`）：交易协程上只查内存中的时间轴。`paper` 用 `Timeline`；`shadow` 用 `ShadowTimeline`，算出本会如何、计数，然后一律放行。每笔在姿态下的开仓得到 `EntryID`，结果与订单 ID 经容量 1024 的队列由一个 goroutine 批量写入 `outcomes` 表（影子标 `hypothetical`）；队列满或写入失败即丢弃并计入 `dropped_notes`，不影响交易。
+- **快照**（`adviceSnapshots`）：只读库中在提问时刻已收盘的 bar（前复权，经 `DataSeries.Values` 通用读取全部数值列），不碰策略正在使用的序列。行情：每品种周期最近 48 根的 1/5/20/全程收益、每根波动、区间位置、距高点、其余列相对均值的偏离，以及整体涨跌比例与收益中位数；逐一描述至多 20 个、读取至多 60 个，有持仓的在前；最新 bar 迟于 max(3 根, 15 分钟) 视为无数据。账户：权益相对峰值、持仓方向、敞口与盈亏比例；金额只在 `share_account_data` 时给出。另有可开方向、提问间隔与有效期。不含新闻、策略名、账户名或密钥，也不含以往回答的 `reason`。
+- **推送**（`posture.source: push`）：不建模型后端、不提问；`PushPosture` 核对账户、策略与品种，其余由决策核心校验。
+- **关停**：`OnClose` 取消进行中的提问，`OnCloseWait` 等待全部 goroutine、写完排队的记录后关闭存储。
+- 共用数据目录的账户共用一个库与每日预算；`Status().Usage` 只计本账户。同名账户的两个机器人共用数据目录时，策略相同者由订单日志锁拒绝，策略不同者不会被发现，记录会混在一起。
+
 #### execution 路径的维护任务（`runtime/live_crons.go`）
 
-execution 机器人由 `entry/execution_robot.go:startExecutionRobotCrons` 在 provider 就绪后调用 `runtime.StartExecutionRobotCrons`（失败只记告警，不停止交易），并启动 runtime 自己的 scheduler（随 `Runtime.Close` 停止）。只注册仅依赖公共行情与 runtime 自身策略状态的任务：小时线补齐（`fetchHourKlinesFromWithRuntime`）、市场重载、K 线延迟监控、收数汇总、策略输出落盘（有运行配置时）。另外在订单库可用（`deps.Orders` 非空）时注册权益曲线记录（见「实盘权益曲线」）。选币轮动、致命亏损检查、触发单校验、余额/仓位轮询、钱包快照、实盘与回测对比不在该路径注册，对应配置键的处理见「支持矩阵」。`close_on_stuck`：延迟监控判定停滞后经 `biz.CloseAccOrders(deps.Trading, account, …)` 平仓，账户管理器即 `TSOrderMgr`（`ExitOrder`，`ExitTagDataStuck`、`Force`）；只处理 runtime 已注册管理器的账户（默认账户），其余账户记错误日志。
+execution 机器人由 `entry/execution_robot.go:startExecutionRobotCrons` 在 provider 就绪后调用 `runtime.StartExecutionRobotCrons`（失败只记告警，不停止交易），并启动 runtime 自己的 scheduler（随 `Runtime.Close` 停止）。只注册仅依赖公共行情与 runtime 自身策略状态的任务：小时线补齐（`fetchHourKlinesFromWithRuntime`）、市场重载、K 线延迟监控、收数汇总、策略输出落盘（有运行配置时），以及 AI 建议的定时提问（`startAdvice`，未启用时什么也不做）。另外在订单库可用（`deps.Orders` 非空）时注册权益曲线记录（见「实盘权益曲线」）。选币轮动、致命亏损检查、触发单校验、余额/仓位轮询、钱包快照、实盘与回测对比不在该路径注册，对应配置键的处理见「支持矩阵」。`close_on_stuck`：延迟监控判定停滞后经 `biz.CloseAccOrders(deps.Trading, account, …)` 平仓，账户管理器即 `TSOrderMgr`（`ExitOrder`，`ExitTagDataStuck`、`Force`）；只处理 runtime 已注册管理器的账户（默认账户），其余账户记错误日志。
 
 K 线延迟监控只在交易时段内告警：时段日历品种的收数进度登记为下一根期望 bar 的标签（`Grid.Next`，`entry/execution_robot.go`、`runtime/shared_sources_update.go`），`runtime/live_crons.go` 在该标签晚于当前时间时不计延迟，延迟从 `max(最后到达时间, 下一根期望 bar)` 起算；`web/live/dashboard/status_api.go` 的 stale 判定同样顺延。
 

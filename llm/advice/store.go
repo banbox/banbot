@@ -33,8 +33,12 @@ type Store interface {
 	Expire(ctx context.Context, id, reason string) error
 	// Mark records what an ok verdict did and, once the ledger confirms it, the order it belongs to.
 	Mark(ctx context.Context, id string, effect Effect, orderID string) error
-	Abandon(ctx context.Context) (int, error) // turns pending records into abandoned ones
-	Usage(ctx context.Context, dayStartMS int64) (Usage, error)
+	Abandon(ctx context.Context) (int, error)                   // turns pending records into abandoned ones
+	Usage(ctx context.Context, dayStartMS int64) (Usage, error) // of every account, what Reserve checks
+	AccountUsage(ctx context.Context, account string, dayStartMS int64) (Usage, error)
+	// AddOutcomes stores what postures did to new entries and the orders that came of them, see Outcome.
+	AddOutcomes(ctx context.Context, rows []Outcome, orders map[string]string) error
+	Outcomes(ctx context.Context, q Query, limit int) ([]Outcome, error)
 	List(ctx context.Context, q Query) ([]Record, error)
 	Export(ctx context.Context, w io.Writer, q Query) error // JSONL, closed by a trailer
 	Close() error
@@ -86,13 +90,7 @@ func columns(r *Record) []column {
 	}
 }
 
-func split(r *Record) (names []string, values []any) {
-	for _, c := range columns(r) {
-		names = append(names, c.name)
-		values = append(values, c.value)
-	}
-	return names, values
-}
+func split(r *Record) (names []string, values []any) { return splitColumns(columns(r)) }
 
 // OpenStore opens or creates the decision database, usually <datadir>/advice/advice.sqlite.
 func OpenStore(ctx context.Context, path string) (Store, error) {
@@ -152,7 +150,7 @@ func OpenStore(ctx context.Context, path string) (Store, error) {
 			if version > SchemaVersion {
 				return fmt.Errorf("schema version %d is newer than %d", version, SchemaVersion)
 			}
-			_, err := tx.Exec(storeSchema + fmt.Sprintf("PRAGMA user_version=%d;", SchemaVersion))
+			_, err := tx.Exec(storeSchema + outcomeSchema + fmt.Sprintf("PRAGMA user_version=%d;", SchemaVersion))
 			return err
 		})
 	}
@@ -217,7 +215,7 @@ func (s *sqliteStore) Begin(ctx context.Context, r Record) error {
 func (s *sqliteStore) Reserve(ctx context.Context, r Record, b Budget) (ok bool, err error) {
 	err = s.write(ctx, func(tx *sql.Tx) error {
 		ok = false
-		used, err := usage(ctx, tx, dayStartMS(r.AskedMS))
+		used, err := usage(ctx, tx, dayStartMS(r.AskedMS), "")
 		if err != nil || b.exceededBy(used, r.Charge) {
 			return err
 		}
@@ -307,17 +305,23 @@ type queryer interface {
 	QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row
 }
 
-func usage(ctx context.Context, q queryer, dayStart int64) (u Usage, err error) {
+// usage is the consumption of a UTC day, of one account or with "" of all.
+func usage(ctx context.Context, q queryer, dayStart int64, account string) (u Usage, err error) {
 	const day = 24 * 60 * 60 * 1000
 	err = q.QueryRowContext(ctx, `SELECT COALESCE(SUM(charge_calls),0), COALESCE(SUM(charge_tokens),0),
- COALESCE(SUM(charge_usd),0.0) FROM decisions WHERE asked_ms>=? AND asked_ms<?`, dayStart, dayStart+day).
+ COALESCE(SUM(charge_usd),0.0) FROM decisions WHERE asked_ms>=? AND asked_ms<? AND (?='' OR account=?)`,
+		dayStart, dayStart+day, account, account).
 		Scan(&u.Calls, &u.Tokens, &u.USD)
 	return u, err
 }
 
-func (s *sqliteStore) Usage(ctx context.Context, dayStartMS int64) (u Usage, err error) {
+func (s *sqliteStore) Usage(ctx context.Context, dayStartMS int64) (Usage, error) {
+	return s.AccountUsage(ctx, "", dayStartMS)
+}
+
+func (s *sqliteStore) AccountUsage(ctx context.Context, account string, dayStartMS int64) (u Usage, err error) {
 	err = retryBusy(ctx, func() error {
-		u, err = usage(ctx, s.reads, dayStartMS)
+		u, err = usage(ctx, s.reads, dayStartMS, account)
 		return err
 	})
 	return u, err

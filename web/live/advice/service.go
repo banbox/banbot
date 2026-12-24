@@ -33,9 +33,9 @@ type Status struct {
 	Account  string // the account the service decides for
 	Postures []Posture
 
-	Usage      llm.Usage // of the current UTC day, over all accounts of the store
+	Usage      llm.Usage // of the account in the current UTC day
 	UsageKnown bool
-	Limits     llm.Budget
+	Limits     llm.Budget // shared by all accounts of the store
 
 	Breaker        string // why the model is not asked at the moment, "" when it is
 	BreakerUntilMS int64

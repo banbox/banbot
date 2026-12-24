@@ -5,7 +5,7 @@ title: "AI Advice (experimental)"
 `ai_advice` lets a large language model say whether this is a time to open new positions, while code decides what is done with it. It is **experimental**: it is meant for replay in backtests and for paper accounts only, and cannot be used with a real account or an exchange testnet. It does not imply better returns, and there is no evidence that it gives any.
 
 :::caution
-Only replay in a backtest (`replay`) works at present. The paper modes `shadow` and `paper` are not connected to the trading process yet: a live or paper run configured with them stops with an error at start instead of ignoring them silently. This version also has no command that makes or exports a recording; a program that uses the package `llm/advice` has to export it.
+Start with `shadow`, which records and leaves trading alone. `paper` **stops opening positions when it fails**: when the model is unavailable, the budget is used up or there is no recent market data, the bot opens nothing new once the last posture has expired, until there is another one.
 :::
 
 ## What the Model Can Do
@@ -45,18 +45,50 @@ Only time-series strategies (`time_series`) are covered. A backtest with `replay
 | --- | --- | --- | --- |
 | `off` (default) | no part | no part | no part |
 | `replay` | applies the recording | refuses to start | refuses to start |
-| `shadow` | same as `off`; the report says that no AI took part | not connected yet, refuses to start | refuses to start |
-| `paper` | same as `off`; the report says that no AI took part | not connected yet, refuses to start | refuses to start |
+| `shadow` | same as `off`; the report says that no AI took part | records what would have happened to each entry; orders are those of `off` | refuses to start |
+| `paper` | same as `off`; the report says that no AI took part | limits new entries; opens nothing new without a valid posture | refuses to start |
 
 The refusals at start hold for every trading run, also one that mixes `time_series` with `factor` policies.
 
 Without the `ai_advice` section, or with `off`, orders and equity are exactly what they are without this feature.
 
+## Use with a Paper Account {#paper}
+
+1. The bot must run with `env: dry_run`, and the bars of its instruments must be collected into the database: the model is shown stored closed bars, and is not asked when there are no recent ones.
+2. Add a model with its key to `llm_models` and enable `ai_advice`:
+
+```yaml
+env: dry_run
+llm_models:
+  advisor:
+    name: your-model-id
+    api_key: ${ADVISOR_API_KEY}
+    base_url: https://your-provider/v1
+ai_advice:
+  mode: shadow          # change to paper once you are satisfied
+  model: advisor
+  posture:
+    every: 1h
+    ttl: 2h             # at least twice every is recommended
+  budget:
+    calls_per_day: 100
+```
+
+3. Follow it in `/advice/status`, `/advice/decisions` and `/advice/score` of the dashboard API or the matching MCP tools, see [Dashboard API](./dashboard_api.md#ai-advice). What `/advice/export` downloads can be replayed in a backtest.
+
+The model is asked once at start and then every `every`, once per strategy, waiting at most 2 minutes for an answer. An answer applies from the moment it arrives until `ttl` has passed; a failed question leaves the posture before it as it is. When `ttl` equals `every`, the time the answer takes leaves a short gap between two postures, in which `paper` refuses entries.
+
+**What the model sees**: instrument symbols and timeframes; returns, volatility, position in the range and the relative change of the other numeric columns over the last 48 closed bars; the share of rising instruments; side, exposure relative to equity and profit ratio of open positions; equity relative to its peak; the sides the strategy may open. **Amounts are not sent by default**; `share_account_data: true` adds equity, available funds and position cost. Keys, account names, strategy names, strategy source and news are not sent, and neither are the reasons the model gave earlier. The data goes to the model provider you configure.
+
+**Cost**: about 24 hours / `every` calls per strategy and day. `budget` limits calls, tokens and (with prices) dollars per UTC day; once it is used up, nothing is asked for the rest of the day. Accounts that use the same data directory share this budget, while the usage in the status is that of one account. Do not let two bots with the same account name use one data directory: their records would be mixed.
+
+**Pushed postures**: with `posture.source: push` no model is called and none is needed. Your program sends postures to `POST /advice/posture`, valid for at most `ttl`.
+
 ## Replay in a Backtest
 
 A backtest never calls a model. What a model would have answered at a past time cannot be reproduced, and it may already "know" what the market did next, so a backtest can only replay decisions that were **recorded at the time**:
 
-1. Put the recording (JSONL) in the data directory. Its last line holds the number of records and their digest. A file that is cut, damaged or edited by hand, impossible times, and an answer that does not support its decision stop the backtest. This is no protection against forgery: whoever computes the digest again can write any content, so only use recordings whose origin you know.
+1. Put the recording (JSONL, downloaded from `/advice/export` of a paper account) in the data directory. Its last line holds the number of records and their digest. A file that is cut, damaged or edited by hand, impossible times, and an answer that does not support its decision stop the backtest. This is no protection against forgery: whoever computes the digest again can write any content, so only use recordings whose origin you know.
 2. The policy names in the recording must match the `run_policy` names (`name`, `name_2` ... when a name repeats); instruments are written `market label@symbol`, or `*` for all.
 3. Configure and run the backtest with a time range inside the recording:
 

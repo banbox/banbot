@@ -418,7 +418,7 @@ api_server:  # 供外部通过api控制机器人
       acc_roles: {user1: admin} # 写接口始终按账户角色校验：admin 可执行全部写动作，trade 可平仓、延迟入场、重算盈亏，operate 可刷新钱包及发起交易记录下载。
       mcp_level: read # 用户上限，与全局上限取较低者
 
-llm_models:  # 浏览器助手使用的模型，按键排序选用首个；仅添加配置不会让回测或实盘调用 LLM
+llm_models:  # 浏览器助手使用的模型，按键排序选用首个；仅添加配置不会让回测或实盘调用 LLM（ai_advice 另行启用）
   base:
     api_type: openai  # openai（默认，任意 OpenAI 兼容端点）、glm-plan 或 anthropic（仅结构化调用，不支持浏览器助手）
     timeout: 180  # 请求超时秒数；浏览器助手只能缩短内置的 90 秒，0 为 90 秒
@@ -440,18 +440,18 @@ llm_models:  # 浏览器助手使用的模型，按键排序选用首个；仅�
     # knowledge_cutoff: "2025-01-31"  # 模型训练数据截止日期
 
 # ai_advice:  # 实验功能：模型可放行、缩小或拦截新开仓，不能放大仓位、改止损或自己下单；省略即关闭。见 bandoc 指南 guide/ai_advice
-#   mode: off  # off；replay 在回测中按录制执行；shadow 只记录、paper 在 dry_run 账户生效（两者尚未接入交易进程，启动会报错；回测中等同 off）。env 为 prod/test 只接受 off
+#   mode: off  # off；replay 在回测中按录制执行；shadow 只记录、paper 约束 dry_run 账户的新开仓（回测中等同 off）。env 为 prod/test 只接受 off
 #   model: gpt4  # llm_models 的条目名；replay 与推送姿态不需要
 #   policies: []  # 生效的 run_policy 名（同名为 name、name_2……）；为空表示全部
 #   posture:  # 市场姿态：允许的开仓方向与比例
 #     source: builtin  # builtin 定时询问模型；push 接收外部推送；off 不使用
 #     every: 1h  # 询问间隔，最小 5m
-#     ttl: 2h  # 有效期，不短于 every，最长 24h；没有有效姿态时不开新仓
+#     ttl: 2h  # 有效期，不短于 every（建议至少两倍），最长 24h；没有有效姿态时不开新仓
 #   review:  # 逐单复核，尚不支持：设置任何值都会报错
 #     entries: false
 #     exits_every: 4h
 #     deadline: 60s
-#   budget:  # 每个 UTC 日的上限
+#   budget:  # 每个 UTC 日的上限，共用数据目录的账户合计
 #     calls_per_day: 200
 #     tokens_per_day: 300000
 #     usd_per_day: 0  # 0 为不限；需要模型条目的 price_in 与 price_out

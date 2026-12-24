@@ -237,14 +237,6 @@ func (c *Config) NarrowAdvice() {
 // ValidateAdviceLive is the start-up check of a trading run. Only a dry_run may use ai_advice, and what it needs
 // must be there: a run never starts with the advice silently missing. A missing section and mode off always pass.
 func (c *Config) ValidateAdviceLive() error {
-	if err := c.validateAdviceLive(); err != nil || c.AdviceMode() == AdviceOff {
-		return err
-	}
-	// Nothing binds an advice port to a trading run (engine.State.BindAdvice), so the section would do nothing.
-	return adviceIssue(CodeInvalidValue, "mode", "%s is not supported in a trading run yet, use off; a backtest accepts replay", c.AdviceMode())
-}
-
-func (c *Config) validateAdviceLive() error {
 	mode := c.AdviceMode()
 	if mode == AdviceOff {
 		return nil

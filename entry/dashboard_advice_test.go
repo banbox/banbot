@@ -1,0 +1,42 @@
+package entry
+
+import (
+	"reflect"
+	"testing"
+
+	"github.com/banbox/banbot/llm/advice"
+	runtimepkg "github.com/banbox/banbot/runtime"
+)
+
+type adviceStub struct {
+	runtimepkg.AdviceService
+	status runtimepkg.AdviceStatus
+}
+
+func (s adviceStub) Status() runtimepkg.AdviceStatus { return s.status }
+
+// The dashboard shows every field it knows as the runtime reports it.
+func TestDashboardAdviceStatus(t *testing.T) {
+	in := runtimepkg.AdviceStatus{Mode: "shadow", Source: "push", Account: "acc", Usage: advice.Usage{Calls: 1, Tokens: 2, USD: 3}, UsageKnown: true,
+		Limits: runtimepkg.AdviceLimits{CallsPerDay: 4, TokensPerDay: 5, USDPerDay: 6}, Breaker: "b", BreakerUntilMS: 7, SkippedTicks: 8, Failures: 9, LastError: "e",
+		Postures: []runtimepkg.AdvicePosture{{Policy: "p", Instrument: "*", State: "active", Applied: true, RecordID: "r", AllowLong: true, AllowShort: true,
+			Ratio: 0.1, Confidence: 0.2, Reason: "why", Model: "m", VisibleMS: 10, ExpiresMS: 11}}}
+	out := dashboardAdvice{adviceStub{status: in}}.Status()
+	same := func(from, to reflect.Value) {
+		for i := range to.NumField() {
+			name := to.Type().Field(i).Name
+			want, got := from.FieldByName(name), to.Field(i)
+			if name == "Postures" || name == "Limits" {
+				continue
+			}
+			if got.IsZero() || !want.IsValid() || !reflect.DeepEqual(want.Interface(), got.Interface()) {
+				t.Errorf("%s = %v, want %v", name, got, want)
+			}
+		}
+	}
+	same(reflect.ValueOf(in), reflect.ValueOf(out))
+	same(reflect.ValueOf(in.Postures[0]), reflect.ValueOf(out.Postures[0]))
+	if out.Limits != (advice.Budget{CallsPerDay: 4, TokensPerDay: 5, USDPerDay: 6}) {
+		t.Errorf("limits %+v", out.Limits)
+	}
+}

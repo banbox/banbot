@@ -303,6 +303,9 @@ func (l *Launcher) webStarter(robot LiveRobot) runtimepkg.WebAPIStarter {
 		if err != nil || attachment == nil {
 			return nil, err
 		}
+		if service := runtimepkg.AdviceOf(deps); service != nil {
+			attachment.BindAdvice(dashboardAdvice{service})
+		}
 		return attachment, nil
 	}
 }
