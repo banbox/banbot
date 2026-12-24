@@ -33,7 +33,7 @@ banbot 是一个 Go 编写的量化交易系统，覆盖：策略配置、品种
 执行层     execution/{dnum ← ledger ← store ← account ← hub|venue}、sim、testkit（单写者 AccountRegistry/AccountHandle、SharedAccount、Hub、多资产账本 Book、持久化、Banexg 适配）
 数据层     data（provider/feeder/spider/watcher） orm（DataSeries、Instrument/Catalog、QuestDB/PG、ormo、ormu、orm/derive） series（data↔strat 契约：DataSub、FinDemand、StrategyState/WsJobs/DataJob 端口，与 orm 同层） rtenv（一个 Runtime 的共享句柄 `Env`，与 orm 同层）
 市场事实层 exg/{venue ← market, calendarsync, rulemap}（能力访问、场所会话与 MarketCtx、日历/规则转换） market/calendar（交易日历） market/rule（市场规则） market/pricing（债券与期权定价）
-基础层     core btime config notify internal 及 pkg/ 通用库（colls fsx textx sysx cliui banio sched stats exprlang；stats/risk 为协方差、线代、组合分配，`TestPkgImportGuard` 限定其 import 集合）；marketstate（价格/进度状态，依赖 orm，与 orm 同层）
+基础层     core btime config notify internal 及 pkg/ 通用库（colls fsx textx sysx cliui banio sched stats exprlang cite；stats/risk 为协方差、线代、组合分配，`TestPkgImportGuard` 限定其 import 集合）；marketstate（价格/进度状态，依赖 orm，与 orm 同层）
 外部       banexg（交易所） banta（技术指标）
 ```
 
@@ -68,6 +68,7 @@ banbot 是一个 Go 编写的量化交易系统，覆盖：策略配置、品种
 | `web/ web/base/ web/dev/ web/live/ web/credential/ web/inspect/ web/ui/` | 共享 API、开发 Web API、实盘 API 与鉴权、凭据生成、独立巡检进程、前端静态资源与 SvelteKit 源码 | [08_entry_opt_web_rpc.md](08_entry_opt_web_rpc.md) |
 | `web/live/common/ web/live/access/ web/live/safeguard/ web/live/portfolio/ web/live/orders/ web/live/dashboard/ web/live/gwlink/` | 实盘 API 的领域子包（共享核心、登录与令牌、审批与熔断与脚本预授权、账户读取、订单、仪表盘状态、网关链路），每包非测试代码不超过 3000 行；`web/live` 保留组合根与端到端测试 | [08_entry_opt_web_rpc.md](08_entry_opt_web_rpc.md)「实盘 API 包布局」 |
 | `web/mcp/ web/mcp/gateway/ web/mcp/pairing/ web/scriptmcp/ web/agent/ llm/` | MCP 工具、资源与提示注册，参数 schema、授权过滤、结构化错误、任务进度通知；独立只读网关与配对令牌；脚本 MCP 工具；浏览器助手（`web/agent`）；模型访问（`llm`：GLM/OpenAI 兼容聊天模型，Claude/OpenAI/GLM 结构化调用与计价） | [08_entry_opt_web_rpc.md](08_entry_opt_web_rpc.md)「开发端 MCP」「独立只读 MCP 网关」「浏览器助手」 |
+| `pkg/cite/` | 回答中数字与工具结果的出处匹配 | [08_entry_opt_web_rpc.md](08_entry_opt_web_rpc.md)「pkg/cite」 |
 | `web/wshub/` | 三类 WebSocket 共用的泛型 `Hub[K]`（每客户端有界队列与写协程）与 `Topic[M]` 主题声明 | [08_entry_opt_web_rpc.md](08_entry_opt_web_rpc.md)「WebSocket Hub」 |
 | `web/dev/common/ web/dev/data/ web/dev/editor/ web/dev/backtest/ web/dev/research/ web/dev/tasks/ web/dev/deploy/` | 开发 Web 的薄适配领域包（`web/dev` 全树非测试代码 ≤5000 行、每包 ≤1000 行，`TestWebAdapterPackagesStaySmall` 守护；业务在 `web/workspace/*`）：`common.Core` 是共享运行时服务（数据运行时、路径、SQLite 注册表、调度器句柄、状态/WebSocket 广播、报告服务、MCP 写幂等与任务视图辅助；`Bind`/`ReadMeta` 等操作辅助在 `web/workspace/devapi`）；`data`（品种与序列读取、下载与维护工具、诊断、命令面板）、`editor`（策略源码编辑、构建、脚本运行）、`backtest`（回测提交与调度、报告与 artifact、对比与复现、MCP 回测工具）、`research`（优化、草稿、研究工作流、因子研究）、`tasks`（任务中心）、`deploy`（托管模拟盘部署、部署包、配置向导、连接令牌）各持 `Handlers{*common.Core, 所需同级}`；`web/dev` 根包只做 `DevServer` 组装、路由与 MCP 注册表汇总 | [08_entry_opt_web_rpc.md](08_entry_opt_web_rpc.md)「开发 Web 包布局」 |
 | `web/workspace/btops/ web/workspace/devapi/ web/workspace/devws/ web/workspace/httpguard/ web/workspace/access/` | 开发 Web 适配所需的、不依赖 `web/dev` 的共享件：`btops`（回测报告、文件/流式回复与 MCP artifact 工具的操作表）、`devapi`（统一错误映射、操作元数据辅助、MCP 参数与幂等日志、MCP 资源与提示词嵌入、命令行参数与 MCP 监听）、`devws`（开发端 WebSocket 主题、构建状态与读循环）、`httpguard`（高级数据诊断的严格查询、请求体上限与同源守卫）、`access`（研究 API 密钥服务） | [08_entry_opt_web_rpc.md](08_entry_opt_web_rpc.md)「开发 Web 包布局」 |

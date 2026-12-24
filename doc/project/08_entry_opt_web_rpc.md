@@ -376,6 +376,23 @@ banbot tool compare-backtests /path/to/left-run /path/to/right-run
 
 `StopReason` 归一为 `stop`、`length`（含上下文窗口耗尽）、`refusal`（含内容过滤），其它提供方取值原样返回；拒答与 `schema_enforcement_failed` 时 `Text` 为空。`InTokens` 是全部输入 token（含缓存部分 `CacheReadTokens`）；提供方未给用量时 `UsageKnown=false`。`CostUSD` 在缺少 `price_in`/`price_out` 或用量未知时返回 `known=false`，缓存输入按 `price_cache_read`（缺省同 `price_in`）计。超时取条目 `timeout`（缺省 90 秒），响应体上限 1 MiB，不跟随重定向；错误文本含状态码与截断、脱敏后的提供方信息，不含密钥、请求 URL 与请求体。
 
+### 2.6 pkg/cite
+
+数字出处匹配（只依赖标准库，无包级可变状态，不调用模型）：`cite.Check(answer, sources, exempt)` 按出现顺序返回回答里的量化数字（UTF-8 字节偏移），`Found` 表示能在某个 `Source.Data`（已解码 JSON，含其中字符串里的数字）中找到，`SourceID` 为首个命中的来源；回答把算式写出来（`a - b = c`，四则与括号，操作数都有出处）时结果记为 `Derived`。只标记不改写，是否提示由调用方决定。
+
+| 文件 | 作用 |
+| --- | --- |
+| `cite.go` | `Source`、`Mark`、`Check`。 |
+| `scan.go`、`claim.go` | 数字字面量解析（全角、千分位、科学计数、`%`/`‰`、k/M/B/万/亿）与是否算作量化结论。 |
+| `index.go` | 来源数值索引与匹配。 |
+| `derive.go` | 回答中写出的算式。 |
+
+- 匹配按答案写出的精度舍入；`%` 与小数互换（非百分号的小数只对字符串里的百分数与键名以 `pct`/`percent` 结尾的字段换算）。带符号的数要求同号，负号另可匹配回撤/亏损键下的正值；不带符号的数匹配绝对值。
+- 不报告：代码块与行内代码、链接与 HTML、日期与时间、编号/版本/序数/章节、列表与标题序号、小于 100 的裸整数、用户原话中出现过的数。年份、周期与根数等整数只在命中时报告。
+- 不推导：未写出算式的合计、差值、均值、计数、单位换算显示为未找到。来源数值很多时，低精度的错误数字可能恰好命中某个值。
+- 上限：回答 256 KiB、2000 个数字、用户原话 256 KiB；来源超过节点数、字符串字节数或深度上限时不再报告未找到。
+- `testdata/*.json` 是带标注的回答与工具结果语料，`TestCorpus` 检查未找到判定的精确率与召回率。
+
 ## 3. 核心类型与接口
 
 | 名称 | 位置 | 要点 |
