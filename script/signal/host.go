@@ -43,7 +43,8 @@ type RuleHost struct {
 	journal *FileJournal
 	clock   func() int64
 
-	sync sync.Mutex // serializes Sync and Kill
+	sync   sync.Mutex // serializes Sync; Kill does not take it: a sync may be waiting for a slow rule
+	saveMu sync.Mutex // serializes writes of host.json
 
 	mu       sync.Mutex
 	st       hostState
@@ -89,6 +90,7 @@ func OpenRuleHost(account, dir string, base Options) (*RuleHost, error) {
 	opt.Journal = journal
 	opt.Failures = h
 	opt.Managed = true
+	opt.MaxConcurrent = 1 // one rule at a time: what the memory watchdog stops is the rule that caused it
 	opt.CatchUp, opt.OnTick = h.catchUp, h.beat
 	h.prev, h.openedMS = h.readAlive(), base.Clock()
 	h.restarted = h.prev.MS > 0
@@ -125,6 +127,8 @@ func accountLimits(l *AccountLimits) AccountLimits {
 }
 
 func (h *RuleHost) save() error {
+	h.saveMu.Lock()
+	defer h.saveMu.Unlock()
 	h.mu.Lock()
 	raw, err := json.Marshal(h.st)
 	h.mu.Unlock()
@@ -287,8 +291,6 @@ func (h *RuleHost) Events(after int64, limit int) (EventsPage, error) {
 // Kill stops every trade action of the account's rules until a sync with resume. Rules keep evaluating and
 // notifying; open positions are left as they are.
 func (h *RuleHost) Kill(by string) (RulesState, error) {
-	h.sync.Lock()
-	defer h.sync.Unlock()
 	h.mu.Lock()
 	h.st.Killed, h.st.KilledBy = true, by
 	h.mu.Unlock()

@@ -524,3 +524,17 @@ func TestReplayCronOrderAndRefusals(t *testing.T) {
 		t.Fatalf("%+v", res.Notes)
 	}
 }
+
+func TestOversizedStateFailsTheCall(t *testing.T) {
+	e := newEnv(t)
+	e.one("big", `function onTick(ctx){ ctx.state.s = 'x'.repeat(100000); ctx.enter({side:'long'}); }`, nil)
+	e.step(1000, 0)
+	e.step(1000, 0)
+	waitUntil := time.Now().Add(5 * time.Second)
+	for e.count(signal.EventFailed) == 0 && time.Now().Before(waitUntil) {
+		time.Sleep(5 * time.Millisecond)
+	}
+	if e.count(signal.EventFailed) == 0 || len(e.sink.list()) != 0 {
+		t.Fatal(e.kinds(), e.sinkActions())
+	}
+}

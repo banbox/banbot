@@ -89,6 +89,9 @@ type Options struct {
 	MaxIntentsPerRun int           // intents accepted per call (3)
 	QueueSize        int           // pending triggers per script (64)
 	DelayMS          int64         // bar close grace, default core.DelayBatchMS
+	// StopWait is how long Remove and Stop wait for a running call to unwind (10s); after it the call is abandoned:
+	// it keeps its goroutine but its effects are dropped.
+	StopWait time.Duration
 }
 
 func (o *Options) defaults() {
@@ -115,6 +118,9 @@ func (o *Options) defaults() {
 	}
 	if o.QueueSize <= 0 {
 		o.QueueSize = 64
+	}
+	if o.StopWait <= 0 {
+		o.StopWait = 10 * time.Second
 	}
 	if o.DelayMS <= 0 {
 		o.DelayMS = core.DelayBatchMS
@@ -244,7 +250,7 @@ func (r *Runner) Stop() {
 	r.mu.Lock()
 	if r.closed {
 		r.mu.Unlock()
-		r.wg.Wait()
+		r.waitAll(time.After(r.opt.StopWait))
 		return
 	}
 	r.closed = true
@@ -255,10 +261,25 @@ func (r *Runner) Stop() {
 	r.entries = map[string]*entry{}
 	r.mu.Unlock()
 	r.cancel()
+	deadline := time.After(r.opt.StopWait)
 	for _, e := range list {
-		r.retire(e)
+		r.retire(e, deadline)
 	}
-	r.wg.Wait()
+	r.waitAll(deadline)
+}
+
+// waitAll waits for the runner's goroutines until deadline fires.
+func (r *Runner) waitAll(deadline <-chan time.Time) {
+	done := make(chan struct{})
+	goroutine.Detached("signal.Runner.waitAll", func() {
+		r.wg.Wait()
+		close(done)
+	})
+	select {
+	case <-done:
+	case <-deadline:
+		log.Error("script signal: a call did not stop in time, abandoned")
+	}
 }
 
 func (r *Runner) spawn(fn func()) {
@@ -525,7 +546,7 @@ func (r *Runner) Remove(id string) {
 	delete(r.entries, id)
 	r.mu.Unlock()
 	if e != nil {
-		r.retire(e)
+		r.retire(e, time.After(r.opt.StopWait))
 	}
 	r.thr.forget(id + "|")
 }
@@ -536,12 +557,16 @@ func (r *Runner) Purge(id string) {
 	_ = r.opt.KV.Delete(id)
 }
 
-func (r *Runner) retire(e *entry) {
+func (r *Runner) retire(e *entry, deadline <-chan time.Time) {
 	e.mu.Lock()
 	r.dropCronLocked(e)
 	e.mu.Unlock()
 	e.cancel()
-	<-e.done
+	select {
+	case <-e.done:
+	case <-deadline:
+		log.Error("script signal: a removed script did not stop in time, abandoned", zap.String("script", e.id))
+	}
 }
 
 // Sync makes the running set equal to specs (add, hot-update, remove).
@@ -946,11 +971,18 @@ func (r *Runner) run(e *entry, spec *Spec, j job) (err error) {
 	if cerr != nil {
 		return cerr
 	}
+	if ctx.Err() != nil {
+		return ctx.Err() // removed or stopped while it ran: nothing it produced happens
+	}
+	after := marshalState(state)
+	if r.opt.Managed && len(after) > script.MaxStateBytes {
+		return &script.ScriptError{Kind: "limit", Message: fmt.Sprintf("ctx.state too large (%d bytes, max %d)", len(after), script.MaxStateBytes)}
+	}
 	// state and kv are kept only when nothing they may record as done failed
 	if !r.applyEffects(e, spec, j, res) {
 		return nil
 	}
-	if after := marshalState(state); after != before {
+	if after != before {
 		if serr := r.opt.State.Save(spec.ID, stateKey, spec.Hash, spec.Meta.StateVersion, state); serr != nil {
 			log.Warn("script signal: save state fail", zap.String("script", spec.ID), zap.Error(serr))
 		}

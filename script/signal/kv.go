@@ -13,8 +13,11 @@ import (
 	"github.com/banbox/banbot/script"
 )
 
-// maxKVKeys bounds the ctx.kv entries of one script.
-const maxKVKeys = 1000
+// maxKVKeys and maxKVTotalBytes bound the ctx.kv of one script.
+const (
+	maxKVKeys       = 1000
+	maxKVTotalBytes = 1 << 20
+)
 
 // KVStore persists ctx.kv per script. It outlives hot swaps, restarts and meta.stateVersion changes; Delete
 // removes a script's entries when the script is disabled.
@@ -86,11 +89,14 @@ func (s *FileKVStore) Apply(id string, ops []script.KVOp) error {
 	if len(next) > maxKVKeys {
 		return &script.ScriptError{Kind: "limit", Message: fmt.Sprintf("too many kv keys (max %d)", maxKVKeys)}
 	}
+	raw, err := json.Marshal(next)
+	if err != nil {
+		return err
+	}
+	if len(raw) > maxKVTotalBytes {
+		return &script.ScriptError{Kind: "limit", Message: fmt.Sprintf("ctx.kv too large (%d bytes, max %d)", len(raw), maxKVTotalBytes)}
+	}
 	if s.dir != "" {
-		raw, err := json.Marshal(next)
-		if err != nil {
-			return err
-		}
 		if err = os.MkdirAll(s.dir, 0o755); err != nil {
 			return err
 		}

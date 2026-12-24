@@ -10,3 +10,7 @@ factor/inputs: finStoreSeq  # atomic.Uint64,mutated
 factor/store: hashBufPool  # sync.Pool,mutated
 factor/store: recordHasherPool  # sync.Pool,mutated
 factor/store: typeHeaders  # sync.Map,mutated
+
+# process memory is one per process: the per-call budget and the watchdog that enforces it
+script: heapBytes  # atomic.Int64,mutated
+script: memWatch  # mutated

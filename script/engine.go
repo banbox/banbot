@@ -17,6 +17,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/banbox/banbot/internal/goroutine"
 	"github.com/dop251/goja"
 	"github.com/dop251/goja/file"
 	"github.com/dop251/goja/parser"
@@ -435,9 +436,8 @@ func runBudget(rt *goja.Runtime, d time.Duration, f func() error) error {
 	return err
 }
 
-// The bounded wrappers stop the single native calls that would allocate without ever reaching an interrupt
-// check. They are not a memory limit: goja has none, so a script can still grow memory step by step until its
-// time budget ends.
+// The bounded wrappers stop the single native calls that would allocate or recurse without ever reaching an
+// interrupt check. Memory is otherwise bounded by the watchdog (limits.go).
 const sandboxJS = `(function(g){
  var bound = function(obj, name, size, max){
   var f = obj[name];
@@ -453,6 +453,21 @@ const sandboxJS = `(function(g){
  bound(g.Array.prototype, "join", len, 1048576);
  bound(g.Array, "from", function(s,a){ return len(a[0]); }, 1048576);
  ["ArrayBuffer","Int8Array","Uint8Array","Uint8ClampedArray","Int16Array","Uint16Array","Int32Array","Uint32Array","Float32Array","Float64Array","BigInt64Array","BigUint64Array"].forEach(function(n){ delete g[n]; });
+ var J = g.JSON, stringify = J.stringify, parse = J.parse;
+ J.stringify = function stringify_(v, r, sp){ "use strict";
+  var nodes = 0, bytes = 0, depth = new Map(), user = typeof r === "function" ? r : null;
+  var count = function(k, x){
+   if (user) x = user.call(this, k, x);
+   var d = (depth.get(this) || 0) + 1;
+   if (x !== null && typeof x === "object") depth.set(x, d);
+   bytes += k.length + (typeof x === "string" ? x.length : 8);
+   if (++nodes > 200000 || bytes > 8388608 || d > 200) throw new RangeError("JSON.stringify exceeds the sandbox size limit");
+   return x; };
+  if (Array.isArray(r)) { stringify.call(J, v, count); return stringify.call(J, v, r, sp); }
+  return stringify.call(J, v, count, sp); };
+ J.parse = function parse_(text, reviver){ "use strict";
+  if (typeof text === "string" && text.length > 4194304) throw new RangeError("JSON.parse exceeds the sandbox size limit 4194304");
+  return parse.call(J, text, reviver); };
  var thrower = function(){ throw new TypeError("eval/Function constructor is disabled in the script sandbox"); };
  var FP = Function.prototype;
  Object.defineProperty(thrower, 'prototype', {value: FP, writable: false});
@@ -605,10 +620,13 @@ func (inst *instance) onTimer() {
 }
 
 // cancelCall interrupts the running call because its context ended.
-func (inst *instance) cancelCall() {
+func (inst *instance) cancelCall() { inst.interrupt("canceled") }
+
+// interrupt stops the running call with why; a call that already finished is left alone.
+func (inst *instance) interrupt(why string) {
 	inst.tmMu.Lock()
 	if !inst.tmFinished {
-		inst.rt.Interrupt("canceled")
+		inst.rt.Interrupt(why)
 	}
 	inst.tmMu.Unlock()
 }
@@ -625,6 +643,48 @@ func (inst *instance) timedOut(deadline time.Time) bool {
 	inst.tmMu.Lock()
 	defer inst.tmMu.Unlock()
 	return inst.tmTimedOut || time.Now().After(deadline)
+}
+
+type invocation struct {
+	val   goja.Value
+	err   error
+	panic any
+}
+
+// invoke runs the entry. A guarded slot runs on its own goroutine, so that a call stuck in native code (which no
+// interrupt reaches) is given up on: gone is true and the instance must be discarded.
+func (inst *instance) invoke(ctx context.Context, fn goja.Callable, this goja.Value, timeout time.Duration) (val goja.Value, err error, gone bool) {
+	if !guardedSlot(inst.impl.spec.Slot) {
+		val, err = fn(goja.Undefined(), this)
+		return val, err, false
+	}
+	done := make(chan invocation, 1)
+	goroutine.Detached("script.Program.Call", func() {
+		out := invocation{}
+		defer func() {
+			out.panic = recover()
+			done <- out
+		}()
+		out.val, out.err = fn(goja.Undefined(), this)
+	})
+	limit := time.NewTimer(timeout + abandonGrace)
+	defer limit.Stop()
+	cancelled := ctx.Done()
+	for {
+		select {
+		case out := <-done:
+			if out.panic != nil {
+				panic(out.panic)
+			}
+			return out.val, out.err, false
+		case <-cancelled:
+			cancelled = nil
+			limit.Reset(abandonGrace)
+		case <-limit.C:
+			inst.interrupt("canceled")
+			return nil, nil, true
+		}
+	}
 }
 
 // Call runs one entry of the program. dryRun=true captures effects into the
@@ -664,17 +724,19 @@ func (p *Program) Call(ctx context.Context, in CallInput, dryRun bool) (res *Res
 		}
 		return nil, convertErr(aerr, impl, nil)
 	}
-	discard := false
+	discard, abandoned := false, false
 	cs := &inst.csv
 	*cs = callState{in: in, prog: p, parent: ctx, deadline: start.Add(timeout), dry: dryRun, asof: in.AsOfMS,
 		eff: p.effectiveCaps(in.Granted)}
 	inst.cur = cs
 	defer func() {
-		inst.cur = nil
-		if cs.cancel != nil {
-			cs.cancel()
+		if !abandoned {
+			inst.cur = nil
+			if cs.cancel != nil {
+				cs.cancel()
+			}
+			*cs = callState{} // drop references to host inputs while the instance idles in the pool
 		}
-		*cs = callState{} // drop references to host inputs while the instance idles in the pool
 		if r := recover(); r != nil {
 			discard = true
 			res = nil
@@ -698,13 +760,30 @@ func (p *Program) Call(ctx context.Context, in CallInput, dryRun bool) (res *Res
 		stopCtx = context.AfterFunc(ctx, inst.cancelCall)
 	}
 
-	val, jerr := callable(goja.Undefined(), inst.bindCtx(cs))
+	var watch *watched
+	if guardedSlot(impl.spec.Slot) {
+		watch = watchMemory(inst, HeapLimit())
+	}
+	val, jerr, gone := inst.invoke(ctx, callable, inst.bindCtx(cs), timeout)
+	overMemory := watch.done()
 
 	inst.finishTimer()
 	if stopCtx != nil {
 		stopCtx()
 	}
+	if gone {
+		// The goroutine still runs this instance: nothing of it is touched or reused.
+		discard, abandoned = true, true
+		return nil, &ScriptError{Kind: "timeout", Message: "script did not return after its time budget and was abandoned", Retry: true,
+			Hint: "脚本卡在单个原生操作里（超大数组遍历、超大字符串处理等）；缩小数据规模"}
+	}
 	rt.ClearInterrupt()
+	if overMemory {
+		runtime.GC() // release what the script built before the next call runs
+		discard = true
+		return nil, &ScriptError{Kind: "limit", Message: fmt.Sprintf("memory limit exceeded: the call grew the heap by more than %d MiB", HeapLimit()>>20),
+			Hint: "减少脚本构造的数组/字符串/对象规模"}
+	}
 
 	if cs.fatal != nil {
 		return nil, cs.fatal

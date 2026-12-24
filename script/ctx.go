@@ -685,12 +685,27 @@ func (inst *instance) notifyFn(c goja.FunctionCall) goja.Value {
 			inst.typeErr("ctx.notify fields must be an object")
 		}
 		n.Fields = m
+		inst.capFields("ctx.notify fields", m)
 	}
 	if len(cs.notes) >= maxEffects {
 		inst.fatal(limitErr("notifications", maxEffects))
 	}
 	cs.notes = append(cs.notes, n)
 	return goja.Undefined()
+}
+
+// capFields refuses what a script attaches to an effect when its encoding is too large.
+func (inst *instance) capFields(what string, m map[string]any) {
+	if len(m) == 0 {
+		return
+	}
+	b, err := json.Marshal(m)
+	if err != nil {
+		inst.typeErr(what + " must be JSON-serializable: " + err.Error())
+	}
+	if len(b) > maxEffectFieldBytes {
+		inst.fatal(&ScriptError{Kind: "limit", Message: fmt.Sprintf("%s too large (%d bytes, max %d)", what, len(b), maxEffectFieldBytes)})
+	}
 }
 
 func (inst *instance) intentFn(c goja.FunctionCall, action string) goja.Value {
@@ -738,6 +753,7 @@ func (inst *instance) intentFn(c goja.FunctionCall, action string) goja.Value {
 		}
 		it.Args[k] = v
 	}
+	inst.capFields("ctx."+action+" arguments", it.Args)
 	if len(cs.ints) >= maxEffects {
 		inst.fatal(limitErr("trade intents", maxEffects))
 	}

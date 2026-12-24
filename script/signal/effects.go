@@ -408,6 +408,11 @@ func (v *evaluation) rehearse(in script.Intent, key string, cost float64) {
 
 func (v *evaluation) submit(in script.Intent, key string, cost float64, release func()) {
 	r, spec := v.r, v.spec
+	if v.e.ctx.Err() != nil {
+		release()
+		v.ok = false
+		return
+	}
 	if allowed, why := r.tradeAllowed(*spec); !allowed {
 		release()
 		v.refuse(in, why)

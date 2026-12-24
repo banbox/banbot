@@ -39,7 +39,10 @@ function run(ctx) { /* ... */ }
 - 仅 signal 槽有 `ctx.setStop({orderId,price})`、`ctx.exit({orderId})`；其他槽调用抛错。`ctx.data.ticker/funding` 属 `data.read`。
 - `onOrder` 的 `ctx.change` 为 `enter_fill`/`exit_fill`/`enter_rejected`。`ctx.enter` 只提交，之后被拒的开仓走 `enter_rejected`（`ctx.order.reason`），记过状态的脚本在此撤销。
 - 止损是 bot 进程内的软件止损，bot 停机期间不保护仓位。
-- 沙箱限制：单次调用时间预算（中断）；`repeat/padStart/padEnd/fill/join/Array.from` 有长度上限，删除了 `ArrayBuffer` 与全部类型化数组。**内存没有上限**：goja 不提供堆限额，脚本在时间预算内逐步分配仍可撑大进程；运行中的原生调用也无法中断。
+- 沙箱限制：单次调用时间预算（中断）；`repeat/padStart/padEnd/fill/join/Array.from` 有长度上限，删除了 `ArrayBuffer` 与全部类型化数组；`JSON.parse` 文本 ≤4 MiB，`JSON.stringify` ≤20 万节点/8 MiB/200 层；回溯正则（前瞻、反向引用）单次匹配 ≤500 ms；notify 字段与 intent 参数 ≤16 KiB，规则的 `ctx.state` ≤64 KiB、`ctx.kv` 总量 ≤1 MiB。
+- 内存看门狗（`limits.go`、`memwatch.go`，signal/research/ui/filter 槽）：调用期间每 2 ms 采样进程堆与 goroutine 栈，增长超过预算（默认 256 MiB；环境变量 `BanScriptMaxHeapMB` 或 `SetHeapLimit`，0 关闭）即中断并返回 `limit` 错误。增长按进程计，同时运行的调用共担（站点规则宿主串行执行）。
+- 卡死放弃：上述槽在独立 goroutine 执行，超出时间预算 1 s 仍未返回（卡在原生调用里）即放弃该运行时并返回 `timeout`，池槽位归还；`Runner` 移除脚本、Kill 与关停不会无限等待。
+- **仍无法限制**：单个原生操作（超大数组/字符串上的内置函数、大对象的导出）内部不可中断——看门狗与超时只在它结束后生效，被放弃的 goroutine 继续占用 CPU 与内存直到该操作结束；预算是“超过后中断”，瞬时峰值可超出。需要硬上限时用 `script/sandbox` 在子进程里执行。strategy/entry_filter/portfolio 槽（策略自己的回测热路径）不设看门狗。
 
 示例规则见 `signal/testdata/rules/`。
 
