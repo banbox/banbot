@@ -16,13 +16,17 @@ import (
 // Replay evaluates a rule over history on a runner of its own with a virtual clock. It is always a dry run: state,
 // limits and events live in memory and nothing reaches a sink or a notification channel.
 
+var replayTimeout = 30 * time.Second
+
+// replayStillLoading marks a test whose bars did not arrive within the limit; they are cached as they come.
+const replayStillLoading = "historical data is still loading: run the test again in a minute"
+
 const (
 	maxReplayEvaluations = 5000
 	maxReplayEvents      = 1000
 	maxReplayErrors      = 20
 	maxReplayBars        = 20000
 	maxReplayTimeFrames  = 5
-	replayTimeout        = 30 * time.Second
 	replayOrderID        = 1
 )
 
@@ -135,14 +139,21 @@ func Replay(ctx context.Context, in ReplayInput) (*ReplayResult, error) {
 	if len(pairs) > maxRuleSymbols || len(tfs) > maxReplayTimeFrames {
 		return nil, fmt.Errorf("scriptsignal: replay covers at most %d symbols and %d timeframes", maxRuleSymbols, maxReplayTimeFrames)
 	}
-	ctx, cancel := context.WithTimeout(ctx, replayTimeout)
-	defer cancel()
-	s := &simulation{ctx: ctx, in: in, spec: &spec, res: &ReplayResult{Hash: spec.Hash, Events: []Event{}},
+	// reading the bars (downloading them when the host has none yet) and running the script each get the time limit:
+	// a first test on cold data is not cut off by its own download
+	loadCtx, cancelLoad := context.WithTimeout(ctx, replayTimeout)
+	defer cancelLoad()
+	s := &simulation{ctx: loadCtx, in: in, spec: &spec, res: &ReplayResult{Hash: spec.Hash, Events: []Event{}},
 		rp: &replayer{bars: windowBars{}, priceTF: map[string]string{}}, journal: &MemJournal{}}
 	if pairs, err = s.synthesize(pairs); err != nil {
 		return nil, err
 	}
 	if err = s.load(tfs, pairs); err != nil {
+		if ctx.Err() == nil && errors.Is(err, context.DeadlineExceeded) {
+			s.res.Truncated = true
+			s.res.Incomplete = append(s.res.Incomplete, replayStillLoading)
+			return s.res, nil
+		}
 		return nil, err
 	}
 	if err = s.pricePosition(); err != nil {
@@ -155,6 +166,9 @@ func Replay(ctx context.Context, in ReplayInput) (*ReplayResult, error) {
 	if len(tfs) > 0 {
 		s.tf = tfs[0]
 	}
+	runCtx, cancelRun := context.WithTimeout(ctx, replayTimeout)
+	defer cancelRun()
+	s.ctx = runCtx
 	if err = s.run(steps); err != nil {
 		return nil, err
 	}
