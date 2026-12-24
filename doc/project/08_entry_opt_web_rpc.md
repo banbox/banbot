@@ -1329,14 +1329,15 @@ binance,BTC/USDT:USDT,2022-01-01,5,0.001,0.0004
 - **默认级别**：本机 stdio 默认 `run`，`mcp --mcp-write` 开启 `edit`；`--read-only` 与 `--mcp-write` 互斥。`banbot web` 的 `--mcp-write` 默认为 `true`，因此回环 HTTP 默认 `edit`，`--mcp-write=false` 降为 `run`。
 - **HTTP 路由**：回环直连（无 `Forwarded`、`X-Forwarded-For`、`X-Real-IP` 头）按上述级别服务。带转发标记或来自非回环连接的请求需要 Basic Auth 或 API 令牌，权限为 `read`，会话与本机隔离；外部反向代理须保留转发标记。设置密码且监听回环主机时，直连回环主机名的请求另有一个注册表，额外包含部署控制与 `list_deployments`、`get_deployment`（见「Web UI 覆盖工具」）。
 - **API 令牌**：研究端经 `Registry.LocalHTTPWithTokens` 验证，`operate` 令牌映射为 `run`，其余令牌为 `read`；令牌级别只会收窄路由级别，非回环仍受只读规则。
-- **只读集合**：`Registry.ReadOnly()` 由注册表声明派生（等级为 `read` 且对本地传输暴露），新增 read 工具无需维护名单。`mcp --read-only` 用该集合：不启动研究调度器（仅恢复任务记录），并移除提交、下载、取消、源码写入和构建工具。守护测试：`cli/mcp/mcp_coverage_test.go` 的 `TestReadOnlyToolsFollowDeclaredLevels`、`TestResearchProfileFollowsDeclaredLevels`。
-- **工具声明**：每个工具在 `tools/list` 里带 `annotations.readOnlyHint`（等于其级别是否为 `read`）。两端工具描述以 `[research]` 或 `[live]` 开头（`Registry.LabelDescriptions`，在注册完成后调用，可重复调用），便于同时挂载两个服务的 Agent 区分。
+- **只读集合**：`Registry.ReadOnly()` 由注册表声明派生（等级为 `read` 且对本地传输暴露），新增 read 工具无需维护名单。`WithAllowedTools`/`ReadOnly` 得到的受限注册表保留服务名、服务端说明、资源与提示。`mcp --read-only` 用该集合：不启动研究调度器（仅恢复任务记录），并移除提交、下载、取消、源码写入和构建工具。守护测试：`cli/mcp/mcp_coverage_test.go` 的 `TestReadOnlyToolsFollowDeclaredLevels`、`TestResearchProfileFollowsDeclaredLevels`。
+- **服务端说明**：`initialize` 响应的 `instructions`（`web/mcp/instructions.go`）按服务名取默认值：研究端、单机器人实盘端与舰队网关各一份英文说明（先调用的只读工具、写操作的批准方式、数字须引用工具结果），每份含受限提示不超过 1500 字符。`Registry.SetInstructions` 覆盖默认值；受限注册表在末尾注明工具集受限，说明与提示中提到的工具可能不在其中。其它服务名不发送说明。
+- **工具声明**：每个工具在 `tools/list` 里带 `annotations.readOnlyHint`（等于其级别是否为 `read`）与 `idempotentHint`。`read` 工具另带 `destructiveHint: false`；`registry.go` 的 `destructiveTools` 列出删除、平仓、停用或暂停、取消、启停部署的写工具，注册时声明 `destructiveHint: true`；其余写工具与全部 `openWorldHint` 不声明（按协议默认解释）。`Registry.Annotate` 为已注册工具设置这两个标注，须在构建传输之前调用。两端工具描述以 `[research]` 或 `[live]` 开头（`Registry.LabelDescriptions`，在注册完成后调用，可重复调用），便于同时挂载两个服务的 Agent 区分。
 
 源码写入要求读取时返回的摘要。源码和显式构建目标解析符号链接后仍须位于策略项目根目录内，默认构建输出沿用当前可执行文件路径。时序查询透传 `DataSeries.Values`，K 线扩展列通过 `fields` 选择，自定义序列默认返回全部注册字段。
 
 #### 工具结果、错误与任务
 
-工具结果保留 `StructuredContent`、文本副本、`isError` 和 `source`，另带服务器生成的 `request_id`。固有来源字段包括版本、时区、任务 ID、Unix 毫秒时间窗和分页游标。失败为 `ToolError`：保留 `stage`、`field`、`reason`，另有 `code`、`retryable`、`retry_after_ms`。
+工具结果保留 `StructuredContent`、文本副本、`isError` 和 `source`，另带服务器生成的 `request_id`。固有来源字段包括版本、时区、任务 ID、Unix 毫秒时间窗和分页游标。失败为 `ToolError`：保留 `stage`、`field`、`reason`，另有 `code`、`retryable`、`retry_after_ms`，以及可选的 `next`（给 Agent 的下一步）：`unauthorized`、`forbidden`、`rate_limited`、`conflict`、`in_progress`、`not_found` 有默认值（`errors.go:normalizeError`），返回方设置的值优先。REST 错误体不含 `next`。
 
 - **错误码**：`invalid_argument`、`unauthorized`、`not_found`、`forbidden`、`conflict`、`in_progress`、`rate_limited`、`unavailable`、`internal`。状态码映射在 `web/mcp/errors.go`（`StatusOfCode`、`CodeOfStatus`、`CodeOfErrs`；`TestErrsCodeTable`）。
 - **授权失败**：调用已登记但无权访问的工具返回 `forbidden`，未登记的工具返回 `not_found`。HTTP 鉴权失败使用 HTTP 状态码。

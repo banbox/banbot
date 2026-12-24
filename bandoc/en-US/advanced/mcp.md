@@ -133,6 +133,12 @@ Add `write_actions` to a client token and list the same actions in the robot's `
 
 With `pairing_file`, `public_url` and `admin_token_file` configured, an operator runs `banbot mcp gateway pair --config gateway.json --level read --client claude-code` to get a one-time code and a paste-ready prompt. The Agent exchanges the code for a token, so a non-technical user installs once and keeps using it.
 
+## Server instructions, error hints and annotations
+
+On connect, the research server, a live robot and the gateway each send server instructions (MCP `instructions`): which read-only tools to call first, how writes are approved, and that figures must come from tool results. When only some tools are exposed (for example `--read-only`), the instructions say so; resources and prompts stay available.
+
+When a tool fails, `error.next` suggests what to do next (missing permission, rate limit, state conflict, operation in progress, not found). Tools that delete data, close positions, stop or pause something, cancel tasks or start and stop deployments carry the `destructiveHint` annotation, so a client can ask you before calling them. Annotations are hints only; the server still enforces permission levels and approvals.
+
 ## Research workflow
 
 1. Call `get_kb` and `list_strategies` to find engines and strategies. Use `get_config_schema` for configuration field types.

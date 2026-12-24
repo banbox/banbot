@@ -133,6 +133,12 @@ api_server:
 
 网关配置 `pairing_file`、`public_url`、`admin_token_file` 后，运维用 `banbot mcp gateway pair --config gateway.json --level read --client claude-code` 生成一次性配对码和可粘贴的提示词，Agent 凭配对码换取令牌，一次安装即可长期使用。
 
+## 连接说明、错误提示与操作标注
+
+连接时，研究端、实盘机器人和网关各自返回一段服务端说明（MCP `instructions`）：先调用哪些只读工具、写操作如何批准、数字须引用工具结果。只开放部分工具时（如 `--read-only`），说明末尾会注明，资源与提示仍可使用。
+
+工具失败时，`error.next` 给出建议的下一步（权限不足、限流、状态冲突、执行中、未找到等情况）。删除数据、平仓、停用或暂停、取消任务、启停部署的工具带 `destructiveHint` 标注，客户端可据此在调用前向你确认。标注只是提示，权限级别和审批仍由服务端执行。
+
 ## 研究流程
 
 1. 用 `get_kb` 和 `list_strategies` 了解引擎和可用策略。用 `get_config_schema` 查询配置字段类型。
