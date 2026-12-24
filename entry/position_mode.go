@@ -2,9 +2,11 @@ package entry
 
 import (
 	"context"
+	"errors"
 
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/entry/preflight"
+	exacct "github.com/banbox/banbot/execution/account"
 	exgvenue "github.com/banbox/banbot/exg/venue"
 	"github.com/banbox/banbot/market/rule"
 	"github.com/banbox/banbot/market/rule/profile"
@@ -63,7 +65,12 @@ func (v *accountVenue) bindPositionMode(ctx context.Context, cfg *config.Config)
 		}
 		mode, err := preflight.ReadPositionMode(ctx, v.Exchange, v.Account)
 		if err != nil {
-			return errs.NewMsg(errs.CodeAccountRestricted, "account %s: position_mode auto cannot read the position mode of the exchange account: %v", v.Account, err)
+			code := errs.CodeAccountRestricted
+			var typed *errs.Error
+			if errors.As(err, &typed) && typed != nil && exacct.TransientAccountReadError(typed) {
+				code = typed.Code // a network failure is not a restricted account: a restart may succeed
+			}
+			return errs.NewMsg(code, "account %s: position_mode auto cannot read the position mode of the exchange account: %v", v.Account, err)
 		}
 		if mode != banexg.PosModeHedge && mode != banexg.PosModeOneWay {
 			return errs.NewMsg(errs.CodeAccountRestricted, "account %s: position_mode auto needs the exchange to report its position mode, %s does not", v.Account, exgvenue.VenueID(v.Exchange))

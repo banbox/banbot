@@ -321,7 +321,7 @@ func initLeverageBrackets(markets *exgmarket.Markets, snapshot *config.Spec, mod
 			// A live account trades under its own margin tiers: default tiers would size the maintenance margin
 			// and the liquidation distance of a leveraged position wrongly, so the start stops here instead of
 			// carrying on with a warning. Without credentials (dry_run, a Hub host) the defaults are expected.
-			return errs.NewMsg(core.ErrBadConfig, "account %s: the leverage brackets of %s could not be loaded, a live start does not fall back to default tiers: %s", account, exgvenue.VenueID(exchange), err.Short())
+			return errs.NewMsg(err.Code, "account %s: the leverage brackets of %s could not be loaded, a live start does not fall back to default tiers: %s", account, exgvenue.VenueID(exchange), err.Short())
 		}
 		if logger != nil {
 			if err.Code == errs.CodeCredsRequired {
