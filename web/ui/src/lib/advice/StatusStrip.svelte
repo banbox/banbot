@@ -72,7 +72,7 @@
 				<dd class="tabular-nums">{status.failures}</dd>
 			</div>
 		</dl>
-		{#if status.last_error}<Failure error={status.last_error} />{/if}
+		{#if status.last_error}<Failure last error={status.last_error} />{/if}
 
 		<div>
 			<h3 class="mb-1 font-semibold">{m.advice_today()}</h3>

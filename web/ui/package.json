@@ -6,13 +6,15 @@
 		"dev": "vite dev",
 		"build": "vite build",
 		"preview": "vite preview",
-		"check": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json",
-		"check:watch": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json --watch",
+		"messages": "node scripts/compile-messages.mjs",
+		"check": "npm run messages && svelte-kit sync && svelte-check --tsconfig ./tsconfig.json",
+		"check:watch": "npm run messages && svelte-kit sync && svelte-check --tsconfig ./tsconfig.json --watch",
 		"format": "prettier --write .",
-		"lint": "prettier --check . && eslint .",
-		"test": "node --test \"src/**/*.test.mjs\" \"scripts/*.test.*\""
+		"lint": "npm run messages && prettier --check . && eslint .",
+		"test": "npm run messages && node --test \"src/**/*.test.mjs\" \"scripts/*.test.*\""
 	},
 	"devDependencies": {
+		"@happy-dom/global-registrator": "^21.0.4",
 		"@inlang/cli": "^3.3.8",
 		"@inlang/paraglide-js": "2.25.4",
 		"@sveltejs/kit": "^3.1.1",

@@ -70,7 +70,7 @@
 					</ul>
 				</div>
 			{/if}
-			{#if review.last_error}<Failure error={review.last_error} />{/if}
+			{#if review.last_error}<Failure last error={review.last_error} />{/if}
 			{#if review.acts_today}
 				<div>
 					<h3 class="font-semibold">{m.ux8_review_today()}</h3>
