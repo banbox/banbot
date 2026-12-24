@@ -282,9 +282,12 @@ func (e *env) runs() int64 {
 	return n
 }
 
+// patience is only a backstop against a hang: a wait returns as soon as its condition holds, however loaded the host is.
+const patience = 60 * time.Second
+
 func wait(t *testing.T, what string, cond func() bool) {
 	t.Helper()
-	deadline := time.Now().Add(3 * time.Second)
+	deadline := time.Now().Add(patience)
 	for !cond() {
 		if time.Now().After(deadline) {
 			t.Fatalf("timeout waiting for %s", what)

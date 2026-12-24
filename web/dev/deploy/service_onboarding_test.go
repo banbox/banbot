@@ -33,12 +33,19 @@ func TestOnboardingMarketPostgres(t *testing.T) {
 	}
 	defer pool.Close()
 	for _, query := range []string{
-		`CREATE TEMP TABLE exsymbol (id int, exchange text, exg_real text, market text, symbol text,
-			combined boolean, list_ms bigint, delist_ms bigint, agg_rules text)`,
+		// the instrument catalog's columns, as far as the scan reads them
+		`CREATE TEMP TABLE instrument (sid int, ts int8 DEFAULT 0, symbol text, scope text, asset text DEFAULT 'crypto',
+			kind text, inverse boolean DEFAULT false, product text DEFAULT '', base text DEFAULT '', quote text DEFAULT '',
+			settle text DEFAULT '', multiplier float8 DEFAULT 0, tick float8 DEFAULT 0, tick_ladder text DEFAULT '',
+			lot float8 DEFAULT 0, min_qty float8 DEFAULT 0, fractional boolean DEFAULT false, margin_rate float8 DEFAULT 0,
+			max_leverage float8 DEFAULT 0, maker float8 DEFAULT 0, taker float8 DEFAULT 0, list_ms int8 DEFAULT 0,
+			delist_ms int8 DEFAULT 0, expiry int8 DEFAULT 0, strike float8 DEFAULT 0, opt_type text DEFAULT '',
+			underlying_sid int DEFAULT 0, calendar_id text DEFAULT '', tz text DEFAULT '', status text DEFAULT '',
+			rule_overrides text DEFAULT '', combined boolean DEFAULT false, agg_rules text DEFAULT '',
+			rules text DEFAULT '', fees text DEFAULT '', margin text DEFAULT '')`,
 		`CREATE TEMP TABLE sranges (sid int, tbl text, timeframe text, start_ms bigint, stop_ms bigint, has_data boolean)`,
-		`INSERT INTO exsymbol VALUES (1, 'binance', '', 'spot', 'BTC/USDT', false, 0, 0, ''),
-			(2, 'binance', '', 'linear', 'BTC/USDT:USDT', false, 0, 0, ''),
-			(3, 'bybit', '', 'spot', 'BTC/USDT', false, 0, 0, '')`,
+		`INSERT INTO instrument (sid, scope, kind, symbol) VALUES (1, 'binance', 'spot', 'BTC/USDT'),
+			(2, 'binance', 'perp', 'BTC/USDT:USDT'), (3, 'bybit', 'spot', 'BTC/USDT')`,
 		`INSERT INTO sranges VALUES (1, 'bar_crypto_1m', '1m', 60, 120, false), (1, 'funding_rate', '1h', 60, 120, true),
 			(2, 'bar_crypto_1m', '1m', 60, 120, true), (3, 'bar_crypto_1m', '1m', 60, 120, true)`,
 	} {

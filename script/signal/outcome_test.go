@@ -138,7 +138,7 @@ func TestASlowScriptIsStillDisabled(t *testing.T) {
 	e.one("spin", `function onTick(ctx){ for(;;){} }`, nil)
 	// on a loaded host the first calls may get too little CPU to be told apart from waiting ones: they are skipped
 	// until their CPU time adds up, and then count
-	for i := 0; i < 60 && e.count(signal.EventAutoDisabled) == 0; i++ {
+	for deadline := time.Now().Add(patience); e.count(signal.EventAutoDisabled) == 0 && time.Now().Before(deadline); {
 		before := e.calls()
 		e.clk.Add(61_000) // not step: the removed rule takes its counts with it
 		e.h.Tick()

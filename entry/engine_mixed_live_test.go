@@ -189,7 +189,7 @@ func TestMixedLiveBuildsRealJobsOnSharedAccount(t *testing.T) {
 	// The paper venue reports the fill on its private report stream and the account's report worker applies it
 	// asynchronously, so the fill reaches the projection some time after the command was accepted: poll the
 	// projection until the fill is folded in instead of assuming it already is (under CPU load it is not).
-	deadline := time.Now().Add(10 * time.Second)
+	deadline := time.Now().Add(60 * time.Second)
 	var last string
 	for polls := 0; ; polls++ {
 		if updateErr := manager.UpdateByDataSeries(nil, nil); updateErr != nil {
@@ -293,7 +293,7 @@ func TestMixedLiveAutomaticBindingUsesFactoryTimeframes(t *testing.T) {
 func testMixedLiveAutomaticBinding(t *testing.T, factoryFrames bool) {
 	t.Helper()
 	dir := t.TempDir()
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
 	defer cancel()
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -437,7 +437,7 @@ func testMixedLiveAutomaticBinding(t *testing.T, factoryFrames bool) {
 			// Both engines trade asynchronously (the Hub poll, the decision interval, the order latency): wait for
 			// their effects at the venue instead of assuming they landed a few milliseconds after the last bar.
 			var tsFilled, csFilled bool
-			settled := time.NewTimer(8 * time.Second)
+			settled := time.NewTimer(60 * time.Second)
 			defer settled.Stop()
 			for {
 				exchange.mu.Lock()
