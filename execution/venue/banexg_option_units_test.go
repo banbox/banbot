@@ -22,7 +22,7 @@ const binanceOptionInfo = `{"optionSymbols":[
  "priceScale":5,"quantityScale":0,"filters":[{"filterType":"PRICE_FILTER","tickSize":"0.00001","minPrice":"0.00001","maxPrice":"10"},{"filterType":"LOT_SIZE","minQty":"1","maxQty":"10000","stepSize":"1"}]}]}`
 
 // The ledger books an option as quantity x contract size x premium, which is right only while banexg states option
-// amounts in venue contracts. A banexg release that states them in base units (main: option_units.go) makes this
+// amounts in venue contracts. A banexg release that states them in base units (v1.0.3 and later do) makes this
 // test fail; before adopting it, make the ledger stop multiplying option quantities by the contract size.
 func TestBanexgOptionQuantityUnits(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
