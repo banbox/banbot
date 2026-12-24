@@ -54,7 +54,9 @@ banexg 日历到 `calendar.Calendar` 的转换、持久化接口与同步/装载
 
 | 文件 | 作用 |
 |------|------|
-| `rulespec.go` | `RuleSpec`/`RuleScope`：由 `banexg.Market` 构建 `rule.Spec` |
+| `rulespec.go` | `RuleSpec`/`RuleScope`：由 `banexg.Market` 构建 `rule.Spec`；`UnitMultiplier`/`BaseUnitContract`：数量单位到价值的换算 |
+
+**合约数量单位**（全仓唯一换算点）：名义价值 = 数量 × 乘数 × 价格（反向合约为 数量 × 乘数 / 价格）。线性加密合约（`BaseUnitContract`：合约、非反向、非期权、`Asset` 为空或 `crypto`）的 banexg 数量已是标的币，适配器在下单与解析时按 `ContractSize` 换算张数，所以乘数为 1，`Market.ContractSize` 只说明场所一张是多少。反向合约（数量是张数，乘数为面值）、手/股计价品种（乘数为每手单位数）与期权沿用 `Market.ContractSize`。账本描述符、品种主表、策略 `Facts().Rules().Multiplier` 与 Dashboard 平仓影响都取这一值；`execution/venue/banexg_contract_units_test.go` 用录制的公开市场元数据守卫 banexg 的单位。
 
 各子包的 `*_test.go` 为行为佐证（venue：symbol、order_events、account_download、capability、last_prices；market：market、market_creds、biz_runtime；calendarsync：calendar、calendar_sync；rulemap：rulespec）。
 
@@ -233,7 +235,7 @@ banexg 日历到 `calendar.Calendar` 的转换、持久化接口与同步/装载
 | `Exercise`/`Underlying`（期权） | `Market.Exercise`（映射为 rule 的行权方式写法）、`Market.Underlying` |
 | `QtyUnit`/`Accrued`（债券） | `Market.Bond`：`QtyUnit` 为 face/bonds（未给 `Multiplier` 时按每 100 面值报价换算）、`QuoteMode` 决定净价/全价（`Accrued`） |
 | `Base/Quote/Settle/Inverse` | 同名字段，原样取 banexg 上报的真实币种（合约总是同时带 `Quote` 与 `Settle`） |
-| `Multiplier` | `ContractSize` |
+| `Multiplier` | `UnitMultiplier`：一个 banexg 数量单位的价值（见下方“合约数量单位”） |
 | `Lot`/`Fractional` | `Market.Stock.LotSize`（整手）/`Fractional` |
 | `QtyStep` | `Precision.Amount` 换成步长（tick size 取原值，小数位数 n 取 10^-n，有效数字与未设置视为未知）。股票在这里上报的是股数步长（1 或零股步长），不是整手；买入的最小量与递增量是下面的 `MinBuyQty/BuyQtyStep` |
 | `Tick`/`Ticks` | `Precision.Price` 换成步长；`Market.Ticks` 分段表 |

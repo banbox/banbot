@@ -100,10 +100,30 @@ func InstrumentFromBanexgMarket(id string, market *banexg.Market, settlement *ba
 	if err != nil {
 		return none, err
 	}
+	if err := checkStoredUnits(market, instrument, rules.Scales); err != nil {
+		return none, err
+	}
 	if settlement.Code != instrument.SettlementCurrency {
 		return none, fmt.Errorf("execution: settlement metadata is for %q, the instrument settles in %q", settlement.Code, instrument.SettlementCurrency)
 	}
 	return instrument, nil
+}
+
+// checkStoredUnits refuses a ledger that booked a linear crypto contract with the venue's contract size as
+// multiplier although banexg states its quantities in base units. Its money figures (cost, notional, margin, risk,
+// PnL) are off by that factor and its records pin the old descriptor, so no order of the instrument could be
+// booked against them: the account must not start on them, open or flat.
+func checkStoredUnits(market *banexg.Market, instrument ledger.Instrument, stored store.MoneyScales) error {
+	if !rulemap.BaseUnitContract(market) {
+		return nil
+	}
+	for _, size := range stored.ContractSizes(instrument.ID) {
+		if !size.Equal(instrument.ContractSize) {
+			return fmt.Errorf("execution: the account ledger booked %s with contract size %s, the old unit convention for %s: quantities are base units, so its cost, notional, margin, risk and PnL figures are off by a factor of %s, and an order sized from a stake was sent at 1/%s times the stake. The account is not started. Compare the venue position with the ledger (scripts/check_contract_units.py), close or take it over by hand at the venue, move the account's ledger directory aside and start a new ledger (doc/upgrading.md)",
+				instrument.ID, size, market.Symbol, size, size)
+		}
+	}
+	return nil
 }
 
 // checkBanexgSpec requires the normalized market metadata to be finite, to carry a contract size where the

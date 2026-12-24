@@ -7,6 +7,7 @@ import (
 	"strconv"
 
 	"github.com/banbox/banbot/core"
+	"github.com/banbox/banbot/exg/rulemap"
 	exgvenue "github.com/banbox/banbot/exg/venue"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/ormo"
@@ -131,7 +132,7 @@ func (h *Orders) botCloseImpact(account string, id int64) ([]CloseImpact, error)
 				multiplier = 0
 				if venue := h.SymbolMarket(snapshot.impact.Symbol); venue != nil {
 					if market, err := venue.PaperExchange().GetMarket(snapshot.impact.Symbol); err == nil && market != nil {
-						multiplier = market.ContractSize
+						multiplier = rulemap.UnitMultiplier(market)
 					}
 				}
 			}

@@ -456,12 +456,21 @@ func TestBanexgConditionalCannotDegradeIntoMarketOrder(t *testing.T) {
 func TestVenueNotionalAppliesContractSize(t *testing.T) {
 	inst := ledgerInstrument()
 	inst.ContractSize = intentPrice("10")
-	if got := venueNotional(intentPrice("10200"), inst); !got.Equal(intentPrice("102000")) {
-		t.Fatalf("lot-quoted notional: %s", got)
+	if got, err := venueNotional(intentPrice("10200"), inst, 10, 10200); err != nil || !got.Equal(intentPrice("102000")) {
+		t.Fatalf("lot-quoted notional: %s %v", got, err)
 	}
 	inst.ContractSize = intentPrice("1")
-	if got := venueNotional(intentPrice("20"), inst); !got.Equal(intentPrice("20")) {
-		t.Fatalf("unit contract notional: %s", got)
+	if got, err := venueNotional(intentPrice("20"), inst, 2, 100); err != nil || !got.Equal(intentPrice("20")) {
+		t.Fatalf("unit contract notional: %s %v", got, err)
+	}
+}
+
+// Order sizing and average prices are linear only, so no inverse contract is traded on a real venue.
+func TestBanexgAdapterRefusesInverseContracts(t *testing.T) {
+	_, _, exchange, _, config := banexgFixture(t)
+	config.Instruments[0].Instrument.Valuation = ledger.ValuationInversePerpetual
+	if _, err := NewBanexgAdapter(context.Background(), exchange, config); !errors.Is(err, ledger.ErrUnsupported) {
+		t.Fatal("inverse contract admitted to real trading", err)
 	}
 }
 

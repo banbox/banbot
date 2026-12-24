@@ -14,15 +14,24 @@ func TestBanexgNormalizedInstrumentPreservesUnitsAndVersion(t *testing.T) {
 	market := &banexg.Market{ID: "BTCUSDTPERP", Symbol: "BTC/USDT:USDT", Contract: true, Linear: true, Swap: true, Settle: "USDT", ContractSize: 2, Precision: &banexg.Precision{Amount: 0.001, ModeAmount: banexg.PrecModeTickSize, Price: 2, ModePrice: banexg.PrecModeDecimalPlace}, Limits: banexg.MarketLimits{Amount: banexg.LimitRange{Min: 0.0015}, Cost: banexg.LimitRange{Min: 5}}}
 	currency := &banexg.Currency{Code: "USDT", Precision: 8, PrecMode: banexg.PrecModeDecimalPlace}
 	instrument, err := InstrumentFromBanexgMarket("BTC", market, currency, testBanexgRules("crypto"))
-	if err != nil || !instrument.QuantityStep.Equal(intentPrice("0.001")) || !instrument.PriceTick.Equal(intentPrice("0.01")) || !instrument.ContractSize.Equal(intentPrice("2")) || instrument.MinSteps != 2 || instrument.MoneyScale != 8 || !instrument.MinNotional.Equal(intentPrice("5")) {
+	if err != nil || !instrument.QuantityStep.Equal(intentPrice("0.001")) || !instrument.PriceTick.Equal(intentPrice("0.01")) || !instrument.ContractSize.Equal(intentPrice("1")) || instrument.MinSteps != 2 || instrument.MoneyScale != 8 || !instrument.MinNotional.Equal(intentPrice("5")) {
 		t.Fatal(instrument, err)
 	}
 	again, _ := InstrumentFromBanexgMarket("BTC", market, currency, testBanexgRules("crypto"))
 	if again.Version != instrument.Version {
 		t.Fatal("identical normalized metadata changed version")
 	}
-	market.ContractSize = 3
-	changed, _ := InstrumentFromBanexgMarket("BTC", market, currency, testBanexgRules("crypto"))
+	// a linear crypto contract's banexg amounts are base units: the venue contract size is not a multiplier, but a
+	// lot-quoted instrument's is
+	lots := *market
+	lots.Asset = banexg.AssetFuture
+	quoted, err := InstrumentFromBanexgMarket("BTC", &lots, currency, testBanexgRules("cn_future"))
+	if err != nil || !quoted.ContractSize.Equal(intentPrice("2")) {
+		t.Fatal("lot-quoted multiplier", quoted.ContractSize, err)
+	}
+	finer, precision := *market, *market.Precision
+	precision.Amount, finer.Precision = 0.0001, &precision
+	changed, _ := InstrumentFromBanexgMarket("BTC", &finer, currency, testBanexgRules("crypto"))
 	if changed.Version == instrument.Version {
 		t.Fatal("unit change retained metadata version")
 	}

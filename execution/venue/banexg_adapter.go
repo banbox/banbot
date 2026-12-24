@@ -190,6 +190,10 @@ func (a *BanexgAdapter) indexInstruments() error {
 			// currency; the multi-currency cash book alone is not enough to trade it live.
 			return ledger.Unsupported("live instrument settled in "+entry.Instrument.SettlementCurrency+" on an account whose settlement domain is "+a.config.Account.SettlementDomain, entry.Instrument.ID)
 		}
+		if entry.Instrument.IsInverse() {
+			// order sizing and the displayed average prices assume linear contracts
+			return ledger.Unsupported("real trading of an inverse (coin-margined) contract: order sizing and average prices are linear only", entry.Instrument.ID)
+		}
 		if entry.Instrument.Hedged() && !a.proof.TwoSidedPositions {
 			return ledger.Unsupported("two-sided positions on a venue session without the TwoSidedPositions proof", entry.Instrument.ID)
 		}
@@ -363,13 +367,24 @@ func floatBoundary(value dnum.Dec) (float64, error) {
 
 // venueNotional turns banexg's Order.Cost (Filled x Average, no contract multiplier) into the settlement notional
 // the ledger books: Notional(filled, average). Without it a lot-quoted contract (ContractSize 10) is booked at a
-// tenth of its value and at a tenth of its price. An inverse contract's Cost is a face value, not price based, and
-// is kept as reported.
-func venueNotional(cost dnum.Dec, instrument ledger.Instrument) dnum.Dec {
-	if instrument.IsInverse() || !instrument.ContractSize.IsPositive() {
-		return cost
+// tenth of its value and at a tenth of its price; a linear crypto contract has ContractSize 1 here, its banexg
+// amounts being base units already (rulemap.UnitMultiplier). An inverse contract's Cost is its face value in the
+// quote currency, so its coin notional is computed from the filled contracts and the average price.
+func venueNotional(cost dnum.Dec, instrument ledger.Instrument, filled int64, average float64) (dnum.Dec, error) {
+	if instrument.IsInverse() {
+		if filled == 0 {
+			return cost, nil
+		}
+		price, err := ledger.DecimalBoundary(average)
+		if err != nil || !price.IsPositive() {
+			return dnum.Zero, errors.New("execution: inverse fill without an average price")
+		}
+		return instrument.Notional(filled, price), nil
 	}
-	return cost.Mul(instrument.ContractSize)
+	if !instrument.ContractSize.IsPositive() {
+		return cost, nil
+	}
+	return cost.Mul(instrument.ContractSize), nil
 }
 
 func quantitySteps(value float64, instrument ledger.Instrument) (int64, error) {
@@ -650,7 +665,10 @@ func (a *BanexgAdapter) orderSnapshot(raw *banexg.Order, order ledger.StoredOrde
 	if err != nil || cost.IsNegative() || filled > 0 && !cost.IsPositive() {
 		return ledger.QueryResult{}, errors.New("execution: banexg cumulative cost incomplete")
 	}
-	cost = venueNotional(cost, instrument)
+	cost, err = venueNotional(cost, instrument, filled, raw.Average)
+	if err != nil {
+		return ledger.QueryResult{}, err
+	}
 	fee := dnum.Zero
 	if raw.Fee != nil {
 		if raw.Fee.Currency != instrument.SettlementCurrency {
@@ -673,7 +691,11 @@ func (a *BanexgAdapter) orderSnapshot(raw *banexg.Order, order ledger.StoredOrde
 	}
 	price := order.Intent.Observation.Price
 	if filled > 0 {
-		price = cost.Div(instrument.Notional(filled, dnum.NewFromInt(1)))
+		if instrument.IsInverse() {
+			price = dnum.NewFromFloat(raw.Average)
+		} else {
+			price = cost.Div(instrument.Notional(filled, dnum.NewFromInt(1)))
+		}
 	}
 	if !price.IsPositive() {
 		price = dnum.NewFromInt(1)

@@ -12,6 +12,8 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+
+	"github.com/banbox/banbot/execution/dnum"
 )
 
 // MoneyScales are the money scales an existing account ledger was written with. A persisted scale stays in force
@@ -24,7 +26,14 @@ type MoneyScales struct {
 	currencies map[string]int32
 	// instruments is the scale each persisted instrument was written with.
 	instruments map[string]pinnedScale
+	// contractSizes is every contract size persisted per instrument. It is read by the owner of the ledger only and
+	// does not travel to robots.
+	contractSizes map[string][]dnum.Dec
 }
+
+// ContractSizes are the contract sizes the ledger's records of an instrument were written with, none when it has
+// no record of it.
+func (m MoneyScales) ContractSizes(instrument string) []dnum.Dec { return m.contractSizes[instrument] }
 
 type pinnedScale struct {
 	currency string
@@ -105,8 +114,15 @@ const (
 )
 
 type scaleScan struct {
-	seen [scaleSources]map[string]pinnedScale
-	max  map[string]int32
+	seen  [scaleSources]map[string]pinnedScale
+	max   map[string]int32
+	sizes map[string][]dnum.Dec
+}
+
+func (s *scaleScan) addSize(id string, size dnum.Dec) {
+	if size.IsPositive() && !slices.ContainsFunc(s.sizes[id], size.Equal) {
+		s.sizes[id] = append(s.sizes[id], size)
+	}
 }
 
 func (s *scaleScan) add(source int, id, currency string, scale int32) error {
@@ -141,6 +157,13 @@ func (s *scaleScan) walk(source int, value any) error {
 			if err != nil || scale < 0 || scale > 18 {
 				return fmt.Errorf("execution: persisted instrument %s has money_scale %s outside 0..18", id, number)
 			}
+			if text, ok := node["ContractSize"].(string); ok {
+				size, err := dnum.NewFromString(text)
+				if err != nil {
+					return fmt.Errorf("execution: persisted instrument %s has contract size %q", id, text)
+				}
+				s.addSize(id, size)
+			}
 			return s.add(source, id, currency, int32(scale))
 		}
 		for _, child := range node {
@@ -162,6 +185,7 @@ func (s *scaleScan) payload(source int, body string) error {
 			return err
 		}
 		i := order.Instrument
+		s.addSize(i.ID, i.ContractSize)
 		return s.add(source, i.ID, i.SettlementCurrency, i.MoneyScale)
 	}
 	var doc any
@@ -196,7 +220,7 @@ func ReadMoneyScales(ctx context.Context, path string) (MoneyScales, error) {
 		return none, err
 	}
 	defer db.Close()
-	scan := &scaleScan{max: map[string]int32{}}
+	scan := &scaleScan{max: map[string]int32{}, sizes: map[string][]dnum.Dec{}}
 	for i := range scan.seen {
 		scan.seen[i] = map[string]pinnedScale{}
 	}
@@ -226,7 +250,7 @@ func ReadMoneyScales(ctx context.Context, path string) (MoneyScales, error) {
 			return none, fmt.Errorf("execution: read money scales of %s: %w", path, err)
 		}
 	}
-	out := MoneyScales{currencies: scan.max, instruments: map[string]pinnedScale{}}
+	out := MoneyScales{currencies: scan.max, instruments: map[string]pinnedScale{}, contractSizes: scan.sizes}
 	for source := scaleSources - 1; source >= 0; source-- {
 		for id, pinned := range scan.seen[source] {
 			out.instruments[id] = pinned
