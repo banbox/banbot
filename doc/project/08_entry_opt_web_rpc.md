@@ -1059,8 +1059,8 @@ binance,BTC/USDT:USDT,2022-01-01,5,0.001,0.0004
 
 | 路由（`/api/bot`） | MCP 工具 | 内容 |
 | --- | --- | --- |
-| `GET /advice/status` | `get_advice_status` | 模式、姿态来源、各策略姿态（`state` 为 `none`/`active`/`expired`/`not_yet_visible`，影子姿态 `hypothetical`）、当日用量与上限、熔断原因、跳拍与连续失败数、末次错误码。`usage` 只计本机器人与账户，`shared_usage` 计数据目录内全部，`limits` 对后者而言；`clock_lead_ms` 为已存记录超前时钟的量。开启逐单复核时另有 `review`（`hypothetical: true`，自己的用量、上限、熔断、计数与跳过原因） |
-| `GET /advice/decisions` | `list_advice` | 新到旧分页（默认 20，上限 100，游标为记录 ID），按 `kind`/`instrument`/`status`/`from_ms`/`to_ms` 过滤；仅带 `id` 时返回 `detail`（冻结输入，超 64 KiB 截断；模型原文） |
+| `GET /advice/status` | `get_advice_status` | 模式、姿态来源、各策略姿态（`state` 为 `none`/`active`/`expired`/`not_yet_visible`，影子姿态 `hypothetical`）、当日用量与上限、熔断原因、跳拍与连续失败数、末次错误码。`usage` 只计本机器人与账户，`shared_usage` 计数据目录内全部，`limits` 对后者而言；`clock_lead_ms` 为已存记录超前时钟的量。开启逐单复核时另有 `review`（`hypothetical: true`，自己的用量、上限、熔断、计数与跳过原因；`acts_today` 为当日已记录复核按假设结果 `passed`/`reduced`/`blocked`/`exited`/`stop_moved` 的数目）。`posture`（`source`、`every_ms`、`ttl_ms`、覆盖的时间序列策略名 `policies`）；`entries` 为本次运行闸门对新开仓的回答 `passed`/`scaled`/`blocked`/`by_reason`（影子模式 `hypothetical`）；`refused_today` 为当前 UTC 日已生效姿态拒绝的开仓：`since_ms`、`by_reason`、最新 20 条 `items`（`reason`、`record_id`、`instrument`、`side`、`count`、首末时间）、`more`、`earlier`（同一决策的拒绝合并为一行，跨日时计数含此前部分）；存储不可读时省略 `refused_today` 与 `acts_today` |
+| `GET /advice/decisions` | `list_advice` | 新到旧分页（默认 20，上限 100，游标为记录 ID），按 `kind`/`instrument`/`status`/`from_ms`/`to_ms` 过滤；仅带 `id` 时返回 `detail`（冻结输入，超 64 KiB 截断；模型原文）。`ok` 的姿态记录带 `entry_counts`（它决定的开仓中 `passed`/`scaled`/`blocked` 的数目，影子记录即假设值；每页一次查询；可能已按 `outcome_days` 清理的记录省略） |
 | `GET /advice/score` | `score_advice` | 见下；每种 `kind` 各读最新 5000 条 `ok` 记录与 20000 行 `outcomes`（超出置 `truncated`） |
 | `GET /advice/export` | — | 调用者账户的 JSONL 导出（带 trailer，可直接回放）；同时只允许一个导出，内容在内存中生成后发送，不占用存储连接 |
 | `POST /advice/posture` | 从不注册 | `{policy, instrument, answer, ttl_ms, model?, usage?: {in_tokens, out_tokens, cost_usd?}, source_ref?}`，返回 `{id, status, mode, verdict, expires_at_ms}` |
