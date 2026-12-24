@@ -188,6 +188,7 @@
 ### 工具包（精选）
 
 - **BanIO**（`pkg/banio`）：`IBanConn` 接口；`BanConn`（单连接的读写、订阅标签、等待结果、ping、Stop/Join）；`ServerIO`（`RunForever`、`Broadcast`、`SetVal/GetVal`、`WrapConn`）；`ClientIO`（`NewClientIOWithState` 绑定 State 生命周期；`NewClientIOWithContext` 使用传入的 ctx；两者都不读进程级运行模式：`ClientIO.RunMode` 非 live 时 `RunForever` 拒绝运行，`BanConn.RunForever` 只服务 live）。
+- 可重连的 `BanConn`（设置了 `DoConnect`）在任何读失败（含帧中途断开）后等待 3 秒重拨并继续读，不把订阅端的数据流判为结束（`banio.go:reconnectRead`）。
 - **邮件**（`notify/mail`）：`Attachment`、`MailSender`（`SendMail`、`buildMessage`）；发件人由 `notify/channel` 的 `Session` 持有（`Deps.Mailer`），未配置 `mail` 时发送返回“未配置 SMTP”错误。
 - **进度**（`pkg/cliui`）：`PrgBar`（终端进度）、`StagedPrg`（多阶段加权进度 + 触发回调）。
 - **并发**（`pkg/colls`）：`ParallelRun[T](items, concurNum, handle)`，返回出错下标最小的错误，出错后不再启动新任务。

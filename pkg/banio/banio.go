@@ -486,22 +486,7 @@ func (c *BanConn) Read() ([]byte, *errs.Error) {
 	// 读取长度头
 	lenBuf := make([]byte, 4)
 	if err_ := c.readFully(conn, lenBuf); err_ != nil {
-		errCode, errType := getErrType(err_)
-		if c.canReconnect() && errCode == core.ErrNetConnect {
-			log.Warn("read fail, wait 3s and retry", zap.String("type", errType))
-			if !waitBanConnContext(c.context(), time.Second*3) {
-				if cancelErr := c.contextCancelled(); cancelErr != nil {
-					return nil, cancelErr
-				}
-				return nil, errs.NewMsg(errs.CodeCancel, "ban connection reconnect canceled")
-			}
-			c.connect()
-			if cancelErr := c.contextCancelled(); cancelErr != nil {
-				return nil, cancelErr
-			}
-			return c.Read()
-		}
-		return nil, errs.New(errCode, err_)
+		return c.reconnectRead(err_)
 	}
 	// 获取数据长度
 	dataLen := binary.LittleEndian.Uint32(lenBuf)
@@ -514,9 +499,30 @@ func (c *BanConn) Read() ([]byte, *errs.Error) {
 	// 读取完整的数据
 	buf := make([]byte, dataLen)
 	if err_ := c.readFully(conn, buf); err_ != nil {
-		return nil, errs.New(core.ErrNetReadFail, err_)
+		return c.reconnectRead(err_)
 	}
 	return buf, nil
+}
+
+// reconnectRead handles a failed read. A connection that can be dialed again is, whatever the failure: a frame read
+// in part loses the framing, and ending the subscription would end the run that depends on it.
+func (c *BanConn) reconnectRead(err_ error) ([]byte, *errs.Error) {
+	errCode, errType := getErrType(err_)
+	if !c.canReconnect() || c.contextCancelled() != nil {
+		return nil, errs.New(errCode, err_)
+	}
+	log.Warn("read fail, wait 3s and retry", zap.String("type", errType), zap.Error(err_))
+	if !waitBanConnContext(c.context(), time.Second*3) {
+		if cancelErr := c.contextCancelled(); cancelErr != nil {
+			return nil, cancelErr
+		}
+		return nil, errs.NewMsg(errs.CodeCancel, "ban connection reconnect canceled")
+	}
+	c.connect()
+	if cancelErr := c.contextCancelled(); cancelErr != nil {
+		return nil, cancelErr
+	}
+	return c.Read()
 }
 
 func (c *BanConn) SetData(val interface{}, tags ...string) {
