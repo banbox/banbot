@@ -7,6 +7,9 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"runtime/debug"
+	"slices"
+	"strings"
 	"sync"
 	"time"
 	"unicode/utf8"
@@ -46,40 +49,37 @@ type Options struct {
 	MaxTokens               int           // answer limit of a call, default 4096 (thinking may count against it)
 	Clock                   func() time.Time
 	NewID                   func(time.Time) string // unique record IDs, default ULID
+	Secrets                 []string               // exact strings, such as API keys, removed from errors and logs
 }
 
 // Engine asks the model, validates the answer and records it. It is safe for concurrent use.
 type Engine struct {
-	o  Options
-	mu sync.Mutex // makes the budget check and the reservation one step for stores that cannot
+	o    Options
+	mu   sync.Mutex
+	last int64 // latest timestamp handed out; timestamps never go back
 }
 
-// defaultMaxTokens leaves room for models that spend thinking tokens from the answer limit; a small cap
-// cuts the answer, which is then invalid.
-const defaultMaxTokens = 4096
+const (
+	// defaultMaxTokens leaves room for models that spend thinking tokens from the answer limit; a small cap
+	// cuts the answer, which is then invalid.
+	defaultMaxTokens = 4096
+	// reserveOverhead covers the tokens a provider adds around a request.
+	reserveOverhead = 1024
+	// maxUsageTokens and maxCostUSD bound what one call can sensibly report.
+	maxUsageTokens = 10_000_000
+	maxCostUSD     = 1e6
+	// storeGrace bounds the writes that must still happen after a deadline, and startup work.
+	storeGrace     = 2 * time.Second
+	maxModelBytes  = 200
+	maxSourceBytes = 256
+	maxClockLeadMS = 24 * 60 * 60 * 1000
+)
 
-// reserver is a Store that checks the budget and writes the pending record in one transaction, which
-// also holds across processes sharing the file.
-type reserver interface {
-	reserve(Record, Budget) (bool, error)
-}
-
-// NewEngine validates the options and marks records left pending by an earlier process as abandoned;
-// their reservations stay charged.
-func NewEngine(o Options) (*Engine, error) {
-	switch {
-	case o.Store == nil:
-		return nil, errors.New("advice: a store is required")
-	case o.Mode != ModeShadow && o.Mode != ModePaper && o.Mode != ModePush:
-		return nil, fmt.Errorf("advice: unknown mode %q", o.Mode)
-	case o.PostureTTL <= 0:
-		return nil, errors.New("advice: posture TTL must be positive")
-	case o.Backend != nil && (o.Budget.CallsPerDay <= 0 || o.Budget.TokensPerDay <= 0):
-		return nil, errors.New("advice: daily call and token budgets must be positive")
-	case !(o.Budget.USDPerDay >= 0):
-		return nil, errors.New("advice: the daily USD budget must not be negative")
-	case o.Budget.USDPerDay > 0 && !(o.PriceInUSD > 0 && o.PriceOutUSD > 0):
-		return nil, errors.New("advice: a USD budget needs the model prices")
+// NewEngine validates the options, marks records left pending by an earlier process as abandoned (their
+// reservations stay charged) and continues the timestamps of the store.
+func NewEngine(ctx context.Context, o Options) (*Engine, error) {
+	if err := checkOptions(o); err != nil {
+		return nil, err
 	}
 	if o.MaxTokens <= 0 {
 		o.MaxTokens = defaultMaxTokens
@@ -90,10 +90,49 @@ func NewEngine(o Options) (*Engine, error) {
 	if o.NewID == nil {
 		o.NewID = newULID
 	}
-	if _, err := o.Store.Abandon(); err != nil {
+	o.Secrets = slices.Clone(o.Secrets)
+	e := &Engine{o: o}
+	ctx, cancel := context.WithTimeout(ctx, storeGrace)
+	defer cancel()
+	if _, err := o.Store.Abandon(ctx); err != nil {
 		return nil, fmt.Errorf("advice: abandon pending decisions: %w", err)
 	}
-	return &Engine{o: o}, nil
+	newest, err := o.Store.List(ctx, Query{Newest: true, Limit: 1})
+	if err != nil {
+		return nil, fmt.Errorf("advice: read the newest decision: %w", err)
+	}
+	// a record far ahead of the clock would stall every deadline, so only a small lead is continued
+	if len(newest) == 1 && newest[0].AskedMS-o.Clock().UnixMilli() <= maxClockLeadMS {
+		e.last = newest[0].AskedMS
+	}
+	return e, nil
+}
+
+func checkOptions(o Options) error {
+	switch {
+	case o.Store == nil:
+		return errors.New("advice: a store is required")
+	case o.Mode != ModeShadow && o.Mode != ModePaper && o.Mode != ModePush:
+		return fmt.Errorf("advice: unknown mode %q", o.Mode)
+	case o.PostureTTL < time.Millisecond:
+		return errors.New("advice: posture TTL must be positive")
+	case o.Backend != nil && (o.Budget.CallsPerDay <= 0 || o.Budget.TokensPerDay <= 0):
+		return errors.New("advice: daily call and token budgets must be positive")
+	case !(o.Budget.USDPerDay >= 0):
+		return errors.New("advice: the daily USD budget must not be negative")
+	case o.Budget.USDPerDay > 0 && !(o.PriceInUSD > 0 && o.PriceOutUSD > 0):
+		return errors.New("advice: a USD budget needs the model prices")
+	}
+	return nil
+}
+
+// nowMS is the clock, except that it never goes back.
+func (e *Engine) nowMS() int64 {
+	now := e.o.Clock().UnixMilli()
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.last = max(e.last, now)
+	return e.last
 }
 
 type userMessage struct {
@@ -110,78 +149,180 @@ type userMessage struct {
 
 // Ask asks the model about one decision point and returns the stored record and the verdict. It never
 // panics and does not retry. Every failure returns the zero Verdict with a Status saying why. A verdict is
-// returned only after its record is stored; if the store fails, the record returned may not be stored.
+// returned only if its record was stored before the deadline. Ask returns by the deadline, plus at most a
+// short grace for recording a failure.
 func (e *Engine) Ask(ctx context.Context, pt Point, p Prompt, s Snapshot, b Bounds, deadline time.Time) (rec Record, v Verdict) {
 	defer func() {
 		if r := recover(); r != nil {
-			err := goroutine.Panicked("llm/advice ask", r)
-			rec.Status, rec.Error, rec.Verdict, v = StatusError, redact(err.Error()), Verdict{}, Verdict{}
+			msg := e.panicked(r)
+			rec.Status, rec.Error, rec.Verdict, v = StatusError, msg, Verdict{}, Verdict{}
 		}
 	}()
 	rec = e.newRecord(pt, e.o.Mode)
 	rec.PromptID, rec.PromptVersion, rec.ModelEntry = p.ID, p.Version, e.o.ModelEntry
 	rec.System, rec.SystemHash = p.System, hashHex([]byte(p.System))
-	rec.ExpiresAtMS = deadline.UnixMilli()
+	deadlineMS := deadline.UnixMilli()
+	rec.ExpiresAtMS = deadlineMS
 
 	user, schema, err := e.prepare(&rec, p, s, b)
 	if err != nil {
-		return e.refuse(rec, StatusError, err), Verdict{}
+		return e.refuse(ctx, rec, StatusError, err), Verdict{}
 	}
-	wait := deadline.Sub(e.o.Clock())
+	if ctx.Err() != nil {
+		return e.refuse(ctx, rec, StatusAbandoned, ctx.Err()), Verdict{}
+	}
+	wait := e.until(deadlineMS)
 	if wait <= 0 {
-		return e.refuse(rec, StatusExpired, errors.New("deadline passed before the call")), Verdict{}
+		return e.refuse(ctx, rec, StatusExpired, errors.New("deadline passed before the call")), Verdict{}
 	}
-	ok, err := e.reserve(&rec, e.reservation(p.System, user, schema))
+	ok, err := e.reserve(ctx, &rec, e.reservation(p.System, user, schema), wait)
 	if err != nil {
-		rec.Status, rec.Error, rec.Charge = StatusError, redact(err.Error()), Usage{}
-		log.Error("advice: cannot record a decision, not asking", zap.Error(err))
+		rec.Status, rec.Error, rec.Charge = StatusError, e.redact(err.Error()), Usage{}
+		log.Error("advice: cannot record a decision, not asking", zap.String("error", rec.Error))
 		return rec, Verdict{}
 	}
 	if !ok {
 		rec.Charge = Usage{}
-		return e.refuse(rec, StatusOverBudget, errors.New("daily budget used up")), Verdict{}
+		return e.refuse(ctx, rec, StatusOverBudget, errors.New("daily budget used up")), Verdict{}
 	}
 
-	reply, status, err := e.call(ctx, p.System, user, schema, wait)
-	e.account(&rec, reply)
-	if status == "" {
-		status, v, err = judge(rec.Kind, reply, b)
-		if e.o.Clock().After(deadline) {
-			status, v, err = StatusTimeout, Verdict{}, errors.New("answer arrived after the deadline")
+	// the reservation may have waited for the database, so the time left is taken again
+	if wait = e.until(deadlineMS); wait <= 0 || ctx.Err() != nil {
+		rec.Charge = Usage{}
+		status, cause := StatusExpired, errors.New("deadline passed before the call")
+		if ctx.Err() != nil {
+			status, cause = StatusAbandoned, ctx.Err()
 		}
+		rec.Status, rec.Error = status, e.redact(cause.Error())
+		rec.AnsweredMS = e.nowMS()
+		return e.finish(ctx, rec, deadlineMS)
+	}
+	reply, status, err := e.call(ctx, p.System, user, schema, wait)
+	usageErr := e.account(&rec, reply)
+	rec.AnsweredMS = e.nowMS()
+	switch {
+	case status != "":
+	case rec.AnsweredMS >= deadlineMS:
+		status, err = StatusTimeout, errors.New("answer arrived after the deadline")
+	case usageErr != nil:
+		status, err = StatusError, usageErr
+	default:
+		status, v, rec.Reason, err = judge(rec.Kind, reply, b)
 	}
 	rec.Status, rec.Verdict = status, v
 	if err != nil {
-		rec.Error = redact(err.Error())
+		rec.Error = e.redact(err.Error())
 	}
-	e.stamp(&rec)
-	if rec.Kind == KindPosture {
-		rec.ExpiresAtMS = rec.VisibleAtMS + e.o.PostureTTL.Milliseconds()
+	return e.finish(ctx, rec, deadlineMS)
+}
+
+// until is the time left before a deadline.
+func (e *Engine) until(deadlineMS int64) time.Duration {
+	return time.Duration(deadlineMS-e.nowMS()) * time.Millisecond
+}
+
+func (e *Engine) reserve(ctx context.Context, rec *Record, next Usage, wait time.Duration) (bool, error) {
+	ctx, cancel := context.WithTimeout(ctx, wait)
+	defer cancel()
+	rec.Charge = next
+	return e.o.Store.Reserve(ctx, *rec, e.o.Budget)
+}
+
+// detach keeps a record writable after the caller cancelled: what happened must still be stored.
+func detach(ctx context.Context, limit time.Duration) (context.Context, context.CancelFunc) {
+	return context.WithTimeout(context.WithoutCancel(ctx), limit)
+}
+
+// expireLate turns a usable record into an expired one, in place.
+func expireLate(r *Record) {
+	if r.Status == StatusOK {
+		r.Status, r.Verdict, r.Error = StatusExpired, Verdict{}, "stored after the deadline"
 	}
-	if err := e.o.Store.Finish(rec); err != nil {
-		log.Error("advice: cannot store a decision, dropping its verdict", zap.Error(err))
-		rec.Status, rec.Error, rec.Verdict = StatusError, redact(err.Error()), Verdict{}
+}
+
+// finish stores the outcome. A verdict counts only if it is stored before the deadline, by the same
+// comparison replay uses (visible_at < expires_at); otherwise the stored row is not ok either.
+func (e *Engine) finish(ctx context.Context, rec Record, deadlineMS int64) (Record, Verdict) {
+	limit := storeGrace
+	if rec.Status == StatusOK {
+		if left := e.until(deadlineMS); left > 0 {
+			limit = left
+		} else {
+			expireLate(&rec)
+		}
+	}
+	wctx, cancel := detach(ctx, limit)
+	defer cancel()
+	err := e.o.Store.Finish(wctx, &rec, func(r *Record) { // runs inside the write transaction
+		r.VisibleAtMS = e.nowMS()
+		r.LatencyMS = max(r.AnsweredMS-r.AskedMS, 0)
+		if r.VisibleAtMS >= deadlineMS {
+			expireLate(r)
+		}
+		if r.Kind == KindPosture && r.Status == StatusOK {
+			r.ExpiresAtMS = r.VisibleAtMS + e.o.PostureTTL.Milliseconds()
+		}
+	})
+	if err != nil {
+		rec.Status, rec.Error, rec.Verdict = StatusError, e.redact(err.Error()), Verdict{}
+		log.Error("advice: cannot store a decision, dropping its verdict", zap.String("error", rec.Error))
 		return rec, Verdict{}
 	}
-	return rec, v
+	if rec.Status == StatusOK && e.nowMS() >= deadlineMS { // the commit itself crossed the deadline
+		expireLate(&rec)
+		ectx, ecancel := detach(ctx, storeGrace)
+		defer ecancel()
+		if err := e.o.Store.Expire(ectx, rec.ID, rec.Error); err != nil {
+			log.Error("advice: cannot mark a late decision as expired", zap.String("id", rec.ID),
+				zap.String("error", e.redact(err.Error())))
+		}
+	}
+	return rec, rec.Verdict
 }
 
 func (e *Engine) newRecord(pt Point, mode Mode) Record {
-	now := e.o.Clock()
-	return Record{ID: e.o.NewID(now), SchemaVersion: SchemaVersion, Point: pt, Key: pt.Key(), Mode: mode,
-		AskedMS: now.UnixMilli(), Status: StatusPending, Effect: EffectNone}
+	now := e.nowMS()
+	return Record{ID: e.o.NewID(time.UnixMilli(now)), SchemaVersion: SchemaVersion, Point: pt, Key: pt.Key(),
+		Mode: mode, AskedMS: now, Status: StatusPending, Effect: EffectNone}
+}
+
+// checkInput cross-checks the point, prompt and bounds before anything is spent.
+func checkInput(pt Point, p Prompt, b Bounds) error {
+	switch {
+	case !knownKind(pt.Kind):
+		return fmt.Errorf("unknown kind %q", pt.Kind)
+	case !pt.validText() || pt.Policy == "" || pt.Instrument == "":
+		return errors.New("point needs a valid UTF-8 policy and instrument")
+	case p.ID != string(pt.Kind) || p.Version == "" || p.System == "":
+		return errors.New("prompt is incomplete or of another kind")
+	}
+	side := func(s string) bool { return s == SideLong || s == SideShort }
+	switch pt.Kind {
+	case KindEntry, KindExit:
+		if !side(pt.Side) || pt.Side != b.Side {
+			return errors.New("point and bounds need the same side")
+		}
+		return checkStopInput(pt.Kind, b)
+	case KindPropose:
+		if err := checkStopInput(pt.Kind, b); err != nil {
+			return err
+		}
+		if b.Side != "" && !side(b.Side) || pt.Side != "" && pt.Side != b.Side || !(finite(b.RefPrice) && b.RefPrice > 0) {
+			return errors.New("bounds of a proposal need a price and a side that matches the point")
+		}
+		return checkStopRange(b)
+	}
+	return nil
 }
 
 // prepare builds the user message and the schema of a request.
 func (e *Engine) prepare(rec *Record, p Prompt, s Snapshot, b Bounds) (string, json.RawMessage, error) {
+	if err := checkInput(rec.Point, p, b); err != nil {
+		return "", nil, err
+	}
 	schema, ok := Schema(rec.Kind)
-	switch {
-	case !ok:
-		return "", nil, fmt.Errorf("unknown kind %q", rec.Kind)
-	case p.ID == "" || p.Version == "" || p.System == "":
-		return "", nil, errors.New("incomplete prompt")
-	case e.o.Backend == nil:
-		return "", nil, errors.New("no model backend")
+	if !ok || e.o.Backend == nil {
+		return "", nil, errors.New("no schema or model backend")
 	}
 	frozen, err := s.Freeze()
 	if err != nil {
@@ -200,60 +341,35 @@ func (e *Engine) prepare(rec *Record, p Prompt, s Snapshot, b Bounds) (string, j
 }
 
 // refuse stores a decision that was never sent to the model.
-func (e *Engine) refuse(rec Record, status Status, cause error) Record {
-	err := e.o.Store.Begin(rec)
-	rec.Status, rec.Error = status, redact(cause.Error())
-	e.stamp(&rec)
+func (e *Engine) refuse(ctx context.Context, rec Record, status Status, cause error) Record {
+	wctx, cancel := detach(ctx, storeGrace)
+	defer cancel()
+	err := e.o.Store.Begin(wctx, rec)
+	rec.Status, rec.Error = status, e.redact(cause.Error())
+	rec.AnsweredMS = e.nowMS()
+	stamp := func(r *Record) {
+		r.VisibleAtMS = e.nowMS()
+		r.LatencyMS = max(r.AnsweredMS-r.AskedMS, 0)
+	}
 	if err == nil {
-		err = e.o.Store.Finish(rec)
+		err = e.o.Store.Finish(wctx, &rec, stamp)
 	}
 	if err != nil {
-		log.Error("advice: cannot store a decision", zap.Error(err))
+		log.Error("advice: cannot store a decision", zap.String("error", e.redact(err.Error())))
 	}
 	return rec
 }
 
-func (e *Engine) stamp(rec *Record) {
-	rec.AnsweredMS = e.o.Clock().UnixMilli()
-	rec.LatencyMS = max(rec.AnsweredMS-rec.AskedMS, 0)
-	rec.VisibleAtMS = rec.AnsweredMS
-}
-
-// inputTokens estimates the tokens of a request whose usage is unknown.
-func inputTokens(system, user string, schema []byte) int64 {
-	return int64(len(system)+len(user)+len(schema))/3 + 1
+// reservation is the most a call is expected to use: a token is at least one byte of the request, plus
+// what the provider adds, plus the whole answer limit.
+func (e *Engine) reservation(system, user string, schema []byte) Usage {
+	in := int64(len(system)+len(user)+len(schema)) + reserveOverhead
+	out := int64(e.o.MaxTokens)
+	return Usage{Calls: 1, Tokens: in + out, USD: e.cost(in, out)}
 }
 
 func (e *Engine) cost(in, out int64) float64 {
 	return (float64(in)*e.o.PriceInUSD + float64(out)*e.o.PriceOutUSD) / 1e6
-}
-
-func (e *Engine) reservation(system, user string, schema []byte) Usage {
-	in, out := inputTokens(system, user, schema), int64(e.o.MaxTokens)
-	return Usage{Calls: 1, Tokens: in + out, USD: e.cost(in, out)}
-}
-
-// reserve writes the pending record if the budget of its day allows the call.
-func (e *Engine) reserve(rec *Record, next Usage) (bool, error) {
-	rec.Charge = next
-	if s, ok := e.o.Store.(reserver); ok {
-		return s.reserve(*rec, e.o.Budget)
-	}
-	e.mu.Lock()
-	defer e.mu.Unlock()
-	used, err := e.o.Store.Usage(dayStartMS(rec.AskedMS))
-	if err != nil {
-		return false, err
-	}
-	if e.o.Budget.exceededBy(used, next) {
-		return false, nil
-	}
-	return true, e.o.Store.Begin(*rec)
-}
-
-func dayStartMS(ms int64) int64 {
-	const day = 24 * 60 * 60 * 1000
-	return ms - ms%day
 }
 
 // call runs the backend and stops waiting at the deadline. A non-empty status reports a failed call.
@@ -269,7 +385,12 @@ func (e *Engine) call(ctx context.Context, system, user string, schema json.RawM
 	goroutine.Detached("llm/advice call", func() {
 		var res result
 		defer func() { done <- res }()
-		defer goroutine.Capture("llm/advice call", &res.err)
+		defer func() {
+			// recovered here: the launcher would log the panic value, which may hold a credential
+			if r := recover(); r != nil {
+				res.err = backendPanic(e.panicked(r))
+			}
+		}()
 		res.reply, res.err = backend.Call(ctx, system, user, schema, maxTokens)
 	})
 	var res result
@@ -279,7 +400,7 @@ func (e *Engine) call(ctx context.Context, system, user string, schema json.RawM
 		res.err = ctx.Err()
 	}
 	switch ctxErr := ctx.Err(); {
-	case goroutine.IsPanic(res.err):
+	case errors.As(res.err, new(backendPanic)):
 		return res.reply, StatusError, res.err
 	case errors.Is(ctxErr, context.DeadlineExceeded):
 		return res.reply, StatusTimeout, context.DeadlineExceeded
@@ -293,36 +414,74 @@ func (e *Engine) call(ctx context.Context, system, user string, schema json.RawM
 	return res.reply, "", nil
 }
 
-// account copies the reply into the record and replaces the reservation with what was really used.
-func (e *Engine) account(rec *Record, r Reply) {
-	rec.Model = r.Model
-	rec.ResponseText, rec.ResponseTruncated = truncateBytes(r.Text, maxAnswerBytes)
-	if r.UsageKnown && r.InTokens >= 0 && r.OutTokens >= 0 {
-		in, out := r.InTokens, r.OutTokens
-		rec.InTokens, rec.OutTokens, rec.UsageKnown = &in, &out, true
-		rec.Charge.Tokens = int64(in) + int64(out)
-		rec.Charge.USD = e.cost(int64(in), int64(out))
-	}
-	if r.CostUSD != nil && finite(*r.CostUSD) && *r.CostUSD >= 0 {
-		cost := *r.CostUSD
-		rec.CostUSD, rec.Charge.USD = &cost, cost
-	}
+// backendPanic is the redacted value of a recovered panic.
+type backendPanic string
+
+func (p backendPanic) Error() string { return "backend panicked: " + string(p) }
+
+// panicked logs a recovered panic with its value redacted and returns that text.
+func (e *Engine) panicked(value any) string {
+	msg := e.redact(fmt.Sprint(value))
+	log.Error("advice: recovered a panic", zap.String("panic", msg), zap.ByteString("stack", debug.Stack()))
+	return msg
 }
 
-// judge turns a delivered reply into a status and verdict.
-func judge(kind Kind, r Reply, b Bounds) (Status, Verdict, error) {
+// charge replaces the reservation with the reported counts. No input tokens means the provider did not
+// count: the reservation stays, unless the output alone is larger.
+func (e *Engine) charge(rec *Record, in, out int) {
+	if in == 0 {
+		rec.Charge.Tokens = max(rec.Charge.Tokens, int64(out))
+		return
+	}
+	rec.InTokens, rec.OutTokens, rec.UsageKnown = &in, &out, true
+	rec.Charge.Tokens = int64(in) + int64(out)
+	rec.Charge.USD = e.cost(int64(in), int64(out))
+}
+
+// account copies the reply into the record and replaces the reservation with what was really used. It
+// reports counts no call can have; the record is then charged conservatively.
+func (e *Engine) account(rec *Record, r Reply) (err error) {
+	rec.Model, _ = truncateBytes(r.Model, maxModelBytes)
+	rec.ResponseText, rec.ResponseTruncated = truncateBytes(r.Text, maxAnswerBytes)
+	reserved := rec.Charge
+	if r.UsageKnown {
+		if r.InTokens < 0 || r.OutTokens < 0 {
+			return errors.New("negative token usage")
+		}
+		if r.InTokens > maxUsageTokens || r.OutTokens > maxUsageTokens {
+			err = errors.New("absurd token usage")
+		}
+		e.charge(rec, min(r.InTokens, maxUsageTokens), min(r.OutTokens, maxUsageTokens))
+	}
+	if r.CostUSD == nil {
+		return err
+	}
+	cost := *r.CostUSD
+	if !(cost >= 0 && cost <= maxCostUSD) {
+		return errors.New("absurd call cost")
+	}
+	rec.CostUSD = &cost
+	if !rec.UsageKnown {
+		cost = max(cost, reserved.USD)
+	}
+	rec.Charge.USD = cost
+	return err
+}
+
+// judge turns a delivered reply into a status, verdict and reason.
+func judge(kind Kind, r Reply, b Bounds) (Status, Verdict, string, error) {
 	switch r.StopReason {
 	case "stop":
 	case "refusal":
-		return StatusRefused, Verdict{}, errors.New("the model refused")
+		return StatusRefused, Verdict{}, "", errors.New("the model refused")
 	default:
-		return StatusInvalid, Verdict{}, fmt.Errorf("incomplete answer, stop reason %q", r.StopReason)
+		return StatusInvalid, Verdict{}, "", fmt.Errorf("incomplete answer, stop reason %q", r.StopReason)
 	}
-	_, v, err := Validate(kind, []byte(r.Text), b)
+	a, v, err := Validate(kind, []byte(r.Text), b)
 	if err != nil {
-		return StatusInvalid, Verdict{}, err
+		return StatusInvalid, Verdict{}, "", err
 	}
-	return StatusOK, v, nil
+	return StatusOK, v, a.Reason, nil
 }
 
 // PushedPosture is a posture computed outside the engine.
@@ -338,31 +497,49 @@ type PushedPosture struct {
 }
 
 // Push validates and records a pushed posture. It does not count against the budget, which limits the
-// engine's own calls. The record is returned for Timeline.Put; on error there is no verdict to use.
-func (e *Engine) Push(p PushedPosture) (Record, Verdict, error) {
-	if p.Policy == "" || p.Instrument == "" {
-		return Record{}, Verdict{}, errors.New("advice: policy and instrument are required")
+// engine's own calls. The record is returned for Timeline.Put; on error there is no verdict to use. A
+// shadow engine records pushed postures as shadow, too.
+func (e *Engine) Push(ctx context.Context, p PushedPosture) (Record, Verdict, error) {
+	mode := ModePush
+	if e.o.Mode == ModeShadow {
+		mode = ModeShadow
 	}
-	if p.TTL < time.Millisecond || p.TTL > e.o.PostureTTL {
+	pt := Point{Kind: KindPosture, Policy: p.Policy, Account: p.Account, Instrument: p.Instrument}
+	switch {
+	case !pt.validText() || p.Policy == "" || p.Instrument == "":
+		return Record{}, Verdict{}, errors.New("advice: a valid policy and instrument are required")
+	case p.TTL < time.Millisecond || p.TTL > e.o.PostureTTL:
 		return Record{}, Verdict{}, fmt.Errorf("advice: ttl must be above 0 and at most %s", e.o.PostureTTL)
+	case len(p.SourceRef) > maxSourceBytes:
+		return Record{}, Verdict{}, fmt.Errorf("advice: source ref exceeds %d bytes", maxSourceBytes)
 	}
-	rec := e.newRecord(Point{Kind: KindPosture, Policy: p.Policy, Account: p.Account, Instrument: p.Instrument}, ModePush)
+	rec := e.newRecord(pt, mode)
 	rec.BarEndMS = rec.AskedMS
 	rec.Key, rec.SourceRef = rec.Point.Key(), p.SourceRef
-	e.account(&rec, Reply{Text: string(p.Answer), Model: p.Model, InTokens: p.InTokens, OutTokens: p.OutTokens,
-		UsageKnown: p.UsageKnown, CostUSD: p.CostUSD})
+	usageErr := e.account(&rec, Reply{Text: string(p.Answer), Model: p.Model, InTokens: p.InTokens,
+		OutTokens: p.OutTokens, UsageKnown: p.UsageKnown, CostUSD: p.CostUSD})
 	rec.Charge = Usage{}
-	if err := e.o.Store.Begin(rec); err != nil {
+	ctx, cancel := context.WithTimeout(ctx, storeGrace)
+	defer cancel()
+	if err := e.o.Store.Begin(ctx, rec); err != nil {
 		return Record{}, Verdict{}, fmt.Errorf("advice: store pushed posture: %w", err)
 	}
-	_, v, invalid := Validate(KindPosture, p.Answer, Bounds{})
-	rec.Status, rec.Verdict = StatusOK, v
-	if invalid != nil {
-		rec.Status, rec.Error = StatusInvalid, redact(invalid.Error())
+	a, v, invalid := Validate(KindPosture, p.Answer, Bounds{})
+	if invalid == nil {
+		invalid = usageErr
 	}
-	e.stamp(&rec)
-	rec.ExpiresAtMS = rec.VisibleAtMS + p.TTL.Milliseconds()
-	if err := e.o.Store.Finish(rec); err != nil {
+	rec.Status, rec.Verdict, rec.Reason = StatusOK, v, a.Reason
+	if invalid != nil {
+		rec.Status, rec.Verdict, rec.Reason, rec.Error = StatusInvalid, Verdict{}, "", e.redact(invalid.Error())
+		v = Verdict{}
+	}
+	rec.AnsweredMS = e.nowMS()
+	err := e.o.Store.Finish(ctx, &rec, func(r *Record) {
+		r.VisibleAtMS = e.nowMS()
+		r.LatencyMS = max(r.AnsweredMS-r.AskedMS, 0)
+		r.ExpiresAtMS = r.VisibleAtMS + p.TTL.Milliseconds()
+	})
+	if err != nil {
 		return Record{}, Verdict{}, fmt.Errorf("advice: store pushed posture: %w", err)
 	}
 	return rec, v, invalid
@@ -378,12 +555,25 @@ func truncateBytes(s string, limit int) (string, bool) {
 	return s[:limit], true
 }
 
-// redact removes credentials from error text before it is stored.
+// redact removes credentials from error text before it is stored or logged: first the configured secrets
+// exactly, then what looks like one.
+func (e *Engine) redact(s string) string {
+	for _, secret := range e.o.Secrets {
+		if len(secret) >= 4 {
+			s = strings.ReplaceAll(s, secret, "[redacted]")
+		}
+	}
+	return redact(s)
+}
+
 func redact(s string) string {
 	for _, r := range [][2]string{
-		{`(?i)(bearer\s+)[^\s"']+`, "${1}[redacted]"},
-		{`(?i)((?:api[_-]?key|apikey|token|secret|password|signature|authorization)["']?\s*[:=]\s*["']?)[^\s"'&,}]+`, "${1}[redacted]"},
+		{`(?i)\b(bearer|basic|token)(\s+)[A-Za-z0-9._~+/=\-]{6,}`, "${1}${2}[redacted]"},
+		// name=value, "name": "value" also with escaped quotes, and ?key=value
+		{`(?i)((?:api[_-]?key|key|token|secret|password|passwd|signature|authorization|cookie)[\\"']*\s*[:=]\s*[\\"']*)[^\s"'\\&,}]+`, "${1}[redacted]"},
+		{`(?i)((?:x-)?api-key\s+)[^\s"',}]+`, "${1}[redacted]"},
 		{`sk-[A-Za-z0-9_\-]{6,}`, "[redacted]"},
+		{`[A-Za-z0-9_\-]{16,}\.[A-Za-z0-9_\-]{10,}(\.[A-Za-z0-9_\-]+)?`, "[redacted]"}, // id.secret keys and JWTs
 		{`://[^/\s@]+@`, "://[redacted]@"},
 	} {
 		s = regexp.MustCompile(r[0]).ReplaceAllString(s, r[1])

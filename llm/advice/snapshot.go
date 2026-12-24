@@ -35,21 +35,24 @@ const (
 )
 
 // Freeze renders the snapshot as canonical JSON. Containers may be string-keyed maps and slices; leaves
-// must be nil, booleans, strings or finite numbers.
+// must be nil, booleans, strings or finite numbers. A nil map or slice is the same as an empty one.
 func (s Snapshot) Freeze() (Frozen, error) {
-	for _, part := range []map[string]any{s.Market, s.Account, s.Limits} {
-		if err := checkValue(reflect.ValueOf(part), 0); err != nil {
+	var parts [3]any
+	for i, part := range []map[string]any{s.Market, s.Account, s.Limits} {
+		v, err := normalize(reflect.ValueOf(part), 0)
+		if err != nil {
 			return Frozen{}, fmt.Errorf("advice: snapshot: %w", err)
 		}
+		parts[i] = v
 	}
 	all, err1 := canonical(struct {
-		AsOfMS  int64          `json:"as_of_ms"`
-		Market  map[string]any `json:"market"`
-		Account map[string]any `json:"account"`
-		Limits  map[string]any `json:"limits"`
-	}{s.AsOfMS, s.Market, s.Account, s.Limits})
-	market, err2 := canonical([]any{s.AsOfMS, s.Market})
-	account, err3 := canonical([]any{s.Account, s.Limits})
+		AsOfMS  int64 `json:"as_of_ms"`
+		Market  any   `json:"market"`
+		Account any   `json:"account"`
+		Limits  any   `json:"limits"`
+	}{s.AsOfMS, parts[0], parts[1], parts[2]})
+	market, err2 := canonical([]any{s.AsOfMS, parts[0]})
+	account, err3 := canonical([]any{parts[1], parts[2]})
 	if err := errors.Join(err1, err2, err3); err != nil {
 		return Frozen{}, fmt.Errorf("advice: snapshot: %w", err)
 	}
@@ -74,59 +77,70 @@ func hashHex(data []byte) string {
 	return hex.EncodeToString(sum[:])
 }
 
-func checkValue(v reflect.Value, depth int) error {
+// normalize checks a value and returns it with maps as map[string]any and slices as []any.
+func normalize(v reflect.Value, depth int) (any, error) {
 	if !v.IsValid() {
-		return nil
+		return nil, nil
 	}
 	if depth > maxSnapshotDepth {
-		return errors.New("nested too deeply")
+		return nil, errors.New("nested too deeply")
 	}
 	if n, ok := v.Interface().(json.Number); ok {
 		if f, err := strconv.ParseFloat(n.String(), 64); err != nil || !finite(f) {
-			return errors.New("number is not finite")
+			return nil, errors.New("number is not finite")
 		}
-		return nil
+		return n, nil
 	}
 	if customEncoding(v.Type()) {
-		return fmt.Errorf("type %s is not a plain value", v.Type())
+		return nil, fmt.Errorf("type %s is not a plain value", v.Type())
 	}
 	switch v.Kind() {
 	case reflect.Bool, reflect.String, reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64,
 		reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64:
-		return nil
+		return v.Interface(), nil
 	case reflect.Float32, reflect.Float64:
 		if !finite(v.Float()) {
-			return errors.New("number is not finite")
+			return nil, errors.New("number is not finite")
 		}
-		return nil
+		return v.Interface(), nil
 	case reflect.Interface:
-		return checkValue(v.Elem(), depth)
+		return normalize(v.Elem(), depth)
 	case reflect.Slice, reflect.Array:
-		return checkList(v, depth)
+		return normalizeList(v, depth)
 	case reflect.Map:
-		if v.Type().Key().Kind() != reflect.String || customEncoding(v.Type().Key()) {
-			return errors.New("map keys must be plain strings")
-		}
-		for it := v.MapRange(); it.Next(); {
-			if err := checkValue(it.Value(), depth+1); err != nil {
-				return err
-			}
-		}
-		return nil
+		return normalizeMap(v, depth)
 	}
-	return fmt.Errorf("type %s is not allowed", v.Type())
+	return nil, fmt.Errorf("type %s is not allowed", v.Type())
 }
 
-func checkList(v reflect.Value, depth int) error {
+func normalizeList(v reflect.Value, depth int) (any, error) {
 	if v.Type().Elem().Kind() == reflect.Uint8 {
-		return errors.New("byte strings are not allowed")
+		return nil, errors.New("byte strings are not allowed")
 	}
-	for i := range v.Len() {
-		if err := checkValue(v.Index(i), depth+1); err != nil {
-			return err
+	out := make([]any, v.Len())
+	for i := range out {
+		item, err := normalize(v.Index(i), depth+1)
+		if err != nil {
+			return nil, err
 		}
+		out[i] = item
 	}
-	return nil
+	return out, nil
+}
+
+func normalizeMap(v reflect.Value, depth int) (any, error) {
+	if v.Type().Key().Kind() != reflect.String || customEncoding(v.Type().Key()) {
+		return nil, errors.New("map keys must be plain strings")
+	}
+	out := map[string]any{}
+	for it := v.MapRange(); it.Next(); {
+		item, err := normalize(it.Value(), depth+1)
+		if err != nil {
+			return nil, err
+		}
+		out[it.Key().String()] = item
+	}
+	return out, nil
 }
 
 func customEncoding(t reflect.Type) bool {

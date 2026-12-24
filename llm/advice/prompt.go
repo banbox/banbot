@@ -11,7 +11,7 @@ type Prompt struct{ ID, Version, System string }
 //go:embed prompts/*.txt schema/*.json
 var assets embed.FS
 
-const promptVersion = "v1"
+const promptVersion = "v2"
 
 func knownKind(k Kind) bool {
 	switch k {

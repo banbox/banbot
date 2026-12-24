@@ -10,90 +10,190 @@ import (
 	"sort"
 )
 
-// Match says how a replayed point matched the recording.
+// Match says how a replayed point matched the recording. Only Exact and Drifted come with a record; every
+// other value is no action.
 type Match int
 
 const (
-	Miss    Match = iota // no record, or other market data
-	Exact                // same market data and account state
-	Drifted              // same market data, other account state or limits
+	Miss       Match = iota // no record, or other market data
+	Exact                   // same market data and account state
+	Drifted                 // same market data, other account state or limits
+	NotInForce              // recorded, but no answer is visible and unexpired at that time
 )
 
 // Replay is a loaded recording. It is immutable.
 type Replay struct {
 	records []Record
-	byKey   map[string]Record
-	posture map[postureKey][]Record // usable postures by visible time
+	byKey   map[string][]Record // by ask time
+	posture map[postureKey]*postureHistory
 }
 
-// LoadReplay reads the JSONL export of one account. When a point was asked more than once, the last ask
-// counts.
+type postureHistory struct {
+	visible []Record // by visible time
+	newest  []Record // newest[i] is the latest question among visible[:i+1]
+}
+
+// LoadReplay reads the JSONL export of one account. It rejects a file without its closing trailer and
+// re-validates every ok record, against the bounds in its input, so that no verdict comes from the file alone.
 func LoadReplay(r io.Reader) (*Replay, error) {
-	rp := &Replay{byKey: map[string]Record{}, posture: map[postureKey][]Record{}}
+	records, err := readExport(r)
+	if err != nil {
+		return nil, err
+	}
+	seen := map[string]bool{}
+	for i := range records {
+		rec := &records[i]
+		switch {
+		case rec.SchemaVersion != SchemaVersion:
+			return nil, fmt.Errorf("advice: recording entry %d has schema version %d, want %d", i+1, rec.SchemaVersion, SchemaVersion)
+		case rec.ID == "" || rec.Key == "" || rec.Key != rec.Point.Key():
+			return nil, fmt.Errorf("advice: recording entry %d is damaged", i+1)
+		case seen[rec.ID]:
+			return nil, fmt.Errorf("advice: recording entry %d repeats an ID", i+1)
+		case rec.Account != records[0].Account:
+			return nil, errors.New("advice: the recording mixes accounts, export one account")
+		}
+		seen[rec.ID] = true
+		if err := verify(rec); err != nil {
+			return nil, fmt.Errorf("advice: recording entry %d: %w", i+1, err)
+		}
+	}
+	slices.SortFunc(records, func(a, b Record) int {
+		return cmp.Or(cmp.Compare(a.AskedMS, b.AskedMS), cmp.Compare(a.VisibleAtMS, b.VisibleAtMS), cmp.Compare(a.ID, b.ID))
+	})
+	return index(records), nil
+}
+
+func readExport(r io.Reader) ([]Record, error) {
+	var records []Record
 	dec := json.NewDecoder(r)
 	for line := 1; ; line++ {
-		var rec Record
-		err := dec.Decode(&rec)
-		if errors.Is(err, io.EOF) {
-			break
+		var entry struct {
+			Record
+			trailerLine
+		}
+		if err := dec.Decode(&entry); errors.Is(err, io.EOF) {
+			return nil, errors.New("advice: the recording is cut: no trailer")
 		} else if err != nil {
 			return nil, fmt.Errorf("advice: recording entry %d: %w", line, err)
 		}
-		switch {
-		case rec.SchemaVersion != SchemaVersion:
-			return nil, fmt.Errorf("advice: recording entry %d has schema version %d, want %d", line, rec.SchemaVersion, SchemaVersion)
-		case rec.ID == "" || rec.Key != rec.Point.Key():
-			return nil, fmt.Errorf("advice: recording entry %d is damaged", line)
-		case len(rp.records) > 0 && rec.Account != rp.records[0].Account:
-			return nil, errors.New("advice: the recording mixes accounts, export one account")
+		if entry.Trailer == nil {
+			records = append(records, entry.Record)
+			continue
 		}
-		if usablePosture(rec) {
-			// PostureAt hands out the stored verdict, so take it from the answer and not from the file.
-			if _, rec.Verdict, err = Validate(KindPosture, []byte(rec.ResponseText), Bounds{}); err != nil {
-				return nil, fmt.Errorf("advice: recording entry %d: %w", line, err)
-			}
+		if entry.Trailer.Records != len(records) {
+			return nil, fmt.Errorf("advice: the recording holds %d entries, its trailer says %d", len(records), entry.Trailer.Records)
 		}
-		rp.records = append(rp.records, rec)
-	}
-	slices.SortStableFunc(rp.records, func(a, b Record) int { return cmp.Compare(a.AskedMS, b.AskedMS) })
-	for _, rec := range rp.records {
-		rp.byKey[rec.Key] = rec
-		if usablePosture(rec) {
-			key := postureKey{rec.Policy, rec.Instrument}
-			rp.posture[key] = append(rp.posture[key], rec)
+		if _, err := dec.Token(); !errors.Is(err, io.EOF) {
+			return nil, errors.New("advice: data after the trailer of the recording")
 		}
+		return records, nil
 	}
-	for _, list := range rp.posture {
-		sort.SliceStable(list, func(i, j int) bool { return list[i].VisibleAtMS < list[j].VisibleAtMS })
-	}
-	return rp, nil
 }
 
-// Records returns the recording ordered by ask time.
+// verify replaces the stored verdict by what the stored answer supports.
+func verify(rec *Record) error {
+	if rec.Status != StatusOK {
+		rec.Verdict, rec.Reason = Verdict{}, ""
+		return nil
+	}
+	if rec.AskedMS <= 0 || rec.VisibleAtMS < rec.AskedMS || rec.ExpiresAtMS <= rec.VisibleAtMS {
+		return errors.New("impossible time range")
+	}
+	var bounds Bounds
+	if rec.Kind != KindPosture {
+		var msg userMessage
+		if err := json.Unmarshal([]byte(rec.InputJSON), &msg); err != nil {
+			return fmt.Errorf("input: %w", err)
+		}
+		bounds = msg.Bounds
+	}
+	a, v, err := rec.Apply(bounds)
+	rec.Verdict, rec.Reason = v, a.Reason
+	return err
+}
+
+func index(records []Record) *Replay {
+	rp := &Replay{records: records, byKey: map[string][]Record{}, posture: map[postureKey]*postureHistory{}}
+	for _, rec := range records {
+		rp.byKey[rec.Key] = append(rp.byKey[rec.Key], rec)
+		if usablePosture(rec) {
+			key := keyOf(rec)
+			if rp.posture[key] == nil {
+				rp.posture[key] = &postureHistory{}
+			}
+			rp.posture[key].visible = append(rp.posture[key].visible, rec)
+		}
+	}
+	for _, h := range rp.posture {
+		sort.SliceStable(h.visible, func(i, j int) bool { return h.visible[i].VisibleAtMS < h.visible[j].VisibleAtMS })
+		for i, rec := range h.visible {
+			if i > 0 && olderThan(rec, h.newest[i-1]) {
+				rec = h.newest[i-1]
+			}
+			h.newest = append(h.newest, rec)
+		}
+	}
+	return rp
+}
+
+// Records returns the recording ordered by ask time. Verdicts of ok records are verified, others are zero.
 func (r *Replay) Records() []Record { return slices.Clone(r.records) }
 
-// Lookup returns the record of a point. A record of any status is returned: one that was not ok replays
-// as no action. On Miss the record is zero. Use Record.Apply to obtain the verdict under current bounds.
-func (r *Replay) Lookup(pt Point, f Frozen) (Record, Match) {
-	rec, ok := r.byKey[pt.Key()]
-	switch {
-	case !ok || rec.MarketHash != f.MarketHash:
-		return Record{}, Miss
-	case rec.AccountHash != f.AccountHash:
-		return rec, Drifted
+// Delay returns how long after the close of its bar the first answer to a point became visible. A replay
+// looks the point up at its simulated bar close plus this recorded latency.
+func (r *Replay) Delay(pt Point) (ms int64, ok bool) {
+	for _, rec := range r.byKey[pt.Key()] {
+		if rec.VisibleAtMS < rec.ExpiresAtMS {
+			return rec.VisibleAtMS - pt.BarEndMS, true
+		}
 	}
-	return rec, Exact
+	return 0, false
 }
 
-// PostureAt returns the posture in force at nowMS under the same rules as Timeline.At.
-func (r *Replay) PostureAt(policy, instrument string, nowMS int64) (Record, bool) {
-	return combinedPosture(instrument, func(ins string) (Record, bool) {
-		list := r.posture[postureKey{policy, ins}]
-		i := sort.Search(len(list), func(i int) bool { return list[i].VisibleAtMS > nowMS })
-		if i == 0 || nowMS >= list[i-1].ExpiresAtMS {
-			return Record{}, false
+// Lookup returns the record of a point that is in force at nowMS (visible_at <= nowMS < expires_at), which
+// is the decision time plus the recorded latency (see Delay). When a point was asked more than once, the
+// earliest ask in force counts, one with the same account state first; a later ask never overrides it. A
+// record of any status is returned: one that was not ok replays as no action. Use Record.Apply to obtain
+// the verdict under current bounds.
+func (r *Replay) Lookup(pt Point, f Frozen, nowMS int64) (Record, Match) {
+	match, drifted := Miss, Record{}
+	for _, rec := range r.byKey[pt.Key()] {
+		if rec.MarketHash != f.MarketHash {
+			continue
 		}
-		return list[i-1], true
+		if match == Miss {
+			match = NotInForce
+		}
+		if nowMS < rec.VisibleAtMS || nowMS >= rec.ExpiresAtMS {
+			continue
+		}
+		if rec.AccountHash == f.AccountHash {
+			return rec, Exact
+		}
+		if match != Drifted {
+			match, drifted = Drifted, rec
+		}
+	}
+	return drifted, match
+}
+
+// PostureAt returns the posture in force at nowMS under the same rules as Timeline.At, counting the
+// records of every mode.
+func (r *Replay) PostureAt(policy, instrument string, nowMS int64) (Record, PostureState) {
+	return combinedPosture(policy, instrument, func(key postureKey) (Record, PostureState) {
+		h := r.posture[key]
+		if h == nil {
+			return Record{}, PostureNone
+		}
+		i := sort.Search(len(h.visible), func(i int) bool { return h.visible[i].VisibleAtMS > nowMS })
+		if i == 0 {
+			return Record{}, PostureNotYetVisible
+		}
+		if nowMS >= h.newest[i-1].ExpiresAtMS {
+			return Record{}, PostureExpired
+		}
+		return h.newest[i-1], PostureActive
 	})
 }
 
@@ -101,8 +201,8 @@ func (r *Replay) PostureAt(policy, instrument string, nowMS int64) (Record, bool
 // instrument including the AllInstruments postures. A time inside it without a posture is a gap of the
 // recording run; a time outside was not recorded.
 func (r *Replay) Coverage(policy, instrument string) (fromMS, toMS int64, ok bool) {
-	for _, ins := range []string{instrument, AllInstruments} {
-		for _, rec := range r.posture[postureKey{policy, ins}] {
+	for _, rec := range r.records {
+		if usablePosture(rec) && rec.Policy == policy && (rec.Instrument == instrument || rec.Instrument == AllInstruments) {
 			if !ok || rec.VisibleAtMS < fromMS {
 				fromMS = rec.VisibleAtMS
 			}
