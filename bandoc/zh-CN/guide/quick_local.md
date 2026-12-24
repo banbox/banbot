@@ -3,7 +3,7 @@ title: "快速开始"
 ---
 
 ## docker一键启动
-推荐使用 Docker 版 [runbanbot](https://github.com/banbox/runbanbot)，并交给 AI 智能体操作：让智能体克隆它并按其中的 `AGENTS.md` 执行。智能体会生成随机 Web 密码，把宿主机的 `./strats` 与 `./data` 挂载进容器（重建容器不会丢失策略和数据），以独立服务运行 QuestDB，并通过 `docker exec` 的 MCP 自行连接（容器内 MCP 端口仅监听回环地址，不适用“连接 AI”配对语句）。
+推荐使用 Docker 版 [runbanbot](https://github.com/banbox/runbanbot)，并交给 AI 智能体操作：让智能体克隆它并按其中的 `AGENTS.md` 执行。智能体会生成随机 Web 密码，把宿主机的 `./strats` 与 `./data` 挂载进容器（重建容器时它们保留在宿主机上），以独立服务运行 QuestDB，并通过 `docker exec` 的 MCP 自行连接（容器内 MCP 端口仅监听回环地址，不适用“连接 AI”配对语句）。
 
 启动成功后，浏览器访问[127.0.0.1:8000/zh-CN](http://127.0.0.1:8000/zh-CN)即可打开Web UI；
 
@@ -14,12 +14,12 @@ title: "快速开始"
 如果希望本地安装启动，您可按照下面步骤快速在本地配置并运行banbot：
 
 ## Step 1. 本地安装
-当前源码的 `go.mod` 要求 Go 1.26.0，并声明 Go 1.26.8 工具链；请安装匹配的工具链，或允许 Go 自动下载项目声明的版本。banbot 支持 QuestDB 和 TimescaleDB 存储 K 线及其他时序数据：`bot init` 生成的默认配置使用 QuestDB，banbot 从不自行下载或安装软件：首次使用先执行一次 `bot tool install-questdb`（需要网络；也可自行安装 QuestDB），之后本机未运行时 banbot 会启动已安装的 QuestDB，未安装时以 `storage_backend_missing` 报错并给出该命令；使用 TimescaleDB 时请先自行部署 PostgreSQL 和 TimescaleDB 扩展，并在配置中切换数据库。详细配置请参阅[数据库](./database.md)。
+当前源码的 `go.mod` 要求 Go 1.26.0，并声明 Go 1.26.8 工具链；请安装匹配的工具链，或允许 Go 自动下载项目声明的版本。banbot 支持 QuestDB 和 TimescaleDB 存储 K 线及其他时序数据：`bot init` 生成的默认配置使用 QuestDB，banbot 不会自行安装数据库：首次使用先执行一次 `bot tool install-questdb`（需要网络；也可自行安装 QuestDB），之后本机未运行时 banbot 会启动已安装的 QuestDB，未安装时以 `storage_backend_missing` 报错并给出该命令；使用 TimescaleDB 时请先自行部署 PostgreSQL 和 TimescaleDB 扩展，并在配置中切换数据库。详细配置请参阅[数据库](./database.md)。
 
 您也可以查看B站的[安装教程视频](https://www.bilibili.com/video/BV1QuLozqEzg/)
 
 :::tip[通用二进制与策略二进制]
-每个 Release 会附带通用预编译二进制（`banbot_<tag>_<os>_<arch>.tar.gz`，Windows 为 `.zip`，另有 `checksums.txt`），可用 `scripts/install/install.sh`（Windows 用 `install.ps1`）安装，足以运行 `bot mcp connect`、`bot mcp doctor`、`bot mcp skills`，让 AI 助手接入已有服务。策略研究（编辑、回测自己的策略）仍需在策略项目中自行编译包含策略的 `bot`，即下面 Step 2。详见 [MCP 接入指南](../advanced/mcp.md)。
+Release 会附带通用预编译二进制（`banbot_<tag>_<os>_<arch>.tar.gz`，Windows 为 `.zip`，另有 `checksums.txt`），可用 `scripts/install/install.sh`（Windows 用 `install.ps1`）安装，足以运行 `bot mcp connect`、`bot mcp doctor`、`bot mcp skills`，让 AI 助手接入已有服务。策略研究（编辑、回测自己的策略）仍需在策略项目中自行编译包含策略的 `bot`，即下面 Step 2。详见 [MCP 接入指南](../advanced/mcp.md)。
 :::
 
 ### 安装golang

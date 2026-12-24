@@ -44,7 +44,7 @@ go mod tidy && go build -o bot
 ./bot web  --datadir ~/bandata        # Web UI http://127.0.0.1:8000 + MCP http://127.0.0.1:8001/api/mcp
 ```
 
-A generic prebuilt `bot` (enough for `bot mcp connect/doctor`) is attached to every release; install it with `scripts/install/install.sh` or `install.ps1`. Strategy work needs the binary compiled from your own strategy project.
+A generic prebuilt `bot` (enough for `bot mcp connect/doctor`) is attached to releases; install it with `scripts/install/install.sh` or `install.ps1`. Strategy work needs the binary compiled from your own strategy project.
 
 `bot web` serves the Web UI plus a local MCP endpoint. Both are loopback-only by default; binding `--host 0.0.0.0` requires `--password`. Disable MCP with `--mcp=false`, or restrict it to read/run with `--mcp-write=false`.
 
@@ -54,7 +54,7 @@ A generic prebuilt `bot` (enough for `bot mcp connect/doctor`) is attached to ev
 3. **Data** – download candles and other time series (funding rate, open interest, custom series); inspect coverage and gaps.
 4. **Backtest and optimize** – submit tasks, follow them in the task center, review signals/fills/equity, compare runs, tune parameters.
 5. **Paper and live** – preview and deploy a paper bot from a finished backtest, then run live through the shared-account Hub with the dashboard, approvals and notifications.
-6. **Operate with AI** – click "Connect AI" in the Web UI or dashboard and paste one sentence into your AI client; permissions are read / operate / trade, and real-account writes need approval.
+6. **Operate with AI** – click "Connect AI" in the Web UI or dashboard and paste one sentence into your AI client; permissions are read / operate / trade; order and strategy changes on a live bot need approval in the dashboard, and real accounts are off by default.
 
 Details: [Typical workflow](bandoc/en-US/guide/workflow.md) · [Quick start](bandoc/en-US/guide/quick_local.md) · [MCP guide](bandoc/en-US/advanced/mcp.md).
 

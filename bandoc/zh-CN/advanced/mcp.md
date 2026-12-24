@@ -24,7 +24,7 @@ go build -o bot .
 | `codex` | `$CODEX_HOME/config.toml`，未设置时为 `~/.codex/config.toml` |
 | `cursor` | `~/.cursor/mcp.json` |
 
-`./bot mcp config --client codex --datadir /path/to/research-data` 只打印 TOML 片段，其它客户端使用 JSON。用 `--project-dir` 指定其它策略项目，用 `--binary` 选择已编译的策略二进制，用可重复的 `--config` 指定研究 YAML 文件路径。生成的配置只带路径和权限选择。凭据留在服务端的研究配置或环境变量中。Windows 使用编译后的 `.exe` 和 PowerShell 调用语法。
+`./bot mcp config --client codex --datadir /path/to/research-data` 只打印 TOML 片段，其它客户端使用 JSON。用 `--project-dir` 指定其它策略项目，用 `--binary` 选择已编译的策略二进制，用可重复的 `--config` 指定研究 YAML 文件路径。生成的配置只带路径和权限选择。凭据留在服务端的研究配置或环境变量中。Windows 使用编译后的 `.exe` 和 PowerShell 调用语法。这些 stdio 命令只接受上表四种客户端（`install` 另支持 `auto`）；VS Code、Gemini CLI、Windsurf 和通用客户端使用[一键连接](#一键连接配对码)中的 HTTP 条目。
 
 `doctor` 启动指定的二进制，检查项目和数据目录、MCP 握手、工具权限和策略注册。可加 `--strategy ma:demo` 核对特定策略。启动参数应与安装时一致。
 
@@ -79,10 +79,10 @@ banbot web --datadir /path/to/data
 
 ## 一键连接（配对码）
 
-不懂技术的用户只需在研究端 Web 或实盘仪表盘的「Agent 设置」里选择权限级别和客户端，复制生成的「一句话提示词」粘贴给 Claude Code、Codex、Cursor、Claude Desktop、VS Code、Gemini CLI、Windsurf 或其它支持 MCP 的 Agent，Agent 会自己完成配置。提示词里只有 15 分钟有效、只能用一次的配对码，不含长期令牌。
+不懂技术的用户只需在研究端 Web 或实盘仪表盘的「连接 AI」页里选择权限级别和客户端，复制生成的「一句话提示词」粘贴给 Claude Code、Codex、Cursor、Claude Desktop、VS Code、Gemini CLI、Windsurf 或其它支持 MCP 的 Agent，Agent 随后执行下面的命令写入自己的配置。提示词里只有 15 分钟有效、只能用一次的配对码，不含长期令牌。
 
 - 条目名固定：研究端 `banbot-research`，单个实盘机器人 `banbot-live-<名称>`，网关 `banbot-fleet`，同一 Agent 同时接入多端互不覆盖。
-- 配对码必须由已登录的人创建：研究端为已登录 Web UI（`banbot web`，MCP 默认开启），实盘端为 dashboard 中对该账户有 `admin` 角色的用户并重新输入密码。令牌级别不能超过创建者权限（实盘为 `api_server.mcp.level` 与用户 `mcp_level` 的较小值），Agent 无法自行升级。研究端令牌最高 `operate`。令牌只是通道：实盘 `trade` 仍受审批和真实账户限制。
+- 配对码必须由已登录的人创建：研究端为已登录 Web UI（`banbot web`，MCP 默认开启），实盘端为 dashboard 中对该账户有 `admin` 角色的用户并重新输入密码。令牌级别不能超过创建者权限（实盘为 `api_server.mcp.level` 与用户 `mcp_level` 的较小值）。研究端令牌最高 `operate`；不带令牌的研究端客户端能做什么见[研究流程](#研究流程)。令牌只是通道：实盘 `trade` 仍受审批和真实账户限制。
 - 在“连接 AI”页生成的连接码代表创建者本人（管理员）的登录。写操作审批只接受在任何账户上都没有 `admin`、`operate`、`trade` 角色的申请人（见[模拟交易审批](#模拟交易审批)），因此经这种连接提出的交易申请会被拒绝；需要提交申请时，请用单独的只读账号的 JWT 连接。
 - 令牌默认有效期：`read` 7 天，`operate` 24 小时，`trade` 8 小时，`operate`/`trade` 最长 24 小时。令牌只以 SHA-256 摘要存放在数据目录 `mcp/tokens.json`（0600），可在 UI 中查看（脱敏）并撤销，撤销立即生效。令牌也受实盘用户的 `allow_ips` 约束。
 
@@ -95,30 +95,54 @@ bot mcp doctor --name banbot-research [--client codex]               # 再次检
 bot mcp skills install --client claude-code                          # 安装 skills（codex 同理，其它客户端用 --dir）
 ```
 
-`--client` 取 `claude-code`、`codex`、`cursor`、`claude-desktop`、`vscode`、`gemini`、`windsurf`、`generic`（只输出配置片段；加 `--apply` 时必须带 `--token-env VAR`，否则拒绝且不消耗配对码）或 `auto`（探测本机已装客户端）。令牌默认以明文写入客户端用户级配置（文件权限 0600，并保存到 `~/.banbot/mcp/<名称>.token`）；加 `--token-env VAR` 则配置里只写环境变量引用。项目级配置可能被提交到 git，因此向项目级配置写明文令牌须显式加 `--force`。VS Code 也一样（它的默认位置就是项目内的 `.vscode/mcp.json`）：加 `--token-env VAR`（文件里只写 `${env:VAR}`，并在启动 VS Code 的环境中设置该变量），或加 `--force` 并避免把该文件提交到 git。`--client auto` 时只跳过 VS Code，其他客户端照常配置。`--skills` 只支持 `claude-code` 和 `codex`。非本机的 http 地址须加 `--allow-insecure-http`，建议使用 https。
+`--client` 取 `claude-code`、`codex`、`cursor`、`claude-desktop`、`vscode`、`gemini`、`windsurf`、`generic`（只输出配置片段；加 `--apply` 时必须带 `--token-env VAR`，否则拒绝且不消耗配对码）或 `auto`（探测本机已装客户端）。令牌默认以明文写入客户端用户级配置（文件权限 0600，并保存到 `~/.banbot/mcp/<名称>.token`）；加 `--token-env VAR` 则客户端配置里只写环境变量引用（`connect` 仍会保存令牌文件）。项目级配置可能被提交到 git，因此向项目级配置写明文令牌须显式加 `--force`。VS Code 也一样（它的默认位置就是项目内的 `.vscode/mcp.json`）：加 `--token-env VAR`（文件里只写 `${env:VAR}`，并在启动 VS Code 的环境中设置该变量），或加 `--force` 并避免把该文件提交到 git。`--client auto` 时只跳过 VS Code，其他客户端照常配置。`--skills` 只支持 `claude-code` 和 `codex`。非本机的 http 地址须加 `--allow-insecure-http`，建议使用 https。
 
-没有配对码时可手动安装：`bot mcp install --client vscode --role live --name main --url https://host --token-env BANBOT_TOKEN [--account main] --apply`（`--yes` 等同 `--apply`，`--uninstall --apply` 卸载）。`bot mcp config --url ...` 只打印片段。研究端本机令牌：`bot mcp token create|list|revoke --datadir ...`，提升到 `operate` 需要交互式终端。安装器只修改自己创建的 `banbot-*` HTTP 条目，手写的同名条目保留并报错。
+没有配对码时可手动安装：`bot mcp install --client vscode --role live --name main --url https://host --token-env BANBOT_TOKEN [--account main] --apply`（`--yes` 等同 `--apply`，`--uninstall --apply` 卸载）。`bot mcp config --url ...` 只打印片段。研究端本机令牌：`bot mcp token create|list|revoke --datadir ...`，提升到 `operate` 需要交互式终端。安装器把名为 `banbot-*` 且 URL 以 `/api/mcp` 结尾的 HTTP 条目视为自己管理的，可能替换或删除；其他同名条目保留并报错。Codex 中只修改带它标记的区块。
 
 本机没有 `bot` 时：`curl -fsSL https://raw.githubusercontent.com/banbox/banbot/main/scripts/install/install.sh | sh`（Windows 用 `install.ps1`，均支持 `--dry-run`/`-DryRun`，校验 `checksums.txt`）。需要 Release 附带 `banbot_<tag>_<os>_<arch>.tar.gz`（Windows 为 `.zip`）和 `checksums.txt`，由 `Release Binaries` 工作流（`.github/workflows/release-binaries.yml`）在推送 `v*` 标签时构建上传，也可手动触发补发；缺少这些资产时安装会 404。
 
 ## 查看 AI 客户端做了什么（调用记录）
 
-启用 `api_server.mcp.enable` 后，机器人记录实盘 `/api/mcp` 入口上的每次工具调用，包括只读调用和被拒绝的调用。账户角色为 `admin` 的仪表盘用户在 **操作审计 → AI 客户端调用** 查看（`GET /api/bot/mcp_calls`）。它不是 MCP 工具，客户端无法读取。
+启用 `api_server.mcp.enable` 后，机器人记录到达实盘 `/api/mcp` 入口的工具调用，包括只读调用和被拒绝的调用。账户角色为 `admin` 的仪表盘用户在 **操作审计 → AI 客户端调用** 查看（`GET /api/bot/mcp_calls`）。它不是 MCP 工具，API 密钥也只能用于 `/api/mcp`，因此配对的客户端读不到。
 
-- **记录**：时间、账户、工具名、所需级别（读或写）、API 密钥 id 与标签（绝不记录密钥本身；登录令牌则为客户端自报名称）、结果（`ok` 或错误码）、耗时和简短错误文本。
+- **记录**：时间、账户、工具名、所需级别（`read`、`operate`、`trade`）与读/写类别、API 密钥 id 与标签（绝不记录密钥本身；登录令牌则为客户端自报名称）、结果（`ok` 或错误码）、耗时和简短错误文本。
 - **不记录**：参数与返回结果。错误文本仅拒绝类保留，且掩去参数值、引号内容、路径和数字；其他错误只保留出错字段名。到达工具前就被拒绝的请求（凭据错误、账户或 IP 不允许）不在列表中，仪表盘助手与多机器人网关的调用也不在其中。
-- **存储**：数据目录下的 `live-mcp-calls.sqlite`，每个账户最多 30 天、20000 条。记录不会拖慢调用；写不过来时丢弃记录并在页面显示丢失条数。
+- **存储**：数据目录下的 `live-mcp-calls.sqlite`，默认每个账户保留 30 天、20000 条（定期清理，两次清理间条数可短暂超出）。记录不阻塞调用；写不过来时丢弃记录并在页面显示丢失条数。
 
-```yaml
-api_server:
-  mcp:
-    call_log:
-      disable: false       # true 关闭记录
-      retention_days: 30   # 1-365
-      max_rows: 20000      # 每账户，1-200000
-```
+默认开启（见下表 `call_log.*`）。关闭后已有文件保留，删除它即清除历史。
 
-默认开启。关闭后已有文件保留，删除它即清除历史。
+## 实盘 MCP 配置键
+
+以下键都在机器人配置的 `api_server.mcp` 下。
+
+| 键 | 默认值 | 作用 |
+| --- | --- | --- |
+| `enable` | `false` | 提供实盘 `/api/mcp` 入口，并让仪表盘助手使用其工具 |
+| `level` | `read` | 级别上限 `read` / `operate` / `trade`，未知值按 `read`；实际级别取它与用户 `mcp_level`（默认 `read`）的较低者 |
+| `allow_real_account` | `false` | 允许审批操作非 `dry_run` 账户，见[模拟交易审批](#模拟交易审批) |
+| `approvals.enable` | `false` | 接受审批申请 |
+| `approvals.blocked` | `false` | 拒绝新申请和批准 |
+| `approvals.node` | 无 | 稳定的节点标识，启用审批时必填 |
+| `approvals.rules` | 空 | 每个账户与申请人一条规则 |
+| `approvals.rules[].daily_max_calls`、`daily_max_notional` | 未设 | 每个 UTC 日的派发次数与名义金额上限；真实账户必填 |
+| `approvals.rules[].valid_from`、`valid_until` | 未设 | 规则的 RFC3339 有效期；真实账户必填 `valid_until` |
+| `approvals.rules[].reduce_only` | `false` | 只允许 `pause_entries`、`close_order`、`close_all_orders`、`disable_job` |
+| `approvals.rules[].allow_symbols` | 空 | 在 `pairs` 之上再加一层品种白名单 |
+| `approvals.rules[].allow_params` | 空 | `set_job_params` 允许的参数名及 `min`/`max`；空表示不另加限制 |
+| `approvals.slippage_buffer` | `0` | 名义金额估算的价格缓冲，`0`–`0.1`；`0` 表示 `dry_run` 不加、真实账户 `0.005` |
+| `approvals.max_consecutive_failures` | `0` | 连续这么多次派发失败或结果未知即熔断；`0` 表示真实账户 3 次、`dry_run` 关闭 |
+| `call_log.disable` | `false` | 停止记录 AI 客户端调用 |
+| `call_log.retention_days` | `30` | 调用记录保留天数，1–365 |
+| `call_log.max_rows` | `20000` | 每账户保留条数，1–200000 |
+| `gateway_read.token_env` / `token_file` | 无 | 网关只读入口的节点凭据，二者必填其一 |
+| `gateway_read.grants` | 无 | 网关主体 → 可读账户 |
+| `gateway_link.enable` | `false` | 主动连接网关 |
+| `gateway_link.url`、`node_id` | 无 | 网关地址（`wss://`；`ws://` 仅限回环）和节点令牌绑定的节点 ID |
+| `gateway_link.label` | 空 | `list_nodes` 中的显示名 |
+| `gateway_link.token_env` / `token_file` | 无 | 节点令牌，二者必填其一 |
+| `gateway_link.dashboard_url` | 空 | 审批链接使用的仪表盘公开地址 |
+| `gateway_link.grants` | 空 | 可选的主体 → 账户白名单；空表示接受网关授权的任意主体 |
+| `gateway_link.write_actions` | 空 | 接受网关作为审批申请提交的写工具；空则全部拒绝 |
 
 ## 独立实盘只读网关
 
@@ -187,7 +211,7 @@ api_server:
 `apply_setup_config`、`delete_bt_reports`、`manage_strategy_file`（删除）、`run_data_maintenance`（全部动作）、`start_deploy`、`stop_deploy` 不会凭 MCP 客户端一句话执行：
 
 1. 不带 `confirm` 调用。返回 `confirmation_required`、`confirm_id`、`confirm_url`（`bot web` 监听地址上的 `/ai#confirm=<id>` 页面；监听 `0.0.0.0` 时链接写 `127.0.0.1`，从其他机器打开请换成实际主机）、`expires_at_ms` 和按目标当前状态生成的 `preview`，不做任何改动。
-2. 用户打开链接批准或拒绝。只有 Web 界面能作决定，任何工具、API 令牌或 MCP 连接都不能。卡片会写明发起请求的客户端（访问密钥的标签，或客户端自报的名称），导航项上显示等待处理的数量。
+2. 用户打开链接批准或拒绝。卡片会写明发起请求的客户端（访问密钥的标签，或客户端自报的名称），导航项上显示等待处理的数量。决定接口不接受 API 令牌，也没有 MCP 工具能调用它；但它无法区分 Web 页面与其他能向 `bot web` 发请求的本机程序（设了 `--password` 时须知道密码）。
 3. 原样重复同一调用（含 `idempotency_key`），加上 `confirm_id`。
 
 确认 5 分钟过期、只能用一次，绑定工具、参数和目标状态：目标变化返回 `conflict`。传 `confirm: true` 一律拒绝。stdio（`bot mcp`）下没有可批准的 Web 界面，这些工具返回 `forbidden`，请改用 `bot web`，或直接用 Web 界面和命令行。确认只存内存，每个进程最多 50 个。
@@ -200,14 +224,14 @@ api_server:
 
 1. 用 `get_kb` 和 `list_strategies` 了解引擎和可用策略。用 `get_config_schema` 查询配置字段类型。
 2. 用 `get_data_coverage` 检查数据。用 `query_series` 读取原始时序值，并将响应中的 `source.next_cursor` 作为下一页的 `after_ms`。查询时间使用 Unix 毫秒。K 线自定义列填在 `fields` 中。
-3. 将 YAML 以内联 `configs` 传给 `backtest_preflight`。用 `submit_backtest` 提交，随后按任务 ID 调 `get_task`。下载用 `submit_data_download`。重试同一次提交时保留同一个 `idempotency_key` 和原参数。`configs` 叠加在工作区配置（`config.yml`、`config.local.yml`、服务端的 `--config` 文件）之上，只需写出有差异的部分，客户端无需任何凭据。`database.url` 由工作区提供且永不返回；自己写了 `database.url` 则以它为准，工作区的数据库连接串不再使用。省略、留空或掩码（`••••••••`）的 `database.url` 表示用工作区的；其他位置出现掩码会被拒绝，错误中指明键名。工作区的其他凭据不会进入回测：账户密钥、邮件、通知渠道、`api_server`、`llm_models`、市场与交易所 `options` 均不带入。`markets`、`accounts`、`wallet_amounts`、`pair_params`、`pairs`/`pairlists`、`stake_amount`/`stake_pct` 一旦填写即整体替换工作区的值，其他映射逐键合并。`backtest_preflight`、`submit_backtest`、批量与网格工具以及带内联 `configs` 的 `submit_optimize` 都按此处理，因此预检通过即可提交；`rerun_backtest` 只从工作区取数据库设置。文件按 `paths` 顺序生效、后者覆盖前者（默认 `config.yml`、其他文件、`config.local.yml`）。预检通过只说明配置有效：`data_check` 写明数据覆盖检查到什么程度（覆盖只报告不强制）；有缺口时，除非设了 `bt_no_kline_download`，回测会自行下载缺失的公开 K 线，`next` 给出下一步。
-4. 用 `compare_backtests` 比较 2 至 8 个回测。用 `submit_optimize` 提交优化并通过 `get_optimize_trials` 查看试验和滚动窗口。读取下一页时，将 `source.next_cursor` 作为 `cursor` 传回工具。用 `cancel_task` 取消排队或本实例运行的回测和优化。 `list_backtests`、`list_tasks`、`search_backtest_logs` 等列表工具把结果中的 `source.next_cursor` 作为 `cursor` 传回即可翻页。
+3. 将 YAML 以内联 `configs` 传给 `backtest_preflight`。用 `submit_backtest` 提交，随后按任务 ID 调 `get_task`。下载用 `submit_data_download`。重试同一次提交时保留同一个 `idempotency_key` 和原参数。`configs` 叠加在工作区配置（`config.yml`、`config.local.yml`、服务端的 `--config` 文件）之上，只需写出有差异的部分，客户端无需任何凭据。`database.url` 和 `database.sid_registry_url` 由工作区提供且不返回；自己写了 `database.url` 则以它为准，工作区的这两个连接串都不再使用。省略、留空或掩码（`••••••••`）的 `database.url` 表示用工作区的；其他位置出现掩码会被拒绝，错误中指明键名。工作区的其他凭据不带入回测：账户密钥、邮件、通知渠道、`signal_push`、`api_server`、`llm_models`、市场与交易所 `options`，以及其他看起来像凭据的键或值。`markets`、`accounts`、`wallet_amounts`、`pair_params`、`pairs`/`pairlists`、`stake_amount`/`stake_pct` 一旦填写即整体替换工作区的值，其他映射逐键合并。`backtest_preflight`、`submit_backtest`、批量与网格工具以及带内联 `configs` 的 `submit_optimize` 都按此处理，因此预检通过即可提交；`rerun_backtest` 只从工作区取数据库设置。文件按 `paths` 顺序生效、后者覆盖前者（默认 `config.yml`、其他文件、`config.local.yml`）。预检通过只说明配置有效：`data_check` 写明数据覆盖检查到什么程度（覆盖只报告不强制）；有缺口时，除非设了 `bt_no_kline_download`，回测会自行下载缺失的公开 K 线，`next` 给出下一步。
+4. 用 `compare_backtests` 比较 2 至 8 个回测。用 `submit_optimize` 提交优化并通过 `get_optimize_trials` 查看试验和滚动窗口。读取下一页时，将 `source.next_cursor` 作为 `cursor` 传回工具。用 `cancel_task`（`task_id`）取消排队或本实例运行的回测、优化、下载和导入。`list_backtests`、`list_tasks`、`search_backtest_logs` 等列表工具把结果中的 `source.next_cursor` 作为 `cursor` 传回即可翻页。
 
 使用 stdio 提交任务时，在任务结束前保持客户端的 Banbot 进程开启。`banbot web` 默认允许回环客户端编辑策略源码和触发构建（`--mcp-write` 默认开启，传 `--mcp-write=false` 改为只读/运行）；stdio 命令 `bot mcp` 默认不开启，需要时显式加 `--mcp-write`。保存源码时传 `get_strategy_source` 返回的 `digest`。旧版本策略可先用只读的 `migrate_strategy_source` 预览自动迁移到当前 API（返回迁移后的 `source`、原文件 `digest` 和 `applied`/`skipped`/`review` 清单，不写盘），确认后用该 `digest` 调 `save_strategy_source`；流程见 `banbot-migrate-strategy` skill。
 
-本机 stdio 和直连回环 HTTP 具有 `run` 权限，可使用全部 `read` 工具，并提交、重跑或取消任务。`edit` 由 `--mcp-write` 控制：`web` 默认开启，`bot mcp` stdio 默认关闭。经转发的 HTTP 请求须通过 Basic Auth，仅获得 `read` 权限。反向代理须保留 `Forwarded` 或 `X-Forwarded-For` 等转发头。
+不带 API 令牌的本机 stdio 和直连回环 HTTP 客户端具有 `run` 权限，可使用全部 `read` 工具，并提交、重跑或取消任务。`--mcp-write` 另外给予 `edit` 权限：`web` 默认开启，`bot mcp` stdio 默认关闭。研究端 API 令牌把连接限制在 `run`（`operate` 令牌）或 `read`（`read` 令牌），因此在 `bot web` 上，配对的客户端权限低于不带令牌的回环客户端。经转发的 HTTP 请求须通过 Basic Auth 或 API 令牌，仅获得 `read` 权限。反向代理须保留 `Forwarded` 或 `X-Forwarded-For` 等转发头。
 
-保存 `submit_backtest`、`rerun_backtest` 或 `submit_optimize` 返回的任务 ID。重新连接后可用同一 ID 调用 `get_task`。响应包含阶段 `stage`、进度 `progress`、更新时间 `updated_at_ms`、终态标记 `terminal`、可用的产物 URI 和重试建议；失败任务另有 `failure`：错误首行（不含密钥与服务器目录）。支持进度通知的客户端可设置 `_meta.progressToken` 并传入最多 5000 毫秒的 `wait_ms`。断线后按 ID 轮询可恢复最新已保存状态。stdio 任务依赖宿主进程，异常中断的下载可能保留最后保存的状态。运行中另有 `run_progress`：已用时 `elapsed_ms`、`progress` 的含义 `progress_basis`（加权流程阶段，不是 K 线条数，不估算剩余时间），纯时序回测回放阶段还有 `replay_pct` 和估算的模拟日期 `simulated_date`。
+保存 `submit_backtest`、`rerun_backtest` 或 `submit_optimize` 返回的任务 ID。重新连接后可用同一 ID 调用 `get_task`。响应包含阶段 `stage`、进度 `progress`、更新时间 `updated_at_ms`、终态标记 `terminal`、可用的产物 URI 和重试建议；失败任务另有 `failure`：错误首行（不含密钥与服务器目录）。支持进度通知的客户端可设置 `_meta.progressToken` 并传入最多 5000 毫秒的 `wait_ms`。断线后按 ID 轮询可恢复最新已保存状态。stdio 任务依赖宿主进程，异常中断的下载可能保留最后保存的状态。已结束任务的 `run_progress` 只有 `elapsed_ms`。运行中任务的 `run_progress` 含已用时 `elapsed_ms`、`progress` 的含义 `progress_basis`（加权流程阶段，不是 K 线条数，不估算剩余时间），纯时序回测回放阶段还有 `replay_pct` 和估算的模拟日期 `simulated_date`。
 
 结果用 `get_backtest_report_snapshot`（几 KB：核心指标、失真警告、运行卡片）或 `get_backtest_summary`（约 10 KB：全部标量指标、警告、运行卡片）读取。摘要把省略的部分列在 `omitted_bytes` 中，用 `include` 追加：`equity`（权益与收益序列，可超 300 KB）、`groups`（分组明细，约 30 KB）、`symbols` 或 `all`（可超 500 KB）。订单用 `get_backtest_orders` 分页读取。
 
@@ -282,7 +306,7 @@ llm_models:
 
 会话保存在服务端的 `<datadir>/agent/sessions.sqlite`，仅创建它的账户与登录用户可见，最后一次使用后保留 30 天，可在抽屉中删除。关闭页面后运行仍会继续（最多 16 轮模型调用、5 分钟），但从那一刻起只能读取：会改动内容的步骤不执行，会话中记录下来，需要时请重新提出；已经开始的改动会完成。重新打开抽屉即可阅读，点“停止”结束。每个会话有两个默认关闭的开关：
 
-- **提交的任务完成后继续**（研究端）：助手提交的回测或优化结束后，查看结果并把结论写入会话。
+- **提交的任务完成后继续**（研究端）：助手提交的回测或优化结束后，查看结果并把结论写入会话。一个任务最多等待 7 天。
 - **每天一次只读检查**（最多 5 个会话）：服务运行时每 24 小时检查一次。
 
 两者只使用只读工具，不能提交、修改或交易任何内容。模型未设置 `agent_share_trading_data: true` 时读不到结果，结论只能说明任务已结束。
@@ -293,9 +317,9 @@ llm_models:
 
 ## 模拟交易审批
 
-实盘 MCP 写工具和仪表盘助手可在使用运行时依赖且 `env: dry_run` 的机器人上发起审批。真实交易账户启用前须另行验收。开放申请时，将 `api_server.mcp.enable`和 `api_server.mcp.approvals.enable` 都设为 `true`，并为 `api_server.mcp.approvals.node` 设置稳定标识，长度为 1–64，只能使用 ASCII 字母、数字、下划线或连字符。
+实盘 MCP 写工具和仪表盘助手可在使用运行时依赖且 `env: dry_run` 的机器人上发起审批。真实账户还需设置 `api_server.mcp.allow_real_account: true`、运行时恰有一个可交易账户，且每条规则带齐 `max_order`、`max_cumulative`、`daily_max_notional`、`daily_max_calls`、`max_calls`、`max_in_flight`、`pairs`、`strategies` 和不超过 30 天后的 `valid_until`；否则审批保持关闭，启动日志说明原因。开放申请时，将 `api_server.mcp.enable`和 `api_server.mcp.approvals.enable` 都设为 `true`，并为 `api_server.mcp.approvals.node` 设置稳定标识，长度为 1–64，只能使用 ASCII 字母、数字、下划线或连字符。
 
-在 `api_server.mcp.approvals.rules` 中，每个 `account` 和 `principal` 组合须配置且仅配置一条规则。`principal` 是申请人的 API 登录用户名。申请人的所有可访问账户均应使用 `guest` 等只读仪表盘角色。将用户的 `mcp_level` 和服务器的 `api_server.mcp.level` 都设为所需动作的级别或更高。另配置一个具有同账户 `admin` 角色的仪表盘登录用户处理审批。
+在 `api_server.mcp.approvals.rules` 中，每个 `account` 和 `principal` 组合须配置且仅配置一条规则。`principal` 是申请人的 API 登录用户名。申请人的所有可访问账户均应使用 `guest` 等只读仪表盘角色。将用户的 `mcp_level` 和服务器的 `api_server.mcp.level` 都设为所需动作的级别或更高。另配置一个具有同账户 `admin` 角色的仪表盘登录用户处理审批。`refresh_wallet` 和 `start_trade_download` 不经审批即执行，需要账户角色 `operate` 或 `admin`，因此可以提交审批申请的账号无法调用它们。
 
 | MCP 工具 | 所需级别 | 规则的 `actions` 值 |
 | --- | --- | --- |

@@ -28,7 +28,7 @@ database:
   # ilp_addr: 127.0.0.1:9000  # 批量写入使用的 ILP(HTTP) 端点（默认取 url 的主机，端口 9000；off 关闭）
 ```
 
-banbot 任何命令都不会隐式下载或安装软件（`trade`、`hub`、`backtest`、`spider`、`web`、MCP 与各 `tool` 子命令皆然，`--net-off` 与否都一样）。QuestDB 的安装只有一个入口：`bot tool install-questdb`（macOS 优先 Homebrew，否则下载发布包到 `/opt/questdb` 或 `~/.local/share/questdb`；已安装则不动；`--net-off` 下在发出任何请求前拒绝，退出码 5 / `net_error`）。连接失败且后端为 QuestDB、数据库主机是本机（`127.0.0.1`、`localhost`、`::1`、unix socket）时，读写打开会启动**已安装**的 QuestDB（数据目录 `<BanDataDir>/qdbdata`，需要 `--datadir` 或 `BanDataDir`）；未安装则以 `storage_backend_missing`（退出码 10，与可重试的数据库失败分开）失败，消息写明缺什么与要执行的命令。只读打开（`tool db-migrate --plan`、读模型）与远程主机从不启动任何东西，连接失败即 `db_conn_failed`。离线机器请预先安装数据库，或改用 TimescaleDB（banbot 对 TimescaleDB 没有任何安装或启动动作）。
+banbot 任何命令都不会隐式安装数据库（`trade`、`hub`、`backtest`、`spider`、`web`、MCP 与各 `tool` 子命令皆然，`--net-off` 与否都一样）。（另外，`bot web` 在 Web UI 文件缺失或过旧时会下载它们，`--net-off` 时不下载。）QuestDB 的安装只有一个入口：`bot tool install-questdb`（macOS 优先 Homebrew，否则下载发布包到 `/opt/questdb` 或 `~/.local/share/questdb`；已安装则不动；`--net-off` 下在发出任何请求前拒绝，退出码 5 / `net_error`）。连接失败且后端为 QuestDB、数据库主机是本机（`127.0.0.1`、`localhost`、`::1`、unix socket）时，读写打开会启动**已安装**的 QuestDB（数据目录 `<BanDataDir>/qdbdata`，需要 `--datadir` 或 `BanDataDir`）；未安装则以 `storage_backend_missing`（退出码 10，与可重试的数据库失败分开）失败，消息写明缺什么与要执行的命令。只读打开（`tool db-migrate --plan`、读模型）与远程主机从不启动任何东西，连接失败即 `db_conn_failed`。离线机器请预先安装数据库，或改用 TimescaleDB（banbot 对 TimescaleDB 没有任何安装或启动动作）。
 
 `qdb_mem_pct` 默认 0.3，`qdb_max_mem_mb` 默认 16384，仅在 banbot 启动本机 QuestDB 时用于内存调优，不是已有远程服务或整个进程的硬内存限制。比例基于系统总内存，0 或无效值采用默认值。
 

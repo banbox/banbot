@@ -9,7 +9,7 @@ title: "典型使用流程"
 | 方式 | 适用 | 说明 |
 | --- | --- | --- |
 | 自行编译策略二进制 | 编写、回测自己的策略（必需） | 在策略项目（如示例项目 [banstrats](https://github.com/banbox/banstrats)）中执行 `go build -o bot`，策略与 Banbot 编译为单个文件。见[快速开始](./quick_local.md)、[初始化项目](./init_project.md) |
-| 安装通用预编译二进制 | 只需让 AI 助手接入已有服务 | 每个 Release 附带 `banbot_<tag>_<os>_<arch>` 压缩包和 `checksums.txt`，用 `scripts/install/install.sh`（Windows 用 `install.ps1`）安装。足以运行 `bot mcp connect`、`bot mcp doctor`、`bot mcp skills`，不含你的策略 |
+| 安装通用预编译二进制 | 只需让 AI 助手接入已有服务 | Release 附带 `banbot_<tag>_<os>_<arch>` 压缩包和 `checksums.txt`，用 `scripts/install/install.sh`（Windows 用 `install.ps1`）安装。足以运行 `bot mcp connect`、`bot mcp doctor`、`bot mcp skills`，不含你的策略 |
 
 ## 2. 初始化与首次设置
 
@@ -47,7 +47,7 @@ title: "典型使用流程"
 1. 启动前先做两项检查：`bot tool validate-config --for live`（静态预检）和 `bot tool check-account`（联网、只读的账户体检），见[实时交易](./live_trading.md)。
 2. 启动 Hub（公共行情和账户执行），再启动 `bot trade`；配置 `api_server` 后即有实盘 Dashboard，可查看看板、订单、绩效、风控、执行状态、审计与巡检。
 3. 通过 `rpc_channels` 配置企业微信、Telegram 或邮件通知，见[消息通知](./notifications.md)。
-4. AI 的写操作进入审批页等待你确认；真实账户默认关闭 AI 操作，需按[实时交易](./live_trading.md)中的步骤显式开启，并有紧急熔断。
+4. AI 申请的下单、交易开关和策略改动进入审批页等待你确认；真实账户默认关闭 AI 操作，需按[实时交易](./live_trading.md)中的步骤显式开启，并有紧急熔断。
 
 先完整验证模拟盘，再考虑小金额实盘。
 

@@ -9,7 +9,7 @@ This page walks the full path from installation to live trading and AI collabora
 | Option | Use it for | Notes |
 | --- | --- | --- |
 | Build your own strategy binary | Writing and backtesting your own strategies (required) | In a strategy project such as the example [banstrats](https://github.com/banbox/banstrats), run `go build -o bot`; strategies and Banbot compile into one file. See [Quick start](./quick_local.md) and [Initialize a project](./init_project.md) |
-| Install the generic prebuilt binary | Only connecting an AI assistant to an existing service | Each release ships `banbot_<tag>_<os>_<arch>` archives and `checksums.txt`. Install with `scripts/install/install.sh` (`install.ps1` on Windows). Enough for `bot mcp connect`, `bot mcp doctor` and `bot mcp skills`; it does not contain your strategies |
+| Install the generic prebuilt binary | Only connecting an AI assistant to an existing service | Releases ship `banbot_<tag>_<os>_<arch>` archives and `checksums.txt`. Install with `scripts/install/install.sh` (`install.ps1` on Windows). Enough for `bot mcp connect`, `bot mcp doctor` and `bot mcp skills`; it does not contain your strategies |
 
 ## 2. Initialize and first-run setup
 
@@ -47,7 +47,7 @@ A finished backtest, optimization trial or chosen strategy can open **Paper depl
 1. Run two checks before starting: `bot tool validate-config --for live` (static pre-flight) and `bot tool check-account` (a read-only account check over the network), see [Live Trading](./live_trading.md).
 2. Start the Hub (public market data and account execution), then `bot trade`. With `api_server` configured you get the live Dashboard: board, orders, performance, risk, execution status, audit and inspection.
 3. Configure WeCom, Telegram or email through `rpc_channels`; see [Notifications](./notifications.md).
-4. Write actions requested by an AI wait on the approvals page for your confirmation. AI operation of real accounts is off by default and must be enabled explicitly as described in [Live trading](./live_trading.md); an emergency kill switch is available.
+4. Order, trading-switch and strategy changes requested by an AI wait on the approvals page for your confirmation. AI operation of real accounts is off by default and must be enabled explicitly as described in [Live trading](./live_trading.md); an emergency kill switch is available.
 
 Validate fully in paper trading before considering a small live amount.
 
