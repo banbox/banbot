@@ -251,7 +251,7 @@ llm_models:
 
 The assistant uses the first chat-capable model by configuration key; with several entries you can choose one in the drawer. The developer assistant can use research tools. The live assistant requires `api_server.mcp.enable` and follows the server and user's permission limits for the selected account. Entries with `api_type: anthropic` cannot serve the assistant and are listed as unavailable.
 
-Conversations are saved on the server in `<datadir>/agent/sessions.sqlite`, visible only to the account and login that created them, kept for 30 days after their last use and deletable in the drawer. A run keeps going when you close the page (at most 16 model rounds and 5 minutes); reopen the drawer to read it, or press Stop to end it. Two switches per conversation are off by default:
+Conversations are saved on the server in `<datadir>/agent/sessions.sqlite`, visible only to the account and login that created them, kept for 30 days after their last use and deletable in the drawer. A run keeps going when you close the page (at most 16 model rounds and 5 minutes), but from that moment it can only read: a step that changes something is not run, the conversation records it, and you ask for it again. A change already under way completes. Reopen the drawer to read the run, or press Stop to end it. Two switches per conversation are off by default:
 
 - **Continue when a submitted task finishes** (research server): when a backtest or optimization the assistant submitted ends, it looks at the result and writes its conclusion into the conversation.
 - **Read-only check once a day** (at most 5 conversations): one review every 24 hours while the server runs.

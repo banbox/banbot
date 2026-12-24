@@ -79,6 +79,10 @@ export function applyEvent<UI>(log: SessionLog<UI>, event: AgentEvent) {
 			log.open = false;
 			log.entries.push({ notice: event });
 			break;
+		case 'paused':
+			// A step refused because nobody was there; the run goes on.
+			log.entries.push({ notice: event });
+			break;
 		case 'done':
 			log.open = false;
 			break;

@@ -1623,7 +1623,7 @@ binance,BTC/USDT:USDT,2022-01-01,5,0.001,0.0004
 **对话循环**（`web/agent/agent.go`）。聊天请求体至多 128 KiB，`messages` 至多 24 条、每条至多 16 KiB 且最后一条为用户消息；`Server.run` 经 Eino 流式接口与 `web/mcp.Registry` 循环交互：把当前权限可见的 MCP 工具、页面 UI 工具和 `agent_result_page` 作为工具交给模型，单次回复至多 2048 个 token、64 KiB。超出模型轮数或工具调用次数返回 `step_limit`；总超时返回 `timeout`；并发配额用尽返回 `busy`；其它失败为 `chat_failed`。SSE 事件为 `text`、`tool_call`、`tool_result`、`ui_cmd`、`sources`、`status`、`error` 与 `done`，会话模式另有 `session`、`user`、`notice` 与 `idle`。请求带 `share_trading_data`/`share_strategy_source` 且与服务端设定不一致时返回 409 `sharing_policy_changed`。
 
 - 无会话请求（不带 `session_id`/`new_session`）：请求自带历史，随请求结束而结束，不保存；最多 8 轮模型调用、12 次工具调用，总超时同单次模型调用超时。
-- 会话请求（`new_session:true` 或 `session_id`，`messages` 只含一条新问题）：运行脱离请求（`runs.go`），最多 16 轮、32 次工具调用、总计 5 分钟，断开浏览器不停止，`POST /agent/cancel` 或服务停止时结束（错误码 `cancelled`）。一个会话同时只有一个运行。事件按会话内递增的 `seq` 编号（文本按批合并），`GET /agent/events` 返回 `after` 之后的已存事件并跟随进行中的运行，结束时发 `idle`。
+- 会话请求（`new_session:true` 或 `session_id`，`messages` 只含一条新问题）：运行脱离请求（`runs.go`），最多 16 轮、32 次工具调用、总计 5 分钟，断开浏览器不停止，`POST /agent/cancel` 或服务停止时结束（错误码 `cancelled`）。发起请求的连接一旦断开（监听连接关闭，写失败亦同），运行在此后只能用 `Registry.ReadOnly()` 内的工具且不能调用 UI 工具：其余调用返回 `forbidden`（`needs you present — reopen the page to continue this step`）并记录 `paused` 事件，不排队、重连也不恢复写权限；断开时已在执行的调用照常完成。未发 FIN 的静默断网要到写失败才能发现。一个会话同时只有一个运行。事件按会话内递增的 `seq` 编号（文本按批合并），`GET /agent/events` 返回 `after` 之后的已存事件并跟随进行中的运行，结束时发 `idle`。
 
 **会话存储**（`web/agent/session`）。`<datadir>/agent/sessions.sqlite`，首个会话创建时生成，权限 0600。所有者为账户与登录用户（开发端单一所有者）；读取、续聊、修改、删除和停止都按所有者过滤，他人的会话返回 404。每个所有者最多 100 个会话、每会话最多 2000 个事件，30 天未使用的会话删除。保存用户问题、回复文本、工具调用与结果、来源回执和提示；不保存页面上下文与 `ui_cmd`。工具结果只保存模型收到的内容：被外发开关挡下的结果只存占位（事件带 `withheld`）。无数据目录或数据库打不开时会话请求返回 `sessions_unavailable`。
 

@@ -182,6 +182,8 @@ type turn struct {
 	exempt []string
 	// submitted is told the ID of a task a tool call queued.
 	submitted func(int64)
+	// present reports whether the client of the run is still there; nil when the run ends with its request.
+	present func() bool
 }
 
 // followable are the tools whose queued task a conversation can wait for.
@@ -209,6 +211,11 @@ func (s *Server) run(ctx context.Context, chat model.ToolCallingChatModel, acces
 	chat, err := chat.WithTools(infos)
 	if err != nil {
 		return err
+	}
+	// What may still run once nobody is watching.
+	unattended := access
+	if t.present != nil {
+		unattended.Registry = access.Registry.ReadOnly()
 	}
 	pageContext, account := t.context, access.Account
 	privacy := ""
@@ -272,8 +279,20 @@ func (s *Server) run(ctx context.Context, chat model.ToolCallingChatModel, acces
 			}
 			var text, seen string
 			var result mcp.Result
-			dataTool := false
+			dataTool, paused := false, false
+			// Decided when the call starts: one already running when the client leaves completes.
+			current := access
+			if t.present != nil && !t.present() {
+				current = unattended
+				_, known := available[name]
+				_, readOnly := current.Registry.Lookup(name)
+				paused = findUITool(name) != nil || known && !readOnly
+			}
 			switch {
+			case paused:
+				result = needsPresence()
+				seen = string(marshalResult(result))
+				text = seen
 			case findUITool(name) != nil:
 				result = s.callUI(ctx, access, t.ui, call, emit)
 				text = t.policy.modelUIResult(result)
@@ -289,7 +308,7 @@ func (s *Server) run(ctx context.Context, chat model.ToolCallingChatModel, acces
 				seen = text
 			default:
 				dataTool = true
-				result = s.call(ctx, access, available, call)
+				result = s.call(ctx, current, available, call)
 				full := marshalResult(result)
 				seen = t.policy.modelToolResult(access.Live, available[name], result, full)
 				text = stash.fit(seen)
@@ -306,10 +325,22 @@ func (s *Server) run(ctx context.Context, chat model.ToolCallingChatModel, acces
 			if err := emit(e); err != nil {
 				return err
 			}
+			if paused {
+				if err := emit(event{Type: "paused", Name: name}); err != nil {
+					return err
+				}
+			}
 			history = append(history, schema.ToolMessage(text, call.ID))
 		}
 	}
 	return errSteps
+}
+
+// needsPresence refuses a step of a run whose client is gone. Nothing is queued: the user asks again.
+func needsPresence() mcp.Result {
+	return mcp.Result{Error: &mcp.ToolError{Code: mcp.CodeForbidden, Stage: "authorization",
+		Reason: "needs you present — reopen the page to continue this step",
+		Next:   "Do not retry. Say which step is left so the user can ask for it again."}}
 }
 
 // storedResult is what may be saved of a result: all of it when the model saw all of it, otherwise only what

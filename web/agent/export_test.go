@@ -2,6 +2,7 @@ package agent
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	"github.com/banbox/banbot/web/agent/session"
@@ -31,4 +32,22 @@ func WatchForTask(ctx context.Context, s *Server, taskID int64) (string, error) 
 // SavedEvents returns the saved log of a conversation of the single development owner.
 func SavedEvents(ctx context.Context, s *Server, id string) ([]session.Event, error) {
 	return s.openStore().Events(ctx, session.Owner{}, id, 0)
+}
+
+// StartRun starts a run a user asked for, as the chat route does. detach is what losing the client does.
+func StartRun(ctx context.Context, s *Server, access Access) (id string, detach func(), err error) {
+	st := s.openStore()
+	sess, err := st.Create(ctx, ownerOf(access), "test", "")
+	if err != nil {
+		return "", nil, err
+	}
+	entry, code := s.pick("")
+	if code != "" {
+		return "", nil, errors.New(code)
+	}
+	r, _, code := s.start(access, sess, entry, opening{text: "go"})
+	if code != "" {
+		return "", nil, errors.New(code)
+	}
+	return sess.ID, func() { r.unattended.Store(true) }, nil
 }

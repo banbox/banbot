@@ -30,6 +30,8 @@ import (
 type writer struct {
 	model.ToolCallingChatModel
 	names []string
+	// hold delays the first reply until it is closed.
+	hold chan struct{}
 
 	mu      sync.Mutex
 	offered []string
@@ -46,6 +48,9 @@ func (w *writer) WithTools(infos []*schema.ToolInfo) (model.ToolCallingChatModel
 }
 
 func (w *writer) Stream(_ context.Context, history []*schema.Message, _ ...model.Option) (*schema.StreamReader[*schema.Message], error) {
+	if w.hold != nil {
+		<-w.hold
+	}
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	if history[len(history)-1].Role == schema.Tool {
@@ -157,6 +162,50 @@ func TestUnattendedRunsCannotUseAnyWriteTool(t *testing.T) {
 			if len(chat.results) != len(writes) {
 				t.Fatalf("results %d, want %d", len(chat.results), len(writes))
 			}
+			detachedRunRefuses(t, registry, writes)
 		})
+	}
+}
+
+// A run the user started loses every write tool once its client is gone, although they were offered.
+func detachedRunRefuses(t *testing.T, registry *mcp.Registry, writes []string) {
+	t.Helper()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	chat := &writer{names: writes, hold: make(chan struct{})}
+	s := agent.NewServer(ctx, &config.Config{})
+	agent.UseModel(s, chat, time.Second, len(writes))
+	s.EnableSessions(t.TempDir(), agent.Background{})
+	defer s.Close()
+	id, detach, err := agent.StartRun(ctx, s, agent.Access{Registry: registry, Level: mcp.Trade})
+	if err != nil {
+		t.Fatal(err)
+	}
+	detach()
+	close(chat.hold)
+	for deadline := time.Now().Add(20 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+		events, err := agent.SavedEvents(ctx, s, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(events) == 0 || events[len(events)-1].Type != "done" {
+			if time.Now().After(deadline) {
+				t.Fatalf("detached run did not finish: %d events", len(events))
+			}
+			continue
+		}
+		var refused, paused int
+		for _, e := range events {
+			switch {
+			case e.Type == "tool_result" && strings.Contains(string(e.Data), "needs you present"):
+				refused++
+			case e.Type == "paused":
+				paused++
+			}
+		}
+		if refused != len(writes) || paused != len(writes) {
+			t.Fatalf("refused %d, paused %d, want %d", refused, paused, len(writes))
+		}
+		return
 	}
 }

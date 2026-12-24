@@ -4,9 +4,12 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
+	"net"
 	"os"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/banbox/banbot/internal/goroutine"
@@ -18,7 +21,8 @@ import (
 )
 
 // Limits of a run that belongs to a stored conversation. Such a run does not depend on the request that
-// started it: it ends by itself, on the cancel route or when the server stops.
+// started it: it ends by itself, on the cancel route or when the server stops. Once the connection that
+// started it is gone, only read tools run.
 const (
 	sessionSteps   = 16
 	sessionCalls   = 32
@@ -52,6 +56,9 @@ type liveRun struct {
 	cancel context.CancelFunc
 	// persist saves events also after the run was cancelled.
 	persist context.Context
+
+	// unattended is set once the client that started the run is gone and is never cleared.
+	unattended atomic.Bool
 
 	mu        sync.Mutex
 	seq       int64
@@ -156,6 +163,19 @@ func (r *liveRun) since(seq int64) ([]logged, bool, <-chan struct{}) {
 	return out, r.done, r.wake
 }
 
+func (r *liveRun) attended() bool { return !r.unattended.Load() }
+
+// watchClient marks the run unattended when the client's connection closes. The response closes the
+// connection, so no further request is read from it.
+func (r *liveRun) watchClient(conn net.Conn) {
+	goroutine.Detached("agent.liveRun.watchClient", func() {
+		if conn.SetReadDeadline(time.Time{}) == nil {
+			_, _ = io.Copy(io.Discard, conn)
+		}
+		r.unattended.Store(true)
+	})
+}
+
 func (r *liveRun) stop() {
 	r.mu.Lock()
 	r.cancelled = true
@@ -223,7 +243,8 @@ func (s *Server) start(access Access, sess session.Session, entry *modelEntry, q
 		h.mu.Unlock()
 		h.wg.Done()
 	}
-	err = st.Touch(ctx, sess.ID, entry.name, entry.policy.bits())
+	// Recorded also when the run is cancelled meanwhile, which then ends as cancelled.
+	err = st.Touch(r.persist, sess.ID, entry.name, entry.policy.bits())
 	if err == nil {
 		_ = r.publish(event{Type: "user", Text: q.text, Kind: q.kind, TaskID: q.taskID, Status: q.status})
 	}
@@ -231,7 +252,7 @@ func (s *Server) start(access Access, sess session.Session, entry *modelEntry, q
 	var exempt []string
 	if err == nil {
 		var events []session.Event
-		events, err = st.Events(ctx, sess.Owner, sess.ID, 0)
+		events, err = st.Events(r.persist, sess.Owner, sess.ID, 0)
 		history, exempt = historyOf(events)
 	}
 	if err != nil {
@@ -244,7 +265,7 @@ func (s *Server) start(access Access, sess session.Session, entry *modelEntry, q
 		defer release()
 		err := s.runGuarded(ctx, entry, access, turn{history: history, exempt: exempt, context: q.page, ui: q.ui,
 			policy: entry.policy, steps: s.sessionSteps, calls: s.sessionCalls, perCall: entry.timeout,
-			submitted: s.submitted(r.persist, st, sess.ID)}, r.publish)
+			submitted: s.submitted(r.persist, st, sess.ID), present: r.attended}, r.publish)
 		r.mu.Lock()
 		cancelled := r.cancelled
 		r.mu.Unlock()

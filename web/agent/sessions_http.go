@@ -161,7 +161,7 @@ func (s *Server) chatSession(c *fiber.Ctx, access Access, req ChatRequest) error
 		}
 		return err
 	}
-	_, seq, code := s.start(access, sess, entry, opening{text: text, page: req.Context, ui: req.UI})
+	r, seq, code := s.start(access, sess, entry, opening{text: text, page: req.Context, ui: req.UI})
 	if code != "" {
 		if req.NewSession {
 			_ = st.Delete(ctx, owner, sess.ID)
@@ -169,7 +169,11 @@ func (s *Server) chatSession(c *fiber.Ctx, access Access, req ChatRequest) error
 		return reply(c, event{Type: "error", Code: code})
 	}
 	sseHeaders(c)
+	c.Context().SetConnectionClose()
+	r.watchClient(c.Context().Conn())
 	c.Context().SetBodyStreamWriter(func(w *bufio.Writer) {
+		// A failed write ends the stream too, so this covers what the connection watch misses.
+		defer r.unattended.Store(true)
 		if writeEvent(w, event{Type: "session", SessionID: sess.ID, Seq: seq}) != nil {
 			return
 		}

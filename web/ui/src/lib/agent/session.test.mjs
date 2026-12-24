@@ -46,3 +46,11 @@ test('an unfinished turn on an idle server is interrupted, a generated question 
 test('markedParts skips offsets outside the text', () => {
 	assert.deepEqual(markedParts('ab', [{ start: 1, end: 9 }]), [{ text: 'ab', unmatched: false }]);
 });
+
+test('a paused step is a notice and leaves the turn open', () => {
+	const log = emptyLog();
+	applyEvent(log, { type: 'user', seq: 1, text: 'save it' });
+	applyEvent(log, { type: 'paused', seq: 2, name: 'save' });
+	assert.ok('notice' in log.entries[1]);
+	assert.equal(log.open, true);
+});

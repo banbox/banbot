@@ -579,3 +579,94 @@ func TestSubmittedTaskIsReportedWhenItFinishes(t *testing.T) {
 		})
 	}
 }
+
+// The client leaves while a write is running: that write completes, no further one starts, reads go on, and
+// coming back runs nothing that was refused.
+func TestWritesStopWhenTheClientLeaves(t *testing.T) {
+	started, release := make(chan struct{}), make(chan struct{})
+	var writes, reads atomic.Int32
+	reg := mcp.NewRegistry("test", "UTC")
+	mcp.RegisterExposed(reg, "save", "Save", mcp.Edit, mcp.ExposeLocal, func(context.Context, struct{}, *mcp.Source) (any, error) {
+		if writes.Add(1) == 1 {
+			close(started)
+			<-release
+		}
+		return "saved", nil
+	})
+	mcp.RegisterExposed(reg, "inspect", "Inspect", mcp.Read, mcp.ExposeLocal, func(context.Context, struct{}, *mcp.Source) (any, error) {
+		reads.Add(1)
+		return "ok", nil
+	})
+	plan := []string{"save", "save", "inspect"}
+	chat := sessionModel(func(_ context.Context, history []*schema.Message) (*schema.StreamReader[*schema.Message], error) {
+		n := 0
+		for _, m := range history {
+			if m.Role == schema.Tool {
+				n++
+			}
+		}
+		if n == len(plan) {
+			return say("finished"), nil
+		}
+		return schema.StreamReaderFromArray([]*schema.Message{{Role: schema.Assistant, ToolCalls: []schema.ToolCall{{
+			ID: fmt.Sprint("c", n), Type: "function", Function: schema.FunctionCall{Name: plan[n], Arguments: "{}"}}}}}), nil
+	})
+	s := newSessionServer(t, t.TempDir(), chat, nil, Background{})
+	app := fiber.New()
+	s.Mount(app, Routes{With: func(h func(*fiber.Ctx, Access) error) fiber.Handler {
+		return func(c *fiber.Ctx) error { return h(c, Access{Registry: reg, Level: mcp.Edit}) }
+	}, Endpoint: func(Access) MCPSettings { return MCPSettings{} }})
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	go func() { _ = app.Listener(ln) }()
+	t.Cleanup(func() { _ = app.Shutdown() })
+
+	rsp, err := http.Post("http://"+ln.Addr().String()+"/agent/chat", "application/json",
+		strings.NewReader(`{"messages":[{"role":"user","content":"go"}],"context":{},"new_session":true}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-started: // the first write runs while the client is attached
+	case <-time.After(10 * time.Second):
+		t.Fatal("the attached run did not write")
+	}
+	var id string
+	s.hub.mu.Lock()
+	for key := range s.hub.runs {
+		id = key
+	}
+	s.hub.mu.Unlock()
+	run := s.activeRun(id)
+	if !run.attended() {
+		t.Fatal("attached run counted as unattended")
+	}
+	_ = rsp.Body.Close()
+	for deadline := time.Now().Add(10 * time.Second); run.attended(); time.Sleep(5 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("disconnect not noticed")
+		}
+	}
+	close(release)
+	_, body := send(t, app, "GET", "/agent/events?session_id="+id, "", "", "")
+	if writes.Load() != 1 || reads.Load() != 1 {
+		t.Fatalf("writes %d, reads %d: %s", writes.Load(), reads.Load(), body)
+	}
+	var results []string
+	for _, block := range strings.Split(body, "\n\n") {
+		if strings.Contains(block, "event: tool_result") {
+			results = append(results, block)
+		}
+	}
+	if len(results) != 3 || !strings.Contains(results[0], "saved") || !strings.Contains(results[1], "needs you present") {
+		t.Fatalf("results: %v", results)
+	}
+	if e, ok := find(frames(t, body), "paused"); !ok || e.Name != "save" {
+		t.Fatalf("pause not recorded: %s", body)
+	}
+	if _, ok := find(frames(t, body), "done"); !ok || writes.Load() != 1 {
+		t.Fatalf("after coming back: writes %d: %s", writes.Load(), body)
+	}
+}

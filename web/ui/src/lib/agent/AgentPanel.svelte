@@ -435,6 +435,7 @@
 	}
 
 	function noticeText(event: AgentEvent) {
+		if (event.type === 'paused') return m.agt_note_paused({ tool: event.name ?? '' });
 		if (event.type === 'notice') return m.agt_note_skipped({ reason: label(event.code ?? '') });
 		if (event.kind === 'daily') return m.agt_note_daily();
 		return m.agt_note_followup({ id: String(event.task_id ?? ''), status: event.status ?? '' });
