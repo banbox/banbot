@@ -415,6 +415,7 @@
 
 - 每个运行时为本账户开一个 `signal.RuleHost`（目录 `<脚本目录>/signal/rules/<账户>/`：`host.json`、`state/`、`kv/`、`ledger/`、`events*.jsonl`），与本地脚本运行器分开，不进脚本注册表。接口为 `PUT/GET /api/bot/rules`、`GET /api/bot/rules/events?after=&limit=`、`POST /api/bot/rules/replay`、`POST /api/bot/rules/kill`（`web/live/safeguard/rules_api.go`，JSON 见 `script/signal/botapi.go`），不是 Agent 工具。
 - `PUT` 是完整期望集：源码须编译通过且 `meta.name`、哈希与声明一致；每条规则至多 20 个品种；含 `trade` 的规则须有 `expires_ms`（至多 30 天）且非 dry_run 时须 `confirmed`。不合格的规则在返回里标 `error`，其余照常运行。移除规则不删除其状态。过期规则停止触发。
+- 超时但未用 CPU 的调用不计失败，该豁免有上限（见 `script/README.md`“超时分责”）。
 - 连续 5 次运行失败自动停用该版本（事件 `auto_disabled`，哈希变化后解除，不回滚版本）。
 - `kill` 持久置位：规则继续求值与通知，但一切交易动作与止损守卫暂停，不动已有持仓；只有带 `resume:true` 的 `PUT` 解除。进程熔断 `core.KillSwitch` 同样生效。
 - 事件日志只追加，序号单调且跨重启（空日志从当前毫秒时间起号），单文件约 5MB、保留 3 段。种类：`notice/submitted/blocked/failed/would_enter/would_exit/would_set_stop/auto_disabled/state`；同类拒绝与失败 10 分钟内只记一次，止损事件仅在移动 ≥0.1% 时记。

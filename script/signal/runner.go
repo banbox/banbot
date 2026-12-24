@@ -179,6 +179,7 @@ type entry struct {
 	runs, failures, skipped, dropped atomic.Int64
 	notices, suppressed              atomic.Int64
 	starved                          atomic.Int64 // calls in a row the host had no time for
+	exempt                           exemption    // bounds the calls not counted against the script; guarded by statMu
 	intents, blocked                 atomic.Int64
 	statMu                           sync.Mutex
 	lastRunMS                        int64
@@ -196,6 +197,8 @@ type Runner struct {
 	sem    chan struct{}
 	thr    *throttle
 	wg     sync.WaitGroup
+	// completed counts the calls of all rules that ran to the end
+	completed atomic.Int64
 
 	mu      sync.Mutex
 	entries map[string]*entry
@@ -907,11 +910,19 @@ func (r *Runner) exec(e *entry, j job) {
 	if err != nil {
 		r.handleFailure(e, spec, j, err)
 	} else {
-		e.starved.Store(0)
-		e.runs.Add(1)
-		if r.opt.Failures != nil {
-			r.opt.Failures.ReportSuccess(spec.ID, spec.Hash)
-		}
+		r.succeeded(e, spec)
+	}
+}
+
+func (r *Runner) succeeded(e *entry, spec *Spec) {
+	r.completed.Add(1)
+	e.starved.Store(0)
+	e.statMu.Lock()
+	e.exempt = exemption{}
+	e.statMu.Unlock()
+	e.runs.Add(1)
+	if r.opt.Failures != nil {
+		r.opt.Failures.ReportSuccess(spec.ID, spec.Hash)
 	}
 }
 
@@ -1097,7 +1108,7 @@ func (r *Runner) handleFailure(e *entry, spec *Spec, j job, err error) {
 	if e.ctx.Err() != nil {
 		return // removed or stopping
 	}
-	if se != nil && se.Starved {
+	if se != nil && se.Starved && !r.runaway(e, se) {
 		r.noteStarved(e, spec, j, se)
 		return
 	}
@@ -1122,6 +1133,37 @@ func (r *Runner) handleFailure(e *entry, spec *Spec, j job, err error) {
 
 // starvedLimit is how many calls in a row may be skipped before a protecting rule says that it is not watching.
 const starvedLimit = 5
+
+// The bounds of the starvation exemption. A script is slow after all when, since its last completed call within
+// starvedWindow, its skipped calls used starvedCPUBudgets times one call's budget on the CPU (on a starved host a
+// script gets next to none), or it was skipped more than starvedPeerLimit times while the other scripts of this
+// runner completed at least that many calls (a call that waits for ever holds the host, not the other way round).
+const (
+	starvedWindow     = time.Hour
+	starvedCPUBudgets = 3
+	starvedPeerLimit  = 10
+)
+
+type exemption struct {
+	since, peers int64 // clock ms of the first skipped call; calls the runner had completed then
+	count        int
+	cpu          time.Duration
+}
+
+// runaway books a skipped call and reports whether the script has used up its exemption. It stays used up until a
+// call completes or the window passes.
+func (r *Runner) runaway(e *entry, se *script.ScriptError) bool {
+	now, completed := r.opt.Clock(), r.completed.Load()
+	e.statMu.Lock()
+	defer e.statMu.Unlock()
+	x := &e.exempt
+	if x.count == 0 || now-x.since > starvedWindow.Milliseconds() {
+		*x = exemption{since: now, peers: completed}
+	}
+	x.count++
+	x.cpu += se.CPU
+	return se.Budget > 0 && x.cpu >= starvedCPUBudgets*se.Budget || x.count > starvedPeerLimit && completed-x.peers >= starvedPeerLimit
+}
 
 // noteStarved records a call that ran out of time without using it: the host, not the script. It never counts
 // toward auto-disable; a protecting rule that keeps being skipped tells its owner, once per episode.

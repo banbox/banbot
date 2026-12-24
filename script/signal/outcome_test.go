@@ -136,10 +136,15 @@ func TestStarvedCallsDoNotDisableARule(t *testing.T) {
 func TestASlowScriptIsStillDisabled(t *testing.T) {
 	e := newEnv(t, func(e *env) { e.timeout = 40 * time.Millisecond })
 	e.one("spin", `function onTick(ctx){ for(;;){} }`, nil)
-	for i := 0; i < 4; i++ {
-		e.step(61_000, 1)
+	// on a loaded host the first calls may get too little CPU to be told apart from waiting ones: they are skipped
+	// until their CPU time adds up, and then count
+	for i := 0; i < 60 && e.count(signal.EventAutoDisabled) == 0; i++ {
+		before := e.calls()
+		e.clk.Add(61_000) // not step: the removed rule takes its counts with it
+		e.h.Tick()
+		wait(t, "the call", func() bool { return e.calls() > before || e.count(signal.EventAutoDisabled) == 1 })
+		time.Sleep(5 * time.Millisecond)
 	}
-	e.step(61_000, 0) // the fifth removes the rule
 	wait(t, "auto disable", func() bool { return e.count(signal.EventAutoDisabled) == 1 })
 }
 

@@ -329,6 +329,10 @@ type ScriptError struct {
 	// Starved marks a timeout in which the script used less than half its budget on the CPU: the host was too busy
 	// or a read too slow. It says nothing against the script.
 	Starved bool `json:"starved,omitempty"`
+	// CPU is what a timed-out call used on its thread and Budget what it was allowed; a host bounds the Starved
+	// exemption with them.
+	CPU    time.Duration `json:"-"`
+	Budget time.Duration `json:"-"`
 }
 
 func (e *ScriptError) Error() string { return e.Kind + ": " + e.Message }

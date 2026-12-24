@@ -293,6 +293,14 @@ func wait(t *testing.T, what string, cond func() bool) {
 	}
 }
 
+// calls is how many calls of the live rules ended, whatever their outcome.
+func (e *env) calls() (n int64) {
+	for _, st := range e.h.Status() {
+		n += st.Runs + st.Failures + st.Skipped
+	}
+	return n
+}
+
 // step moves the clock, ticks and waits for n more calls to finish.
 func (e *env) step(ms int64, n int64) {
 	e.t.Helper()

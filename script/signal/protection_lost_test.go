@@ -61,9 +61,11 @@ func TestProtectionLossIsExplicit(t *testing.T) {
 	t.Run("auto disabled", func(t *testing.T) {
 		e := newEnv(t)
 		e.one("p", `function onTick(ctx){ throw new Error('boom') }`, nil)
-		for i := 0; i < 5; i++ {
+		for i := 0; i < 4; i++ {
 			e.step(61_000, 1)
 		}
+		e.clk.Add(61_000) // the fifth removes the rule, and its run count with it
+		e.h.Tick()
 		lost(e, "auto_disabled", false)
 	})
 }
