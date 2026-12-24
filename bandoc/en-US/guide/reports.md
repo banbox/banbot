@@ -207,6 +207,7 @@ The result directory of a time-series backtest contains:
 | `orders.csv` | One row per order with the columns `sid, symbol, timeframe, direction, leverage, entAt, entTag, entPrice, entAmount, entCost, entFee, exitAt, exitTag, exitPrice, exitAmount, exitGot, exitFee, maxPftRate, maxDrawDown, profitRate, profit, strategy, funding`; amounts are in the order's settlement currency. Values are written verbatim for programs to read, with no formula escaping: open the file in spreadsheet software with care (a tag or name starting with `=`, `+`, `-` or `@` may be read as a formula), or use the export of the web UI, which escapes |
 | `orders.gob` | Binary dump of the orders |
 | `run_card.json` | What the run used, what it assumed and how sensitive the result is, see [run card](#run_card) |
+| `advice.json` | Only with `ai_advice.mode: replay`: source and coverage of the recording, entries passed, shrunk and refused, see [AI advice](./ai_advice.md#replay_report) |
 | `assets.html`, `enters.html` | Asset curve and entry distribution charts |
 | `config.yml` | Desensitized configuration of the run |
 | `out.log` | Run log and text report |

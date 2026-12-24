@@ -874,6 +874,7 @@ The tables below are generated from the configuration struct tags (`config/types
 | `entry_gate` | map |  |  | Startup state of the account entry gate of every execution account (see POST /api/bot/open_gate). |
 | `signal_push` | map |  |  | Push filled live order legs to a bansite signal (copy trading); only for live env prod/test. |
 | `llm_models` | map |  |  | LLM model definitions (name, extend, api_type, api_key, base_url ...). |
+| `ai_advice` | map |  |  | Experimental: a model may pass, shrink or block new entries of a paper account, and a recording of its decisions can be replayed in a backtest. Missing = off. |
 
 #### `markets.<label>`
 

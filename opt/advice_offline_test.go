@@ -42,13 +42,12 @@ import (
 // history provider and the report from memory.
 
 const (
-	offTF     = "1h"
-	offTFMS   = int64(3600 * 1000)
-	offStart  = int64(1_704_067_200_000) // 2024-01-01 00:00:00 UTC
-	offWarm   = 200
-	offBars   = 1500
-	offEnd    = offStart + offBars*offTFMS
-	offMarket = "test_linear"
+	offTF    = "1h"
+	offTFMS  = int64(3600 * 1000)
+	offStart = int64(1_704_067_200_000) // 2024-01-01 00:00:00 UTC
+	offWarm  = 200
+	offBars  = 1500
+	offEnd   = offStart + offBars*offTFMS
 )
 
 var offSymbols = []string{"BTC/USDT:USDT", "ETH/USDT:USDT", "SOL/USDT:USDT"}

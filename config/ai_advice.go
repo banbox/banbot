@@ -1,0 +1,252 @@
+package config
+
+import (
+	"fmt"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/banbox/banbot/core"
+)
+
+// Modes of ai_advice.
+const (
+	AdviceOff    = "off"
+	AdviceShadow = "shadow" // recorded, never applied
+	AdvicePaper  = "paper"  // applied to a paper account
+	AdviceReplay = "replay" // backtest: a recording is applied
+)
+
+// Sources of the market posture.
+const (
+	PostureOff     = "off"
+	PostureBuiltin = "builtin"
+	PosturePush    = "push"
+)
+
+// What a replay does with an entry at a time the recording does not cover.
+const (
+	AdviceMissError = "error"
+	AdviceMissBlock = "block"
+)
+
+const (
+	defaultPostureEvery = time.Hour
+	minPostureEvery     = 5 * time.Minute
+	defaultPostureTTL   = 2 * time.Hour
+)
+
+// AIAdviceConfig is the experimental ai_advice section: a model judges whether new positions may be opened, code
+// decides, and the judgement can only pass, shrink or block an entry. A missing section is mode off.
+type AIAdviceConfig struct {
+	Mode             string          `yaml:"mode,omitempty" mapstructure:"mode" schema:"default=off enum=off|shadow|paper|replay" doc:"off; shadow records decisions without applying them; paper applies them to a dry_run account; replay applies a recording in a backtest. Only off is accepted with env prod or test." doc_zh:"off 关闭；shadow 只记录不生效；paper 在 dry_run 账户生效；replay 在回测中按录制生效。env 为 prod 或 test 时只接受 off"`
+	Model            string          `yaml:"model,omitempty" mapstructure:"model" doc:"Entry name of llm_models that answers; not used by replay or by pushed postures." doc_zh:"作答模型在 llm_models 中的条目名；replay 与推送姿态不需要"`
+	Policies         []string        `yaml:"policies,omitempty,flow" mapstructure:"policies" doc:"run_policy names it applies to (name, name_2 ... when a name repeats); empty = all." doc_zh:"生效的 run_policy 名（同名策略为 name、name_2 ……）；为空表示全部"`
+	Posture          AIAdvicePosture `yaml:"posture,omitempty" mapstructure:"posture" doc:"Market posture: which sides may be opened and at what fraction of the size." doc_zh:"市场姿态：允许开哪个方向、按多大比例开仓"`
+	Review           AIAdviceReview  `yaml:"review,omitempty" mapstructure:"review" doc:"Per-order review. Not supported yet: any value is refused." doc_zh:"逐单复核。尚不支持，设置任何值都会报错"`
+	Budget           AIAdviceBudget  `yaml:"budget,omitempty" mapstructure:"budget" doc:"Limits of one UTC day; nothing is asked once one is reached." doc_zh:"每个 UTC 日的用量上限，任一项用完后不再提问"`
+	ShareAccountData bool            `yaml:"share_account_data,omitempty" mapstructure:"share_account_data" doc:"true sends account amounts to the model; false (default) only ratios." doc_zh:"true 时把账户金额发给模型；默认 false，只发送比例"`
+	Replay           AIAdviceReplay  `yaml:"replay,omitempty" mapstructure:"replay" doc:"Recording applied by mode replay." doc_zh:"replay 模式使用的录制"`
+}
+
+type AIAdvicePosture struct {
+	Source string `yaml:"source,omitempty" mapstructure:"source" schema:"default=builtin enum=off|builtin|push" doc:"builtin asks the model on a timer; push accepts postures computed outside; off has none." doc_zh:"builtin 定时询问模型；push 接收外部推送的姿态；off 不使用"`
+	Every  string `yaml:"every,omitempty" mapstructure:"every" schema:"default=1h" doc:"Interval of the builtin posture, at least 5m." doc_zh:"builtin 姿态的询问间隔，最小 5m"`
+	TTL    string `yaml:"ttl,omitempty" mapstructure:"ttl" schema:"default=2h" doc:"Validity of a posture; without a valid one nothing new is opened." doc_zh:"姿态有效期；没有有效姿态时不开新仓"`
+}
+
+type AIAdviceReview struct {
+	Entries    bool   `yaml:"entries,omitempty" mapstructure:"entries" doc:"Review every entry. Not supported yet." doc_zh:"逐笔复核开仓。尚不支持"`
+	ExitsEvery string `yaml:"exits_every,omitempty" mapstructure:"exits_every" doc:"Interval of reviewing open positions, e.g. 4h. Not supported yet." doc_zh:"复核持仓的间隔，如 4h。尚不支持"`
+	Deadline   string `yaml:"deadline,omitempty" mapstructure:"deadline" doc:"Longest wait for an answer, at most 60s. Not supported yet." doc_zh:"等待回答的最长时间，上限 60s。尚不支持"`
+}
+
+type AIAdviceBudget struct {
+	CallsPerDay  int     `yaml:"calls_per_day,omitempty" mapstructure:"calls_per_day" schema:"default=200 min=0" doc:"Model calls per day." doc_zh:"每日模型调用次数上限"`
+	TokensPerDay int64   `yaml:"tokens_per_day,omitempty" mapstructure:"tokens_per_day" schema:"default=300000 min=0" doc:"Input and output tokens per day." doc_zh:"每日输入与输出 token 上限"`
+	USDPerDay    float64 `yaml:"usd_per_day,omitempty" mapstructure:"usd_per_day" schema:"min=0" doc:"Cost per day in USD, 0 = no limit; needs price_in and price_out of the model entry." doc_zh:"每日美元费用上限，0 为不限；需要模型条目配置 price_in 与 price_out"`
+}
+
+type AIAdviceReplay struct {
+	File   string `yaml:"file,omitempty" mapstructure:"file" doc:"Exported recording (JSONL); $ or @ stands for the data directory." doc_zh:"导出的录制文件（JSONL）；以 $ 或 @ 开头表示数据目录"`
+	OnMiss string `yaml:"on_miss,omitempty" mapstructure:"on_miss" schema:"default=error enum=error|block" doc:"An entry at a time the recording does not cover: error fails the backtest, block skips the entry and flags the report." doc_zh:"开仓时刻不在录制范围内时：error 使回测失败，block 跳过该笔并在报告中标记"`
+}
+
+// AdviceMode is the mode of ai_advice, AdviceOff when the section is missing.
+func (c *Config) AdviceMode() string {
+	if c == nil || c.AIAdvice == nil || c.AIAdvice.Mode == "" {
+		return AdviceOff
+	}
+	return c.AIAdvice.Mode
+}
+
+// PostureSource is posture.source with its default.
+func (a *AIAdviceConfig) PostureSource() string {
+	if a.Posture.Source == "" {
+		return PostureBuiltin
+	}
+	return a.Posture.Source
+}
+
+// PostureTimes returns the interval and the validity of a posture with their defaults.
+func (a *AIAdviceConfig) PostureTimes() (every, ttl time.Duration, err error) {
+	if every, err = adviceDuration("posture.every", a.Posture.Every, defaultPostureEvery); err != nil {
+		return 0, 0, err
+	}
+	if every < minPostureEvery {
+		return 0, 0, adviceIssue(CodeBelowMin, "posture.every", "must be at least %s", minPostureEvery)
+	}
+	if ttl, err = adviceDuration("posture.ttl", a.Posture.TTL, defaultPostureTTL); err != nil {
+		return 0, 0, err
+	}
+	return every, ttl, nil
+}
+
+// MissAction is replay.on_miss with its default.
+func (a *AIAdviceConfig) MissAction() string {
+	if a.Replay.OnMiss == "" {
+		return AdviceMissError
+	}
+	return a.Replay.OnMiss
+}
+
+// AppliesTo reports whether the section covers a run_policy (RunPolicyConfig.ID).
+func (a *AIAdviceConfig) AppliesTo(policy string) bool {
+	return len(a.Policies) == 0 || slices.Contains(a.Policies, policy)
+}
+
+func adviceIssue(code, key, format string, args ...any) *Issue {
+	return NewIssue(code, "ai_advice."+key, "ai_advice."+key+": "+format, args...)
+}
+
+func adviceDuration(key, text string, fallback time.Duration) (time.Duration, error) {
+	if text == "" {
+		return fallback, nil
+	}
+	d, err := time.ParseDuration(text)
+	if err != nil || d <= 0 {
+		return 0, adviceIssue(CodeInvalidValue, key, "%q is not a duration such as 90m or 2h", text)
+	}
+	return d, nil
+}
+
+// validateAdvice checks what the ai_advice section says by itself. A missing section and mode off always pass.
+func (c *Config) validateAdvice() error {
+	mode := c.AdviceMode()
+	if mode == AdviceOff {
+		return nil
+	}
+	a := c.AIAdvice
+	if !slices.Contains([]string{AdviceShadow, AdvicePaper, AdviceReplay}, mode) {
+		return adviceIssue(CodeEnumInvalid, "mode", "must be off, shadow, paper or replay, got %q", mode)
+	}
+	if a.Review != (AIAdviceReview{}) {
+		return adviceIssue(CodeInvalidValue, "review", "reviewing single orders is not supported yet, remove the section")
+	}
+	if len(c.Policies) > 0 && len(c.TimeSeriesPolicies()) == 0 {
+		return adviceIssue(CodeInvalidValue, "mode", "only time_series policies take advice, this configuration has none")
+	}
+	if mode == AdviceReplay {
+		if strings.TrimSpace(a.Replay.File) == "" {
+			return adviceIssue(CodeRequired, "replay.file", "mode replay needs the exported recording")
+		}
+		return nil
+	}
+	_, _, err := a.PostureTimes()
+	return err
+}
+
+// ValidateAdvicePolicies refuses a name in ai_advice.policies that is no policy of the run: a misspelt one would
+// leave the policy it means without advice and nobody would notice.
+func (c *Config) ValidateAdvicePolicies() error {
+	if c.AdviceMode() == AdviceOff {
+		return nil
+	}
+	known := map[string]bool{}
+	counts := map[string]int{}
+	for _, p := range c.TimeSeriesPolicies() {
+		counts[p.Name]++
+		id := p.Name
+		if n := counts[p.Name]; n > 1 {
+			id = fmt.Sprintf("%s_%d", p.Name, n)
+		}
+		known[id] = true
+	}
+	for i, name := range c.AIAdvice.Policies {
+		if !known[name] {
+			return adviceIssue(CodeInvalidValue, fmt.Sprintf("policies[%d]", i), "%q is no time_series run_policy of this configuration", name)
+		}
+	}
+	return nil
+}
+
+// ValidateAdviceReplay is the start-up check of a backtest that replays a recording.
+func (c *Config) ValidateAdviceReplay() error {
+	if err := c.validateAdvice(); err != nil {
+		return err
+	}
+	if c.RelaySimUnFinish {
+		// the relayed orders come from a nested run whose entries the report would not count
+		return adviceIssue(CodeInvalidValue, "mode", "replay cannot be combined with relay_sim_unfinish")
+	}
+	return c.ValidateAdvicePolicies()
+}
+
+// ValidateAdviceLive is the start-up check of a trading run. Only a dry_run may use ai_advice, and what it needs
+// must be there: a run never starts with the advice silently missing. A missing section and mode off always pass.
+func (c *Config) ValidateAdviceLive() error {
+	if err := c.validateAdviceLive(); err != nil || c.AdviceMode() == AdviceOff {
+		return err
+	}
+	// Nothing binds an advice port to a trading run (engine.State.SetAdvicePort), so the section would do nothing.
+	return adviceIssue(CodeInvalidValue, "mode", "%s is not supported in a trading run yet, use off; a backtest accepts replay", c.AdviceMode())
+}
+
+func (c *Config) validateAdviceLive() error {
+	mode := c.AdviceMode()
+	if mode == AdviceOff {
+		return nil
+	}
+	if c.Env == core.RunEnvProd || c.Env == core.RunEnvTest {
+		return adviceIssue(CodeInvalidValue, "mode", "%s is refused with env %s: ai_advice is experimental and never trades a real or testnet account, use off or env dry_run", mode, c.Env)
+	}
+	if mode == AdviceReplay {
+		return adviceIssue(CodeInvalidValue, "mode", "replay is for backtests only")
+	}
+	if err := c.validateAdvice(); err != nil {
+		return err
+	}
+	if err := c.ValidateAdvicePolicies(); err != nil {
+		return err
+	}
+	switch c.AIAdvice.PostureSource() {
+	case PosturePush:
+		return nil
+	case PostureOff:
+		return adviceIssue(CodeInvalidValue, "posture.source", "off leaves nothing to decide, set mode: off instead")
+	}
+	return c.validateAdviceModel()
+}
+
+// validateAdviceModel checks that the model entry can be asked.
+func (c *Config) validateAdviceModel() error {
+	a := c.AIAdvice
+	if a.Model == "" {
+		return adviceIssue(CodeRequired, "model", "name the llm_models entry that answers")
+	}
+	model, err := c.GetLLMModel(a.Model)
+	if err != nil || model == nil {
+		return adviceIssue(CodeInvalidValue, "model", "llm_models has no entry %q", a.Model)
+	}
+	// an OpenAI-compatible endpoint of one's own may need no key; every other provider does
+	keyless := (model.APIType == "" || model.APIType == "openai") && model.BaseURL != ""
+	if model.APIKey == "" && !keyless {
+		return adviceIssue(CodeRequired, "model", "llm_models.%s has no api_key", a.Model)
+	}
+	if a.Budget.USDPerDay > 0 && !(positive(model.PriceIn) && positive(model.PriceOut)) {
+		return adviceIssue(CodeRequired, "budget.usd_per_day", "needs price_in and price_out of llm_models.%s", a.Model)
+	}
+	return nil
+}
+
+func positive(v *float64) bool { return v != nil && *v > 0 }

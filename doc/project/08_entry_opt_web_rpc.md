@@ -139,6 +139,7 @@
 | `result_files.go` | `printBtResult`、`dumpBtFiles`、`dumpDetail`、`DumpCharts`、订单 CSV 入口 `DumpOrdersCSV`。 |
 | `curves.go`、`report_deps.go` | 累计利润曲线、订单权益曲线、`calcBtResultWithDeps`（由订单重算报告）、`CalcPairStats`；`ReportDeps`（报告对运行时的依赖视图）。 |
 | `runcard.go` | 运行卡取数：`BackTest.RunContext` 在 `printBtResult` 之后调用 `writeRunCard`（`buildRunCard` 只读结果、订单与 `OutDir` 内的策略副本；失败只记警告），见「回测运行卡」。 |
+| `advice_replay.go` | `ai_advice.mode: replay` 的回测侧：读取录制、绑定建议闸门、写 `advice.json`，见「AI 决策回放」。 |
 | `reports_day.go` | 报表的交易日与基础货币辅助：`ReportDeps.instrumentOf/orderCalendars`（按订单 sid 取品种与日历）、`ReportDeps.baseConv`（→ `biz.RuntimeDeps.BaseConv`）、`orderBaseRate`、`reportDayCloses/fillDayCloses`（按交易日网格取各品种日收盘并前向填充）。规则见「报表的交易日与基础货币」。 |
 | `equity_replay.go` | 离线权益重放 `ReplayEquity`，见「离线权益重放」。 |
 | `tool_compare_orders.go` | 订单对比 `CompareExgBTOrders`：在回测品种所属市场的交易场所上对比，市场无经纪场所时返回错误。 |
@@ -167,6 +168,11 @@
 - `orders.csv` 是供程序读取的产物，品种、标签、策略名等按原值写出，不做电子表格公式转义（`TestOrdersCSVWritesTextVerbatim`）；用电子表格打开需留意，或改用界面的导出（`web/ui/src/lib/results/research.ts:csvCell` 会转义）。
 - **回测运行卡** `run_card.json`（`schema_version` 1，只由 `ModeFull` 的时序回测写出，因子/混合回测没有）：引擎版本与 `BtFeatureLevel`、策略源码哈希（`strat_*` 副本内的 `.go`，缺快照给 `reason`）、`config_hash`（`SnapshotYAML` 即 `config.yml` 的字节）、运行区间与品种集合哈希（`Scope:Symbol`，不含 K 线数值）、费用/滑点/延迟/资金费假设、确定性等级（`ordered`/`strict`，`data_pinned` 恒 false）、失真警告代码、主要指标，以及稳健性块。不含时间戳、路径和耗时，同输入字节相同。稳健性：`dailyReturns` 年化夏普的循环区块自助法 90% 区间（`pkg/stats/bootstrap.go`，1000 次、种子 42、块长 `round(n^(1/3))`、少于 60 天省略）；零成本对照（已实现利润加回手续费与资金费净支出）；剔除盈利最大的 1/3 个品种与 5 笔订单后的利润。后两项是标记 `estimate` 的加减估算，不重跑；爆仓、缺汇率、样本不足时只给 `reason`。定义见 `bandoc/zh-CN/guide/reports.md#run_card`。
 - 运行卡读取：`web/workspace/report/runcard.go:LoadRunCard`（仅常规文件、≤1 MiB、已知 `schema_version`），`Service.Detail` 以 `run_card` 字段带给 `bt_detail` 与 MCP `get_backtest_summary`；时序回测详情总览用 `web/ui/src/lib/results/RunCard.svelte` 展示。
+- **AI 决策回放**（`opt/advice_replay.go`）：`newBackTestLite` 末尾的 `bindAdvice` 在 `ai_advice.mode: replay` 时用 `advice.LoadReplay` 读录制并 `SetAdvicePort`（见 [04](04_strategy_runtime.md)「建议闸门」），读取失败经 `setRunError` 使回测不启动；其他模式不绑定任何东西。回放按决策时刻 `job.NowMS()` 查 `Replay.PostureAt`，录制的影子、模拟与推送姿态都按生效处理。
+  - 覆盖范围按 policy × 品种计算：从首条姿态可见（或首次失败提问）到最后一条到期。范围内没有有效姿态是录制时的真实缺口，拒绝开仓（`advice_stale`）；范围外是缺失：`on_miss: error`（默认）经 `setRunError` 使回测失败，错误给出覆盖范围与首个缺失时刻；`block` 以 `advice_miss` 拒绝并计数。`StratJob.Facts().Advice()` 在范围外的读取同样算缺失。
+  - `finishAdvice` 在 `Collect` 之后写 `advice.json`（仅 `ModeFull`；键为 snake_case：录制文件名与哈希、模型、命中/缺失/放行/缩小/拒绝计数、按原因计数、`first_miss_ms`、`before_model_cutoff`、录制时延分布）。时延只报告，不加到成交上。`before_model_cutoff` 仅在录制用到的模型条目配置了 `knowledge_cutoff` 时出现，为真表示回放区间早于该日期。
+  - 失真警告：有缺失时 `ADVICE_REPLAY_PARTIAL`（high）；`shadow`/`paper` 配置的回测报 `ADVICE_NOT_APPLIED`（low），结果与 `off` 相同。`REJECT_HEAVY` 不计 `advice_` 开头的拒绝。
+  - 回归：`opt/advice_offline_test.go` 用内存数据库替身和固定行情跑完整回测，`TestBacktestUnchangedWithoutAdvice` 把三个示例策略的 `orders.csv` 与权益同 `opt/testdata/advice_off` 比对（arm64 逐字节，其他架构按 `opt/repro` 容差；有意改变成交时 `UPDATE_ADVICE_BASELINE=1` 重录）；`advice_replay_test.go` 用真实引擎生成录制再回放。
 - 报告曲线的 K 线查询上界为 `TimeRange.EndMS`（`ReportDeps.replayQueryEndMS`）：曲线仍覆盖到订单末尾，沿用窗口内最后收盘价。
 - 并发：5 分钟状态转储（`cronDumpBtStatus` 定时 goroutine）与喂入 goroutine 的 `logState`/`applyLiquidation`/`Collect` 由 `BTResult.stateMu` 串行。
 

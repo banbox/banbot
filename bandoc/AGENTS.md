@@ -37,6 +37,7 @@ BanBot文档项目旨在为BanBot量化交易机器人的用户和开发者提�
 - cli_json.md: CLI 机器可读输出契约：`--json` 信封、`tool validate-config` 问题列表、`tool config-upgrade` 与 `tool migrate-strategy` 报告、`tool db-migrate` 计划、`version`、`tool factor-analysis` 单因子分析、目录与覆盖查询、行情与参考数据读取、离线目录、导出与导入工具、JSON 行进度、致命错误行与退出码表。
 - dashboard_api.md: 实盘 Dashboard 的登录、余额、账户快照与统计接口载荷：`schema_version` 版本规则、各接口字段表、golden 测试位置。
 - backtest.md: 回测指南：回测引擎特点、运行方式与结果解读。
+- ai_advice.md: AI 建议（实验）：`ai_advice` 段的概念与限制、开仓闸门规则、回测回放步骤与 `advice.json`。
 - configuration.md: 详细介绍了 `banbot` 的 `yaml` 配置文件结构和所有可用选项。
 - custom_data.md: 自定义时序数据：K线之外的资金费率、持仓量、指标等数据的存储与策略消费。
 - execution.md: 共享账户与 Hub：时序、因子及混合策略的默认实时入口、账户账本与净额下单。

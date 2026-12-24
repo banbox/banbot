@@ -1,0 +1,144 @@
+package config
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/banbox/banbot/core"
+)
+
+func adviceConfig(change func(*Config)) *Config {
+	price := 3.0
+	c := &Config{Env: core.RunEnvDryRun, Policies: []*RunPolicyConfig{{Name: "a", Engine: EngineTimeSeries}, {Name: "a", Engine: EngineTimeSeries}},
+		LLMModels: map[string]*LLMModelConfig{
+			"claude": {APIType: "anthropic", APIKey: "k", PriceIn: &price, PriceOut: &price},
+			"nokey":  {APIType: "anthropic"}, "local": {BaseURL: "http://127.0.0.1:1/v1"},
+		},
+		AIAdvice: &AIAdviceConfig{Mode: AdvicePaper, Model: "claude"}}
+	if change != nil {
+		change(c)
+	}
+	return c
+}
+
+// A configuration that does not switch ai_advice on passes both start-up hooks whatever else it holds.
+func TestAdviceOffNeverFails(t *testing.T) {
+	junk := &AIAdviceConfig{Mode: AdviceOff, Model: "none", Policies: []string{"none"}, Posture: AIAdvicePosture{Every: "soon", TTL: "x"},
+		Review: AIAdviceReview{Entries: true}, Budget: AIAdviceBudget{USDPerDay: 5}}
+	for _, env := range []string{"", core.RunEnvProd, core.RunEnvTest, core.RunEnvDryRun} {
+		for _, section := range []*AIAdviceConfig{nil, {}, {Mode: AdviceOff}, junk} {
+			c := &Config{Env: env, AIAdvice: section}
+			if c.AdviceMode() != AdviceOff {
+				t.Fatalf("mode %s", c.AdviceMode())
+			}
+			for name, check := range map[string]func() error{"sections": c.validateSections, "live": c.ValidateAdviceLive, "policies": c.ValidateAdvicePolicies} {
+				if err := check(); err != nil {
+					t.Errorf("env %q, %+v, %s: %v", env, section, name, err)
+				}
+			}
+		}
+	}
+	files, err := filepath.Glob("testdata/upgrade/golden/*.yml")
+	if err != nil || len(files) == 0 {
+		t.Fatal("no sample configurations", err)
+	}
+	for _, file := range append(files, "../doc/config.yml") {
+		data, err := os.ReadFile(file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		spec, loadErr := ParseSpec(data, file, EnvPolicy{})
+		if loadErr != nil {
+			continue // a sample that needs its environment
+		}
+		c := spec.View()
+		if c.AIAdvice != nil || c.ValidateAdviceLive() != nil {
+			t.Errorf("%s: %+v %v", file, c.AIAdvice, c.ValidateAdviceLive())
+		}
+		if out, err := c.SnapshotYAML(); err != nil || strings.Contains(string(out), "ai_advice") {
+			t.Errorf("%s: the section shows up in the snapshot (%v)", file, err)
+		}
+	}
+}
+
+func TestValidateAdviceLive(t *testing.T) {
+	for _, tc := range []struct {
+		name, want string // want "" = everything is there
+		change     func(*Config)
+	}{
+		{"complete", "", nil},
+		{"shadow", "", func(c *Config) { c.AIAdvice.Mode = AdviceShadow }},
+		{"env omitted is dry_run", "", func(c *Config) { c.Env = "" }},
+		{"second policy", "", func(c *Config) { c.AIAdvice.Policies = []string{"a_2"} }},
+		{"pushed postures need no model", "", func(c *Config) { c.AIAdvice.Model, c.AIAdvice.Posture.Source = "", PosturePush }},
+		{"local endpoint without a key", "", func(c *Config) { c.AIAdvice.Model = "local" }},
+		{"cost limit", "", func(c *Config) { c.AIAdvice.Budget.USDPerDay = 1 }},
+		{"prod", "env prod", func(c *Config) { c.Env = core.RunEnvProd }},
+		{"prod shadow", "env prod", func(c *Config) { c.Env, c.AIAdvice.Mode = core.RunEnvProd, AdviceShadow }},
+		{"prod replay", "env prod", func(c *Config) { c.Env, c.AIAdvice.Mode = core.RunEnvProd, AdviceReplay }},
+		{"testnet", "env test", func(c *Config) { c.Env = core.RunEnvTest }},
+		{"replay", "for backtests only", func(c *Config) { c.AIAdvice.Mode = AdviceReplay }},
+		{"unknown mode", "ai_advice.mode", func(c *Config) { c.AIAdvice.Mode = "on" }},
+		{"no model", "ai_advice.model", func(c *Config) { c.AIAdvice.Model = "" }},
+		{"unknown model", `no entry "gpt"`, func(c *Config) { c.AIAdvice.Model = "gpt" }},
+		{"no key", "llm_models.nokey has no api_key", func(c *Config) { c.AIAdvice.Model = "nokey" }},
+		{"cost limit without prices", "price_in", func(c *Config) { c.AIAdvice.Model, c.AIAdvice.Budget.USDPerDay = "local", 1 }},
+		{"no source", "posture.source", func(c *Config) { c.AIAdvice.Posture.Source = PostureOff }},
+		{"unknown policy", "policies[0]", func(c *Config) { c.AIAdvice.Policies = []string{"a_3"} }},
+		{"no time_series policy", "time_series", func(c *Config) { c.Policies = []*RunPolicyConfig{{Name: "f", Engine: EngineFactor}} }},
+		{"often", "posture.every", func(c *Config) { c.AIAdvice.Posture.Every = "1m" }},
+		{"bad ttl", "posture.ttl", func(c *Config) { c.AIAdvice.Posture.TTL = "-2h" }},
+		{"review", "not supported yet", func(c *Config) { c.AIAdvice.Review.ExitsEvery = "4h" }},
+	} {
+		c := adviceConfig(tc.change)
+		err := c.validateAdviceLive()
+		if tc.want == "" && err != nil || tc.want != "" && (err == nil || !strings.Contains(err.Error(), tc.want)) {
+			t.Errorf("%s: %v", tc.name, err)
+		}
+		if c.ValidateAdviceLive() == nil {
+			t.Errorf("%s: a trading run started although nothing applies the advice", tc.name)
+		}
+	}
+}
+
+func TestAdviceSectionLoads(t *testing.T) {
+	const head = "config_version: 2\nmarkets: {crypto: {venue: binance, type: linear}}\nbase_currency: USDT\n"
+	load := func(section string) (*Config, error) {
+		spec, err := ParseSpec([]byte(head+section), "advice.yml", EnvPolicy{})
+		if err != nil {
+			return nil, err
+		}
+		return spec.View(), nil
+	}
+	c, err := load("ai_advice: {mode: replay, replay: {file: $rec.jsonl}}\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	every, ttl, err := c.AIAdvice.PostureTimes()
+	if err != nil || every != time.Hour || ttl != 2*time.Hour || c.AIAdvice.PostureSource() != PostureBuiltin || c.AIAdvice.MissAction() != AdviceMissError {
+		t.Fatalf("%v %v %v %+v", every, ttl, err, c.AIAdvice)
+	}
+	if c.ValidateAdviceReplay() != nil {
+		t.Fatal(c.ValidateAdviceReplay())
+	}
+	// a paper configuration without its model loads: a backtest runs it as off
+	if _, err = load("ai_advice: {mode: paper}\n"); err != nil {
+		t.Fatal(err)
+	}
+	for section, want := range map[string]string{
+		"ai_advice: {mode: on}\n":                                    "mode",
+		"ai_advice: {mode: replay}\n":                                "replay.file",
+		"ai_advice: {mode: paper, review: {entries: true}}\n":        "not supported yet",
+		"ai_advice: {mode: paper, posture: {every: 1m}}\n":           "posture.every",
+		"ai_advice: {mode: paper, sizing: big}\n":                    "sizing",
+		"ai_advice: {mode: replay, replay: {file: x, on_miss: y}}\n": "on_miss",
+		"ai_advice: {mode: paper, budget: {usd_per_day: -1}}\n":      "usd_per_day",
+	} {
+		if _, err = load(section); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%q: %v", section, err)
+		}
+	}
+}

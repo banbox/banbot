@@ -1,0 +1,123 @@
+package strat
+
+import "github.com/banbox/banbot/core"
+
+// The advice gate lets a judgement made outside the strategy (a model's market posture) stand between an entry
+// request and the order queue. It sees a new entry after every check of openOrder, once, and can only let it pass,
+// make it smaller or refuse it. It never raises a size, never changes a price, a stop, the leverage or the instrument,
+// and never makes an order. Exits, stops, liquidation and halts do not ask it, so they work the same whatever it says
+// and also when it says nothing. Without a bound gate every entry is what it would be without this file.
+
+// Reasons of entries the advice gate refused (Rejection.Reason, State.RejectCounts).
+const (
+	RejectAdviceDirection = "advice_direction"  // the posture does not allow new positions of this side
+	RejectAdviceStale     = "advice_stale"      // no posture is in force
+	RejectAdviceScaleZero = "advice_scale_zero" // the posture allows the side at size zero
+	RejectAdviceMiss      = "advice_miss"       // backtest: the recording does not cover this time
+	RejectAdviceInvalid   = "advice_invalid"    // the gate gave no usable answer
+)
+
+// AdviceView is the market posture a strategy can read. It is a copy: nothing in it can change the gate.
+type AdviceView struct {
+	Active                bool // a posture is in force; without one nothing new may be opened
+	AllowLong, AllowShort bool
+	Scale                 float64 // fraction of the size of a new position, [0,1]
+	Confidence            float64 // [0,1]
+	VisibleMS, ExpiresMS  int64   // in force from VisibleMS until before ExpiresMS
+}
+
+// Gate is what the posture says about a new entry of a side.
+func (v AdviceView) Gate(short bool) AdviceGate {
+	switch {
+	case !v.Active:
+		return AdviceGate{Act: AdviceBlock, Reason: RejectAdviceStale}
+	case short && !v.AllowShort, !short && !v.AllowLong:
+		return AdviceGate{Act: AdviceBlock, Reason: RejectAdviceDirection}
+	case v.Scale == 0:
+		return AdviceGate{Act: AdviceBlock, Reason: RejectAdviceScaleZero}
+	case v.Scale == 1:
+		return AdviceGate{Act: AdvicePass, Ratio: 1}
+	}
+	return AdviceGate{Act: AdviceScale, Ratio: v.Scale}
+}
+
+// AdviceAct is what happens to an entry. The zero value is no answer and refuses the entry.
+type AdviceAct uint8
+
+const (
+	AdvicePass  AdviceAct = iota + 1 // queue the entry as it is
+	AdviceScale                      // multiply its size by Ratio
+	AdviceBlock                      // refuse it with Reason
+	AdviceHold                       // wait for a review of this entry; not supported, refuses it
+)
+
+// AdviceGate is the answer of the gate to one entry.
+type AdviceGate struct {
+	Act      AdviceAct
+	Ratio    float64 // AdviceScale: [0,1]
+	Reason   string  // AdviceBlock: stable code
+	RecordID string  // decision record behind the answer, "" when there is none
+}
+
+// AdviceEntry is the resolved entry the gate decides on. A caller always learns whether there is a stop price: 0 is
+// not a price. A trailing stop without a stop price has HasStop false and EnterReq.CallbackPct set.
+type AdviceEntry struct {
+	Price     float64
+	StopPrice float64 // 0 without HasStop
+	HasStop   bool
+}
+
+// AdviceHost is an optional extension of Host. A host without it has no gate.
+type AdviceHost interface {
+	// GateEntry is asked once per new entry, after sizing and before queueing. It must not change req.
+	GateEntry(job *StratJob, req *EnterReq, at AdviceEntry) AdviceGate
+	// AdviceView is the posture that is applied to the job; ok is false when none is, which includes shadow mode.
+	AdviceView(job *StratJob) (v AdviceView, ok bool)
+}
+
+// Advice returns the market posture applied to this job. ok is false when advice is off or only recorded (shadow) and
+// during warm-up: trade as usual then. ok with Active false means that new entries are being refused.
+func (f JobFacts) Advice() (v AdviceView, ok bool) {
+	h, has := f.j.host().(AdviceHost)
+	if !has || f.j.IsWarmUp() {
+		return AdviceView{}, false
+	}
+	return h.AdviceView(f.j)
+}
+
+// passAdvice asks the gate about a complete entry request, shrinks it when told to, and reports whether it may be
+// queued. A refusal goes the way of every other one (rejectEntry).
+func (s *StratJob) passAdvice(req *EnterReq, price float64) bool {
+	h, ok := s.host().(AdviceHost)
+	if !ok || s.IsWarmUp() || s.adviceExempt(req) {
+		return true
+	}
+	gate := h.GateEntry(s, req, AdviceEntry{Price: price, StopPrice: req.StopLoss, HasStop: req.StopLoss > 0})
+	reason, qty := gate.Reason, 0.0
+	switch {
+	case gate.Act == AdvicePass, gate.Act == AdviceScale && gate.Ratio == 1:
+		return true
+	case gate.Act == AdviceScale && gate.Ratio == 0:
+		reason = RejectAdviceScaleZero
+	case gate.Act == AdviceScale && gate.Ratio > 0 && gate.Ratio < 1:
+		req.Amount *= gate.Ratio
+		req.LegalCost *= gate.Ratio
+		if reason, qty = s.probeEntry(req, price); reason == "" {
+			return true
+		}
+	case gate.Act != AdviceBlock || reason == "":
+		reason = RejectAdviceInvalid
+	}
+	msg := ""
+	if gate.RecordID != "" {
+		msg = "advice record " + gate.RecordID
+	}
+	s.rejectEntry(req, reason, qty, price, msg)
+	return false
+}
+
+// adviceExempt reports the entries that are not a strategy's new decision: the re-opened side of a contract roll and,
+// outside a backtest, the entry a person placed or approved.
+func (s *StratJob) adviceExempt(req *EnterReq) bool {
+	return req.Rolled || req.Tag == core.EnterTagUserOpen && !s.IsBacktest()
+}

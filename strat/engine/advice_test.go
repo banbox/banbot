@@ -1,8 +1,11 @@
 package engine
 
 import (
+	"math"
 	"testing"
 
+	"github.com/banbox/banbot/core"
+	"github.com/banbox/banbot/market/rule"
 	"github.com/banbox/banbot/strat"
 	"github.com/banbox/banexg"
 )
@@ -42,5 +45,210 @@ func BenchmarkOpenOrder(b *testing.B) {
 	b.ReportAllocs()
 	for b.Loop() {
 		submitEntry(b, job)
+	}
+}
+
+// fixedAdvice answers every entry alike and keeps what it was asked.
+type fixedAdvice struct {
+	gate  strat.AdviceGate
+	view  strat.AdviceView
+	reqs  []*strat.EnterReq
+	at    []strat.AdviceEntry
+	spoil bool // write to the request
+}
+
+func (f *fixedAdvice) GateEntry(_ *strat.StratJob, req *strat.EnterReq, at strat.AdviceEntry) strat.AdviceGate {
+	f.reqs, f.at = append(f.reqs, req), append(f.at, at)
+	if f.spoil {
+		req.LegalCost, req.StopLoss, req.Leverage, req.Limit = 1e9, 1, 100, 1
+	}
+	return f.gate
+}
+
+func (f *fixedAdvice) View(*strat.StratJob) (strat.AdviceView, bool) { return f.view, true }
+
+func advisedJob(t *testing.T, port AdvicePort) (*strat.StratJob, *fakeBridge, *[]*strat.Event) {
+	t.Helper()
+	job, events := sizingJob(t, banexg.MarketLinear)
+	bridge := &fakeBridge{}
+	jobStateOf(job).BindAccountBridge(bridge)
+	jobStateOf(job).SetAdvicePort(port)
+	return job, bridge, events
+}
+
+func TestAdviceGateActs(t *testing.T) {
+	block := strat.AdviceGate{Act: strat.AdviceBlock, Reason: strat.RejectAdviceStale, RecordID: "r1"}
+	for _, tc := range []struct {
+		name   string
+		gate   strat.AdviceGate
+		size   float64 // factor on the size, 0 = refused
+		reason string
+	}{
+		{"pass", strat.AdviceGate{Act: strat.AdvicePass}, 1, ""},
+		{"scale 1", strat.AdviceGate{Act: strat.AdviceScale, Ratio: 1}, 1, ""},
+		{"scale half", strat.AdviceGate{Act: strat.AdviceScale, Ratio: 0.5}, 0.5, ""},
+		{"scale zero", strat.AdviceGate{Act: strat.AdviceScale}, 0, strat.RejectAdviceScaleZero},
+		{"block", block, 0, strat.RejectAdviceStale},
+		{"never larger", strat.AdviceGate{Act: strat.AdviceScale, Ratio: 1.5}, 0, strat.RejectAdviceInvalid},
+		{"negative", strat.AdviceGate{Act: strat.AdviceScale, Ratio: -0.5}, 0, strat.RejectAdviceInvalid},
+		{"nan", strat.AdviceGate{Act: strat.AdviceScale, Ratio: math.NaN()}, 0, strat.RejectAdviceInvalid},
+		{"no answer", strat.AdviceGate{}, 0, strat.RejectAdviceInvalid},
+		{"hold", strat.AdviceGate{Act: strat.AdviceHold}, 0, strat.RejectAdviceInvalid},
+		{"block without a reason", strat.AdviceGate{Act: strat.AdviceBlock}, 0, strat.RejectAdviceInvalid},
+	} {
+		for _, sized := range []strat.EnterReq{{Tag: "t", LegalCost: 500}, {Tag: "t", Amount: 0.2}, {Tag: "t"}, {Tag: "t", Short: true, RiskRate: 0.01, StopLossVal: 80}} {
+			plain, _, _ := advisedJob(t, nil)
+			want := sized
+			if err := Of(plain).SubmitEnter(&want); err != nil {
+				t.Fatal(err)
+			}
+			port := &fixedAdvice{gate: tc.gate}
+			job, _, events := advisedJob(t, port)
+			req := sized
+			if err := Of(job).SubmitEnter(&req); err != nil {
+				t.Fatalf("%s: a refusal is no error: %v", tc.name, err)
+			}
+			Of(job).Eng().FlushEvents()
+			if len(port.reqs) != 1 {
+				t.Fatalf("%s: asked %d times", tc.name, len(port.reqs))
+			}
+			if tc.reason != "" {
+				if Of(job).PendingEntryCount() != 0 || len(*events) != 1 || (*events)[0].Kind != strat.EvtOrderRejected ||
+					(*events)[0].Reject.Reason != tc.reason || jobStateOf(job).RejectCounts()[tc.reason] != 1 {
+					t.Fatalf("%s: queued %d, events %+v", tc.name, Of(job).PendingEntryCount(), *events)
+				}
+				if tc.gate.RecordID != "" && (*events)[0].Reject.Msg != "advice record r1" {
+					t.Fatalf("message %q", (*events)[0].Reject.Msg)
+				}
+				continue
+			}
+			if Of(job).PendingEntryCount() != 1 || len(*events) != 0 {
+				t.Fatalf("%s: queued %d, events %+v", tc.name, Of(job).PendingEntryCount(), *events)
+			}
+			if req.Amount != want.Amount*tc.size || req.LegalCost != want.LegalCost*tc.size {
+				t.Fatalf("%s: size %v/%v of %v/%v", tc.name, req.Amount, req.LegalCost, want.Amount, want.LegalCost)
+			}
+			if req.StopLoss != want.StopLoss || req.TakeProfit != want.TakeProfit || req.Limit != want.Limit || req.Stop != want.Stop ||
+				req.Leverage != want.Leverage || req.Short != want.Short || req.OrderType != want.OrderType {
+				t.Fatalf("%s: more than the size changed: %+v", tc.name, req)
+			}
+		}
+	}
+}
+
+func TestAdviceScaleRepeatsTheMinimumCheck(t *testing.T) {
+	job, bridge, events := advisedJob(t, &fixedAdvice{gate: strat.AdviceGate{Act: strat.AdviceScale, Ratio: 0.1}})
+	bridge.probe = func(p strat.EntryProbe) strat.EntryVerdict {
+		if p.CostBase < 100 {
+			return strat.EntryVerdict{Reason: rule.BelowMinNotional.String()}
+		}
+		return strat.EntryVerdict{Qty: 1}
+	}
+	if err := Of(job).SubmitEnter(&strat.EnterReq{Tag: "t", LegalCost: 500}); err != nil {
+		t.Fatal(err)
+	}
+	Of(job).Eng().FlushEvents()
+	if len(bridge.probes) != 2 || bridge.probes[1].CostBase != 50 || Of(job).PendingEntryCount() != 0 ||
+		len(*events) != 1 || (*events)[0].Reject.Reason != "below_min_notional" {
+		t.Fatalf("probes %+v, events %+v", bridge.probes, *events)
+	}
+}
+
+func TestAdviceGateSeesTheStopAndCannotWriteTheRequest(t *testing.T) {
+	port := &fixedAdvice{gate: strat.AdviceGate{Act: strat.AdvicePass}, spoil: true}
+	job, _, _ := advisedJob(t, port)
+	for _, req := range []*strat.EnterReq{{Tag: "stop", LegalCost: 500, StopLoss: 1900}, {Tag: "none", LegalCost: 500}, {Tag: "trail", LegalCost: 500, CallbackPct: 1}} {
+		stop := req.StopLoss
+		if err := Of(job).SubmitEnter(req); err != nil {
+			t.Fatal(err)
+		}
+		if req.LegalCost != 500 || req.StopLoss != stop || req.Limit != 0 || req.Leverage == 100 {
+			t.Fatalf("the port changed the request: %+v", req)
+		}
+	}
+	want := []strat.AdviceEntry{{Price: 2000, StopPrice: 1900, HasStop: true}, {Price: 2000}, {Price: 2000}}
+	for i, at := range port.at {
+		if at != want[i] {
+			t.Fatalf("entry %d: %+v", i, at)
+		}
+	}
+}
+
+// Everything that is not a new decision of the strategy goes around a gate that refuses all.
+func TestAdviceGateExemptions(t *testing.T) {
+	refuse := func() *fixedAdvice {
+		return &fixedAdvice{gate: strat.AdviceGate{Act: strat.AdviceBlock, Reason: strat.RejectAdviceStale}}
+	}
+	t.Run("warm-up", func(t *testing.T) {
+		port := refuse()
+		job, _, events := advisedJob(t, port)
+		Of(job).Eng().SetWarmUp(true)
+		if err := Of(job).SubmitEnter(&strat.EnterReq{Tag: "t", LegalCost: 500}); err != nil {
+			t.Fatal(err)
+		}
+		if _, ok := job.Facts().Advice(); ok || len(port.reqs) != 0 || len(*events) != 0 || len(jobStateOf(job).RejectCounts()) != 0 {
+			t.Fatalf("asked %d, events %+v", len(port.reqs), *events)
+		}
+	})
+	t.Run("contract roll", func(t *testing.T) {
+		port := refuse()
+		job, _, _ := advisedJob(t, port)
+		eng := Of(job).Eng()
+		eng.HoldRollEntry(strat.RollEntryRequest("test:risk", 7, "t", false, 0.2, 3, 1900, 0, 1))
+		if !eng.TakeRollEntries() || Of(job).PendingEntryCount() != 1 || len(port.reqs) != 0 {
+			t.Fatalf("queued %d, asked %d", Of(job).PendingEntryCount(), len(port.reqs))
+		}
+	})
+	t.Run("a person's entry", func(t *testing.T) {
+		port := refuse()
+		job, _, _ := advisedJob(t, port)
+		state := jobStateOf(job)
+		// in a backtest nobody places orders by hand, so the tag buys a strategy nothing
+		if err := Of(job).SubmitEnter(&strat.EnterReq{Tag: core.EnterTagUserOpen, LegalCost: 500}); err != nil || len(port.reqs) != 1 {
+			t.Fatalf("backtest: asked %d, %v", len(port.reqs), err)
+		}
+		state.Core.SetMode(core.ModeLive)
+		if err := Of(job).SubmitEnter(&strat.EnterReq{Tag: core.EnterTagUserOpen, LegalCost: 500}); err != nil || len(port.reqs) != 1 || Of(job).PendingEntryCount() != 1 {
+			t.Fatalf("live: asked %d, queued %d, %v", len(port.reqs), Of(job).PendingEntryCount(), err)
+		}
+	})
+	t.Run("exits", func(t *testing.T) {
+		port := refuse()
+		job, _, _ := advisedJob(t, port)
+		if err := job.Exit(strat.Tag("x")); err != nil || len(port.reqs) != 0 {
+			t.Fatalf("asked %d, %v", len(port.reqs), err)
+		}
+	})
+	t.Run("no port", func(t *testing.T) {
+		job, _, _ := advisedJob(t, nil)
+		if err := Of(job).SubmitEnter(&strat.EnterReq{Tag: "t", LegalCost: 500}); err != nil || Of(job).PendingEntryCount() != 1 {
+			t.Fatal("refused without a port")
+		}
+		if _, ok := job.Facts().Advice(); ok {
+			t.Fatal("a posture without a port")
+		}
+	})
+}
+
+func TestAdviceView(t *testing.T) {
+	want := strat.AdviceView{Active: true, AllowLong: true, Scale: 0.5, Confidence: 0.7, VisibleMS: 1, ExpiresMS: 2}
+	job, _, _ := advisedJob(t, &fixedAdvice{view: want})
+	if v, ok := job.Facts().Advice(); !ok || v != want {
+		t.Fatalf("%+v %v", v, ok)
+	}
+	for _, tc := range []struct {
+		view  strat.AdviceView
+		short bool
+		want  strat.AdviceGate
+	}{
+		{want, false, strat.AdviceGate{Act: strat.AdviceScale, Ratio: 0.5}},
+		{want, true, strat.AdviceGate{Act: strat.AdviceBlock, Reason: strat.RejectAdviceDirection}},
+		{strat.AdviceView{AllowLong: true, Scale: 1}, false, strat.AdviceGate{Act: strat.AdviceBlock, Reason: strat.RejectAdviceStale}},
+		{strat.AdviceView{Active: true, AllowShort: true, Scale: 1}, true, strat.AdviceGate{Act: strat.AdvicePass, Ratio: 1}},
+		{strat.AdviceView{Active: true, AllowShort: true}, true, strat.AdviceGate{Act: strat.AdviceBlock, Reason: strat.RejectAdviceScaleZero}},
+	} {
+		if got := tc.view.Gate(tc.short); got != tc.want {
+			t.Errorf("%+v short %v: %+v", tc.view, tc.short, got)
+		}
 	}
 }

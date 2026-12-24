@@ -207,6 +207,7 @@ pairs: [BTC/USDT, AAPL.US, 600519.SH]
 | `orders.csv` | 逐单明细，列为 `sid, symbol, timeframe, direction, leverage, entAt, entTag, entPrice, entAmount, entCost, entFee, exitAt, exitTag, exitPrice, exitAmount, exitGot, exitFee, maxPftRate, maxDrawDown, profitRate, profit, strategy, funding`，金额为订单结算货币。内容按原值写出供程序读取，不做公式转义：用电子表格打开时需留意（以 `=`、`+`、`-`、`@` 开头的标签或名称可能被当作公式），或改用 Web 界面的导出（会转义） |
 | `orders.gob` | 订单的二进制转储 |
 | `run_card.json` | 本次运行用了什么、假设了什么、结果有多敏感，见[运行卡](#run_card) |
+| `advice.json` | 仅 `ai_advice.mode: replay`：录制的来源与覆盖、放行/缩小/拒绝计数，见 [AI 建议](./ai_advice.md#replay_report) |
 | `assets.html`、`enters.html` | 资产曲线与入场分布图 |
 | `config.yml` | 本次回测使用的脱敏配置 |
 | `out.log` | 运行日志与文本报告 |

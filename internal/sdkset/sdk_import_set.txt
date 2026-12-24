@@ -1442,6 +1442,10 @@ orm/ormo type TPLadderRung
 orm/ormo type TPLadderState
 orm/ormo type TriggerState
 orm/ormo var InOutStatusMap
+strat const AdviceBlock
+strat const AdviceHold
+strat const AdvicePass
+strat const AdviceScale
 strat const Both
 strat const DataRoleCustom
 strat const DataRoleDepth
@@ -1474,6 +1478,11 @@ strat const RebalanceActionClose
 strat const RebalanceActionOpen
 strat const RebalanceActionReduce
 strat const RebalanceActionScaleIn
+strat const RejectAdviceDirection
+strat const RejectAdviceInvalid
+strat const RejectAdviceMiss
+strat const RejectAdviceScaleZero
+strat const RejectAdviceStale
 strat const RejectFXUnavailable
 strat const RejectInsufficientFunds
 strat const RejectRoundsToZero
@@ -1546,6 +1555,7 @@ strat func TakeProfitTag
 strat func Trail
 strat func UnfilledOnly
 strat func WsSubKind
+strat method AdviceView.Gate
 strat method BarHistory.CountLocked
 strat method BarHistory.EpochLocked
 strat method BarHistory.LastBarNumLocked
@@ -1624,6 +1634,7 @@ strat method FinView.YoYGrowth
 strat method FinView.YoYGrowthAt
 strat method InlineDerivedCache.Reset
 strat method InlineDerivedCache.Subscription
+strat method JobFacts.Advice
 strat method JobFacts.Bond
 strat method JobFacts.Cal
 strat method JobFacts.Continuous
@@ -1697,6 +1708,11 @@ strat method TradeStrat.WriteOutput
 strat method Warms.Update
 strat type AccountBridge
 strat type AccountMetrics
+strat type AdviceAct
+strat type AdviceEntry
+strat type AdviceGate
+strat type AdviceHost
+strat type AdviceView
 strat type ApiCaller
 strat type BarHistory
 strat type BatchMap

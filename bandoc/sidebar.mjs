@@ -99,6 +99,13 @@ export default [
         "slug": "guide/backtest"
       },
       {
+        "label": "AI 建议（实验）",
+        "translations": {
+          "en-US": "AI Advice (experimental)"
+        },
+        "slug": "guide/ai_advice"
+      },
+      {
         "label": "品种管理器",
         "translations": {
           "en-US": "Symbol Manager"
