@@ -12,6 +12,8 @@ import {
 	hasRates,
 	htmlText,
 	maxTtlMinutes,
+	costKind,
+	parseError,
 	postureState,
 	previewText,
 	pushBody,
@@ -132,6 +134,27 @@ test('the pushed validity is bounded by the posture.ttl the robot reports', () =
 	assert.equal(validatePush({ ...form, ttlMinutes: '120' }, 7_200_000).ttlMinutes, undefined);
 	assert.equal(validatePush({ ...form, ttlMinutes: '121' }, 7_200_000).ttlMinutes, 'ttl');
 	assert.equal(validatePush({ ...form, ttlMinutes: '121' }).ttlMinutes, undefined);
+});
+
+test('a failed question reads as code and text, or as a bare code', () => {
+	const text = 'llm_models entry advisor: openai API status 401: the api_key was rejected';
+	assert.deepEqual(parseError(`unauthorized: ${text}`), {
+		code: 'unauthorized',
+		text,
+		entry: 'advisor'
+	});
+	assert.deepEqual(parseError('timeout'), { code: 'timeout', text: '', entry: '' });
+	assert.deepEqual(parseError('something odd: happened'), {
+		code: '',
+		text: 'something odd: happened',
+		entry: ''
+	});
+});
+
+test('a total says how much of it is an estimate', () => {
+	assert.equal(costKind(0.4, undefined), 'known');
+	assert.equal(costKind(0.4, 0.1), 'mixed');
+	assert.equal(costKind(0.4, 0.4), 'estimated');
 });
 
 test('enable snippet starts in shadow mode on dry_run', () => {

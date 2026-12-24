@@ -1,5 +1,6 @@
 import * as m from '$lib/paraglide/messages.js';
-import type { Effect, PushError } from './logic';
+import { fmtNum } from '$lib/format';
+import { costKind, type Effect, type PushError } from './logic';
 
 const pick = (map: Record<string, () => string>, key: string) => map[key]?.() ?? key;
 
@@ -72,3 +73,45 @@ const skips = {
 	store: m.ux8_review_skip_store
 };
 export const skipLabel = (v: string) => pick(skips, v);
+
+const failures = {
+	unauthorized: m.ux8_err_unauthorized,
+	forbidden: m.ux8_err_forbidden,
+	payment_required: m.ux8_err_payment_required,
+	model_not_found: m.ux8_err_model_not_found,
+	not_found: m.ux8_err_not_found,
+	bad_request: m.ux8_err_bad_request,
+	rate_limited: m.ux8_err_rate_limited,
+	unreachable: m.ux8_err_unreachable,
+	timeout: m.ux8_err_timeout,
+	provider_error: m.ux8_err_provider_error,
+	bad_response: m.ux8_err_bad_response,
+	invalid_answer: m.ux8_err_invalid_answer,
+	refused: m.ux8_err_refused,
+	no_data: m.ux8_err_no_data,
+	panic: m.ux8_err_panic,
+	over_budget: m.ux8_err_over_budget,
+	error: m.ux8_err_error,
+	stale: m.ux8_err_stale,
+	expired: m.ux8_err_expired,
+	abandoned: m.ux8_err_abandoned
+};
+export const failureLabel = (v: string) => pick(failures, v);
+const hints = {
+	unauthorized: m.ux8_hint_unauthorized,
+	model_not_found: m.ux8_hint_model_not_found,
+	not_found: m.ux8_hint_not_found,
+	unreachable: m.ux8_hint_unreachable,
+	no_data: m.ux8_hint_no_data
+};
+export const failureHint = (v: string) => (hints as Record<string, () => string>)[v]?.() ?? '';
+
+export const usd = (v: number) => `$${fmtNum(v, { digits: 4 })}`;
+
+/** A total in USD that says which part of it is an estimate. */
+export function costText(value: number, estimated: number | undefined): string {
+	const kind = costKind(value, estimated);
+	if (kind === 'known') return usd(value);
+	if (kind === 'estimated') return m.ux8_cost_estimated({ usd: usd(value) });
+	return m.ux8_cost_partly({ usd: usd(value), estimated: usd(estimated!) });
+}

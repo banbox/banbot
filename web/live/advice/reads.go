@@ -60,6 +60,8 @@ type posturePayload struct {
 	VisibleAtMS  int64   `json:"visible_at_ms,omitempty"`
 	ExpiresAtMS  int64   `json:"expires_at_ms,omitempty"`
 	Hypothetical bool    `json:"hypothetical,omitempty" jsonschema:"true for a shadow posture, which is not applied"`
+	Bars         int     `json:"bars,omitempty" jsonschema:"fewest closed bars an instrument had in the last question"`
+	BarsWanted   int     `json:"bars_wanted,omitempty" jsonschema:"closed bars a question shows once that many are collected"`
 }
 
 type statusOut struct {
@@ -77,7 +79,7 @@ type statusOut struct {
 	BreakerUntilMS   int64            `json:"breaker_until_ms,omitempty"`
 	SkippedTicks     int64            `json:"skipped_ticks"`
 	Failures         int              `json:"failures" jsonschema:"questions without a posture since the last one that brought one"`
-	LastError        string           `json:"last_error,omitempty" jsonschema:"code of the last failed question; untrusted text"`
+	LastError        string           `json:"last_error,omitempty" jsonschema:"the last failed question as <code>: <text>, the code is stable; untrusted text"`
 	Review           *reviewPayload   `json:"review,omitempty" jsonschema:"reviews of single orders, absent when off; they are only recorded and never applied"`
 	Posture          *postureSettings `json:"posture,omitempty" jsonschema:"the posture settings in force"`
 	Entries          *entryTotals     `json:"entries,omitempty" jsonschema:"answers of the gate to new entries since the start of the run"`
@@ -143,15 +145,20 @@ type reviewPayload struct {
 	Reviewed       int64            `json:"reviewed" jsonschema:"of the eligible, those with a recorded review"`
 	Failed         int64            `json:"failed"`
 	Skipped        map[string]int64 `json:"skipped" jsonschema:"not reviewed, by reason"`
-	LastError      string           `json:"last_error,omitempty" jsonschema:"code of the last failed review question"`
+	LastError      string           `json:"last_error,omitempty" jsonschema:"the last failed review question: a code, or <code>: <text>; untrusted text"`
 	ActsToday      *actCounts       `json:"acts_today,omitempty" jsonschema:"recorded reviews of the current UTC day by what they would have done; absent when they cannot be read"`
 }
 
 type usagePayload struct {
-	Calls  int     `json:"calls"`
-	Tokens int64   `json:"tokens"`
-	USD    float64 `json:"usd"`
-	Known  bool    `json:"known" jsonschema:"false when the use could not be read"`
+	Calls        int     `json:"calls"`
+	Tokens       int64   `json:"tokens"`
+	USD          float64 `json:"usd"`
+	EstimatedUSD float64 `json:"estimated_usd,omitempty" jsonschema:"the part of usd that is an estimate, reserved for calls whose cost is unknown"`
+	Known        bool    `json:"known" jsonschema:"false when the use could not be read"`
+}
+
+func usageOf(u llm.Usage, known bool) usagePayload {
+	return usagePayload{u.Calls, u.Tokens, u.USD, u.EstimatedUSD, known}
 }
 
 type limitsPayload struct {
@@ -186,13 +193,13 @@ func (a *API) status(ctx context.Context, account string, _ struct{}) (statusOut
 	out.BreakerReason, out.BreakerUntilMS, out.LastError = safeText(st.Breaker), st.BreakerUntilMS, safeText(st.LastError)
 	out.SkippedTicks, out.Failures = st.SkippedTicks, st.Failures
 	out.Failed, out.ClockLeadMS = safeText(st.Failed), st.ClockLeadMS
-	out.Usage = usagePayload{st.Usage.Calls, st.Usage.Tokens, st.Usage.USD, st.UsageKnown}
-	out.SharedUsage = usagePayload{st.SharedUsage.Calls, st.SharedUsage.Tokens, st.SharedUsage.USD, st.UsageKnown}
+	out.Usage = usageOf(st.Usage, st.UsageKnown)
+	out.SharedUsage = usageOf(st.SharedUsage, st.UsageKnown)
 	out.Limits = limitsPayload{st.Limits.CallsPerDay, st.Limits.TokensPerDay, st.Limits.USDPerDay}
 	if r := st.Review; r != nil {
 		out.Review = &reviewPayload{Hypothetical: true, Entries: r.Entries, Positions: r.Positions,
-			Usage:         usagePayload{r.Usage.Calls, r.Usage.Tokens, r.Usage.USD, r.UsageKnown},
-			SharedUsage:   usagePayload{r.SharedUsage.Calls, r.SharedUsage.Tokens, r.SharedUsage.USD, r.UsageKnown},
+			Usage:         usageOf(r.Usage, r.UsageKnown),
+			SharedUsage:   usageOf(r.SharedUsage, r.UsageKnown),
 			Limits:        limitsPayload{r.Limits.CallsPerDay, r.Limits.TokensPerDay, r.Limits.USDPerDay},
 			BreakerReason: safeText(r.Breaker), BreakerUntilMS: r.BreakerUntilMS, Eligible: r.Eligible, Asked: r.Asked, Reviewed: r.OK,
 			Failed: r.Failed, Skipped: r.Skipped, LastError: safeText(r.LastError)}
@@ -207,7 +214,7 @@ func (a *API) status(ctx context.Context, account string, _ struct{}) (statusOut
 		if !slices.Contains(out.Posture.Policies, p.Policy) {
 			out.Posture.Policies = append(out.Posture.Policies, p.Policy)
 		}
-		item := posturePayload{Policy: p.Policy, Instrument: p.Instrument, State: p.State}
+		item := posturePayload{Policy: p.Policy, Instrument: p.Instrument, State: p.State, Bars: p.Bars, BarsWanted: p.BarsWanted}
 		if p.State == "active" {
 			item.AllowLong, item.AllowShort = p.AllowLong, p.AllowShort
 			if p.AllowLong || p.AllowShort {
@@ -311,6 +318,7 @@ type decision struct {
 	OutTokens     *int        `json:"out_tokens,omitempty"`
 	CostUSD       *float64    `json:"cost_usd,omitempty" jsonschema:"model cost, absent when unknown"`
 	SourceRef     string      `json:"source_ref,omitempty"`
+	EstimatedUSD  float64     `json:"estimated_cost_usd,omitempty" jsonschema:"when cost_usd is absent: what is counted against the daily budget for the call, an estimate"`
 	// EntryCounts is absent for other kinds, for a decision without a posture and once the rows may have been pruned.
 	EntryCounts *entryCounts `json:"entry_counts,omitempty" jsonschema:"new entries this posture decided; in a shadow decision what it would have done"`
 	// Detail is present only when one record is read by id.
@@ -380,7 +388,11 @@ func (o listOut) Next() string { return o.NextCursor }
 
 func decisionOf(r llm.Record) decision {
 	a := answerOf(r)
-	return decision{ID: r.ID, Kind: string(r.Kind), Policy: r.Policy, Instrument: r.Instrument, TimeFrame: r.TimeFrame, Tag: r.Tag,
+	var estimated float64
+	if r.CostUSD == nil {
+		estimated = r.Charge.USD
+	}
+	return decision{EstimatedUSD: estimated, ID: r.ID, Kind: string(r.Kind), Policy: r.Policy, Instrument: r.Instrument, TimeFrame: r.TimeFrame, Tag: r.Tag,
 		Side: r.Side, BarEndMS: r.BarEndMS, AskedMS: r.AskedMS, LatencyMS: r.LatencyMS, VisibleAtMS: r.VisibleAtMS,
 		ExpiresAtMS: r.ExpiresAtMS, Mode: string(r.Mode), Hypothetical: r.Mode == llm.ModeShadow, Status: string(r.Status),
 		Error: r.Error, Action: a.Action, Confidence: a.Confidence, Reason: r.Reason, Verdict: r.Verdict,
