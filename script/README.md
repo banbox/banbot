@@ -44,7 +44,7 @@ function run(ctx) { /* ... */ }
 - 卡死放弃：上述槽在独立 goroutine 执行，超出时间预算 1 s 仍未返回（卡在原生调用里）即放弃该运行时并返回 `timeout`，池槽位归还；`Runner` 移除脚本、Kill 与关停不会无限等待。
 - **仍无法限制**：单个原生操作（超大数组/字符串上的内置函数、大对象的导出）内部不可中断——看门狗与超时只在它结束后生效，被放弃的 goroutine 继续占用 CPU 与内存直到该操作结束；预算是“超过后中断”，瞬时峰值可超出。需要硬上限时用 `script/sandbox` 在子进程里执行。strategy/entry_filter/portfolio 槽（策略自己的回测热路径）不设看门狗。
 
-示例规则见 `signal/testdata/rules/`。
+示例规则在 `signal/examples/`（Go 包 `script/signal/examples`：`Names()`、`Source(name)`、`FS()`，宿主直接引用，不复制）。
 
 ## 能力与确定性
 
