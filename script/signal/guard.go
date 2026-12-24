@@ -33,7 +33,10 @@ type stopGuard struct {
 	Since   int64     `json:"since"`
 	Stop    float64   `json:"stop,omitempty"`     // price asked for
 	StopPct float64   `json:"stop_pct,omitempty"` // or distance from the entry price
-	OrderID int64     `json:"order_id,omitempty"` // the order of the entry when the sink knows it
+	OrderID int64     `json:"order_id,omitempty"` // the order of the entry once known; never adopted by likeness
+	// the entry command, to ask the sink for its order
+	Event string `json:"event,omitempty"`
+	Seq   int    `json:"seq,omitempty"`
 	// per order
 	Orders map[string]*guardOrder `json:"orders,omitempty"`
 }
@@ -55,15 +58,16 @@ func (g *stopGuard) spec() *Spec {
 	return &Spec{ID: g.Spec.ID, Hash: g.Spec.Hash, Meta: script.Meta{Name: g.Spec.ID, Version: g.Spec.Version}, Act: g.Spec.Act}
 }
 
-// guardEntry remembers a submitted entry that carries a stop.
-func (r *Runner) guardEntry(spec *Spec, in script.Intent, orderID, now int64) {
-	stop, _ := number(in.Args["stopLoss"])
-	pct, _ := number(in.Args["stopLossPct"])
+// guardEntry remembers an entry that carries a stop and returns the key of its guard ("" when there is none). It is
+// written before the entry is sent.
+func (r *Runner) guardEntry(spec *Spec, call IntentCall, now int64) string {
+	stop, _ := number(call.Intent.Args["stopLoss"])
+	pct, _ := number(call.Intent.Args["stopLossPct"])
 	if stop <= 0 && pct <= 0 {
-		return
+		return ""
 	}
-	g := &stopGuard{Spec: guardSpec{spec.ID, spec.Hash, spec.Meta.Version, spec.Act}, Symbol: in.Symbol, Side: in.Side,
-		Since: now, Stop: stop, StopPct: pct, OrderID: orderID}
+	g := &stopGuard{Spec: guardSpec{spec.ID, spec.Hash, spec.Meta.Version, spec.Act}, Symbol: call.Symbol, Side: call.Intent.Side,
+		Since: now, Stop: stop, StopPct: pct, Event: call.Event, Seq: call.Seq}
 	r.lmu.Lock()
 	defer r.lmu.Unlock()
 	list, err := r.loadGuards()
@@ -72,7 +76,55 @@ func (r *Runner) guardEntry(spec *Spec, in script.Intent, orderID, now int64) {
 	}
 	if err != nil {
 		log.Error("script signal: cannot guard the stop of an entry", zap.String("script", spec.ID), zap.Error(err))
-		r.record(spec, Event{Kind: EventFailed, Level: "error", Symbol: in.Symbol, Message: "stop guard unavailable: " + err.Error()})
+		r.record(spec, Event{Kind: EventFailed, Level: "error", Symbol: call.Symbol, Message: "stop guard unavailable: " + err.Error()})
+		return ""
+	}
+	return g.key()
+}
+
+// key identifies a guard.
+func (g *stopGuard) key() string {
+	return fmt.Sprintf("%s|%s|%s|%d|%s|%d", g.Spec.ID, g.Spec.Hash, g.Event, g.Seq, g.Symbol, g.Since)
+}
+
+// command is the entry command of the guard, as far as its identity goes.
+func (g *stopGuard) command(managed bool) IntentCall {
+	return IntentCall{Script: g.Spec.ID, Hash: g.Spec.Hash, Event: g.Event, Seq: g.Seq, Symbol: g.Symbol,
+		Intent: script.Intent{Action: script.ActionEnter, Symbol: g.Symbol, Side: g.Side}, Act: g.Spec.Act, Managed: managed}
+}
+
+func (r *Runner) editGuards(change func([]*stopGuard) []*stopGuard) {
+	r.lmu.Lock()
+	defer r.lmu.Unlock()
+	list, err := r.loadGuards()
+	if err == nil {
+		err = r.opt.Ledger.Save(guardLedgerID, change(list))
+	}
+	if err != nil {
+		log.Error("script signal: update stop guards fail", zap.Error(err))
+	}
+}
+
+// dropGuard forgets the guard of an entry that was not placed.
+func (r *Runner) dropGuard(key string) {
+	if key != "" {
+		r.editGuards(func(list []*stopGuard) []*stopGuard {
+			return slices.DeleteFunc(list, func(g *stopGuard) bool { return g.key() == key })
+		})
+	}
+}
+
+// guardOrderID names the order of a guarded entry.
+func (r *Runner) guardOrderID(key string, id int64) {
+	if key != "" {
+		r.editGuards(func(list []*stopGuard) []*stopGuard {
+			for _, g := range list {
+				if g.key() == key {
+					g.OrderID = id
+				}
+			}
+			return list
+		})
 	}
 }
 
@@ -104,23 +156,29 @@ func (r *Runner) checkGuards(ctx context.Context, now int64) {
 		}
 		return
 	}
-	drop := map[int]bool{}
-	for i, g := range list {
-		drop[i] = r.checkGuard(ctx, g, now)
+	drop, checked := map[string]bool{}, map[string]*stopGuard{}
+	for _, g := range list {
+		if r.checkGuard(ctx, g, now) {
+			drop[g.key()] = true
+		}
+		checked[g.key()] = g
 	}
 	r.lmu.Lock()
 	defer r.lmu.Unlock()
-	cur, err := r.loadGuards() // entries submitted meanwhile are appended at the end
+	cur, err := r.loadGuards() // entries submitted or withdrawn meanwhile
 	if err != nil {
 		return
 	}
 	var keep []*stopGuard
-	for i, g := range cur {
-		if i < len(list) {
-			if drop[i] {
-				continue
+	for _, g := range cur {
+		if drop[g.key()] {
+			continue
+		}
+		if old := checked[g.key()]; old != nil {
+			if old.OrderID == 0 {
+				old.OrderID = g.OrderID
 			}
-			g = list[i]
+			g = old
 		}
 		keep = append(keep, g)
 	}
@@ -132,6 +190,22 @@ func (r *Runner) checkGuards(ctx context.Context, now int64) {
 // checkGuard reports whether g is finished.
 func (r *Runner) checkGuard(ctx context.Context, g *stopGuard, now int64) bool {
 	spec := g.spec()
+	if g.OrderID == 0 {
+		if res, ok := r.opt.Intents.(EntryResolver); ok {
+			if id, _, found := res.EntryOrder(g.command(r.opt.Managed)); found {
+				g.OrderID = id
+			}
+		}
+	}
+	if g.OrderID == 0 {
+		// Never adopt an order by likeness: it may be someone else's.
+		if now-g.Since > guardWaitMS {
+			r.record(spec, Event{Kind: EventFailed, Level: "error", Symbol: g.Symbol,
+				Message: "the order of an entry could not be identified: check that its position has a stop"})
+			return true
+		}
+		return false
+	}
 	unfiltered := spec.Act
 	unfiltered.OrderFilter = nil
 	list, err := r.positions(ctx, &Spec{ID: spec.ID, Act: unfiltered})
@@ -141,8 +215,7 @@ func (r *Runner) checkGuard(ctx context.Context, g *stopGuard, now int64) bool {
 		return false
 	}
 	list = slices.DeleteFunc(list, func(p script.Position) bool {
-		return p.Symbol != g.Symbol || sideOf(p.Short) != g.Side || p.Strategy != g.Spec.Act.Carrier || p.EnterAt < g.Since-60_000 ||
-			g.OrderID != 0 && p.ID != g.OrderID
+		return p.ID != g.OrderID || p.Symbol != g.Symbol || sideOf(p.Short) != g.Side || p.Strategy != g.Spec.Act.Carrier
 	})
 	if len(list) == 0 {
 		return len(g.Orders) > 0 || now-g.Since > guardWaitMS // closed, or never opened
@@ -194,7 +267,7 @@ func (r *Runner) guardIntent(ctx context.Context, g *stopGuard, spec *Spec, p sc
 	act := spec.Act
 	_, err := r.opt.Intents.SubmitIntent(ctx, IntentCall{Script: spec.ID, Hash: spec.Hash, Event: "guard" + strconv.FormatInt(now, 10),
 		Symbol: p.Symbol, Intent: in, Act: act, Env: r.env(act), Managed: r.opt.Managed})
-	ev := Event{Kind: EventSubmitted, Level: "warn", Symbol: p.Symbol, OrderID: p.ID, Message: "stop guard: " + in.Action,
+	ev := Event{Kind: EventSubmitted, Level: "warn", Symbol: p.Symbol, OrderID: p.ID, SharedLot: p.SharedLot, Message: "stop guard: " + in.Action,
 		Detail: map[string]any{"action": in.Action, "guard": true}}
 	if in.Price > 0 {
 		ev.Detail["price"] = in.Price
@@ -244,7 +317,7 @@ func (r *Runner) guardBreach(ctx context.Context, g *stopGuard, spec *Spec, p sc
 }
 
 func (r *Runner) guardClose(ctx context.Context, g *stopGuard, spec *Spec, p script.Position, why string, now int64) {
-	r.record(spec, Event{Kind: EventState, Level: "error", Symbol: p.Symbol, OrderID: p.ID, Message: why})
+	r.record(spec, Event{Kind: EventState, Level: "error", Symbol: p.Symbol, OrderID: p.ID, SharedLot: p.SharedLot, Message: why})
 	r.deliver(Message{Account: spec.Act.Account, Script: spec.ID, Hash: spec.Hash, Version: spec.Meta.Version,
 		Symbol: p.Symbol, Level: "error", Text: why, TimeMS: now})
 	_ = r.guardIntent(ctx, g, spec, p, script.Intent{Action: script.ActionExit}, now)

@@ -785,7 +785,7 @@ func (r *Runner) noteRejected(e *entry, spec *Spec, j job) {
 		log.Warn("script signal: save ledger fail", zap.String("script", spec.ID), zap.Error(err))
 	}
 	text := "entry rejected after submission: " + od.Reason
-	r.record(spec, Event{Kind: EventFailed, Level: "error", Symbol: od.Symbol, OrderID: od.ID, Message: text,
+	r.record(spec, Event{Kind: EventFailed, Level: "error", Symbol: od.Symbol, OrderID: od.ID, SharedLot: od.SharedLot, Message: text,
 		Detail: map[string]any{"action": script.ActionEnter, "rejected": true, "reason": od.Reason}})
 	r.sendSystem(e, spec, j, "warn", text, "rejected")
 }

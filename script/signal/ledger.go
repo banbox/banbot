@@ -3,10 +3,12 @@ package signal
 import (
 	"encoding/json"
 	"errors"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
 	"strconv"
+	"strings"
 	"sync"
 )
 
@@ -47,9 +49,17 @@ type accountLedger struct {
 	Notional float64 `json:"notional"`
 }
 
+// init applies mode (hash|dry_run). A change re-arms the rule; a new version of a rule that stays in the same
+// dry_run keeps the entries of the current bar done, so publishing never repeats one.
 func (l *ruleLedger) init(mode string) {
 	if l.Mode != mode {
-		l.Mode, l.Once, l.Done, l.Stops = mode, false, nil, nil
+		_, was, _ := strings.Cut(l.Mode, "|")
+		if _, is, _ := strings.Cut(mode, "|"); was == is {
+			maps.DeleteFunc(l.Done, func(k string, _ int64) bool { return !strings.HasPrefix(k, "enter|") })
+		} else {
+			l.Done = nil
+		}
+		l.Mode, l.Once, l.Stops = mode, false, nil
 	}
 	if l.Last == nil {
 		l.Last = map[string]int64{}
@@ -107,6 +117,22 @@ func (l *ruleLedger) opened(id, now int64) {
 		}
 	}
 	l.Opened[orderKey(id)] = now
+}
+
+// ledgerSnapshot is what an entry that was not placed gives back.
+type ledgerSnapshot struct {
+	once  bool
+	last  map[string]int64
+	fires []int64
+	done  map[string]int64
+}
+
+func (l *ruleLedger) snapshot() ledgerSnapshot {
+	return ledgerSnapshot{l.Once, maps.Clone(l.Last), slices.Clone(l.Fires), maps.Clone(l.Done)}
+}
+
+func (l *ruleLedger) restore(s ledgerSnapshot) {
+	l.Once, l.Last, l.Fires, l.Done = s.once, s.last, s.fires, s.done
 }
 
 // done reports whether key was recorded less than ttl ms ago (ttl 0: ever).

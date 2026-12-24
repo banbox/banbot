@@ -58,6 +58,7 @@ func positionOf(row map[string]any) script.Position {
 		Profit: num("profit"), Leverage: num("leverage"), StopPrice: num("stopPrice")}
 	p.Symbol, _ = row["symbol"].(string)
 	p.Strategy, _ = row["strategy"].(string)
+	p.SharedLot, _ = row["sharedLot"].(string)
 	p.Short, _ = row["short"].(bool)
 	if rate, ok := number(row["profitRate"]); ok {
 		p.ProfitRate = &rate

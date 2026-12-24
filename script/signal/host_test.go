@@ -119,6 +119,26 @@ type sink struct {
 	calls []signal.IntentCall
 	fail  func(signal.IntentCall) error
 	ids   []int64 // order ids returned for every submitted intent
+	// resolve, when set, makes the sink name the order of entry n later (signal.EntryResolver).
+	resolve map[int]int64
+}
+
+func (s *sink) setResolve(n int, id int64) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.resolve[n] = id
+}
+
+func (s *sink) EntryOrder(c signal.IntentCall) (int64, string, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for n, call := range s.calls {
+		if call.CommandID() == c.CommandID() {
+			id, ok := s.resolve[n]
+			return id, "", ok
+		}
+	}
+	return 0, "", false
 }
 
 func (s *sink) SubmitIntent(_ context.Context, c signal.IntentCall) (signal.IntentResult, error) {

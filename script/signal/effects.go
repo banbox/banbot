@@ -99,8 +99,10 @@ type evaluation struct {
 	j     job
 	now   int64
 	rl    ruleLedger
-	fired bool // a notice or an entry went out
+	fired bool // a notice went out
 	ok    bool // nothing failed, so state and kv may be kept
+	sent  bool // an entry or exit went out (or would have): its state must not be forgotten
+	open  bool // an entry counted as a firing
 	seq   int
 	taken int
 	opens map[string]int // entries of this call per symbol and side
@@ -122,16 +124,23 @@ func (r *Runner) applyEffects(e *entry, spec *Spec, j job, res *script.Result) b
 	held := v.rl.held(spec.Act.Limits, j.pair, v.now)
 	v.notices(res.Notices, held)
 	for seq, in := range res.Intents {
+		if e.ctx.Err() != nil {
+			return false
+		}
 		v.seq = seq
-		v.intent(in, held)
+		v.intent(in)
 	}
 	if v.fired {
-		v.rl.fired(spec.Act.Limits, j.pair, v.now)
+		if v.open {
+			v.rl.Once, v.rl.Last[j.pair] = true, v.now // the entry already counted this firing
+		} else {
+			v.rl.fired(spec.Act.Limits, j.pair, v.now)
+		}
 	}
 	if err := r.opt.Ledger.Save(spec.ID, &v.rl); err != nil {
 		log.Warn("script signal: save ledger fail", zap.String("script", spec.ID), zap.Error(err))
 	}
-	return v.ok
+	return v.ok || v.sent
 }
 
 var levelRank = map[string]int{"info": 0, "warn": 1, "error": 2}
@@ -247,7 +256,7 @@ func (v *evaluation) bucket() int64 {
 	return alignTf(v.j.end, size)
 }
 
-func (v *evaluation) intent(in script.Intent, held string) {
+func (v *evaluation) intent(in script.Intent) {
 	in, pos, ok := v.resolve(in)
 	if !ok {
 		return
@@ -263,7 +272,8 @@ func (v *evaluation) intent(in script.Intent, held string) {
 	}
 	cost, release := 0.0, func() {}
 	if in.Action == script.ActionEnter {
-		if held != "" {
+		// checked per entry: an earlier one of this call has already fired
+		if held := v.rl.held(v.spec.Act.Limits, in.Symbol, v.now); held != "" {
 			v.refuse(in, held)
 			return
 		}
@@ -281,10 +291,28 @@ func (v *evaluation) intent(in script.Intent, held string) {
 		v.taken++
 	}
 	if v.spec.Act.DryRun {
-		v.rehearse(in, key, cost)
+		v.rehearse(in, pos, key, cost)
 		return
 	}
-	v.submit(in, key, cost, release)
+	v.submit(in, pos, key, cost, release)
+}
+
+// recordEntry counts an entry and writes it down before it is sent, so that neither a crash nor a failing disk can
+// send it twice. undo takes it back when the entry was definitely not placed.
+func (v *evaluation) recordEntry(in script.Intent, key string) (undo func(), err error) {
+	before := v.rl.snapshot()
+	v.rl.mark(key, v.now)
+	v.rl.fired(v.spec.Act.Limits, in.Symbol, v.now)
+	if err = v.r.opt.Ledger.Save(v.spec.ID, &v.rl); err != nil {
+		v.rl.restore(before)
+		return nil, err
+	}
+	return func() {
+		v.rl.restore(before)
+		if serr := v.r.opt.Ledger.Save(v.spec.ID, &v.rl); serr != nil {
+			log.Warn("script signal: save ledger fail", zap.String("script", v.spec.ID), zap.Error(serr))
+		}
+	}, nil
 }
 
 // resolve completes an intent with the order it addresses, which must be visible to the script.
@@ -383,16 +411,18 @@ func (v *evaluation) stopMoved(in script.Intent) bool {
 }
 
 // rehearse records what a dry run would have done.
-func (v *evaluation) rehearse(in script.Intent, key string, cost float64) {
+func (v *evaluation) rehearse(in script.Intent, pos *script.Position, key string, cost float64) {
 	if v.r.onWould != nil {
 		v.r.onWould(in)
 	}
 	v.rl.mark(key, v.now)
 	v.e.intents.Add(1)
+	v.sent = v.sent || in.Action != script.ActionSetStop
 	kind := EventWouldExit
 	switch in.Action {
 	case script.ActionEnter:
-		kind, v.fired = EventWouldEnter, true
+		kind, v.open = EventWouldEnter, true
+		v.rl.fired(v.spec.Act.Limits, in.Symbol, v.now)
 	case script.ActionSetStop:
 		if !v.stopMoved(in) {
 			return
@@ -400,60 +430,95 @@ func (v *evaluation) rehearse(in script.Intent, key string, cost float64) {
 		kind = EventWouldSetStop
 	}
 	ev := v.event(in, kind, "info", "dry run: "+in.Action+" "+in.Symbol)
+	if pos != nil {
+		ev.SharedLot = pos.SharedLot
+	}
 	if cost > 0 {
 		ev.Detail["cost"] = cost
 	}
 	v.r.record(v.spec, ev)
 }
 
-func (v *evaluation) submit(in script.Intent, key string, cost float64, release func()) {
+func (v *evaluation) submit(in script.Intent, pos *script.Position, key string, cost float64, release func()) {
 	r, spec := v.r, v.spec
+	refused := func(why string) {
+		release()
+		v.refuse(in, why)
+	}
 	if v.e.ctx.Err() != nil {
 		release()
 		v.ok = false
 		return
 	}
 	if allowed, why := r.tradeAllowed(*spec); !allowed {
-		release()
-		v.refuse(in, why)
+		refused(why)
 		return
 	}
 	call := IntentCall{
 		Script: spec.ID, Hash: spec.Hash, Event: v.eventID(), Seq: v.seq, Symbol: in.Symbol, TimeFrame: v.j.tf,
 		Intent: in, Act: spec.Act, Env: r.env(spec.Act), Managed: r.opt.Managed,
 	}
+	entry := in.Action == script.ActionEnter
+	undo, guard := func() {}, ""
+	if entry {
+		var err error
+		if undo, err = v.recordEntry(in, key); err != nil {
+			refused("limits unwritable: " + err.Error())
+			return
+		}
+		guard = r.guardEntry(spec, call, v.now) // before sending: the stop is watched even if we die now
+	}
 	res, err := r.opt.Intents.SubmitIntent(v.e.ctx, call)
-	if err == nil && in.Action == script.ActionEnter && !res.Submitted {
+	if err == nil && entry && !res.Submitted {
 		err = fmt.Errorf("the entry was not submitted")
 	}
-	if err != nil {
+	if err != nil && !(entry && res.Submitted) {
+		undo()
 		release()
+		r.dropGuard(guard)
 		v.failed(in, call.CommandID(), err)
 		return
 	}
 	v.e.intents.Add(1)
-	v.rl.mark(key, v.now)
-	if in.Action == script.ActionEnter {
-		v.fired = true
-		var orderID int64
-		if len(res.OrderIDs) > 0 {
-			orderID = res.OrderIDs[0]
+	v.sent = v.sent || in.Action != script.ActionSetStop
+	var orderID int64
+	lot := ""
+	if len(res.OrderIDs) > 0 {
+		orderID = res.OrderIDs[0]
+	}
+	if len(res.SharedLots) > 0 {
+		lot = res.SharedLots[0]
+	}
+	if pos != nil {
+		orderID, lot = pos.ID, pos.SharedLot
+	}
+	if entry {
+		v.open = true
+		if orderID != 0 {
 			v.rl.opened(orderID, v.now)
+			r.guardOrderID(guard, orderID)
 		}
-		r.guardEntry(spec, in, orderID, v.now)
+		if err != nil {
+			// The engine took the entry and then reported a failure: it stays recorded and is not sent again.
+			v.failed(in, call.CommandID(), err)
+			return
+		}
+	} else {
+		v.rl.mark(key, v.now)
 	}
 	if in.Action == script.ActionSetStop && !v.stopMoved(in) {
 		return
 	}
 	ev := v.event(in, EventSubmitted, "info", in.Action+" "+in.Symbol)
+	ev.SharedLot = lot
 	if cost > 0 {
 		ev.Detail["cost"] = cost
 	}
 	if len(res.OrderIDs) > 0 {
 		ev.Detail["order_ids"] = res.OrderIDs
-		if ev.OrderID == 0 {
-			ev.OrderID = res.OrderIDs[0]
-		}
+	}
+	if ev.OrderID == 0 {
+		ev.OrderID = orderID
 	}
 	r.record(spec, ev)
 }

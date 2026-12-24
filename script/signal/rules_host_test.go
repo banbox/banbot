@@ -360,6 +360,7 @@ func TestRuleIsDisabledAfterFiveFailuresUntilANewVersion(t *testing.T) {
 // guarded opens one order with a stop and then shows it filled.
 func guarded(t *testing.T, stop float64) *env {
 	e := newEnv(t)
+	e.sink.ids = []int64{11}
 	e.one("g", enterOnTick, func(a *signal.Activation) { a.TickMS = 3_600_000 })
 	e.step(1000, 1)
 	wait(t, "guard idle", e.h.GuardIdle)

@@ -81,6 +81,8 @@ type Event struct {
 	Message string         `json:"message,omitempty"`
 	Detail  map[string]any `json:"detail,omitempty"`
 	OrderID int64          `json:"order_id,omitempty,string"`
+	// SharedLot is the execution Hub's lot of the order, to link the event with the bot's orders.
+	SharedLot string `json:"shared_lot,omitempty"`
 }
 
 // EventJournal stores events durably.
@@ -93,6 +95,13 @@ type EventJournal interface {
 type IntentResult struct {
 	Submitted bool    `json:"submitted"`
 	OrderIDs  []int64 `json:"order_ids,omitempty"` // when the sink knows them
+	// SharedLots are the execution Hub lots of OrderIDs, when the sink knows them.
+	SharedLots []string `json:"shared_lots,omitempty"`
+}
+
+// EntryResolver is an IntentSink that can tell which order an entry command created, once it has one.
+type EntryResolver interface {
+	EntryOrder(call IntentCall) (orderID int64, sharedLot string, ok bool)
 }
 
 // SyntheticPosition is the position a replayed rule sees.

@@ -294,6 +294,8 @@ type Position struct {
 	Profit     float64  `json:"profit"`
 	Leverage   float64  `json:"leverage"`
 	StopPrice  float64  `json:"stopPrice"` // 0: no stop
+	// SharedLot is the execution Hub's lot of the order; empty for orders that have none.
+	SharedLot string `json:"sharedLot,omitempty"`
 	// Reason is why an entry ended without a fill (ctx.order of onOrder with change enter_rejected); empty otherwise.
 	Reason string `json:"reason,omitempty"`
 }
@@ -307,6 +309,9 @@ func (p Position) Map() map[string]any {
 	m := map[string]any{"id": p.ID, "symbol": p.Symbol, "short": p.Short, "strategy": p.Strategy,
 		"enterPrice": p.EnterPrice, "amount": p.Amount, "enterAt": p.EnterAt, "profitRate": rate,
 		"profit": p.Profit, "leverage": p.Leverage, "stopPrice": p.StopPrice}
+	if p.SharedLot != "" {
+		m["sharedLot"] = p.SharedLot
+	}
 	if p.Reason != "" {
 		m["reason"] = p.Reason
 	}
