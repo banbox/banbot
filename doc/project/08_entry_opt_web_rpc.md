@@ -1035,7 +1035,7 @@ binance,BTC/USDT:USDT,2022-01-01,5,0.001,0.0004
 
 - `GET /api/bot/ops`（`get_job_controls`）提供账户写权限、入场暂停截止时间和任务参数定义。四个 POST 路由 `force_enter`、`set_job_params`、`set_job_enabled`、`set_entry_pause`（`remoteControlOps()`，`web/live/orders/ops_remote.go`，仅 REST 的 `op.Operation`）要求账户角色为 `admin`（`adminOnly`，解码前检查），经 `RemoteCommandService` 校验、限频和审计。HTTP 调用可传 `Idempotency-Key` 或 JSON `idempotency_key`，两者同时出现且不一致时 400。手动开仓确认展示账户、任务、方向及金额。
 - `POST /api/bot/exit_order` 的请求体为 `{"order_id":"<ID|all>","idempotency_key"?}`，部分失败回包保留 `closeNum`、`failNum` 和 `errMsg`。同一命令使用相同 `Idempotency-Key`（头或 `idempotency_key` 字段）重试时回传原始计数并标记 `idempotent`，单笔省略键时由订单 ID 派生。计数反映订单管理器的返回结果，成交以订单查询为准。
-- `GET /api/bot/remote_audit`（`query_audit`）和 `/dash/audit` 查询当前账户的最近操作，支持 `source`、`actor`、`action` 筛选和 `cursor`/`limit` 翻页；`limit` 缺省 50、上限 200，游标只能落在最新 200 条匹配记录内，页面请求 100 条（关联跳转时 200 条）。`actor` 筛选与返回的 `actor` 字段仅对交互式登录（JWT）开放。响应的 `dropped` 字段和页面展示本次运行中该节点所有账户因队列满而丢弃的审计记录总数。页面另有“最近 1 小时 / 24 小时”时间筛选（在浏览器内过滤已读取的最新 200 条，读满时提示可能不全），展开行显示错误码、平仓成败数、脚本名与 AI 姿态。只记录写操作，不含只读工具调用和拒绝理由文字。
+- `GET /api/bot/remote_audit`（`query_audit`）和 `/dash/audit` 查询当前账户的最近操作，支持 `source`、`actor`、`action`、`from_ms`/`to_ms`（记录时间 `[from_ms, to_ms)`）筛选和 `cursor`/`limit` 翻页；`limit` 缺省 50、上限 200。不带时间范围时游标只能落在最新 200 条匹配记录内；带时间范围时可翻完整个范围（游标上限 10000 条）。页面请求 100 条（关联跳转或限定时间时 200 条）。`actor` 筛选与返回的 `actor` 字段仅对交互式登录（JWT）开放。响应的 `dropped` 字段和页面展示本次运行中该节点所有账户因队列满而丢弃的审计记录总数。页面另有“最近 1 小时 / 24 小时”时间筛选（在浏览器内过滤已读取的最新 200 条，读满时提示可能不全），展开行显示错误码、平仓成败数、脚本名与 AI 姿态。只记录写操作，不含只读工具调用和拒绝理由文字。
 
 **事件推送与刷新**
 

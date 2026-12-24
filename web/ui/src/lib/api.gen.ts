@@ -1354,6 +1354,8 @@ export interface LiveQueryAuditInput {
 	source?: string;
 	action?: string;
 	actor?: string;
+	from_ms?: number;
+	to_ms?: number;
 }
 
 export type LiveQueryAuditOutput = { dropped: number; next_cursor?: string; records: null | Array<{ account: string; action: string; actor?: string; advice?: null | { decision_id?: string; instrument: string; looser: boolean; policy: string; replaced_id?: string; verdict?: null | { allow_long: boolean; allow_short: boolean; ratio: number; }; }; all?: boolean; approval_id?: string; close_num?: number; cost?: number; enabled?: null | boolean; error_code?: number; fail_num?: number; job?: null | { pair: string; sid?: number; strategy: string; tf: string; }; notification_failed?: number; notification_sent?: number; notification_skipped?: number; order_id?: number; parameters?: null | Array<string>; position_mode?: string; position_mode_before?: string; script?: string; script_command_id?: string; script_hash?: string; script_symbol?: string; side?: string; source: string; status: string; submitted?: boolean; time_ms: number; until_ms?: number; }>; };
