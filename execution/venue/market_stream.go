@@ -412,7 +412,7 @@ func (r *marketRun) publishQuote(unit ledger.Instrument, q ledger.VisibleQuote) 
 		}
 		return service.AdvancePendingExecution(r.ctx, now)
 	})
-	if err != nil {
+	if err != nil && r.ctx.Err() == nil {
 		// Missing account marks are a recoverable admission failure,
 		// not evidence that the account ledger became uncertain.
 		r.stream.mu.Lock()
@@ -436,6 +436,11 @@ func (r *marketRun) supervise(updates <-chan *banexg.OrderBook) {
 			return
 		case book, ok := <-updates:
 			if !ok {
+				// The venue closes the channel when ctx ends, and select may take it before ctx.Done: that is
+				// Close, not an interrupted source.
+				if r.ctx.Err() != nil {
+					return
+				}
 				for _, unit := range r.units {
 					r.setFailure(unit.Instrument.ID, errors.New("execution: account depth subscription interrupted"))
 				}

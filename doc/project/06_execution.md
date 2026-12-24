@@ -301,7 +301,7 @@ dnum ← ledger ← store ← account ← {hub, venue}        sim、testkit（�
 - **多资产账本的未实现项（均以 `*UnsupportedError` 或文档明示）**：实物交割（`EventExpiry` 对 `Delivery=physical` 的合约报错并保留持仓）；融券成本未建模。场所现金对账只核对结算域币种（`VenueSnapshot.Cash` 是单一金额），其他币种的现金以 `Book` 为准；`BanexgAdapter` 仍拒绝非结算域币种结算的品种。双向持仓下账户保证金与敞口的风险计算仍按净仓；owner 自己的订单不会主动建立两侧同时持仓。拆股/配股时带活动订单的品种被拒绝而不是自动重述订单。
 
 - **owner 每个 lot 只有一个止盈**：多级止盈由机器人侧 `biz/orders/ts_order_ladder.go` 用 `set_protections` 编排；OCO 的同 tick 互斥与「已有成交则撤销兄弟」由 owner 执行（`account/pending_oco.go`），机器人仍在观察到成交后补发 `cancel_entry`（见 `05_biz_orders_live.md`）。`set_protections` 替换完整保护集，并清空该 lot 的保护运行状态（`Order.Protections`、`ProtectionLevels`、`ProtectionDone`，含追踪止损锚点）、撤销该 lot 的原生保护单。
-- **行情流启动要么完整要么失败**（`venue/market_stream.go:retryStart`）：每个品种的首个深度快照和深度订阅各按 `startRetryDelays`（0.5、1、2、4 秒，共 5 次尝试）重试，停止信号立即结束等待。用尽后启动返回带场所原因和尝试次数的错误（进程非零退出），不启动回报工作者、刷新循环，并释放账户借用；否则一次短暂网络故障就让机器人停在停机状态，软件止损无人看守。运行中订阅中断仍由 `supervise` 无限重订。
+- **行情流启动要么完整要么失败**（`venue/market_stream.go:retryStart`）：每个品种的首个深度快照和深度订阅各按 `startRetryDelays`（0.5、1、2、4 秒，共 5 次尝试）重试，停止信号立即结束等待。用尽后启动返回带场所原因和尝试次数的错误（进程非零退出），不启动回报工作者、刷新循环，并释放账户借用；否则一次短暂网络故障就让机器人停在停机状态，软件止损无人看守。运行中订阅中断仍由 `supervise` 无限重订。流关闭（ctx 结束）时场所关掉订阅频道、或在途报价发布因此失败，都不算中断，`Close` 不因此返回错误（`supervise`、`publishQuote`）。
 - **运行期行情降级**（`venue/market_stream.go`）：单次深度读取失败不撤销已持有的盘口，盘口在 `ValidUntilMS`（`QuoteTTL`）内照常使用；过期后改用 ticker 价（`VisibleQuote.Fallback`，只服务止损与出场：新入场拒绝，挂起的入场不触发也不发送，见 `AdvancePendingEntries`；ticker 须带时间戳、不早于一个 `QuoteTTL` 且价格为正）；限流期间不发兜底请求。两者都没有时读取返回带原错误码的 `ErrAccountQuoteNotVisible`。
 - **私有报告与瞬时失败**（`account/account_report_worker.go`）：订单报告/外部订单报告的查询与对账遇瞬时错误只记录并留给下一次周期对账，不冻结账户。
 - **Hub 通用失败带类别**：`hub_route.go` 在非拒绝失败时用响应头 `HubFailureHeader` 回传 `account.HubFailureCode`（仅数字，不含错误文本）。
