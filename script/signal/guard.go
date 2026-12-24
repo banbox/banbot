@@ -76,7 +76,8 @@ func (r *Runner) guardEntry(spec *Spec, call IntentCall, now int64) string {
 	}
 	if err != nil {
 		log.Error("script signal: cannot guard the stop of an entry", zap.String("script", spec.ID), zap.Error(err))
-		r.record(spec, Event{Kind: EventFailed, Level: "error", Symbol: call.Symbol, Message: "stop guard unavailable: " + err.Error()})
+		r.record(spec, Event{Kind: EventFailed, Level: "error", Symbol: call.Symbol, Message: "stop guard unavailable: " + err.Error(),
+			Detail: failureDetail("stop_guard_unavailable", err)})
 		return ""
 	}
 	return g.key()
@@ -202,7 +203,8 @@ func (r *Runner) checkGuard(ctx context.Context, g *stopGuard, now int64) bool {
 		// Never adopt an order by likeness: it may be someone else's.
 		if now-g.Since > guardWaitMS {
 			r.record(spec, Event{Kind: EventFailed, Level: "error", Symbol: g.Symbol,
-				Message: "the order of an entry could not be identified: check that its position has a stop"})
+				Message: "the order of an entry could not be identified: check that its position has a stop",
+				Detail:  map[string]any{"code": "stop_guard_order_unknown"}})
 			return true
 		}
 		return false
@@ -215,7 +217,8 @@ func (r *Runner) checkGuard(ctx context.Context, g *stopGuard, now int64) bool {
 			return false
 		}
 		r.recordOnce("guard|"+spec.ID, spec, Event{Kind: EventFailed, Level: "error", Symbol: g.Symbol,
-			Message: "stop guard cannot read positions: " + err.Error()})
+			Message: "stop guard cannot read positions: " + err.Error(),
+			Detail:  failureDetail("stop_guard_positions_unreadable", err)})
 		return false
 	}
 	list = slices.DeleteFunc(list, func(p script.Position) bool {
@@ -227,7 +230,8 @@ func (r *Runner) checkGuard(ctx context.Context, g *stopGuard, now int64) bool {
 	if r.opt.Paused != nil {
 		if why := r.opt.Paused(); why != "" {
 			r.recordOnce("guardpause|"+spec.ID, spec, Event{Kind: EventBlocked, Level: "error", Symbol: g.Symbol,
-				Message: "stop guard suspended, check the position's stop: " + why})
+				Message: "stop guard suspended, check the position's stop: " + why,
+				Detail:  map[string]any{"code": "stop_guard_suspended", "error": why}})
 			return false
 		}
 	}
@@ -323,7 +327,8 @@ func (r *Runner) guardBreach(ctx context.Context, g *stopGuard, spec *Spec, p sc
 }
 
 func (r *Runner) guardClose(ctx context.Context, g *stopGuard, spec *Spec, p script.Position, why string, now int64) {
-	r.record(spec, Event{Kind: EventState, Level: "error", Symbol: p.Symbol, OrderID: p.ID, SharedLot: p.SharedLot, Message: why})
+	r.record(spec, Event{Kind: EventState, Level: "error", Symbol: p.Symbol, OrderID: p.ID, SharedLot: p.SharedLot, Message: why,
+		Detail: map[string]any{"state": "guard_closing", "stop": g.wanted(p)}})
 	r.deliver(Message{Account: spec.Act.Account, Script: spec.ID, Hash: spec.Hash, Version: spec.Meta.Version,
 		Symbol: p.Symbol, Level: "error", Text: why, TimeMS: now})
 	_ = r.guardIntent(ctx, g, spec, p, script.Intent{Action: script.ActionExit}, now)

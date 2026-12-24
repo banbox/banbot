@@ -127,7 +127,8 @@ func (r *Runner) applyEffects(e *entry, spec *Spec, j job, res *script.Result) b
 	v := &evaluation{r: r, e: e, spec: spec, j: j, now: r.opt.Clock(), ok: true}
 	if err := r.opt.Ledger.Load(spec.ID, &v.rl); err != nil {
 		log.Warn("script signal: read ledger fail", zap.String("script", spec.ID), zap.Error(err))
-		r.recordOnce("ledger|"+spec.ID, spec, Event{Kind: EventFailed, Level: "error", Message: "limits unreadable: " + err.Error()})
+		r.recordOnce("ledger|"+spec.ID, spec, Event{Kind: EventFailed, Level: "error", Message: "limits unreadable: " + err.Error(),
+			Detail: failureDetail("ledger_unreadable", err)})
 		return false // without its limits a script must not act
 	}
 	v.rl.init(spec.Hash + "|" + strconv.FormatBool(spec.Act.DryRun))

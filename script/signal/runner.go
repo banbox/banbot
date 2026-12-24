@@ -747,7 +747,8 @@ func (r *Runner) symbols(spec *Spec, pairs []string) []string {
 		if r.stopping(err) {
 			return nil
 		}
-		r.recordOnce("positions|"+spec.ID, spec, Event{Kind: EventFailed, Level: "error", Message: "cannot read positions: " + err.Error()})
+		r.recordOnce("positions|"+spec.ID, spec, Event{Kind: EventFailed, Level: "error", Message: "cannot read positions: " + err.Error(),
+			Detail: failureDetail("positions_unreadable", err)})
 		return nil
 	}
 	out := make([]string, 0, len(list))
@@ -810,7 +811,7 @@ func (r *Runner) noteRejected(e *entry, spec *Spec, j job) {
 	}
 	text := "entry rejected after submission: " + od.Reason
 	r.record(spec, Event{Kind: EventFailed, Level: "error", Symbol: od.Symbol, OrderID: od.ID, SharedLot: od.SharedLot, Message: text,
-		Detail: map[string]any{"action": script.ActionEnter, "rejected": true, "reason": od.Reason}})
+		Detail: map[string]any{"code": "order_rejected", "action": script.ActionEnter, "rejected": true, "reason": od.Reason}})
 	r.sendSystem(e, spec, j, "warn", text, "rejected")
 }
 
@@ -1102,7 +1103,7 @@ func (r *Runner) handleFailure(e *entry, spec *Spec, j job, err error) {
 	if errors.As(err, &se) && se.Kind == "data_missing" {
 		e.skipped.Add(1) // missing data is not the script's fault
 		r.recordOnce("data|"+spec.ID+"|"+j.pair, spec, Event{Kind: EventFailed, Level: "warn", Symbol: j.pair,
-			Message: "skipped: " + se.Message})
+			Message: "skipped: " + se.Message, Detail: map[string]any{"code": "data_missing", "error": se.Message}})
 		return
 	}
 	if e.ctx.Err() != nil {
@@ -1120,7 +1121,8 @@ func (r *Runner) handleFailure(e *entry, spec *Spec, j job, err error) {
 		rolled = r.opt.Failures.ReportFailure(spec.ID, spec.Hash, err)
 	}
 	r.recordOnce("fail|"+spec.ID+"|"+spec.Hash+"|"+err.Error(), spec,
-		Event{Kind: EventFailed, Level: "error", Symbol: j.pair, Message: "script failed: " + err.Error()})
+		Event{Kind: EventFailed, Level: "error", Symbol: j.pair, Message: "script failed: " + err.Error(),
+			Detail: failureDetail("script_failed", err)})
 	text := "script failed: " + err.Error()
 	if rolled {
 		text += " (rolled back to the previous version)"
@@ -1129,6 +1131,11 @@ func (r *Runner) handleFailure(e *entry, spec *Spec, j job, err error) {
 	if rolled && r.opt.OnRollback != nil {
 		r.spawn(r.opt.OnRollback)
 	}
+}
+
+// failureDetail is the structured part of a failed event whose message is a sentence around err.
+func failureDetail(code string, err error) map[string]any {
+	return map[string]any{"code": code, "error": err.Error()}
 }
 
 // starvedLimit is how many calls in a row may be skipped before a protecting rule says that it is not watching.
@@ -1170,7 +1177,8 @@ func (r *Runner) runaway(e *entry, se *script.ScriptError) bool {
 func (r *Runner) noteStarved(e *entry, spec *Spec, j job, se *script.ScriptError) {
 	e.skipped.Add(1)
 	r.recordOnce("slow|"+spec.ID+"|"+j.pair, spec, Event{Kind: EventFailed, Level: "warn", Symbol: j.pair,
-		Message: "skipped: the robot was too busy or a data read too slow (" + se.Message + ")"})
+		Message: "skipped: the robot was too busy or a data read too slow (" + se.Message + ")",
+		Detail:  map[string]any{"code": "host_too_slow", "error": se.Message}})
 	if e.starved.Add(1) != starvedLimit || !protects(spec) {
 		return
 	}
