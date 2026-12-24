@@ -132,6 +132,10 @@ func serveHub(session *explicitEntrySession, original *config.Spec, opts hubServ
 		return errs.New(core.ErrRunTime, statusErr)
 	}
 	for _, status := range statuses {
+		if status.Env == core.RunEnvDryRun { // a paper account has no credentials and nothing at a venue
+			log.Info("hub knows a dry_run account from before; it becomes active when its robot connects", zap.Any("account", status.Account), zap.String("state", status.State))
+			continue
+		}
 		log.Warn("hub account requires reauthentication; local protection is NOT active", zap.Any("account", status.Account), zap.String("environment", status.Env), zap.String("state", status.State))
 	}
 	server, listenErr := hub.ListenHubUnix(socket, private)

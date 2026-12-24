@@ -1,12 +1,14 @@
 package runtime
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -69,7 +71,7 @@ type AdviceStatus struct {
 	Running      bool   `json:"running"`
 	LastTickMS   int64  `json:"last_tick_ms"`
 	Failures     int    `json:"failures"`   // questions without a posture since the last one that brought one
-	LastError    string `json:"last_error"` // code of the last failed question
+	LastError    string `json:"last_error"` // of the last failed question, "<code>: <text>" with a stable code
 
 	Entries      AdviceEntryCounts `json:"entries"`       // since the start of the run
 	DroppedNotes int64             `json:"dropped_notes"` // records of what the gate did that were lost to a full queue
@@ -87,10 +89,12 @@ type AdviceLimits struct {
 // AdvicePosture is the posture of a policy as the gate sees it now, or would see it in mode shadow.
 type AdvicePosture struct {
 	Policy     string  `json:"policy"`
-	Instrument string  `json:"instrument"` // <market>@<symbol>, * for all
-	State      string  `json:"state"`      // none | active | expired | not_yet_visible
-	Applied    bool    `json:"applied"`    // entries are decided by it; false in mode shadow
-	RecordID   string  `json:"record_id"`  // the fields from here on are set in state active
+	Instrument string  `json:"instrument"`  // <market>@<symbol>, * for all
+	Bars       int     `json:"bars"`        // fewest closed bars any instrument had in the last question; 0 before the first one and for a single instrument
+	BarsWanted int     `json:"bars_wanted"` // what a question shows once that many were collected
+	State      string  `json:"state"`       // none | active | expired | not_yet_visible
+	Applied    bool    `json:"applied"`     // entries are decided by it; false in mode shadow
+	RecordID   string  `json:"record_id"`   // the fields from here on are set in state active
 	AllowLong  bool    `json:"allow_long"`
 	AllowShort bool    `json:"allow_short"`
 	Ratio      float64 `json:"ratio"`
@@ -144,15 +148,28 @@ const (
 	adviceSchemaName = "market_posture"
 )
 
-// adviceRetries are the waits before asking again about the policies a round left without a posture in force: with a
-// long posture.every one failed question would otherwise keep entries refused until the next round.
+// adviceRetries are the waits before asking again about the policies whose question failed: with a long posture.every one
+// failure would otherwise keep entries refused until the next round, be it only when the posture in force has run out.
 var adviceRetries = []time.Duration{30 * time.Second, 2 * time.Minute, 8 * time.Minute}
 
-// Codes of a failed question that did not get a record; the others are the status of the record.
+// Codes of a failed question that did not get a record. The others are the code of the failed call or stand for the
+// status of the record, see questionError.
 const (
 	adviceErrNoData = "no_data"
 	adviceErrPanic  = "panic"
 )
+
+var adviceStatusCodes = map[advice.Status]string{advice.StatusInvalid: "invalid_answer"} // others are codes themselves
+
+// questionError is the code of a question that brought no posture, and a text for its user: what the provider said, without
+// keys and URLs.
+func (s *adviceSupervisor) questionError(rec advice.Record) (code, text string) {
+	if rec.ErrorCode == "" {
+		return cmp.Or(adviceStatusCodes[rec.Status], string(rec.Status)), strings.TrimPrefix(rec.Error, "advice: ")
+	}
+	text = strings.TrimPrefix(strings.TrimPrefix(rec.Error, rec.ErrorCode+": "), "llm: ")
+	return rec.ErrorCode, "llm_models entry " + s.model + ": " + text
+}
 
 // adviceSetup is what a test replaces: a nil backend is the configured model, a nil clock the one of the runtime, nil
 // retries are adviceRetries, a nil review backend is backend.
@@ -161,6 +178,7 @@ type adviceSetup struct {
 	review  advice.Backend
 	clock   func() int64
 	retries []time.Duration
+	after   func(time.Duration) <-chan time.Time // nil = time.After
 }
 
 // adviceSupervisor implements AdviceService. Rounds and notes run on goroutines of their own; what they fail at,
@@ -170,6 +188,7 @@ type adviceSupervisor struct {
 	identity                     string
 	every, ttl, keep             time.Duration // keep is how long outcomes are
 	retries                      []time.Duration
+	after                        func(time.Duration) <-chan time.Time
 	questions                    int // of a day, of all accounts of the configuration
 	budget                       advice.Budget
 	policies                     []string
@@ -200,6 +219,7 @@ type adviceSupervisor struct {
 	breakerUntil int64
 	failures     int
 	lastError    string
+	failing      map[string]bool // policies whose last question failed
 }
 
 // bindAdviceService gives a dry_run trading runtime with ai_advice its service, and the strategies the gate that
@@ -266,11 +286,14 @@ func newAdviceSupervisor(rt *Runtime, cfg *config.Config, setup adviceSetup) (_ 
 		return nil, err
 	}
 	s := &adviceSupervisor{account: rt.defaultAccount, mode: cfg.AdviceMode(), source: a.PostureSource(), every: every, ttl: ttl, keep: a.OutcomeKeep(),
-		identity: adviceIdentity(cfg, rt.defaultAccount), retries: setup.retries, rt: rt,
+		identity: adviceIdentity(cfg, rt.defaultAccount), retries: setup.retries, after: setup.after, rt: rt,
 		budget: advice.Budget{CallsPerDay: limits.CallsPerDay, TokensPerDay: limits.TokensPerDay, USDPerDay: limits.USDPerDay},
 		clock:  setup.clock, gate: newAdviceGate(a, cfg.AdviceMode() == config.AdviceShadow)}
 	if s.clock == nil {
 		s.clock = rt.Clock.TimeMS
+	}
+	if s.after == nil {
+		s.after = time.After
 	}
 	if s.retries == nil {
 		s.retries = adviceRetries
@@ -285,6 +308,7 @@ func newAdviceSupervisor(rt *Runtime, cfg *config.Config, setup adviceSetup) (_ 
 			s.policies = append(s.policies, p.ID())
 		}
 	}
+	s.failing = map[string]bool{}
 	s.snapshots = newAdviceSnapshots(rt, a, covered, every, ttl)
 	options, err := s.engineOptions(cfg, setup.backend)
 	if err != nil {
@@ -295,6 +319,9 @@ func newAdviceSupervisor(rt *Runtime, cfg *config.Config, setup adviceSetup) (_ 
 	}
 	if shortage, _ := cfg.AdviceBudgetShortage(); shortage != "" { // start-up refuses it in mode paper
 		log.Warn("ai_advice.budget.calls_per_day is too low, asking may stop before the end of the day", zap.String("cause", shortage))
+	}
+	if short := a.ShortPosture(); short != "" {
+		log.Warn("ai_advice: a failed question can leave the run without a posture", zap.String("cause", short))
 	}
 	if cfg.Unnamed() { // likewise
 		log.Warn("ai_advice: the bot has no name, its decisions are mixed with those of every other bot without one that uses the same data directory and account name; set name")
@@ -384,6 +411,9 @@ func (m adviceModel) Call(ctx context.Context, system, user string, schema json.
 	reply := advice.Reply{Text: r.Text, Model: r.Model, StopReason: r.StopReason, InTokens: r.InTokens, OutTokens: r.OutTokens, UsageKnown: r.UsageKnown}
 	if usd, known := llm.CostUSD(m.cfg, r); known {
 		reply.CostUSD = &usd
+	}
+	if failed := (*llm.CallError)(nil); errors.As(err, &failed) {
+		err = &advice.CallError{Code: failed.Code, Free: failed.Unprocessed, Err: err}
 	}
 	return reply, err
 }
@@ -545,31 +575,87 @@ func (s *adviceSupervisor) begin(policies []string, retry int) {
 	})
 }
 
-// askAgain prepares the next early retry after a round that left a policy without a posture. The wait ends with the run
-// and comes to nothing when another round has started in the meantime.
+// lacking are the policies whose last question failed.
+func (s *adviceSupervisor) lacking() []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return slices.DeleteFunc(slices.Clone(s.policies), func(p string) bool { return !s.failing[p] })
+}
+
+// nextRetry is when to ask again about policies whose question failed, and the number of that retry; false leaves it to
+// the next round. After the waits of adviceRetries nothing is asked until shortly before a posture in force runs out, so
+// that an answer can still come in time, and when it does run out; the waits start over then. None is longer than until
+// the posture runs out, or until the next round.
+func (s *adviceSupervisor) nextRetry(policies []string, retry int) (wait time.Duration, next int, ok bool) {
+	now := s.clock()
+	var left time.Duration // of the posture that runs out first
+	for _, p := range policies {
+		if view, _, state := s.gate.posture(p, advice.AllInstruments, "", now); state == advice.PostureActive {
+			if d := time.Duration(view.ExpiresMS-now) * time.Millisecond; left == 0 || d < left {
+				left = d
+			}
+		}
+	}
+	switch {
+	case retry < len(s.retries) && s.retries[retry] < s.every:
+		wait, next = s.retries[retry], retry+1
+		if left > 0 {
+			wait = min(wait, left)
+		}
+	case left > adviceAskWait:
+		wait = left - adviceAskWait
+	default:
+		wait = left
+	}
+	return wait, next, wait > 0 && wait < s.every
+}
+
+// askAgain prepares the next early retry after a round in which a question failed, whether or not a posture is still in
+// force. The wait ends with the run and comes to nothing when another round has started in the meantime.
 func (s *adviceSupervisor) askAgain(tick int64, retry int) {
-	if retry >= len(s.retries) || s.retries[retry] >= s.every {
+	failing := s.lacking()
+	if len(failing) == 0 {
 		return
 	}
-	wait := s.retries[retry]
-	if len(s.uncovered(s.clock()+wait.Milliseconds())) == 0 {
+	wait, next, ok := s.nextRetry(failing, retry)
+	if !ok {
 		return
 	}
+	due := s.after(wait)
 	s.spawn("runtime.advice retry", func() {
-		timer := time.NewTimer(wait)
-		defer timer.Stop()
 		select {
 		case <-s.ctx.Done():
 			return
-		case <-timer.C:
+		case <-due:
 		}
 		s.mu.Lock()
 		current := s.ticks == tick
 		s.mu.Unlock()
-		if policies := s.uncovered(s.clock()); current && len(policies) > 0 {
-			s.begin(policies, retry+1)
+		policies := s.lacking()
+		if !current || len(policies) == 0 {
+			return
 		}
+		if !s.spare(len(policies)) {
+			log.Info("ai_advice: not asking again early, the calls left today are kept for the regular questions")
+			return
+		}
+		s.begin(policies, next)
 	})
+}
+
+// spare reports whether n more calls leave enough of the budget for the regular questions of the rest of the day.
+func (s *adviceSupervisor) spare(n int) bool {
+	ctx, cancel := context.WithTimeout(s.ctx, adviceStoreWait)
+	defer cancel()
+	now := s.clock()
+	used, err := s.store.ClassUsage(ctx, advice.BudgetPosture, "", now-now%adviceDayMS)
+	if err != nil {
+		return false
+	}
+	every := s.every.Milliseconds()
+	perRound := int64(s.questions) / ((adviceDayMS + every - 1) / every)
+	regular := (adviceDayMS - now%adviceDayMS) / every * perRound
+	return int64(used.Calls)+int64(n)+regular <= int64(s.budget.CallsPerDay)
 }
 
 // round asks once about each of the policies.
@@ -597,7 +683,7 @@ func (s *adviceSupervisor) ask(policy string, nowMS int64) {
 	defer func() {
 		if cause := recover(); cause != nil {
 			_ = goroutine.Panicked("runtime.advice ask", cause)
-			s.failed(policy, adviceErrPanic)
+			s.failed(policy, adviceErrPanic, "see the log")
 		}
 	}()
 	s.mu.Lock()
@@ -608,7 +694,7 @@ func (s *adviceSupervisor) ask(policy string, nowMS int64) {
 	}
 	snapshot, err := s.snapshots.build(s.ctx, policy, nowMS)
 	if err != nil {
-		s.failed(policy, adviceErrNoData)
+		s.failed(policy, adviceErrNoData, "no instrument has enough recent closed bars in the database")
 		return
 	}
 	point := advice.Point{Kind: advice.KindPosture, Policy: policy, Account: s.account, Instrument: advice.AllInstruments, BarEndMS: nowMS}
@@ -622,26 +708,33 @@ func (s *adviceSupervisor) ask(policy string, nowMS int64) {
 		s.gate.publish(rec)
 		s.mu.Lock()
 		s.failures, s.lastError = 0, ""
+		delete(s.failing, policy)
 		s.mu.Unlock()
 	case advice.StatusOverBudget:
 		if !s.trip(rec) {
-			s.failed(policy, string(rec.Status))
+			s.failedAs(policy, rec)
 		}
 	default:
-		s.failed(policy, string(rec.Status))
+		s.failedAs(policy, rec)
 	}
 }
 
-func (s *adviceSupervisor) failed(policy, code string) {
+func (s *adviceSupervisor) failedAs(policy string, rec advice.Record) {
+	code, text := s.questionError(rec)
+	s.failed(policy, code, text)
+}
+
+func (s *adviceSupervisor) failed(policy, code, text string) {
 	if s.ctx.Err() != nil {
 		return
 	}
 	s.mu.Lock()
 	s.failures++
-	s.lastError = code
+	s.lastError = code + ": " + text
+	s.failing[policy] = true
 	n := s.failures
 	s.mu.Unlock()
-	log.Warn("ai_advice: no new posture, the last one runs out", zap.String("policy", policy), zap.String("cause", code), zap.Int("failures", n))
+	log.Warn("ai_advice: no new posture, the last one runs out", zap.String("policy", policy), zap.String("cause", code), zap.String("error", text), zap.Int("failures", n))
 }
 
 // resting reports whether the budget of the day is used up. A breaker that lasts beyond the day was set under a clock
@@ -691,6 +784,13 @@ func (s *adviceSupervisor) Status() AdviceStatus {
 	shared, sharedErr := s.store.ClassUsage(ctx, advice.BudgetPosture, "", now-now%adviceDayMS)
 	out.Usage, out.SharedUsage, out.UsageKnown = usage, shared, err == nil && sharedErr == nil
 	out.ClockLeadMS = s.engine.ClockLeadMS()
+	if s.source == config.PostureBuiltin {
+		for i := range out.Postures {
+			if p := &out.Postures[i]; p.Instrument == advice.AllInstruments {
+				p.Bars, p.BarsWanted = s.snapshots.barsSeen(p.Policy), adviceBars
+			}
+		}
+	}
 	if s.reviewer != nil {
 		out.Review = s.reviewer.status(ctx, now)
 	}

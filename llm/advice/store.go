@@ -329,9 +329,9 @@ type queryer interface {
 func usage(ctx context.Context, q queryer, class BudgetClass, dayStart int64, identity string) (u Usage, err error) {
 	const day = 24 * 60 * 60 * 1000
 	err = q.QueryRowContext(ctx, `SELECT COALESCE(SUM(charge_calls),0), COALESCE(SUM(charge_tokens),0),
- COALESCE(SUM(charge_usd),0.0) FROM decisions WHERE asked_ms>=? AND asked_ms<? AND (?='' OR identity=?)
+ COALESCE(SUM(charge_usd),0.0), COALESCE(SUM(MAX(charge_usd-COALESCE(cost_usd,0.0),0.0)),0.0) FROM decisions WHERE asked_ms>=? AND asked_ms<? AND (?='' OR identity=?)
  AND (?='' OR (kind IN (?,?,?))=?)`, dayStart, dayStart+day, identity, identity, class, KindEntry, KindExit, KindPropose, class == BudgetReview).
-		Scan(&u.Calls, &u.Tokens, &u.USD)
+		Scan(&u.Calls, &u.Tokens, &u.USD, &u.EstimatedUSD)
 	return u, err
 }
 

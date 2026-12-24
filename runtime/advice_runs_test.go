@@ -5,11 +5,14 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -351,11 +354,12 @@ func TestAdviceAsksAgainSoon(t *testing.T) {
 	if x.model.calls() != 6 {
 		t.Fatalf("%d calls", x.model.calls())
 	}
-	// with a posture in force a failure waits for the next round
+	// so does a failure while a posture is in force; its end is after the next round, which asks anyway
 	x.model.set(down)
-	s.round1(t)
+	s.trigger()
+	waitFor(t, "the retries of the third round", 10*time.Second, func() bool { return x.model.calls() >= 10 && !s.Status().Running })
 	time.Sleep(50 * time.Millisecond)
-	if x.model.calls() != 7 {
+	if x.model.calls() != 10 {
 		t.Fatalf("%d calls", x.model.calls())
 	}
 	s.join()
@@ -577,5 +581,182 @@ func TestAdviceRetriesOnlyWhatIsMissing(t *testing.T) {
 	time.Sleep(2 * wait)
 	if st := s.Status(); st.Ticks != 3 {
 		t.Fatalf("%d rounds: the retry of a round that was over took place as well", st.Ticks)
+	}
+}
+
+// fakeTimers are the waits of a supervisor on the clock of the test.
+type fakeTimers struct {
+	mu  sync.Mutex
+	now int64
+	due map[chan time.Time]int64
+}
+
+func (f *fakeTimers) clock() int64 { f.mu.Lock(); defer f.mu.Unlock(); return f.now }
+
+func (f *fakeTimers) after(d time.Duration) <-chan time.Time {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	ch := make(chan time.Time, 1)
+	f.due[ch] = f.now + d.Milliseconds()
+	return ch
+}
+
+// next moves the clock to the next wait that ends by untilMS, or to untilMS, and reports whether one ended.
+func (f *fakeTimers) next(untilMS int64) bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	var first chan time.Time
+	for ch, at := range f.due {
+		if at <= untilMS && (first == nil || at < f.due[first]) {
+			first = ch
+		}
+	}
+	if first == nil {
+		f.now = untilMS
+		return false
+	}
+	f.now = max(f.now, f.due[first])
+	delete(f.due, first)
+	first <- time.UnixMilli(f.now)
+	return true
+}
+
+// The times of a real run: the provider went away while a posture was still valid for 12 minutes, which used to end in
+// 21 minutes of refused entries because nothing was asked until the next round.
+func TestAdviceFailureWhileCoveredIsAskedAgain(t *testing.T) {
+	at := func(clock string) int64 {
+		d, err := time.Parse(time.TimeOnly, clock)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return adviceT0 + int64(d.Hour()*3600+d.Minute()*60+d.Second())*1000
+	}
+	for _, tc := range []struct {
+		fail string // the first failed question
+		back string // the provider answers from here on
+		want string // questions after the first
+		gap  bool   // the posture ran out before there was another
+	}{
+		{"07:59:37", "23:00:00", "08:00:07 08:02:07 08:10:07 08:11:30 08:12:00 08:14:00 08:22:00", true},
+		{"07:59:37", "08:01:00", "08:00:07 08:02:07", false},
+		{"07:59:37", "08:11:00", "08:00:07 08:02:07 08:10:07 08:11:30", false},
+		{"07:59:37", "08:15:00", "08:00:07 08:02:07 08:10:07 08:11:30 08:12:00 08:14:00 08:22:00", true},
+		{"08:09:37", "08:11:30", "08:10:07 08:11:30", false},                   // no wait goes past the end of the posture
+		{"07:45:00", "08:09:00", "07:45:30 07:47:30 07:55:30 08:09:30", false}, // in time for an answer before its end
+	} {
+		slow := func(a *config.AIAdviceConfig) {
+			a.Posture.Every, a.Posture.TTL, a.Budget.CallsPerDay = "33m", "33m", 60
+		}
+		x := newAdviceRun(t, config.AdvicePaper, slow)
+		f := &fakeTimers{now: at("07:38:30"), due: map[chan time.Time]int64{}}
+		s := x.service(t, adviceTestConfig(config.AdvicePaper, slow), adviceSetup{clock: f.clock, after: f.after})
+		s.round1(t)
+		if p := s.Status().Postures[0]; p.ExpiresMS != at("08:11:30") {
+			t.Fatalf("%+v", p)
+		}
+		var asked []string
+		var mu sync.Mutex
+		x.model.set(func(ctx context.Context) (advice.Reply, error) {
+			mu.Lock()
+			asked = append(asked, time.UnixMilli(f.clock()).UTC().Format(time.TimeOnly))
+			mu.Unlock()
+			if f.clock() < at(tc.back) {
+				return advice.Reply{}, errors.New("connection refused")
+			}
+			return says(answerNormal)(ctx)
+		})
+		f.next(at(tc.fail))
+		s.round1(t)
+		gap := false
+		for {
+			time.Sleep(20 * time.Millisecond) // the wait after a round is set when the round is over
+			ticks := s.Status().Ticks
+			if !f.next(at("08:32:36")) {
+				break
+			}
+			waitFor(t, "the round of a retry", 10*time.Second, func() bool { st := s.Status(); return st.Ticks == ticks+1 && !st.Running })
+			gap = gap || s.Status().Postures[0].State != "active"
+		}
+		mu.Lock()
+		if got := strings.Join(asked, " "); got != tc.fail+" "+tc.want || gap != tc.gap {
+			t.Errorf("back at %s: gap %v, asked %s", tc.back, gap, got)
+		}
+		mu.Unlock()
+		s.join()
+	}
+}
+
+// An early retry never takes a call a regular question of the day needs.
+func TestAdviceRetriesLeaveTheRegularQuestionsTheirCalls(t *testing.T) {
+	for limit, want := range map[int]int{25: 1, 26: 2, 200: 4} { // 24 rounds are left of the day
+		budget := func(a *config.AIAdviceConfig) { a.Budget.CallsPerDay = limit }
+		x := newAdviceRun(t, config.AdvicePaper, budget)
+		x.model.set(func(context.Context) (advice.Reply, error) { return advice.Reply{}, errors.New("down") })
+		s := x.service(t, adviceTestConfig(config.AdvicePaper, budget), adviceSetup{retries: slices.Repeat([]time.Duration{time.Millisecond}, 3)})
+		s.trigger()
+		waitFor(t, "the retries", 10*time.Second, func() bool { return x.model.calls() >= want && !s.Status().Running })
+		time.Sleep(50 * time.Millisecond)
+		if n := x.model.calls(); n != want {
+			t.Errorf("limit %d: %d calls", limit, n)
+		}
+	}
+}
+
+// The status says what went wrong and names the model entry, not the key or the endpoint. A request that was turned down or
+// never left costs nothing.
+func TestAdviceStatusExplainsAFailedCall(t *testing.T) {
+	status := 0
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(status)
+		_, _ = w.Write([]byte(`{"error":{"message":"key sk-very-secret-key: Model Not Exist, see https://private.example/x"}}`))
+	}))
+	defer server.Close()
+	x := newAdviceRun(t, config.AdvicePaper, nil)
+	base := server.URL
+	for _, tc := range []struct {
+		status int
+		want   string
+		calls  int
+	}{{401, "unauthorized: llm_models entry m: openai API status 401: the api_key was rejected", 0}, {404, "model_not_found: ", 0}, {429, "rate_limited: ", 0},
+		{0, "unreachable: ", 0}, {503, "provider_error: ", 1}} {
+		if status, base = tc.status, server.URL; status == 0 {
+			base = "http://127.0.0.1:1"
+		}
+		cfg := adviceTestConfig(config.AdvicePaper, nil)
+		cfg.LLMModels["m"].BaseURL = base
+		s, err := newAdviceSupervisor(x.rt, cfg, adviceSetup{retries: []time.Duration{time.Hour}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		s.snapshots.bars = fakeBars
+		s.round1(t)
+		st := s.Status()
+		if !strings.HasPrefix(st.LastError, tc.want) || st.Usage.Calls != tc.calls {
+			t.Errorf("%d: %q, %+v", tc.status, st.LastError, st.Usage)
+		}
+		for _, leak := range []string{"very-secret", "127.0.0.1", "://", "private.example"} {
+			if strings.Contains(st.LastError, leak) {
+				t.Errorf("%d: %q in %q", tc.status, leak, st.LastError)
+			}
+		}
+		s.join()
+	}
+}
+
+// A run that has just begun to collect asks with the bars there are and says how many.
+func TestAdviceStatusCountsBars(t *testing.T) {
+	x := newAdviceRun(t, config.AdvicePaper, nil)
+	x.bind(t)
+	if p := x.s.Status().Postures[0]; p.Bars != 0 || p.BarsWanted != adviceBars {
+		t.Fatalf("%+v", p)
+	}
+	x.s.snapshots.bars = func(ctx context.Context, ins *orm.Instrument, tf string, end int64, limit int) ([]*orm.DataSeries, error) {
+		all, err := fakeBars(ctx, ins, tf, end, limit)
+		return all[len(all)-9:], err
+	}
+	x.tick(t)
+	p := x.s.Status().Postures[0]
+	if text, err := json.Marshal(p); err != nil || p.State != "active" || !strings.Contains(string(text), `"bars":8,"bars_wanted":48`) {
+		t.Fatalf("%s %v", text, err)
 	}
 }

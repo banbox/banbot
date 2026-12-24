@@ -92,6 +92,7 @@ func maskEmbedded(text string) string {
 var redactBlockPaths = [][]string{
 	{"mail"}, {"venues"}, {"accounts", "*", "prod"}, {"accounts", "*", "test"}, {"markets", "*", "options"},
 	{"api_server", "mcp", "gateway_read"}, {"api_server", "mcp", "gateway_link"},
+	{"llm_models", "*", "base_url"}, // may name a private gateway
 }
 
 // channelPaths are the paths of the mappings whose children are notification channels.

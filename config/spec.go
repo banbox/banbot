@@ -329,6 +329,13 @@ func (s *Spec) EffectiveYAML(redact bool) ([]byte, error) {
 				}
 			}
 		}
+		if models, ok := fields["llm_models"].(map[string]any); ok {
+			for _, raw := range models {
+				if model, ok := raw.(map[string]any); ok && model["base_url"] != nil {
+					model["base_url"] = redactedValue
+				}
+			}
+		}
 		delete(fields, "mail")
 		redactAccountCredentials(fields["accounts"])
 		redactConfigFields(fields)

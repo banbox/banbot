@@ -42,6 +42,7 @@ accounts:
     venue: binance
     prod: {api_key: exchange-key, api_secret: exchange-secret}
 llm_models:
+  plain: {base_url: 'https://gateway.internal.test/v1'}
   sample:
     base_url: https://test-user:proxy-pass@example.test/v1
     payload:
@@ -68,7 +69,7 @@ llm_models:
 			t.Errorf("draft omitted %q", value)
 		}
 	}
-	secrets := []string{dbURL, "database-pass", "exchange-key", "exchange-secret", "proxy-pass", "signature-value", "nested-key"}
+	secrets := []string{dbURL, "database-pass", "exchange-key", "exchange-secret", "proxy-pass", "signature-value", "nested-key", "gateway.internal"}
 	for _, secret := range secrets {
 		if strings.Contains(response.Config, secret) || strings.Contains(fmt.Sprint(source), secret) {
 			t.Fatal("draft disclosed a fixture credential")

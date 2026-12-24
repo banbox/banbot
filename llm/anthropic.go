@@ -5,7 +5,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"strings"
 
 	"github.com/banbox/banbot/config"
@@ -89,7 +88,7 @@ func (a *anthropicCaller) CallStructured(ctx context.Context, r StructuredReques
 		return StructuredReply{}, err
 	}
 	if resp.StopReason == "" {
-		return StructuredReply{}, fmt.Errorf("llm: malformed %s response: no stop_reason", apiAnthropic)
+		return StructuredReply{}, malformed(apiAnthropic, "no stop_reason")
 	}
 	reply := StructuredReply{Model: resp.Model, StopReason: resp.StopReason}
 	switch resp.StopReason {

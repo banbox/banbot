@@ -300,7 +300,7 @@ func TestAdvicePaperRun(t *testing.T) {
 	if v, ok := x.job.Facts().Advice(); !ok || v.Active {
 		t.Fatalf("view %+v %v", v, ok)
 	}
-	if st := x.s.Status(); st.Failures != 1 || st.LastError != "error" || st.Postures[0].State != "expired" || st.Postures[0].Applied {
+	if st := x.s.Status(); st.Failures != 1 || !strings.HasPrefix(st.LastError, "error: ") || st.Postures[0].State != "expired" || st.Postures[0].Applied {
 		t.Fatalf("status %+v", st)
 	}
 	// the stop of the open position works without it
@@ -680,19 +680,19 @@ func TestAdviceSurvivesPanicsAndBadAnswers(t *testing.T) {
 	x := newAdviceRun(t, config.AdvicePaper, nil)
 	x.bind(t)
 	for name, reply := range map[string]func(context.Context) (advice.Reply, error){
-		"timeout": func(context.Context) (advice.Reply, error) { return advice.Reply{}, context.DeadlineExceeded },
-		"invalid": says(`{"action":"normal","allow_long":true,"allow_short":true,"ratio":3,"stop_price":null,"confidence":1,"reason":"more"}`),
-		"error":   func(context.Context) (advice.Reply, error) { panic("model") },
+		"timeout":        func(context.Context) (advice.Reply, error) { return advice.Reply{}, context.DeadlineExceeded },
+		"invalid_answer": says(`{"action":"normal","allow_long":true,"allow_short":true,"ratio":3,"stop_price":null,"confidence":1,"reason":"more"}`),
+		"error":          func(context.Context) (advice.Reply, error) { panic("model") },
 	} {
 		x.model.set(reply)
 		x.tick(t)
-		if st := x.s.Status(); st.LastError != name {
+		if st := x.s.Status(); !strings.HasPrefix(st.LastError, name+": ") || len(st.LastError) < len(name)+5 {
 			t.Errorf("%s: %+v", name, st)
 		}
 	}
 	x.s.snapshots.bars = func(context.Context, *orm.Instrument, string, int64, int) ([]*orm.DataSeries, error) { panic("bars") }
 	x.tick(t)
-	if st := x.s.Status(); st.LastError != adviceErrPanic || st.Failures != 4 || x.rt.Context().Err() != nil {
+	if st := x.s.Status(); !strings.HasPrefix(st.LastError, adviceErrPanic+": ") || st.Failures != 4 || x.rt.Context().Err() != nil {
 		t.Errorf("panic: %+v", st)
 	}
 	calls := x.model.calls()
@@ -700,7 +700,7 @@ func TestAdviceSurvivesPanicsAndBadAnswers(t *testing.T) {
 		return nil, errors.New("no storage")
 	}
 	x.tick(t)
-	if st := x.s.Status(); st.LastError != adviceErrNoData || x.model.calls() != calls {
+	if st := x.s.Status(); !strings.HasPrefix(st.LastError, adviceErrNoData+": ") || x.model.calls() != calls {
 		t.Errorf("no data: %+v", st)
 	}
 	if _, reason := x.try(t, "none", false); reason != strat.RejectAdviceStale {
