@@ -73,22 +73,22 @@ func (l *ruleLedger) init(mode string) {
 }
 
 // held reports why a notice or an entry of symbol may not fire now; "" when it may.
-func (l *ruleLedger) held(lim Limits, symbol string, now int64) string {
+func (l *ruleLedger) held(lim Limits, symbol string, now int64) refusal {
 	if lim.Once && l.Once {
-		return "once: the rule has already fired"
+		return deny("once", "once: the rule has already fired")
 	}
 	if lim.CooldownSec > 0 {
 		if last, ok := l.Last[symbol]; ok && now-last < lim.CooldownSec*1000 {
-			return "cooldown of " + strconv.FormatInt(lim.CooldownSec, 10) + "s"
+			return overLimit("cooldown", "cooldown of "+strconv.FormatInt(lim.CooldownSec, 10)+"s", "cooldown_sec", lim.CooldownSec, (now-last)/1000)
 		}
 	}
 	if lim.MaxFires > 0 {
 		l.trim(lim, now)
 		if len(l.Fires) >= lim.MaxFires {
-			return "max_fires " + strconv.Itoa(lim.MaxFires) + " reached"
+			return overLimit("max_fires", "max_fires "+strconv.Itoa(lim.MaxFires)+" reached", "max_fires", lim.MaxFires, len(l.Fires))
 		}
 	}
-	return ""
+	return refusal{}
 }
 
 func (l *ruleLedger) trim(lim Limits, now int64) {
@@ -153,7 +153,7 @@ func (l *ruleLedger) mark(key string, now int64) {
 }
 
 // reserve counts one entry of cost against the account's day.
-func (a *accountLedger) reserve(lim AccountLimits, maxCost, cost float64, now int64) string {
+func (a *accountLedger) reserve(lim AccountLimits, maxCost, cost float64, now int64) refusal {
 	if day := now / 86400_000; day != a.Day {
 		*a = accountLedger{Day: day}
 	}
@@ -166,14 +166,14 @@ func (a *accountLedger) reserve(lim AccountLimits, maxCost, cost float64, now in
 		maxNotional = defaultNotionalFac * maxCost
 	}
 	if a.Entries >= maxEntries {
-		return "account limit of " + strconv.Itoa(maxEntries) + " rule entries per day reached"
+		return overLimit("account_entries_per_day", "account limit of "+strconv.Itoa(maxEntries)+" rule entries per day reached", "max_entries_per_day", maxEntries, a.Entries)
 	}
 	if a.Notional+cost > maxNotional+1e-9 {
-		return "account daily notional limit " + strconv.FormatFloat(maxNotional, 'f', -1, 64) + " reached"
+		return overLimit("account_daily_notional", "account daily notional limit "+strconv.FormatFloat(maxNotional, 'f', -1, 64)+" reached", "max_daily_notional", maxNotional, a.Notional+cost)
 	}
 	a.Entries++
 	a.Notional += cost
-	return ""
+	return refusal{}
 }
 
 func (a *accountLedger) release(cost float64) {

@@ -146,7 +146,11 @@ type ReplayInput struct {
 type ActionCount struct {
 	Accepted int `json:"accepted"`
 	Refused  int `json:"refused"`
+	// Reasons are the first distinct reasons the refused intents were refused for (at most actionReasonsMax).
+	Reasons []string `json:"reasons,omitempty"`
 }
+
+const actionReasonsMax = 3
 
 // ReplayResult shows behaviour, not profit.
 type ReplayResult struct {

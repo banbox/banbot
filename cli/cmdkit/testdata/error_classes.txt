@@ -55,6 +55,7 @@ type orm/qdbx.SwapError db_backend
 type orm/qdbx.TimeoutError db_not_visible
 type orm/readmodel.ConnectError db_conn_failed
 type pkg/exprlang.Error internal
+type runtime.intentError internal
 type script.ScriptError internal
 type strat.optErr internal
 type web/base.BadFields internal

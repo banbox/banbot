@@ -206,7 +206,7 @@ type Runner struct {
 
 	onWould func(script.Intent) // replay: sees every dry-run intent
 	// onRefused sees every intent policy did not let through (replay)
-	onRefused func(script.Intent)
+	onRefused func(script.Intent, string)
 
 	lmu       sync.Mutex       // account ledger, stop guards, limits and recent event keys
 	recent    map[string]int64 // event de-duplication
@@ -1184,7 +1184,7 @@ func (r *Runner) noteStarved(e *entry, spec *Spec, j job, se *script.ScriptError
 	}
 	text := "the rule is not being evaluated: the robot is too busy or its data too slow. Its positions are not watched by it until this ends."
 	r.record(spec, Event{Kind: EventProtectionLost, Level: "error", Symbol: j.pair, Message: text,
-		Detail: map[string]any{"reason": "starved", "exits_only": false}})
+		Detail: map[string]any{"reason": "starved", "exits_only": false, "code": "host_too_slow", "error": se.Message}})
 	r.deliver(Message{Account: spec.Act.Account, Script: spec.ID, Hash: spec.Hash, Version: spec.Meta.Version,
 		Symbol: j.pair, Level: "error", Text: text, TimeMS: r.opt.Clock()})
 }

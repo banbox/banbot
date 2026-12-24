@@ -356,12 +356,12 @@ func (s *simulation) run(steps []replayStep) error {
 	defer r.Stop()
 	r.opt.DelayMS = 0 // bars are complete the moment they close
 	r.onWould = func(in script.Intent) {
-		s.count(in.Action, 1, 0)
+		s.count(in.Action, 1, 0, "")
 		s.apply(in)
 	}
-	r.onRefused = func(in script.Intent) {
+	r.onRefused = func(in script.Intent, reason string) {
 		if !s.rp.closed {
-			s.count(in.Action, 0, 1)
+			s.count(in.Action, 0, 1, reason)
 		}
 	}
 	s.runner = r
@@ -408,13 +408,16 @@ func (s *simulation) run(steps []replayStep) error {
 	return nil
 }
 
-func (s *simulation) count(action string, accepted, refused int) {
+func (s *simulation) count(action string, accepted, refused int, reason string) {
 	if s.res.Actions == nil {
 		s.res.Actions = map[string]ActionCount{}
 	}
 	c := s.res.Actions[action]
 	c.Accepted += accepted
 	c.Refused += refused
+	if reason != "" && len(c.Reasons) < actionReasonsMax && !contains(c.Reasons, reason) {
+		c.Reasons = append(c.Reasons, reason)
+	}
 	s.res.Actions[action] = c
 }
 

@@ -614,9 +614,20 @@ func (k scriptIntentSink) SubmitIntent(_ context.Context, c scriptsignal.IntentC
 	}
 	if err != nil {
 		// The text goes into the rule's events and notices: code and message only, never the stack with server paths.
-		return out, errors.New(err.Short())
+		return out, intentError{err}
 	}
 	return out, nil
+}
+
+// intentError is the sink's refusal as the journal words it, keeping the class of the command error.
+type intentError struct{ err *errs.Error }
+
+func (e intentError) Error() string { return e.err.Short() }
+func (e intentError) Unwrap() error {
+	if err := e.err; err != nil {
+		return err
+	}
+	return nil
 }
 
 // remoteScriptOf is the command payload of an intent.

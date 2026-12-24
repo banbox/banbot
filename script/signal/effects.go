@@ -34,16 +34,22 @@ func (r *Runner) realMoney(env Env) bool { return env.Real && !(r.opt.Managed &&
 
 // protective marks an exit or stop on the script's own positions (see Protector): it needs no pre-authorization.
 func (r *Runner) tradeAllowed(spec Spec, protective ...bool) (bool, string) {
+	why := r.tradeRefusal(spec, protective...)
+	return why.code == "", why.text
+}
+
+// tradeRefusal is why the script may not trade at all; the zero value when it may.
+func (r *Runner) tradeRefusal(spec Spec, protective ...bool) refusal {
 	env := r.env(spec.Act)
 	if !spec.Act.HasCap(script.CapTrade) {
-		return false, "trade capability not granted"
+		return deny("no_trade_capability", "trade capability not granted")
 	}
 	if env.ReadOnly {
-		return false, "read-only, takeover or no-trade account"
+		return deny("read_only_account", "read-only, takeover or no-trade account")
 	}
 	if r.opt.Paused != nil {
 		if why := r.opt.Paused(); why != "" {
-			return false, "script trade is paused: " + why
+			return deny("trade_paused", "script trade is paused: "+why)
 		}
 	}
 	real := r.realMoney(env)
@@ -52,32 +58,32 @@ func (r *Runner) tradeAllowed(spec Spec, protective ...bool) (bool, string) {
 		preAuthorized, summary = true, "closes or protects the script's own position"
 	} else if real {
 		if r.opt.PreAuth == nil {
-			return false, "trade on a real account needs a pre-authorization rule (not wired)"
+			return deny("no_preauthorization", "trade on a real account needs a pre-authorization rule (not wired)")
 		}
 		if preAuthorized, summary = r.opt.PreAuth(spec); !preAuthorized {
-			return false, "no valid pre-authorization rule for this script version on a real account"
+			return deny("no_preauthorization", "no valid pre-authorization rule for this script version on a real account")
 		}
 	}
 	if r.opt.Intents == nil {
-		return false, "no intent sink bound"
+		return deny("no_intent_sink", "no intent sink bound")
 	}
 	if r.opt.Confirm == nil {
 		if !spec.Act.Confirmed {
-			return false, "activation is not confirmed"
+			return deny("not_confirmed", "activation is not confirmed")
 		}
-		return true, ""
+		return refusal{}
 	}
 	d := r.opt.Confirm(script.Operation{
 		Kind: "run_effects", Slot: script.SlotSignal, Capabilities: []script.Capability{script.CapTrade},
 		LiveAccount: real, DryRunEnv: env.DryRun, PreAuthorized: preAuthorized, PreAuthSummary: summary,
 	})
 	if d.Blocked {
-		return false, d.BlockedWhy
+		return deny("blocked_by_policy", d.BlockedWhy)
 	}
 	if d.Required && !spec.Act.Confirmed {
-		return false, "activation is not confirmed"
+		return deny("not_confirmed", "activation is not confirmed")
 	}
-	return true, ""
+	return refusal{}
 }
 
 // positions are the open orders spec can see (its account, narrowed by order_filter).
@@ -132,7 +138,7 @@ func (r *Runner) applyEffects(e *entry, spec *Spec, j job, res *script.Result) b
 		return false // without its limits a script must not act
 	}
 	v.rl.init(spec.Hash + "|" + strconv.FormatBool(spec.Act.DryRun))
-	held := v.rl.held(spec.Act.Limits, j.pair, v.now)
+	held := v.rl.held(spec.Act.Limits, j.pair, v.now).text
 	v.notices(res.Notices, held)
 	for seq, in := range res.Intents {
 		if e.ctx.Err() != nil {
@@ -236,19 +242,22 @@ func (v *evaluation) event(in script.Intent, kind, level, message string) Event 
 }
 
 // refuse records an intent that policy did not let through.
-func (v *evaluation) refuse(in script.Intent, reason string) { v.block(in, "warn", reason) }
+func (v *evaluation) refuse(in script.Intent, why refusal) { v.block(in, "warn", why) }
 
 // hold refuses an entry the rule's own cooldown or fire limit holds back: the rule working as set, not a fault.
-func (v *evaluation) hold(in script.Intent, reason string) { v.block(in, "info", reason) }
+func (v *evaluation) hold(in script.Intent, why refusal) { v.block(in, "info", why) }
 
-func (v *evaluation) block(in script.Intent, level, reason string) {
+func (v *evaluation) block(in script.Intent, level string, why refusal) {
+	reason := why.text
 	v.ok = false
 	v.e.blocked.Add(1)
 	if level == "warn" && v.r.onRefused != nil {
-		v.r.onRefused(in)
+		v.r.onRefused(in, reason)
 	}
+	blocked := v.event(in, EventBlocked, level, reason)
+	why.fill(blocked.Detail)
 	v.r.recordOnce(fmt.Sprintf("blk|%s|%s|%s|%d|%s", v.spec.ID, in.Action, in.Symbol, in.OrderID, reason), v.spec,
-		v.event(in, EventBlocked, level, reason))
+		blocked)
 	v.r.sendSystem(v.e, v.spec, v.j, level, "trade intent blocked: "+reason, "blocked")
 }
 
@@ -281,7 +290,7 @@ func (v *evaluation) intent(in script.Intent) {
 		return
 	}
 	counted := in.Action == script.ActionEnter || in.OrderID == 0
-	if why := v.outOfBounds(in, pos, counted); why != "" {
+	if why := v.outOfBounds(in, pos, counted); why.code != "" {
 		v.refuse(in, why)
 		return
 	}
@@ -292,11 +301,11 @@ func (v *evaluation) intent(in script.Intent) {
 	cost, release := 0.0, func() {}
 	if in.Action == script.ActionEnter {
 		if v.spec.ExitsOnly {
-			v.refuse(in, "the new version was rejected: the previous one only closes and protects")
+			v.refuse(in, deny("exits_only_version", "the new version was rejected: the previous one only closes and protects"))
 			return
 		}
 		// checked per entry: an earlier one of this call has already fired
-		if held := v.rl.held(v.spec.Act.Limits, in.Symbol, v.now); held != "" {
+		if held := v.rl.held(v.spec.Act.Limits, in.Symbol, v.now); held.code != "" {
 			v.hold(in, held)
 			return
 		}
@@ -304,8 +313,8 @@ func (v *evaluation) intent(in script.Intent) {
 		if x, ok := number(in.Args["cost"]); ok && x > 0 {
 			cost = math.Min(x, cost)
 		}
-		var why string
-		if release, why = v.r.reserve(v.spec, cost, v.now); why != "" {
+		var why refusal
+		if release, why = v.r.reserve(v.spec, cost, v.now); why.code != "" {
 			v.refuse(in, why)
 			return
 		}
@@ -348,48 +357,50 @@ func (v *evaluation) resolve(in script.Intent) (script.Intent, *script.Position,
 	}
 	list, err := v.r.positions(v.e.ctx, v.spec)
 	if err != nil {
-		v.refuse(in, "cannot read positions: "+err.Error())
+		v.refuse(in, deny("positions_unreadable", "cannot read positions: "+err.Error()))
 		return in, nil, false
 	}
 	i := slices.IndexFunc(list, func(p script.Position) bool { return p.ID == in.OrderID })
 	if i < 0 {
-		v.refuse(in, "no open order with this id is visible to the script")
+		v.refuse(in, deny("order_not_visible", "no open order with this id is visible to the script"))
 		return in, nil, false
 	}
 	pos := &list[i]
 	if in.Symbol != "" && in.Symbol != pos.Symbol || in.Side != "" && (in.Side == "short") != pos.Short {
-		v.refuse(in, "symbol or side differ from those of the order")
+		v.refuse(in, deny("order_mismatch", "symbol or side differ from those of the order"))
 		return in, nil, false
 	}
 	in.Symbol, in.Side = pos.Symbol, sideOf(pos.Short)
 	return in, pos, true
 }
 
-// outOfBounds is why the activation does not allow the intent; "" when it does.
-func (v *evaluation) outOfBounds(in script.Intent, pos *script.Position, counted bool) string {
+// outOfBounds is why the activation does not allow the intent; the zero value when it does.
+func (v *evaluation) outOfBounds(in script.Intent, pos *script.Position, counted bool) refusal {
 	act := v.spec.Act
 	positionsScope := len(act.Pairs) == 1 && act.Pairs[0] == PairsPositions
 	switch {
 	case in.Action != script.ActionEnter && in.Action != script.ActionExit && in.Action != script.ActionSetStop:
-		return "unsupported action " + in.Action
+		return deny("unsupported_action", "unsupported action "+in.Action)
 	case in.Action == script.ActionEnter && v.r.opt.Managed && leverageOf(in) > math.Max(1, act.Limits.MaxLeverage):
-		return fmt.Sprintf("leverage %v exceeds the rule's max_leverage %v", leverageOf(in), math.Max(1, act.Limits.MaxLeverage))
+		return overLimit("max_leverage", fmt.Sprintf("leverage %v exceeds the rule's max_leverage %v", leverageOf(in), math.Max(1, act.Limits.MaxLeverage)),
+			"max_leverage", math.Max(1, act.Limits.MaxLeverage), leverageOf(in))
 	case in.Action == script.ActionSetStop && pos == nil:
-		return "set_stop needs an order id"
+		return deny("stop_needs_order", "set_stop needs an order id")
 	case in.Symbol == "":
-		return "intent has no symbol"
+		return deny("no_symbol", "intent has no symbol")
 	case positionsScope && in.Action == script.ActionEnter:
-		return "a script scoped to $positions cannot open"
+		return deny("positions_scope_no_entry", "a script scoped to $positions cannot open")
 	case !positionsScope && len(act.Pairs) > 0 && !contains(act.Pairs, in.Symbol):
-		return "symbol " + in.Symbol + " is outside the activated pairs"
+		return deny("symbol_outside_pairs", "symbol "+in.Symbol+" is outside the activated pairs")
 	case in.Action == script.ActionExit && pos == nil && act.OrderFilter != nil:
-		return "with an order_filter ctx.exit needs an orderId"
+		return deny("exit_needs_order_id", "with an order_filter ctx.exit needs an orderId")
 	case in.Action == script.ActionEnter && v.r.opt.Managed && (act.Carrier == "" || act.MaxCost <= 0):
-		return "an entry needs a carrier strategy and max_cost"
+		return deny("entry_needs_carrier", "an entry needs a carrier strategy and max_cost")
 	case counted && v.taken >= v.r.opt.MaxIntentsPerRun:
-		return fmt.Sprintf("more than %d intents in one run", v.r.opt.MaxIntentsPerRun)
+		return overLimit("max_intents_per_run", fmt.Sprintf("more than %d intents in one run", v.r.opt.MaxIntentsPerRun),
+			"max_intents_per_run", v.r.opt.MaxIntentsPerRun, v.taken+1)
 	}
-	return ""
+	return refusal{}
 }
 
 // leverageOf is the leverage an entry asks for; 0 when it names none.
@@ -473,7 +484,7 @@ func (v *evaluation) rehearse(in script.Intent, pos *script.Position, key string
 
 func (v *evaluation) submit(in script.Intent, pos *script.Position, key string, cost float64, release func()) {
 	r, spec := v.r, v.spec
-	refused := func(why string) {
+	refused := func(why refusal) {
 		release()
 		v.refuse(in, why)
 	}
@@ -493,7 +504,7 @@ func (v *evaluation) submit(in script.Intent, pos *script.Position, key string, 
 	if p, ok := r.opt.Intents.(Protector); ok && in.Action != script.ActionEnter {
 		protective = p.Protects(call)
 	}
-	if allowed, why := r.tradeAllowed(*spec, protective); !allowed {
+	if why := r.tradeRefusal(*spec, protective); why.code != "" {
 		refused(why)
 		return
 	}
@@ -502,7 +513,7 @@ func (v *evaluation) submit(in script.Intent, pos *script.Position, key string, 
 	if entry {
 		var err error
 		if undo, err = v.recordEntry(in, key); err != nil {
-			refused("limits unwritable: " + err.Error())
+			refused(deny("limits_unwritable", "limits unwritable: "+err.Error()))
 			return
 		}
 		guard = r.guardEntry(spec, call, v.now) // before sending: the stop is watched even if we die now
@@ -570,8 +581,9 @@ func (v *evaluation) failed(in script.Intent, commandID string, err error) {
 	r, spec := v.r, v.spec
 	v.e.blocked.Add(1)
 	log.Warn("script signal: submit intent fail", zap.String("script", spec.ID), zap.String("id", commandID), zap.Error(err))
-	r.recordOnce(fmt.Sprintf("sub|%s|%s|%s|%d|%s", spec.ID, in.Action, in.Symbol, in.OrderID, err.Error()), spec,
-		v.event(in, EventFailed, "error", err.Error()))
+	failed := v.event(in, EventFailed, "error", err.Error())
+	failed.Detail["code"], failed.Detail["error"] = intentCode(err), err.Error()
+	r.recordOnce(fmt.Sprintf("sub|%s|%s|%s|%d|%s", spec.ID, in.Action, in.Symbol, in.OrderID, err.Error()), spec, failed)
 	r.sendSystem(v.e, spec, v.j, "warn", "trade intent rejected: "+err.Error(), "blocked")
 	// A refused stop does not drop the state: the script asks again on the next trigger, and what it tracks
 	// (a high-water mark) must not be lost meanwhile.
@@ -604,13 +616,13 @@ func tightens(short bool, cur, next float64) bool {
 func movedEnough(last, next float64) bool { return last <= 0 || math.Abs(next-last) >= last*0.001 }
 
 // reserve counts an entry against the per-account daily limits.
-func (r *Runner) reserve(spec *Spec, cost float64, now int64) (release func(), refused string) {
+func (r *Runner) reserve(spec *Spec, cost float64, now int64) (release func(), refused refusal) {
 	release = func() {}
 	r.lmu.Lock()
 	limits := r.opt.AccountLimits
 	r.lmu.Unlock()
 	if limits == nil {
-		return release, ""
+		return release, refusal{}
 	}
 	lim := *limits
 	maxCost := spec.Act.MaxCost
@@ -627,13 +639,13 @@ func (r *Runner) reserve(spec *Spec, cost float64, now int64) (release func(), r
 	defer r.lmu.Unlock()
 	var a accountLedger
 	if err := r.opt.Ledger.Load(id, &a); err != nil {
-		return release, "account limits unreadable: " + err.Error()
+		return release, deny("limits_unreadable", "account limits unreadable: "+err.Error())
 	}
-	if why := a.reserve(lim, maxCost, cost, now); why != "" {
+	if why := a.reserve(lim, maxCost, cost, now); why.code != "" {
 		return release, why
 	}
 	if err := r.opt.Ledger.Save(id, &a); err != nil {
-		return release, "account limits unwritable: " + err.Error()
+		return release, deny("limits_unwritable", "account limits unwritable: "+err.Error())
 	}
 	return func() {
 		r.lmu.Lock()
@@ -643,7 +655,7 @@ func (r *Runner) reserve(spec *Spec, cost float64, now int64) (release func(), r
 			cur.release(cost)
 			_ = r.opt.Ledger.Save(id, &cur)
 		}
-	}, ""
+	}, refusal{}
 }
 
 // record appends one event of spec to the journal.

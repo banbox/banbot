@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -561,8 +562,11 @@ func TestReplayCountsAcceptedAndRefusedActions(t *testing.T) {
 	}
 	// with an order_filter an exit needs the order id: this one never closes anything
 	res := run(`function onBar(ctx){ ctx.exit() }`)
-	if got := res.Actions[script.ActionExit]; got.Accepted != 0 || got.Refused == 0 {
+	if got := res.Actions[script.ActionExit]; got.Accepted != 0 || got.Refused == 0 || len(got.Reasons) == 0 {
 		t.Fatalf("refused exits: %+v", res.Actions)
+	}
+	if i := slices.IndexFunc(res.Events, func(e signal.Event) bool { return e.Kind == signal.EventBlocked }); i < 0 || res.Events[i].Detail["code"] != "exit_needs_order_id" {
+		t.Fatalf("blocked events carry no code: %+v", res.Events)
 	}
 	res = run(`function onBar(ctx){ for (const p of ctx.query.positions()) ctx.exit({orderId: p.id}) }`)
 	if got := res.Actions[script.ActionExit]; got.Accepted != 1 || got.Refused != 0 {

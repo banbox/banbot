@@ -183,13 +183,16 @@ func (h *RuleHost) start(rule RuleSpec, exitsOnly bool) error {
 func protects(spec *Spec) bool { return spec.Act.HasCap(script.CapTrade) && !spec.Act.DryRun }
 
 // lost records, and tells the owner at once, that a trading rule no longer does what it did.
-func (h *RuleHost) lost(spec *Spec, reason, text string, exitsOnly bool) {
+func (h *RuleHost) lost(spec *Spec, reason, text string, exitsOnly bool, cause error) {
 	level := "error"
 	if reason == "removed" {
 		level = "warn"
 	}
-	h.runner.record(spec, Event{Kind: EventProtectionLost, Level: level, Message: text,
-		Detail: map[string]any{"reason": reason, "exits_only": exitsOnly}})
+	detail := map[string]any{"reason": reason, "exits_only": exitsOnly}
+	if cause != nil {
+		detail["code"], detail["error"] = causeCode(cause), cause.Error()
+	}
+	h.runner.record(spec, Event{Kind: EventProtectionLost, Level: level, Message: text, Detail: detail})
 	h.runner.deliver(Message{Account: spec.Act.Account, Script: spec.ID, Hash: spec.Hash, Version: spec.Meta.Version,
 		Level: level, Text: text, TimeMS: h.clock()})
 }
@@ -209,7 +212,7 @@ func (h *RuleHost) keepProtecting(rule RuleSpec, previous []RuleSpec, cause erro
 	running, _ := h.runner.running(rule.ID)
 	if !have || h.start(old, true) != nil {
 		if running != nil && protects(running) {
-			h.lost(running, "version_rejected", "the new version cannot run and nothing protects the rule's positions: "+cause.Error(), false)
+			h.lost(running, "version_rejected", "the new version cannot run and nothing protects the rule's positions: "+cause.Error(), false, cause)
 		}
 		return false
 	}
@@ -222,7 +225,7 @@ func (h *RuleHost) keepProtecting(rule RuleSpec, previous []RuleSpec, cause erro
 	h.st.Fallback[rule.ID] = old
 	h.mu.Unlock()
 	if spec != nil && protects(spec) && !told {
-		h.lost(spec, "version_rejected", "the new version was rejected, the previous one only closes and protects now: "+cause.Error(), true)
+		h.lost(spec, "version_rejected", "the new version was rejected, the previous one only closes and protects now: "+cause.Error(), true, cause)
 	}
 	return true
 }
@@ -263,7 +266,7 @@ func (h *RuleHost) apply(set DesiredSet, previous []RuleSpec) {
 	for _, st := range h.runner.Status() {
 		if !keep[st.ID] {
 			if spec, ok := h.runner.running(st.ID); ok && !seen[st.ID] && protects(spec) {
-				h.lost(spec, "removed", "the rule was removed: it no longer closes or protects its positions", false)
+				h.lost(spec, "removed", "the rule was removed: it no longer closes or protects its positions", false, nil)
 			}
 			h.runner.Remove(st.ID)
 		}
@@ -428,11 +431,12 @@ func (h *RuleHost) ReportFailure(id, hash string, cause error) bool {
 		log.Error("script rules: save auto-disable fail", zap.String("rule", id), zap.Error(err))
 	}
 	if _, err := h.journal.Append(Event{TS: h.clock(), Rule: id, Version: spec.Version, Hash: hash, Account: h.account,
-		Kind: EventAutoDisabled, Level: "error", Message: autoDisabledText + ": " + cause.Error()}); err != nil {
+		Kind: EventAutoDisabled, Level: "error", Message: autoDisabledText + ": " + cause.Error(),
+		Detail: failureDetail(causeCode(cause), cause)}); err != nil {
 		log.Error("script rules: append event fail", zap.String("rule", id), zap.Error(err))
 	}
 	if running, ok := h.runner.running(id); ok && protects(running) {
-		h.lost(running, "auto_disabled", "the rule was auto-disabled and no longer closes or protects its positions: "+cause.Error(), false)
+		h.lost(running, "auto_disabled", "the rule was auto-disabled and no longer closes or protects its positions: "+cause.Error(), false, cause)
 	}
 	// Remove waits for the worker this is called from
 	h.runner.spawn(func() { h.runner.Remove(id) })
