@@ -38,9 +38,14 @@ const (
 // taskSortExpr are the ORDER BY expressions of the sort keys. The Steady score lives in the info JSON (steadyScore),
 // which is plain text on some failed rows.
 var taskSortExpr = map[string]string{
-	TaskSortSteady: "CASE WHEN status = 3 AND json_valid(info) THEN json_extract(info, '$.steadyScore') END",
-	TaskSortSharpe: "CASE WHEN status = 3 THEN sharpe END",
-	TaskSortProfit: "CASE WHEN status = 3 THEN profit_rate END",
+	TaskSortSteady: sortMetric("CASE WHEN json_valid(info) THEN json_extract(info, '$.steadyScore') END"),
+	TaskSortSharpe: sortMetric("sharpe"),
+	TaskSortProfit: sortMetric("profit_rate"),
+}
+
+// sortMetric ranks only finished runs that processed candles: a run over no data has no metric and sorts last.
+func sortMetric(expr string) string {
+	return "CASE WHEN status != 3 THEN NULL WHEN CASE WHEN json_valid(info) THEN json_extract(info, '$.barNum') END = 0 THEN NULL ELSE " + expr + " END"
 }
 
 // ValidTaskSort reports whether sort is empty or a known sort key.

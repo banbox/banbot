@@ -358,7 +358,10 @@
 {#snippet statusBadge(task: BtTask)}
 	{#if task.status === 3}
 		<span class="badge badge-sm badge-soft badge-success">{m.bt_completed()}</span>
-		{#if task.orderNum === 0}<span
+		{#if task.no_data}<span
+				class="badge badge-sm badge-soft badge-error"
+				title={m.ux19_no_bars_desc()}>{m.ux19_no_bars_title()}</span
+			>{:else if task.orderNum === 0}<span
 				class="badge badge-sm badge-soft badge-warning"
 				title={m.ux19_no_orders_title()}>{m.ux19_no_orders_badge()}</span
 			>{/if}

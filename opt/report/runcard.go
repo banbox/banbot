@@ -64,6 +64,8 @@ type RunCard struct {
 	Warnings   []string          `json:"warnings"`
 	Metrics    RunCardMetrics    `json:"metrics"`
 	Robustness RunCardRobustness `json:"robustness"`
+	// NoData is set only when the run processed no candle: the metrics above are not a result.
+	NoData *NoData `json:"no_data,omitempty"`
 }
 
 type RunCardEngine struct {

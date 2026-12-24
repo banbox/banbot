@@ -35,6 +35,7 @@ const (
 	DistAdviceReplayGaps    = "ADVICE_REPLAY_GAPS"
 	DistAdviceBeforeCutoff  = "ADVICE_BEFORE_MODEL_CUTOFF"
 	DistAdviceNotApplied    = "ADVICE_NOT_APPLIED"
+	DistNoData              = "NO_DATA" // no candle was processed: there is no result
 )
 
 // Severity values of DistortionWarning.Severity.
@@ -85,6 +86,7 @@ type DistOrder struct {
 
 // DistortionInput is everything DetectDistortions reads; it is a plain value so the checks are table-testable.
 type DistortionInput struct {
+	NoBars        bool // the run processed no candle
 	Orders        []DistOrder
 	Path          orders.PathStats
 	HitSlTp       int // orders whose stop-loss and take-profit were both reachable in one bar
@@ -114,7 +116,7 @@ func f2(v float64) float64 { return math.Round(v*100) / 100 }
 func DetectDistortions(in DistortionInput) []DistortionWarning {
 	out := make([]DistortionWarning, 0)
 	add := func(w DistortionWarning) { out = append(out, w) }
-	for _, check := range []func(DistortionInput, func(DistortionWarning)){checkPathAssumptions, checkMetricArtifacts, checkTurnover, checkCapacity, checkRunHealth, checkParamWarnings} {
+	for _, check := range []func(DistortionInput, func(DistortionWarning)){checkPathAssumptions, checkMetricArtifacts, checkTurnover, checkCapacity, checkRunHealth, checkParamWarnings, checkNoData} {
 		check(in, add)
 	}
 	sortDistortions(out)
@@ -124,6 +126,16 @@ func DetectDistortions(in DistortionInput) []DistortionWarning {
 func sortDistortions(out []DistortionWarning) {
 	rank := map[string]int{SevHigh: 0, SevMedium: 1, SevLow: 2}
 	sort.SliceStable(out, func(i, j int) bool { return rank[out[i].Severity] < rank[out[j].Severity] })
+}
+
+// checkNoData: a run that processed nothing has no return to read.
+func checkNoData(in DistortionInput, add func(DistortionWarning)) {
+	if in.NoBars {
+		add(DistortionWarning{Code: DistNoData, Severity: SevHigh,
+			Message:   "no candle was processed, so there is no result: the 0% return and ratios are not findings",
+			MessageZh: "没有处理任何 K 线，因此没有结果：0% 收益率与各项比率不代表任何结论",
+			Detail:    map[string]any{"barsProcessed": 0, "startMs": in.StartMS, "endMs": in.EndMS}})
+	}
 }
 
 // checkPathAssumptions: fills that relied on an assumed price path inside a bar, and auxiliary-timeframe decisions.
@@ -391,7 +403,7 @@ func concentration(ods []DistOrder) (float64, string) {
 // collectDistortion fills DistortionWarnings from the finished orders and the run's facts.
 func (r *BTResult) collectDistortion(history []*ormo.InOutOrder, conv func(*ormo.InOutOrder) float64) {
 	deps := r.reportDistDeps()
-	in := DistortionInput{HitSlTp: r.HitSlTp, StartMS: r.StartMS, EndMS: r.EndMS, TotalInvest: r.TotalInvest,
+	in := DistortionInput{NoBars: r.BarNum == 0, HitSlTp: r.HitSlTp, StartMS: r.StartMS, EndMS: r.EndMS, TotalInvest: r.TotalInvest,
 		UpiDaily: r.UpiDaily, UpiIntrabar: r.UpiIntrabar, MaxDDIntraPct: r.MaxDrawDownIntrabarPct, Liquidated: r.Liquidated,
 		LiqReason: r.LiquidatedReason, RejectCounts: r.RejectCounts,
 		AdviceRefused: r.reportRuntimeDeps().Strategies.AdviceScaledRefusals()}

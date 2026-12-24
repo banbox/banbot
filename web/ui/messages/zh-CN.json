@@ -3874,5 +3874,6 @@
 	"ux19_gaps_auto": "回测开始时会自动下载缺失的K线，除非在设置中开启了“跳过K线下载”。",
 	"ux19_bt_fields": "需要设置：回测区间（time_start、time_end）、品种（pairs）、策略与周期（run_policy）、初始资金（wallet_amounts）和单笔金额（stake_amount）。",
 	"ux19_build_failed": "编译失败（任务 #{id}），完整输出见任务中心。\n{output}",
-	"ux19_view_error": "查看错误"
+	"ux19_view_error": "查看错误",
+	"ux20_compare_no_data": "部分回测没有处理任何 K 线，没有结果，其指标留空。"
 }

@@ -143,13 +143,13 @@ export interface DevListTasksInput {
 	limit?: number;
 }
 
-export type DevListTasksOutput = { items: null | Array<{ createAt: number; id: number; mode: string; pairs?: string; periods?: string; progress: number; stage: string; startAt?: number; status: number; stopAt?: number; strats?: string; }>; next_cursor?: string; };
+export type DevListTasksOutput = { items: null | Array<{ createAt: number; id: number; mode: string; no_data?: boolean; pairs?: string; periods?: string; progress: number; stage: string; startAt?: number; status: number; stopAt?: number; strats?: string; }>; next_cursor?: string; };
 
 export interface DevGetCenterTaskInput {
 	id: number;
 }
 
-export type DevGetCenterTaskOutput = { build?: null | { arch: string; artifact: boolean; name: string; os: string; }; canCancel: boolean; createAt: number; error?: string; id: number; log?: string; logPartial?: boolean; maintenance?: null | { archive?: string; events?: null | Array<string>; failure?: string; failure_code?: string; market?: string; records?: null | number; stage: string; updated_at: number; venue?: string; }; mode: string; pairs?: string; periods?: string; progress: number; script?: null | { asof_ms: number; bytes?: number; duration_ms?: number; error?: null | { col?: number; hint?: string; kind: string; line?: number; message: string; retryable?: boolean; }; granted?: null | Array<string>; hash: string; name: string; params?: Record<string, unknown>; rows?: number; seed: number; slot: string; stage: string; updated_at: number; }; stage: string; startAt?: number; status: number; stopAt?: number; strats?: string; };
+export type DevGetCenterTaskOutput = { build?: null | { arch: string; artifact: boolean; name: string; os: string; }; canCancel: boolean; createAt: number; error?: string; id: number; log?: string; logPartial?: boolean; maintenance?: null | { archive?: string; events?: null | Array<string>; failure?: string; failure_code?: string; market?: string; records?: null | number; stage: string; updated_at: number; venue?: string; }; mode: string; no_data?: boolean; pairs?: string; periods?: string; progress: number; script?: null | { asof_ms: number; bytes?: number; duration_ms?: number; error?: null | { col?: number; hint?: string; kind: string; line?: number; message: string; retryable?: boolean; }; granted?: null | Array<string>; hash: string; name: string; params?: Record<string, unknown>; rows?: number; seed: number; slot: string; stage: string; updated_at: number; }; stage: string; startAt?: number; status: number; stopAt?: number; strats?: string; };
 
 export interface DevCancelTaskInput {
 	task_id: number;
@@ -301,7 +301,7 @@ export interface DevCompareMetricsInput {
 	ids: string;
 }
 
-export type DevCompareMetricsOutput = null | { differences: null | Array<string>; tasks: null | Array<{ hasAssets: boolean; id: number; inputs: Record<string, unknown>; metrics: Record<string, null | number>; status: number; }>; };
+export type DevCompareMetricsOutput = null | { differences: null | Array<string>; tasks: null | Array<{ hasAssets: boolean; id: number; inputs: Record<string, unknown>; metrics: Record<string, null | number>; no_data?: boolean; status: number; }>; warnings?: null | Array<{ code: string; message: string; messageZh: string; task_ids: null | Array<number>; }>; };
 
 export interface DevGetBtFactorTimelineInput {
 	task_id: number;

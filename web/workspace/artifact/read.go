@@ -325,11 +325,15 @@ type ReportView struct {
 	// Warnings are the report's distortion warnings; RunCard is run_card.json as written (robustness figures).
 	Warnings json.RawMessage `json:"warnings,omitempty"`
 	RunCard  json.RawMessage `json:"run_card,omitempty"`
+	// NoData is true when the run processed no candle: the metrics are not a result, NoDataReason says why.
+	NoData       bool              `json:"no_data,omitempty"`
+	NoDataReason *optreport.NoData `json:"no_data_reason,omitempty"`
+	RunFacts     *report.RunFacts  `json:"run_facts,omitempty"`
 }
 
 // ReportSnapshot reads the sanitized metrics of result index `result` of a finished or failed task.
 func (s *Store) ReportSnapshot(task *ormu.Task, result int) (ReportView, error) {
-	view := ReportView{Task: TaskView(task), Result: result}
+	view := ReportView{Task: TaskView(task), Result: result, RunFacts: report.RunFactsOf(task)}
 	if result < 0 {
 		return view, fail(Invalid, "result", "expected a nonnegative result index")
 	}
@@ -390,6 +394,11 @@ func (s *Store) ReportSnapshot(task *ormu.Task, result int) (ReportView, error) 
 		}
 	}
 	view.Detail = metrics
+	if bars, ok := metrics["barNum"].(float64); ok && bars == 0 && task.Status == ormu.BtStatusDone {
+		startMS, _ := metrics["startMS"].(float64)
+		endMS, _ := metrics["endMS"].(float64)
+		view.NoData, view.NoDataReason = true, report.NewNoData(task, int64(startMS), int64(endMS))
+	}
 	view.Warnings = fields["distortionWarnings"]
 	if card, err := ReadFile(sub, optreport.RunCardFile, ConfigLimit); err == nil && json.Valid(card) {
 		view.RunCard = card

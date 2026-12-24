@@ -250,6 +250,7 @@ A time-series backtest writes `run_card.json` (`schema_version` 1) after its res
 | `determinism` | `ordered` (fixed processing order) or `strict` (`bt_strict` replay coverage); `data_pinned` is always `false`, since stored bars may change between runs |
 | `warnings` | Codes of the suspected-distortion warnings |
 | `metrics` | Headline figures of `detail.json` |
+| `no_data` | Present only when no candle was processed: the count (0), the period, the configured pairs and timeframes, an explanation and the next step; `metrics` are then not a result |
 | `robustness` | Below |
 
 Amounts are in the base currency. A figure that cannot be given is omitted and carries a `reason`; it is never written as 0.

@@ -18,6 +18,7 @@ import (
 	"github.com/banbox/banbot/orm/ormu"
 	"github.com/banbox/banbot/orm/series"
 	"github.com/banbox/banbot/strat"
+	"github.com/banbox/banbot/web/workspace/report"
 )
 
 type OnboardingState string
@@ -185,12 +186,18 @@ func (s *Service) inspectOnboardingBacktest(ctx context.Context) (OnboardingStat
 		return OnboardingError, 0
 	}
 	defer conn.Close()
-	tasks, err := ormu.New(conn).FindTasks(ctx, ormu.FindTasksParams{Mode: "backtest", Limit: 1})
+	tasks, err := ormu.New(conn).FindTasks(ctx, ormu.FindTasksParams{Mode: "backtest", Limit: onboardingBacktestScan})
 	if err != nil {
 		return OnboardingError, 0
 	}
-	if len(tasks) == 0 {
-		return OnboardingMissing, 0
+	for _, task := range tasks {
+		// a run that processed no candle is not a backtest to build on
+		if report.NoDataOf(task) == nil {
+			return OnboardingReady, task.ID
+		}
 	}
-	return OnboardingReady, tasks[0].ID
+	return OnboardingMissing, 0
 }
+
+// onboardingBacktestScan bounds the newest tasks searched for a usable backtest.
+const onboardingBacktestScan = 50

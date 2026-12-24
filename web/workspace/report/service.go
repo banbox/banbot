@@ -210,6 +210,9 @@ func (s *Service) Detail(ctx context.Context, id int64, research bool) (map[stri
 		symbols = s.SymbolViews(cfg)
 	}
 	result := map[string]any{"path": btPath, "detail": detail, "task": taskMap, "exsMap": symbols}
+	if noData := NoDataOf(task); noData != nil {
+		result["no_data"], result["no_data_reason"] = true, noData
+	}
 	if len(configWarnings) > 0 {
 		result["config_warnings"] = configWarnings
 	}

@@ -15,6 +15,7 @@ import (
 	"github.com/banbox/banbot/web/op"
 	"github.com/banbox/banbot/web/workspace/confirm"
 	"github.com/banbox/banbot/web/workspace/deploy"
+	"github.com/banbox/banbot/web/workspace/report"
 	"github.com/gofiber/fiber/v2"
 )
 
@@ -80,6 +81,9 @@ func (s *Handlers) deployResearchInput(ctx context.Context, request deploy.Reque
 		conn.Close()
 		if readErr != nil || task.Status != ormu.BtStatusDone {
 			return nil, fmt.Errorf("backtest is unavailable")
+		}
+		if noData := report.NoDataOf(task); noData != nil {
+			return nil, fmt.Errorf("backtest processed no candle and has no result: %s", noData.Message)
 		}
 		if raw, readErr = s.bt.BacktestSnapshot(task); readErr != nil {
 			return nil, readErr

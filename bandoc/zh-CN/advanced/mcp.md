@@ -211,6 +211,8 @@ api_server:
 
 结果用 `get_backtest_report_snapshot`（几 KB：核心指标、失真警告、运行卡片）或 `get_backtest_summary`（约 10 KB：全部标量指标、警告、运行卡片）读取。摘要把省略的部分列在 `omitted_bytes` 中，用 `include` 追加：`equity`（权益与收益序列，可超 300 KB）、`groups`（分组明细，约 30 KB）、`symbols` 或 `all`（可超 500 KB）。订单用 `get_backtest_orders` 分页读取。
 
+没有处理任何 K 线的回测仍以完成状态结束，但任务视图（`get_task`、`list_backtests`）、两个报告工具带 `no_data: true` 与 `no_data_reason`（含下一步 `next`）；这种结果不能当作“0% 收益”引用。`run_facts` 给出处理 K 线数、订单数和区间天数。`compare_backtests` 把这类任务的指标置空并给出 `NO_DATA` 警告，按指标排序时排在最后，也不能从它生成部署预览。
+
 用 `submit_backtest_batch` 或 `submit_backtest_grid` 每批提交最多 64 个回测，再用 `get_backtest_batch` 查任务 ID。支持资源的客户端可发现版本化知识与配置 schema，通过 `banbot://reports/v1/backtests/{task_id}/config` 和 `/summary` 读取已授权的脱敏快照。原有知识和 schema 工具仍可用。开发端提供 `backtest_review`、`optimization_review` 提示。实盘端提供 `readonly_inspection` 提示及账户隔离的订单、成交、因子、停机和审计工具。
 
 用 `list_tasks` 查找研究、构建、下载和导入任务，再用 `get_task_center_status` 或 `banbot://tasks/v1/{task_id}/status` 按 ID 查询状态。如果开发 Web 在回环地址启用密码保护与托管部署，直接连接并通过认证的 MCP HTTP 客户端还可用 `list_deployments` 和 `get_deployment` 查询模拟部署。

@@ -18,6 +18,7 @@ export interface ComparisonTask {
 	inputs: Record<string, unknown>;
 	metrics: Record<string, number | null>;
 	hasAssets: boolean;
+	no_data?: boolean;
 }
 
 export const backtestSnapshot = (taskID: string, config = false) =>

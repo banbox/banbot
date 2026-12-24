@@ -3874,5 +3874,6 @@
 	"ux19_gaps_auto": "Missing candles are downloaded automatically when the backtest starts, unless “Skip candle downloads” is turned on in Settings.",
 	"ux19_bt_fields": "Set the period (time_start, time_end), symbols (pairs), strategy and timeframes (run_policy), starting capital (wallet_amounts) and amount per order (stake_amount).",
 	"ux19_build_failed": "Build failed (task #{id}). Full output is in the Task center.\n{output}",
-	"ux19_view_error": "View error"
+	"ux19_view_error": "View error",
+	"ux20_compare_no_data": "Some compared runs processed no candle and have no result. Their metrics are left empty."
 }

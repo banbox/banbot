@@ -123,12 +123,39 @@ type CompareRow struct {
 	Inputs    map[string]any      `json:"inputs"`
 	Metrics   map[string]*float64 `json:"metrics"`
 	HasAssets bool                `json:"hasAssets"`
+	// NoData marks a run that processed no candle: its metrics (except orderNum) are null, so no delta uses them.
+	NoData bool `json:"no_data,omitempty"`
 }
 
 // Comparison lines up backtests and names the inputs that differ.
 type Comparison struct {
-	Tasks       []CompareRow `json:"tasks"`
-	Differences []string     `json:"differences"`
+	Tasks       []CompareRow     `json:"tasks"`
+	Differences []string         `json:"differences"`
+	Warnings    []CompareWarning `json:"warnings,omitempty"`
+}
+
+// CompareWarning flags compared tasks that cannot be read as results.
+type CompareWarning struct {
+	Code      string  `json:"code"`
+	TaskIDs   []int64 `json:"task_ids"`
+	Message   string  `json:"message"`
+	MessageZh string  `json:"messageZh"`
+}
+
+// noDataWarning names the compared tasks that processed no candle.
+func noDataWarning(rows []CompareRow) []CompareWarning {
+	var ids []int64
+	for _, row := range rows {
+		if row.NoData {
+			ids = append(ids, row.ID)
+		}
+	}
+	if len(ids) == 0 {
+		return nil
+	}
+	return []CompareWarning{{Code: "NO_DATA", TaskIDs: ids,
+		Message:   "Some compared runs processed no candle and have no result; their metrics are left empty and are not compared.",
+		MessageZh: "部分回测没有处理任何 K 线，没有结果；其指标留空，不参与比较。"}}
 }
 
 // Compare lines up the inputs and metrics of 2 to CompareLimit finished backtests and names the
@@ -166,7 +193,7 @@ func (s *Service) Compare(ctx context.Context, ids []int64) (*Comparison, error)
 		}
 	}
 	slices.Sort(differences)
-	return &Comparison{Tasks: rows, Differences: differences}, nil
+	return &Comparison{Tasks: rows, Differences: differences, Warnings: noDataWarning(rows)}, nil
 }
 
 // CompareRow collects the inputs and metrics of one task.
@@ -222,6 +249,7 @@ func (s *Service) CompareRow(task *ormu.Task) CompareRow {
 	if task.Status != ormu.BtStatusDone {
 		return row
 	}
+	row.NoData = NoDataOf(task) != nil
 	dirs, err := s.Layout().ReportDirs(task)
 	if err != nil {
 		return row
@@ -276,6 +304,10 @@ func (s *Service) CompareRow(task *ormu.Task) CompareRow {
 				"winRate": metrics.WinRate, "maxDrawdown": metrics.MaxDrawdown, "steadyScore": metrics.Steady, "sharpe": metrics.Sharpe,
 				"sortinoRatio": metrics.SortinoRatio, "totFee": metrics.TotalFee}
 		}
+	}
+	if row.NoData {
+		row.Metrics = map[string]*float64{"orderNum": row.Metrics["orderNum"], "profitRate": nil, "winRate": nil,
+			"maxDrawdown": nil, "steadyScore": nil, "sharpe": nil, "sortinoRatio": nil, "totFee": nil}
 	}
 	return row
 }

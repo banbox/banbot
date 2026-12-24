@@ -574,6 +574,9 @@
 			{/if}
 		</section>
 
+		{#if tasks.some((task) => task.no_data)}
+			<p class="text-warning text-[0.8125rem]" role="status">{m.ux20_compare_no_data()}</p>
+		{/if}
 		<section class="bb-panel" aria-labelledby="backtest-inputs">
 			<div class="bb-panel-head">
 				<h2 id="backtest-inputs" class="bb-panel-title">

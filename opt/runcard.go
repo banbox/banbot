@@ -94,6 +94,9 @@ func (r *BTResult) buildRunCard() *report.RunCard {
 			AnnualDays: r.AnnualDays, TotalInvest: r.TotalInvest, Liquidated: r.Liquidated,
 			FXIncomplete: len(r.FXUnavailable) > 0}),
 	}
+	if r.BarNum == 0 {
+		card.NoData = r.noData()
+	}
 	if r.ReturnUnavailable == "" {
 		pct := r.TotProfitPct
 		card.Metrics.TotalProfitPct = &pct
@@ -117,6 +120,18 @@ func (r *BTResult) buildRunCard() *report.RunCard {
 		}
 	}
 	return card
+}
+
+// noData names the configured pairs and timeframes of a run that processed no candle.
+func (r *BTResult) noData() *report.NoData {
+	var pairs, frames []string
+	if cfg := r.runtimeConfig(); cfg != nil {
+		pairs, frames = append(pairs, cfg.Pairs...), append(frames, cfg.RunTimeframes...)
+		for _, policy := range cfg.Policies {
+			pairs, frames = append(pairs, policy.Pairs...), append(frames, policy.RunTimeframes...)
+		}
+	}
+	return report.NewNoData(r.StartMS, r.EndMS, pairs, frames)
 }
 
 // hashStrategySource hashes the .go files of the strat_* source copies of dumpStrategy, ordered by path.

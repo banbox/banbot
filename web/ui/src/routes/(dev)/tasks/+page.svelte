@@ -79,6 +79,7 @@
 		strats?: string;
 		periods?: string;
 		pairs?: string;
+		no_data?: boolean;
 		canCancel?: boolean;
 		error?: string;
 		log?: string;
@@ -605,9 +606,11 @@
 									<a class="link link-primary" href={localizeHref(`/backtest/item?id=${task.id}`)}
 										>{m.task_report()}</a
 									>
-									<a class="link link-primary" href={localizeHref(paperDeployHref(task.id))}
-										>{m.research_paper_preview()}</a
-									>
+									{#if task.no_data}<span class="text-warning">{m.ux19_no_bars_title()}</span
+										>{:else}<a
+											class="link link-primary"
+											href={localizeHref(paperDeployHref(task.id))}>{m.research_paper_preview()}</a
+										>{/if}
 								</div>
 							{:else if task.build?.artifact}
 								<div class="flex flex-wrap gap-x-4 gap-y-2 text-[0.8125rem]">

@@ -250,6 +250,7 @@ pairs: [BTC/USDT, AAPL.US, 600519.SH]
 | `determinism` | `ordered`（固定处理顺序）或 `strict`（`bt_strict` 回放覆盖）；`data_pinned` 恒为 `false`，因为两次运行之间已存 K 线可能变化 |
 | `warnings` | 疑似失真警告代码 |
 | `metrics` | `detail.json` 的主要指标 |
+| `no_data` | 仅当没有处理任何 K 线时出现：处理条数 0、区间、配置的品种与周期、说明与下一步；此时 `metrics` 不代表结果 |
 | `robustness` | 见下 |
 
 金额为基础货币。给不出的数字会省略并附 `reason`，不会写成 0。
