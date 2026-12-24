@@ -27,6 +27,11 @@ import (
 const (
 	EnvFile  = "BanBotLeaseFile"
 	EnvEpoch = "BanBotRunEpoch"
+	// EnvExpiredExits selects what an expired lease still lets through. Unset or "reduce_only" (the default):
+	// only orders that reduce the venue position (and native protective orders). "all_exits": every order that
+	// only closes strategy lots, also one netted against another strategy that raises the venue position.
+	EnvExpiredExits = "BanBotLeaseExpiredExits"
+	ExitsAll        = "all_exits"
 
 	// Skew is how far past its expiry a lease is still honoured: the writer and the bot share a host clock.
 	Skew = 2 * time.Second
@@ -78,6 +83,8 @@ type Guard struct {
 	epoch int64
 	clock Clock
 	board func(code, key, message string, open bool)
+	// allExits is the EnvExpiredExits choice "all_exits".
+	allExits bool
 
 	mu        sync.Mutex
 	read      bool
@@ -115,8 +122,31 @@ var process = sync.OnceValue(func() *Guard {
 		log.Error("lease file configured without a run epoch", zap.String("env", EnvEpoch))
 		epoch = 0
 	}
-	return New(path, epoch, nil)
+	g := New(path, epoch, nil)
+	g.allExits = os.Getenv(EnvExpiredExits) == ExitsAll
+	return g
 })
+
+// NewBound is the guard of the lease another process bound for one of its strategies at this account owner;
+// key distinguishes its conditions in the status file.
+func NewBound(path string, epoch int64, allExits bool, key string) *Guard {
+	g := New(path, epoch, nil)
+	g.allExits = allExits
+	board := g.board
+	g.board = func(code, _, message string, open bool) { board(code, key, message, open) }
+	return g
+}
+
+// Binding is what an account owner needs to enforce the same lease. ok is false without a lease.
+func (g *Guard) Binding() (path string, epoch int64, allExits, ok bool) {
+	if g == nil {
+		return "", 0, false, false
+	}
+	return g.path, g.epoch, g.allExits, true
+}
+
+// AllExits reports whether an expired lease lets every closing order through (see EnvExpiredExits).
+func (g *Guard) AllExits() bool { return g != nil && g.allExits }
 
 // Process is the guard the environment of this process asks for, nil without a lease.
 func Process() *Guard { return process() }

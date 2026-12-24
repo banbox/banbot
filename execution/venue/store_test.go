@@ -42,7 +42,7 @@ func testStore(t *testing.T) (*storepkg.Store, *account.AccountRegistry, *accoun
 	return store, registry, handle, path
 }
 
-func planOrder(t *testing.T, s *storepkg.Store, id string, seq int64, side ledger.OrderSide, kind ledger.IntentKind, demands map[string]int64) ledger.OrderIntent {
+func planOrder(t *testing.T, s *storepkg.Store, id string, seq int64, side ledger.OrderSide, kind ledger.IntentKind, demands map[string]int64, opts ...func(*ledger.OrderIntent)) ledger.OrderIntent {
 	t.Helper()
 	plan := ledger.Plan{ID: "plan-" + id, Sequence: seq, DecisionMS: 10, ExpiresMS: 1000}
 	order := ledger.OrderIntent{ID: id, PlanID: plan.ID, Instrument: ledgerInstrument(), Side: side, Observation: ledger.ExecutionObservation{Price: intentPrice("100"), AtMS: 10, ValidUntilMS: 1000, Bar: 5}}
@@ -54,6 +54,9 @@ func planOrder(t *testing.T, s *storepkg.Store, id string, seq int64, side ledge
 	}
 	if err := s.SavePlan(context.Background(), plan); err != nil {
 		t.Fatal(err)
+	}
+	for _, opt := range opts {
+		opt(&order)
 	}
 	if err := s.PrepareOrder(context.Background(), order, 10); err != nil {
 		t.Fatal(err)
@@ -345,3 +348,6 @@ func TestCancelLossAndAuthoritativeAbsence(t *testing.T) {
 		t.Fatal(stored)
 	}
 }
+
+// reducing marks a planned order as reducing the venue position, as netting does for a closing leg.
+func reducing(o *ledger.OrderIntent) { o.ReduceOnly = true }

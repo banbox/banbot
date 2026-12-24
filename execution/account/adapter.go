@@ -28,6 +28,8 @@ type OwnerExecutor struct {
 	Gate *gateCache
 	// Lease is the placement lease of the bot this account trades for (lease.go); nil applies none.
 	Lease *botlease.Guard
+	// Leases are the leases bound for strategies of other processes (BindStrategyLeases).
+	Leases *strategyLeases
 }
 
 func (e *OwnerExecutor) local(call func(context.Context) error) error {

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"math"
 	"path/filepath"
 	"slices"
@@ -166,8 +167,11 @@ func registerRobotHubAccount(ctx context.Context, client *hub.HubClient, snapsho
 	if err != nil {
 		return key, err
 	}
-	err = client.Register(ctx, hub.HubAccountRegistration{Account: key, Env: cfg.Env, Configuration: body})
-	return key, err
+	if err = client.Register(ctx, hub.HubAccountRegistration{Account: key, Env: cfg.Env, Configuration: body}); err != nil {
+		return key, err
+	}
+	// a leased robot does not run against a Hub that would not enforce its lease
+	return key, client.BindLease(ctx, key, slices.Sorted(maps.Keys(request.Capital)))
 }
 
 // collectHubUnits gathers the per-strategy capital and the instrument units the account trades into

@@ -239,6 +239,26 @@ func (c *HubClient) Register(ctx context.Context, request HubAccountRegistration
 	return err
 }
 
+// BindLease asks the account owner to enforce this process's placement lease for its strategies, so that a Hub
+// in another process stops sending them when the lease lapses. Without a lease it does nothing.
+func (c *HubClient) BindLease(ctx context.Context, account ledger.AccountKey, strategies []ledger.StrategyID) error {
+	path, epoch, allExits, ok := botlease.Process().Binding()
+	if !ok || len(strategies) == 0 {
+		return nil
+	}
+	path, err := filepath.Abs(path)
+	if err != nil {
+		return err
+	}
+	return c.BindStrategyLeases(ctx, account, strategies, path, epoch, allExits)
+}
+
+// BindStrategyLeases binds a lease file, by its absolute path on the Hub's host, to strategies of the account.
+func (c *HubClient) BindStrategyLeases(ctx context.Context, account ledger.AccountKey, strategies []ledger.StrategyID, path string, epoch int64, allExits bool) error {
+	_, err := CallHub(ctx, c, routeBindLease, hubLeaseReq{Account: account, Strategies: strategies, Path: path, Epoch: epoch, AllExits: allExits})
+	return err
+}
+
 func (c *HubClient) RegisterContributor(ctx context.Context, account ledger.AccountKey, request accountpkg.HubContributorRegistration) error {
 	_, err := CallHub(ctx, c, routeRegisterContributor, HubAccountCmd[accountpkg.HubContributorRegistration]{account, request})
 	return err

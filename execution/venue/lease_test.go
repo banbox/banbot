@@ -40,8 +40,15 @@ func TestLeaseAtTheSendPoint(t *testing.T) {
 			borrow, st := refreshBorrow(t, adapter)
 			executor := borrow.Service().Executor
 
-			// an entry resting at the venue from before the lease lapsed
 			executor.Lease = leaseGuard(t, leaseBody(7, time.Minute))
+			// a position to reduce, then an entry resting at the venue from before the lease lapsed
+			planOrder(t, st, "held", 0, ledger.Buy, ledger.EntryIntent, map[string]int64{"c": 5})
+			if err := executor.Send("held", 10); err != nil {
+				t.Fatal(err)
+			}
+			if err := executor.ApplyFill(ledger.FillReport{EventID: "held", OrderID: "held", Steps: 5, Price: intentPrice("100"), AtMS: 10}); err != nil {
+				t.Fatal(err)
+			}
 			planOrder(t, st, "resting", 1, ledger.Buy, ledger.EntryIntent, map[string]int64{"a": 10})
 			if err := executor.Send("resting", 10); err != nil {
 				t.Fatal(err)
@@ -53,9 +60,15 @@ func TestLeaseAtTheSendPoint(t *testing.T) {
 			if code, ok := account.RejectionCode(err); !ok || code != account.RejectEntriesClosed || !strings.Contains(err.Error(), botlease.PausedText) {
 				t.Fatalf("entry without a lease: %v", err)
 			}
-			planOrder(t, st, "exit", 3, ledger.Sell, ledger.ExitIntent, map[string]int64{"c": 5})
+			planOrder(t, st, "exit", 3, ledger.Sell, ledger.ExitIntent, map[string]int64{"c": 5}, reducing)
 			if err := executor.Send("exit", 12); err != nil {
 				t.Fatalf("exit without a lease: %v", err)
+			}
+			// an exit netted against another strategy raises the venue position: held by default
+			planOrder(t, st, "netted", 4, ledger.Sell, ledger.ExitIntent, map[string]int64{"d": 5})
+			err = executor.Send("netted", 12)
+			if code, ok := account.RejectionCode(err); !ok || code != account.RejectEntriesClosed {
+				t.Fatalf("netted exit without a lease: %v", err)
 			}
 			submits := 0
 			for _, call := range adapter.calls() {
@@ -63,8 +76,8 @@ func TestLeaseAtTheSendPoint(t *testing.T) {
 					submits++
 				}
 			}
-			if submits != 2 {
-				t.Fatalf("want the resting entry and the exit sent, got %v", adapter.calls())
+			if submits != 3 {
+				t.Fatalf("want the held and resting entries and the reducing exit sent, got %v", adapter.calls())
 			}
 
 			adapter.query = func(context.Context, string, string) (ledger.QueryResult, error) {
@@ -134,5 +147,24 @@ func TestExpiredLeaseClosesTheEntryGate(t *testing.T) {
 	}
 	if got := gateLotSteps(t, b, "held"); got != 0 {
 		t.Fatalf("the exit was held at %d", got)
+	}
+}
+
+// With "all_exits" an expired lease lets every closing order through, netted ones included, and still no entry.
+func TestExpiredLeaseAllExitsPolicy(t *testing.T) {
+	adapter := &fakeExecutionAdapter{capabilities: ledger.AdapterCapabilities{QueryClientID: true, AuthoritativeNotFound: true}}
+	borrow, st := refreshBorrow(t, adapter)
+	svc := borrow.Service()
+	path := leaseFileOf(t, leaseBody(7, -time.Minute))
+	if err := svc.BindStrategyLeases(context.Background(), []ledger.StrategyID{"a"}, path, 7, true); err != nil {
+		t.Fatal(err)
+	}
+	planOrder(t, st, "netted", 1, ledger.Sell, ledger.ExitIntent, map[string]int64{"a": 5})
+	if err := svc.Executor.Send("netted", 11); err != nil {
+		t.Fatalf("netted exit under all_exits: %v", err)
+	}
+	planOrder(t, st, "entry", 2, ledger.Buy, ledger.EntryIntent, map[string]int64{"a": 5})
+	if code, _ := account.RejectionCode(svc.Executor.Send("entry", 12)); code != account.RejectEntriesClosed {
+		t.Fatal("an entry was sent on an expired lease")
 	}
 }

@@ -29,3 +29,10 @@ func (h *Hub) SetEntryGate(ctx context.Context, key ledger.AccountKey, closed bo
 	})
 	return status, err
 }
+
+// BindStrategyLeases makes the account owner enforce a robot's placement lease for its strategies.
+func (h *Hub) BindStrategyLeases(ctx context.Context, key ledger.AccountKey, strategies []ledger.StrategyID, path string, epoch int64, allExits bool) error {
+	return h.Use(ctx, key, func(b *account.SharedAccountBorrow) error {
+		return b.Service().BindStrategyLeases(ctx, strategies, path, epoch, allExits)
+	})
+}

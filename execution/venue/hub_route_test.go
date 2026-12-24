@@ -92,6 +92,9 @@ func routeCases() []routeCase {
 		{"set-entry-gate", func(ctx context.Context, c *hubpkg.HubClient, k ledger.AccountKey) (any, error) {
 			return c.SetEntryGate(ctx, k, false, "operator", "")
 		}},
+		{"bind-lease", func(ctx context.Context, c *hubpkg.HubClient, k ledger.AccountKey) (any, error) {
+			return nil, c.BindStrategyLeases(ctx, k, []ledger.StrategyID{"nobody"}, "/nonexistent/lease.json", 1, false)
+		}},
 		{"order-reopen", func(ctx context.Context, c *hubpkg.HubClient, k ledger.AccountKey) (any, error) {
 			return c.ReopenRejectedOrder(ctx, k, store.OrderReopen{ID: "reopen-x", OrderID: "none", ClientID: "none", By: "op", Reason: "r", Evidence: "e"})
 		}},

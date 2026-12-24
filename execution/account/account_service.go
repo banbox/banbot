@@ -172,7 +172,7 @@ func NewSharedAccount(owner *AccountHandle, opts SharedExecutionOptions) (*Share
 	ctx, cancel := context.WithCancel(context.Background())
 	guard := NewSubmitGuard(opts.SubmitGuard)
 	guard.Clock = opts.Timing.Clock
-	account := &SharedAccount{Ctx: ctx, cancel: cancel, Owner: owner, AccountStore: store, env: env, Guard: guard, Executor: &OwnerExecutor{Handle: owner, Token: owner.Token(), Store: store, Adapter: opts.Adapter, Guard: guard, Gate: &gateCache{}, Lease: opts.Lease}, Opts: opts}
+	account := &SharedAccount{Ctx: ctx, cancel: cancel, Owner: owner, AccountStore: store, env: env, Guard: guard, Executor: &OwnerExecutor{Handle: owner, Token: owner.Token(), Store: store, Adapter: opts.Adapter, Guard: guard, Gate: &gateCache{}, Lease: opts.Lease, Leases: &strategyLeases{}}, Opts: opts}
 	// the halted state of the order-rate guard is stored: a restart keeps the account halted until it is reset
 	if err := account.BindOrderHalt(ctx); err != nil {
 		cancel()
@@ -185,6 +185,11 @@ func NewSharedAccount(owner *AccountHandle, opts SharedExecutionOptions) (*Share
 		return nil, err
 	} else if pruned > 0 {
 		log.Info("execution: pruned plans of idle pending ticks", zap.Int("plans", pruned))
+	}
+	if err := account.Executor.Leases.load(ctx, store); err != nil {
+		cancel()
+		_ = store.Close()
+		return nil, err
 	}
 	if err := account.Executor.Gate.load(ctx, store); err != nil {
 		cancel()

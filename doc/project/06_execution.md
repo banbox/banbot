@@ -75,10 +75,14 @@ dnum ← ledger ← store ← account ← {hub, venue}        sim、testkit（�
 
 **下单租约**（`internal/botlease`、`account/lease.go`）：`OwnerExecutor.Lease`（`SharedExecutionOptions.Lease`，实盘装配传 `botlease.Process()`，nil 不检查）。所有订单经唯一发送点 `OwnerExecutor.submitWithPolicy`/`Send`（含限流重试、重发、规则/脚本、远程命令与换月订单）：
 
-- 租约过期、缺失或读不出（`Expired`）：可能开仓或加仓的订单（非只减仓、非条件单、且含非 `ExitIntent` 分摊）以 `entries_closed` 拒绝（`entries paused: lease expired`）；开仓闸门同时关闭；账户 worker 每个节拍撤销挂着的入场单（`CancelLeaseEntries`，结果未知的订单恢复后再撤）。出场、保护单、止损处理与撤单照常。
-- 代次不同（`Superseded`，锁定不可恢复）：`Send`、`submitWithPolicy`、`Cancel`、杠杆设置、直接平仓接口与 `HubClient` 的写命令全部返回 `botlease.ErrSuperseded`。
+| 状态 | 仍会发送 | 拒绝 / 撤销 |
+|---|---|---|
+| `Expired`（过期、缺失、读不出），默认 | 只减仓单（`ReduceOnly`，即让场内净持仓减小的腿）、原生条件保护单、撤单 | 其余订单以 `entries_closed` 拒绝（`entries paused: lease expired`），含与其它策略对冲后会让净持仓增加的出场；开仓闸门关闭；账户 worker 每个节拍撤销挂着的入场单（`CancelLeaseEntries`，结果未知的订单恢复后再撤） |
+| `Expired` + 环境变量 `BanBotLeaseExpiredExits=all_exits` | 另加所有只含平仓分摊（`ExitIntent`）的订单 | 可能开仓或加仓的订单照上拒绝 |
+| `Superseded`（代次不同，锁定不可恢复） | 本进程什么都不发 | `Send`、`submitWithPolicy`、`Cancel`、杠杆设置、直接平仓接口与 `HubClient` 写命令返回 `botlease.ErrSuperseded` |
+
 - 读取缓存 1 秒；过期按单调时钟判断（同一份租约的单调截止时间不因墙钟回拨延后），墙钟比较容忍 2 秒偏差，剩余时长上限 2 分钟。
-- 外部 `bot hub` 账户只在机器人侧执行（`HubClient` 拒绝新入场命令与被取代后的写命令），不撤 Hub 上已挂的入场单。
+- **外部 `bot hub`**：Hub 进程没有自己的租约。机器人注册账户后经 `HubClient.BindLease`（路由 `bind-lease`）把租约文件绝对路径、代次与出场选项绑定到自己的策略（`SharedAccount.BindStrategyLeases`，存账户检查点 `strategy-leases-v1`，重启后仍执行；代次更旧的绑定返回 `ErrSuperseded`，绑定失败机器人不启动）。订单发送点按其分摊涉及策略中最严的租约裁决：过期按上表；被取代时该策略的订单一律拒绝（含出场）。Hub 仍是这些订单的持有者，过期或被取代都会撤销其挂着的入场单。Hub 须与机器人同机可读该文件，读不到按过期处理。机器人侧 `HubClient` 同时拒绝过期后的新入场命令与被取代后的写命令。
 
 **开仓闸门（entry gate）**（`execution/store/entry_gate.go`、`execution/account/entry_gate.go`）：账户级“是否允许新开仓”，由账户 owner 执行，对该账户的所有机器人生效。它与业务层的 `orders.EntryGate`（`biz/orders/entry_gate.go`：机器人进程内按 `max_open_orders`/`max_simul_open` 等配置限额做的入场数量准入，不落盘）是两回事，后者见 [05](05_biz_orders_live.md)「核心类型与接口」。
 
