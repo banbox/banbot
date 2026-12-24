@@ -36,6 +36,7 @@ text, err := kb.GetKB("cn", "ts", "factor")
 |------|------|
 | [architecture.md](architecture.md) | 当前架构摘要：分层、所有权与横切规则、守卫、有意保留的设计 |
 | [arch_review/](arch_review/progress.md) | 重构记录：各波任务与结果（[progress.md](arch_review/progress.md)；最终记录与破坏性变更表 [SUMMARY.md](arch_review/SUMMARY.md)） |
+| [upgrading.md](upgrading.md) | 升级依赖 banexg：账本金额精度、启动检查脚本、期权数量单位 |
 | [integration/bansite_requests_status.md](integration/bansite_requests_status.md) | bansite 对接请求的处理状态（命令、接口与文档位置） |
 | [cn_markets/](cn_markets/readme.md) | 国内股票/期货的数据源、柜台接入（[ctp.md](cn_markets/ctp.md)）与期货交易规则（[future.md](cn_markets/future.md)）（参考资料） |
 | [banio.md](banio.md) | BanIO TCP 通信层：消息、线协议（wire）与 `Values` 类型编码、连接与请求等待 |

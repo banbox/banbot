@@ -180,16 +180,16 @@ func (st *tsLiveState) registerHub(ctx context.Context, env *LiveEnv, account st
 	if venueErr != nil {
 		return venueErr
 	}
-	binding, err := robotTSBinding(ctx, venue, env.Session.liveMarkets(), env.Snapshot.View(), env.Public, &c)
+	client, err := newRobotHubClient(env, account)
+	if err != nil {
+		return err
+	}
+	binding, err := robotTSBinding(ctx, venue, env.Session.liveMarkets(), env.Snapshot.View(), env.Public, &c, client.MoneyScales)
 	if err != nil {
 		return err
 	}
 	st.configs[account] = c
 	if _, err := env.Session.prepareMixedLiveBinding(env.Snapshot, c, &binding); err != nil {
-		return err
-	}
-	client, err := newRobotHubClient(env, account)
-	if err != nil {
 		return err
 	}
 	if binding.Account, err = registerRobotHubAccount(ctx, client, env.Snapshot, []runner.Config{c}, binding); err != nil {

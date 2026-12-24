@@ -7,6 +7,7 @@ import (
 
 	"github.com/banbox/banbot/execution/dnum"
 	"github.com/banbox/banbot/execution/ledger"
+	"github.com/banbox/banbot/execution/store"
 	"github.com/banbox/banbot/exg/rulemap"
 	"github.com/banbox/banbot/market/rule"
 	"github.com/banbox/banexg"
@@ -28,6 +29,9 @@ type BanexgRules struct {
 	// UnderlyingID is the ledger identity of the instrument an option is written on, resolved by the caller
 	// from the catalog (orm underlying_sid). An option without it is refused with an *UnsupportedError.
 	UnderlyingID string
+	// Scales are the money scales the account's ledger was written with (store.ReadMoneyScales); they win over
+	// the venue's current currency precision. The zero value is a new ledger.
+	Scales store.MoneyScales
 	// Zone is the IANA time zone the civil dates of a bond's terms are in; "" takes Market.TimeZone, then UTC.
 	Zone string
 }
@@ -76,9 +80,12 @@ func InstrumentFromBanexgMarket(id string, market *banexg.Market, settlement *ba
 	if rs == nil {
 		return none, errors.New("execution: rule resolver returned no rule set")
 	}
-	moneyScale, err := settlementMoneyScale(settlement)
-	if err != nil {
-		return none, err
+	// A persisted scale is never re-derived or rounded away (banexg Currency.LedgerDecimals is the same rule).
+	moneyScale, stored := rules.Scales.Lookup(id, settlement.Code)
+	if !stored {
+		if moneyScale, err = settlementMoneyScale(settlement); err != nil {
+			return none, err
+		}
 	}
 	is := ledger.InstrumentSpec{ID: id, Rules: rs, MoneyScale: moneyScale, ExpiryMS: market.Expiry, Calendar: rules.Calendar}
 	if market.Option {

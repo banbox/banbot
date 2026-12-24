@@ -19,6 +19,7 @@ import (
 	"github.com/banbox/banbot/execution/dnum"
 	"github.com/banbox/banbot/execution/hub"
 	"github.com/banbox/banbot/execution/ledger"
+	"github.com/banbox/banbot/execution/store"
 	"github.com/banbox/banbot/execution/venue"
 	exgmarket "github.com/banbox/banbot/exg/market"
 
@@ -212,7 +213,11 @@ func newHubAccountFactoryWith(root, leaseDir string, netDisabled, noLifecycle bo
 				result = errors.Join(result, s.shutdown())
 			}
 		}()
-		ruleBound, err := verifyHubInstruments(ctx, exchange, request, &c)
+		scales, err := ledgerMoneyScales(ctx, hubLedgerPath(root, request.Account))
+		if err != nil {
+			return binding, err
+		}
+		ruleBound, err := verifyHubInstruments(ctx, exchange, request, &c, scales)
 		if err != nil {
 			return binding, err
 		}
@@ -333,7 +338,7 @@ func (s *hubSession) shutdown() error {
 
 // verifyHubInstruments loads the markets and checks every declared instrument against the broker's metadata,
 // re-binding rule-derived descriptors in c; it returns the re-bound ones.
-func verifyHubInstruments(ctx context.Context, exchange banexg.Venue, request hub.HubAccountRegistration, c *HubAccountConfig) ([]ledger.Instrument, error) {
+func verifyHubInstruments(ctx context.Context, exchange banexg.Venue, request hub.HubAccountRegistration, c *HubAccountConfig, scales store.MoneyScales) ([]ledger.Instrument, error) {
 	if _, err := exchange.LoadMarkets(false, map[string]any{banexg.ParamContext: ctx}); err != nil {
 		return nil, err
 	}
@@ -352,7 +357,7 @@ func verifyHubInstruments(ctx context.Context, exchange banexg.Venue, request hu
 		if err != nil {
 			return nil, fmt.Errorf("hub: instrument %s rule override: %w", unit.Symbol, err)
 		}
-		expected, err := venue.InstrumentFromBanexgMarket(unit.Instrument.ID, m, settleCurrency(exchange, m), withUnderlying(exchange, m, profileRules(c.Exchange, c.Markets[unit.Symbol].Profile, unit.Instrument.Calendar, override)))
+		expected, err := venue.InstrumentFromBanexgMarket(unit.Instrument.ID, m, settleCurrency(exchange, m), withUnderlying(exchange, m, withScales(scales, profileRules(c.Exchange, c.Markets[unit.Symbol].Profile, unit.Instrument.Calendar, override))))
 		if err != nil {
 			if errors.Is(err, ledger.ErrUnsupported) {
 				return nil, err
@@ -393,7 +398,7 @@ func (s *hubSession) openHubAccount(ctx context.Context, root, leaseDir string, 
 	if mkdirErr := os.MkdirAll(directory, 0700); mkdirErr != nil {
 		return nil, mkdirErr
 	}
-	options.StorePath = filepath.Join(directory, "ledger.db")
+	options.StorePath = hubLedgerPath(root, request.Account)
 	// bound right after the store is opened, before the (paper) venue restores its journal from it
 	options.Instruments = ruleBound
 	options.SenderLeaseDir = leaseDir

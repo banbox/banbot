@@ -15,6 +15,7 @@ import (
 	"github.com/banbox/banbot/execution/dnum"
 	"github.com/banbox/banbot/execution/hub"
 	"github.com/banbox/banbot/execution/ledger"
+	"github.com/banbox/banbot/execution/store"
 	"github.com/banbox/banbot/execution/venue"
 	exgmarket "github.com/banbox/banbot/exg/market"
 	"github.com/banbox/banbot/factor/runner"
@@ -66,11 +67,15 @@ func ensureRobotPublicExchange(session *explicitEntrySession, public *config.Spe
 	return nil
 }
 
+// ledgerScaleSource is how a Hub robot reads the money scales of the account ledger its Hub owns; nil when there
+// is no Hub to ask.
+type ledgerScaleSource func(context.Context, ledger.AccountKey) (store.MoneyScales, error)
+
 // robotPublicBinding resolves what one account of a Hub robot registers, from public venue metadata only: the
 // account key (broker session, account, settlement currency), the instruments the account trades and the ones
 // it refuses. c keeps the supported units and its settlement currency (bindingUnits); a time-series account is
 // completed by its caller before (completeTimeSeriesAccount).
-func robotPublicBinding(ctx context.Context, venue *accountVenue, markets *exgmarket.Markets, snapshot *config.Spec, c *runner.Config) (FactorLiveBinding, error) {
+func robotPublicBinding(ctx context.Context, venue *accountVenue, markets *exgmarket.Markets, snapshot *config.Spec, c *runner.Config, hubScales ledgerScaleSource) (FactorLiveBinding, error) {
 	var binding FactorLiveBinding
 	if snapshot == nil || snapshot.View() == nil || len(snapshot.View().Markets) == 0 || venue == nil || venue.Exchange == nil || c == nil {
 		return binding, errors.New("hub robot: public exchange required")
@@ -79,9 +84,26 @@ func robotPublicBinding(ctx context.Context, venue *accountVenue, markets *exgma
 	if !core.RealEnv(cfg.Env) && cfg.Env != core.RunEnvDryRun {
 		return binding, errors.New("hub robot: prod, test or dry_run environment required")
 	}
-	symbols, units, refused, err := bindingUnits(venue, markets, c, cfg.BaseCurrency)
+	declared := *c
+	var scales store.MoneyScales
+	symbols, units, refused, err := bindingUnits(venue, markets, c, cfg.BaseCurrency, scales)
 	if err != nil {
 		return binding, fmt.Errorf("hub robot: %w", err)
+	}
+	if hubScales != nil {
+		// the account key names the ledger, so it is resolved once before the ledger's scales are known and the
+		// instruments are then derived again with them
+		key := ledger.AccountKey{VenueSessionIdentity: venue.Identity(cfg.Env), Account: c.AccountID, SettlementDomain: c.Manifest.Currency}
+		if scales, err = hubScales(ctx, key); err != nil {
+			return binding, fmt.Errorf("hub robot: read the money scales of the account ledger from the Hub: %w", err)
+		}
+		if !scales.Empty() {
+			*c = declared
+			if symbols, units, refused, err = bindingUnits(venue, markets, c, cfg.BaseCurrency, scales); err != nil {
+				return binding, fmt.Errorf("hub robot: %w", err)
+			}
+		}
+		binding.scales = &scales
 	}
 	logRefused(c.AccountID, refused)
 	binding.Account = ledger.AccountKey{VenueSessionIdentity: venue.Identity(cfg.Env), Account: c.AccountID, SettlementDomain: c.Manifest.Currency}
@@ -94,8 +116,8 @@ func robotPublicBinding(ctx context.Context, venue *accountVenue, markets *exgma
 // robotTSBinding is robotPublicBinding for a pure time-series account: once its instruments and settlement
 // currency are resolved, the declaration is completed with its capital and funding policy and the account key
 // is rebuilt for the completed declaration.
-func robotTSBinding(ctx context.Context, venue *accountVenue, markets *exgmarket.Markets, root *config.Config, public *config.Spec, c *runner.Config) (FactorLiveBinding, error) {
-	binding, err := robotPublicBinding(ctx, venue, markets, public, c)
+func robotTSBinding(ctx context.Context, venue *accountVenue, markets *exgmarket.Markets, root *config.Config, public *config.Spec, c *runner.Config, hubScales ledgerScaleSource) (FactorLiveBinding, error) {
+	binding, err := robotPublicBinding(ctx, venue, markets, public, c, hubScales)
 	if err != nil {
 		return binding, err
 	}

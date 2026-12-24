@@ -18,6 +18,7 @@ import (
 	datasource "github.com/banbox/banbot/data/source"
 	"github.com/banbox/banbot/execution/dnum"
 	"github.com/banbox/banbot/execution/ledger"
+	"github.com/banbox/banbot/execution/store"
 	"github.com/banbox/banbot/execution/venue"
 	fcore "github.com/banbox/banbot/factor/core"
 	"github.com/banbox/banbot/factor/runner"
@@ -50,6 +51,9 @@ type FactorLiveBinding struct {
 	venue   *accountVenue
 	refused map[string]error
 	units   []accountUnit
+	// scales are the money scales a Hub reported for the account ledger it owns; nil in an embedded binding,
+	// which reads its own ledger.
+	scales *store.MoneyScales
 	// Close joins resources created by this factory, after account work joins.
 	// It also cleans partial resources when the factory returns an error. The
 	// entry session owns the shared SDK exchange; Close must not close it.

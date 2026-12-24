@@ -157,16 +157,16 @@ func (st *factorLiveState) registerHub(ctx context.Context, env *LiveEnv, accoun
 	if err := rejectEmbeddedProvider(env.Spec, account, "factor: cannot mix Hub and embedded execution providers"); err != nil {
 		return err
 	}
-	binding, err := robotPublicBinding(ctx, venue, env.Session.liveMarkets(), env.Public, &c)
+	client, err := newRobotHubClient(env, account)
+	if err != nil {
+		return err
+	}
+	binding, err := robotPublicBinding(ctx, venue, env.Session.liveMarkets(), env.Public, &c, client.MoneyScales)
 	if err != nil {
 		return err
 	}
 	st.plan.merged[account] = c
 	if _, err := env.Session.prepareMixedLiveBinding(env.Snapshot, c, &binding); err != nil {
-		return err
-	}
-	client, err := newRobotHubClient(env, account)
-	if err != nil {
 		return err
 	}
 	if binding.Account, err = registerRobotHubAccount(ctx, client, env.Snapshot, st.plan.groups[account], binding); err != nil {

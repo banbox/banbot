@@ -50,6 +50,9 @@ func routeCases() []routeCase {
 		{"register", func(ctx context.Context, c *hubpkg.HubClient, k ledger.AccountKey) (any, error) {
 			return nil, c.Register(ctx, hubpkg.HubAccountRegistration{Account: k, Env: "dry_run", Configuration: json.RawMessage(`{}`)})
 		}},
+		{"money-scales", func(ctx context.Context, c *hubpkg.HubClient, k ledger.AccountKey) (any, error) {
+			return c.MoneyScales(ctx, k)
+		}},
 		{"register-contributor", func(ctx context.Context, c *hubpkg.HubClient, k ledger.AccountKey) (any, error) {
 			return nil, c.RegisterContributor(ctx, k, account.HubContributorRegistration{Strategy: "b", Capital: intentPrice("10"), Instruments: []string{"BTC"}})
 		}},

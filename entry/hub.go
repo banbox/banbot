@@ -12,6 +12,8 @@ import (
 	"github.com/banbox/banbot/data"
 	dataspider "github.com/banbox/banbot/data/spider"
 	"github.com/banbox/banbot/execution/hub"
+	"github.com/banbox/banbot/execution/ledger"
+	"github.com/banbox/banbot/execution/store"
 	"github.com/banbox/banbot/execution/venue"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
@@ -121,6 +123,9 @@ func serveHub(session *explicitEntrySession, original *config.Spec, opts hubServ
 	if hubErr != nil {
 		return errs.New(core.ErrRunTime, hubErr)
 	}
+	private.SetMoneyScales(func(ctx context.Context, key ledger.AccountKey) (store.MoneyScales, error) {
+		return ledgerMoneyScales(ctx, hubLedgerPath(root, key))
+	})
 	private.SetPendingFeedAdmission(func(ctx context.Context, binding hub.HubPendingFeed) error {
 		return feeds.admit(ctx, private, binding)
 	})

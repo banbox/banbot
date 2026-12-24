@@ -4,6 +4,7 @@ import (
 	"fmt"
 
 	"github.com/banbox/banbot/config"
+	"github.com/banbox/banbot/execution/store"
 	venuepkg "github.com/banbox/banbot/execution/venue"
 	exgmarket "github.com/banbox/banbot/exg/market"
 	"github.com/banbox/banbot/market/calendar"
@@ -79,6 +80,12 @@ func marketRuleOverride(market *exgmarket.MarketCtx, ins *orm.Instrument, accoun
 	}
 	class, own := market.RulePatches(ins.Symbol)
 	return rule.MergePatches(class, stored, own, account)
+}
+
+// withScales is rules deriving instruments at the money scales of an existing ledger.
+func withScales(scales store.MoneyScales, rules venuepkg.BanexgRules) venuepkg.BanexgRules {
+	rules.Scales = scales
+	return rules
 }
 
 // withUnderlying names the ledger instrument an option is written on: the market the venue's raw underlying

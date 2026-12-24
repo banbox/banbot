@@ -85,7 +85,7 @@ func inspectManagedAccount(ctx context.Context, deps *data.RuntimeDeps, spec *co
 	if marketsOK {
 		var bindErr error
 		binding, bindErr = robotPublicBinding(ctx, venue, deps.Markets,
-			config.NewSpecWithDirs(u, deps.Config.DataDir(), deps.Config.StrategyDir(), spec.Location()), &c)
+			config.NewSpecWithDirs(u, deps.Config.DataDir(), deps.Config.StrategyDir(), spec.Location()), &c, nil)
 		marketsOK = bindErr == nil
 	}
 	check("data", "deploy_market_symbols", marketsOK)

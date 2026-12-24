@@ -16,6 +16,7 @@ import (
 	datasource "github.com/banbox/banbot/data/source"
 	"github.com/banbox/banbot/execution/account"
 	"github.com/banbox/banbot/execution/ledger"
+	"github.com/banbox/banbot/execution/store"
 	"github.com/banbox/banbot/execution/venue"
 	exgmarket "github.com/banbox/banbot/exg/market"
 	faccount "github.com/banbox/banbot/factor/account"
@@ -100,13 +101,17 @@ func runMixedFactorConfigs(ctx context.Context, root *Root, spec *config.Spec, c
 	return replayMixedEngines(ctx, root, spec, snapshot, markets, configs, guests, writer)
 }
 
-func mixedReplayInstrument(exchange banexg.Venue, symbol, currency string) (ledger.Instrument, error) {
+func mixedReplayInstrument(exchange banexg.Venue, symbol, currency string, scales ...store.MoneyScales) (ledger.Instrument, error) {
 	market, err := exchange.GetMarket(symbol)
 	if err != nil {
 		return ledger.Instrument{}, err
 	}
 	settlement := exchange.CurrencyByCode(market.Settle)
-	unit, unitErr := venue.InstrumentFromBanexgMarket(symbol, market, settlement, banexgRules(exchange.Info().ID, market))
+	rules := banexgRules(exchange.Info().ID, market)
+	if len(scales) > 0 {
+		rules.Scales = scales[0] // a live ledger; a replay has none
+	}
+	unit, unitErr := venue.InstrumentFromBanexgMarket(symbol, market, settlement, rules)
 	unit = unit.Plain() // this replay path still uses the flat fee model
 	if unitErr != nil {
 		return unit, unitErr

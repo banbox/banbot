@@ -61,6 +61,8 @@ type Hub struct {
 	closed        bool
 	closeOnce     sync.Once
 	closeErr      error
+	// moneyScales reads the money scales of an account's ledger (SetMoneyScales).
+	moneyScales MoneyScalesReader
 	// clock is the owner's time source in milliseconds; nil is the wall clock. A replay Hub (backtest) is driven by
 	// the simulated clock so every owner decision stays on the replay timeline.
 	clock func() int64
@@ -83,6 +85,24 @@ func NewHub(factory HubAccountFactory) (*Hub, error) {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	return &Hub{ctx: ctx, cancel: cancel, factory: factory, accounts: map[ledger.AccountKey]*hubAccount{}}, nil
+}
+
+// MoneyScalesReader reads the money scales the ledger of an account was written with.
+type MoneyScalesReader func(context.Context, ledger.AccountKey) (store.MoneyScales, error)
+
+// SetMoneyScales installs how the host reads them. It is set before the Hub serves.
+func (h *Hub) SetMoneyScales(reader MoneyScalesReader) { h.moneyScales = reader }
+
+// MoneyScales is what a robot must derive its instrument descriptors with before it registers the account: they
+// include the money scales of the ledger the account already has (none for a new account).
+func (h *Hub) MoneyScales(ctx context.Context, key ledger.AccountKey) (store.MoneyScales, error) {
+	if h.moneyScales == nil {
+		return store.MoneyScales{}, nil
+	}
+	if err := key.Validate(); err != nil {
+		return store.MoneyScales{}, err
+	}
+	return h.moneyScales(ctx, key)
 }
 
 // ValidEnv reports whether env names an environment a Hub account lives in: prod, test (the venue's test

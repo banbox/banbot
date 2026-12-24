@@ -441,10 +441,16 @@ func (s *Store) moneyScale(inst ledger.Instrument, currency string) int32 {
 	}
 	s.boundMu.RLock()
 	defer s.boundMu.RUnlock()
+	// descriptors of one currency may keep different persisted scales: the finest one is deterministic and never
+	// rounds an amount coarser than any of them
+	scale, found := int32(0), false
 	for _, other := range s.bound {
 		if other.SettlementCurrency == currency {
-			return other.MoneyScale
+			scale, found = max(scale, other.MoneyScale), true
 		}
+	}
+	if found {
+		return scale
 	}
 	return 8
 }

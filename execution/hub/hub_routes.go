@@ -107,6 +107,9 @@ var (
 	routeRegister = NewHubRoute("register", func(ctx context.Context, h *Hub, r HubAccountRegistration) (HubNone, error) {
 		return HubNone{}, h.Register(ctx, r)
 	})
+	routeMoneyScales = NewHubRoute("money-scales", func(ctx context.Context, h *Hub, r hubAccountReq) (store.MoneyScales, error) {
+		return h.MoneyScales(ctx, r.Account)
+	})
 	routeRegisterContributor = NewHubRoute("register-contributor", func(ctx context.Context, h *Hub, r HubAccountCmd[account.HubContributorRegistration]) (HubNone, error) {
 		return HubNone{}, h.RegisterContributor(ctx, r.Account, r.Command)
 	})
@@ -232,7 +235,7 @@ var (
 func HubRouteTable() map[string]hubEndpoint {
 	table := map[string]hubEndpoint{}
 	for _, e := range []hubEndpoint{
-		routeWriterLease.endpoint(), routeRegister.endpoint(), routeRegisterContributor.endpoint(), routeSnapshot.endpoint(),
+		routeWriterLease.endpoint(), routeRegister.endpoint(), routeMoneyScales.endpoint(), routeRegisterContributor.endpoint(), routeSnapshot.endpoint(),
 		routeRecoveryStatus.endpoint(), routeDashboardStatus.endpoint(), routeDashboardTargets.endpoint(), routeLifecycle.endpoint(),
 		routeSetLossStop.endpoint(), routeOrderHalt.endpoint(), routeResetOrderHalt.endpoint(), routeEntryGate.endpoint(), routeSetEntryGate.endpoint(), routeLossStop.endpoint(), routeOrderReopen.endpoint(),
 		routeSetAdmission.endpoint(), routeAdmission.endpoint(), routeAccountRisk.endpoint(), routeStrategyTotals.endpoint(),

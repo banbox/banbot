@@ -52,6 +52,10 @@ func newBanexgFactorLiveBinding(ctx context.Context, exchange banexg.Venue, snap
 	binding.BootstrapCapital = true
 	binding.Symbols = map[int32]*orm.Instrument{}
 	funded := false
+	scales, err := ledgerMoneyScales(ctx, c.Execution.StorePath)
+	if err != nil {
+		return binding, err
+	}
 	for sid, symbol := range c.Snapshot.SIDMap {
 		unit, traded := c.Execution.Instruments[sid]
 		market, err := exchange.GetMarket(symbol)
@@ -76,7 +80,7 @@ func newBanexgFactorLiveBinding(ctx context.Context, exchange banexg.Venue, snap
 				return binding, fmt.Errorf("factor: SID %d requires matching normalized venue metadata", sid)
 			}
 			funded = funded || unit.HasPerpetualFunding()
-			expected, err := venuepkg.InstrumentFromBanexgMarket(unit.ID, market, settleCurrency(exchange, market), withUnderlying(exchange, market, banexgRules(venue, market)))
+			expected, err := venuepkg.InstrumentFromBanexgMarket(unit.ID, market, settleCurrency(exchange, market), withUnderlying(exchange, market, withScales(scales, banexgRules(venue, market))))
 			if err != nil {
 				return binding, err
 			}

@@ -1,6 +1,7 @@
 package entry
 
 import (
+	"fmt"
 	"slices"
 	"sort"
 	"strconv"
@@ -216,7 +217,11 @@ func (d *registrationDiff) instruments() {
 			continue
 		}
 		if !sameFactorInstrument(old.Instrument, unit.Instrument) {
-			d.add(account.RegistrationChange{Field: "instruments", Subject: unit.Symbol, Registered: old.Instrument.ID + " v" + old.Instrument.Version, Declared: unit.Instrument.ID + " v" + unit.Instrument.Version, Rule: RuleInstrumentChanged, Verdict: account.VerdictRefuse, Reason: "the instrument's descriptor (tick, step, contract size, rules) differs from the registered one"})
+			reason := "the instrument's descriptor (tick, step, contract size, rules) differs from the registered one"
+			if old.Instrument.MoneyScale != unit.Instrument.MoneyScale {
+				reason += fmt.Sprintf(": money_scale registered %d, declared %d (a robot derives with the ledger's scales, so upgrade the robot with the Hub)", old.Instrument.MoneyScale, unit.Instrument.MoneyScale)
+			}
+			d.add(account.RegistrationChange{Field: "instruments", Subject: unit.Symbol, Registered: old.Instrument.ID + " v" + old.Instrument.Version, Declared: unit.Instrument.ID + " v" + unit.Instrument.Version, Rule: RuleInstrumentChanged, Verdict: account.VerdictRefuse, Reason: reason})
 			continue
 		}
 		if d.reg.Markets[unit.Symbol] != d.dec.Markets[unit.Symbol] {

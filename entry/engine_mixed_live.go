@@ -1,6 +1,7 @@
 package entry
 
 import (
+	"context"
 	"fmt"
 	"maps"
 	"slices"
@@ -14,6 +15,7 @@ import (
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/execution/dnum"
 	"github.com/banbox/banbot/execution/ledger"
+	"github.com/banbox/banbot/execution/store"
 	"github.com/banbox/banbot/execution/venue"
 	"github.com/banbox/banbot/factor/runner"
 	"github.com/banbox/banbot/orm"
@@ -218,8 +220,14 @@ func (s *explicitEntrySession) bindMixedPair(snapshot *config.Spec, c runner.Con
 			binding.refused[pair] = notTradedHere(venue, s.liveMarkets(), pair)
 			return nil
 		}
+		var scales store.MoneyScales
 		var err error
-		unit, err = mixedReplayInstrument(venue.Exchange, pair, c.Manifest.Currency)
+		if binding.scales != nil {
+			scales = *binding.scales
+		} else if scales, err = ledgerMoneyScales(context.Background(), c.Execution.StorePath); err != nil {
+			return err
+		}
+		unit, err = mixedReplayInstrument(venue.Exchange, pair, c.Manifest.Currency, scales)
 		if err != nil {
 			return err
 		}

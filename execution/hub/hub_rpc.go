@@ -223,6 +223,11 @@ func (c *HubClient) LifecycleReader(account ledger.AccountKey) func(context.Cont
 
 // The typed command surface: each method is its route's call.
 
+// MoneyScales asks the Hub for the money scales of the account's ledger (Hub.MoneyScales).
+func (c *HubClient) MoneyScales(ctx context.Context, account ledger.AccountKey) (store.MoneyScales, error) {
+	return CallHub(ctx, c, routeMoneyScales, hubAccountReq{account})
+}
+
 func (c *HubClient) Register(ctx context.Context, request HubAccountRegistration) error {
 	_, err := CallHub(ctx, c, routeRegister, request)
 	return err

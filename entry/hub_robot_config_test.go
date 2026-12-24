@@ -67,7 +67,7 @@ func TestRobotPublicBindingHasNoPrivateExecutionAndPreservesFields(t *testing.T)
 	if venue.Identity("dry_run") != "fixture/linear/dry_run" {
 		t.Fatalf("venue session identity = %q", venue.Identity("dry_run"))
 	}
-	binding, err := robotPublicBinding(context.Background(), venue, markets, public, &c)
+	binding, err := robotPublicBinding(context.Background(), venue, markets, public, &c, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

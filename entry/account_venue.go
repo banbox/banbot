@@ -1,6 +1,7 @@
 package entry
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"slices"
@@ -10,6 +11,7 @@ import (
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/execution/ledger"
+	"github.com/banbox/banbot/execution/store"
 	venuepkg "github.com/banbox/banbot/execution/venue"
 	exgmarket "github.com/banbox/banbot/exg/market"
 	"github.com/banbox/banbot/factor/runner"
@@ -40,6 +42,9 @@ type accountVenue struct {
 	// mode. Both are set by bindPositionMode; the instruments of the account are shaped by PositionMode.
 	PositionPolicy string
 	PositionMode   string
+	// scales are the money scales of the account's ledger (ledgerMoneyScales), set on the copy of the venue its
+	// instruments are resolved with.
+	scales store.MoneyScales
 }
 
 // venueSessionIdentity is the stable, non-secret identity of a trading venue session in an environment: the first
@@ -217,7 +222,7 @@ func accountUnits(venue *accountVenue, all *exgmarket.Markets, declared map[int3
 			units = append(units, accountUnit{SID: sid, Market: owner, Symbol: ins})
 			continue
 		}
-		expected, deriveErr := venuepkg.InstrumentFromBanexgMarket(unit.ID, market, settleCurrency(exchange, market), withUnderlying(exchange, market, marketRules(venue.VenueID, owner, ins, venue.positionLayer(ins))))
+		expected, deriveErr := venuepkg.InstrumentFromBanexgMarket(unit.ID, market, settleCurrency(exchange, market), withUnderlying(exchange, market, withScales(venue.scales, marketRules(venue.VenueID, owner, ins, venue.positionLayer(ins)))))
 		if deriveErr != nil {
 			if errors.Is(deriveErr, ledger.ErrUnsupported) {
 				refused[symbol] = deriveErr
@@ -343,8 +348,10 @@ func logRefused(account string, refused map[string]error) {
 // bindingUnits applies an account's resolved instruments to its declaration: c keeps the supported units only
 // (so every later consumer registers what the account really trades) and the result lists them with their
 // catalog identities.
-func bindingUnits(venue *accountVenue, all *exgmarket.Markets, c *runner.Config, base string) (symbols map[int32]*orm.Instrument, units []accountUnit, refused map[string]error, err error) {
-	units, refused, err = accountUnits(venue, all, c.Execution.Instruments, c.Snapshot.SIDMap, "")
+func bindingUnits(venue *accountVenue, all *exgmarket.Markets, c *runner.Config, base string, scales store.MoneyScales) (symbols map[int32]*orm.Instrument, units []accountUnit, refused map[string]error, err error) {
+	resolving := *venue
+	resolving.scales = scales
+	units, refused, err = accountUnits(&resolving, all, c.Execution.Instruments, c.Snapshot.SIDMap, "")
 	if err != nil {
 		return nil, nil, nil, err
 	}
@@ -383,7 +390,11 @@ func (s *explicitEntrySession) resolveAccount(cfg *config.Config, c *runner.Conf
 	if venueErr != nil {
 		return nil, nil, nil, venueErr
 	}
-	symbols, _, refused, err := bindingUnits(venue, s.liveMarkets(), c, cfg.BaseCurrency)
+	scales, err := ledgerMoneyScales(context.Background(), c.Execution.StorePath)
+	if err != nil {
+		return nil, nil, nil, fmt.Errorf("account %s: %w", c.AccountID, err)
+	}
+	symbols, _, refused, err := bindingUnits(venue, s.liveMarkets(), c, cfg.BaseCurrency, scales)
 	if err != nil {
 		return nil, nil, nil, err
 	}

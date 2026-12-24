@@ -51,6 +51,11 @@ func hubAccountDirectory(root string, key ledger.AccountKey) string {
 	return filepath.Join(root, fmt.Sprintf("%x", sha256.Sum256(body)))
 }
 
+// hubLedgerPath is the execution ledger of a Hub account.
+func hubLedgerPath(root string, key ledger.AccountKey) string {
+	return filepath.Join(hubAccountDirectory(root, key), "ledger.db")
+}
+
 func (d hubHostDeclaration) config() HubAccountConfig {
 	return HubAccountConfig{Exchange: d.Exchange, Instruments: d.Instruments, Markets: d.Markets, Capital: d.Capital, AccountCapital: d.AccountCapital, Risk: d.Risk, Takeover: d.Takeover, PaperCash: d.PaperCash, PaperFee: d.PaperFee, PaperSlippage: d.PaperSlippage, PositionMode: d.PositionMode, PaperFunding: d.PaperFunding}
 }
