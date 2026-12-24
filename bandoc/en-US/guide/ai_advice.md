@@ -22,12 +22,12 @@ It cannot enlarge a position, change a price, a stop, the leverage or the instru
 
 - stop-loss, take-profit and trailing stops of existing orders, and exits made by the strategy;
 - liquidation and account halts;
-- the position the engine re-opens at a continuous contract roll, and manual entries (`force_enter` from the dashboard or an AI client, also when a pre-authorization rule carries it out without anybody approving);
+- the position the engine re-opens at a continuous contract roll, and entries a person decided on: an administrator's own `force_enter`, or one an AI client asked for and an administrator approved with their password. An approval rule only limits what may be asked for and never carries out a `force_enter` by itself;
 - a limit or stop entry that was accepted earlier: it stays and **can still fill after the posture turned to `no_new`**. Cancel it in the strategy if you do not want that.
 
 With roll policy `manual`, what the strategy opens on the new contract is a new entry to the gate, `Orders().RollEntry` included. A posture that refuses entries can therefore end a position at the roll: the old contract is closed and the new one is not opened.
 
-Entries of [signal scripts](./live_trading.md) pass the gate like those of a strategy, under the posture of the strategy that carries the script: activating a script does not make its entries manual ones.
+Entries of [signal scripts](./live_trading.md) pass the gate like those of a strategy, under the posture of the strategy that carries the script: neither activating a script nor a script pre-authorization rule makes its entries manual ones.
 
 These do not pass the gate at all: external positions the bot takes over, accepted entries that are sent again after a restart, and the factor and statistical arbitrage engines.
 
