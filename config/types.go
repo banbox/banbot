@@ -281,8 +281,16 @@ type LiveMCPConfig struct {
 	// 允许审批流操作真实账户，默认关闭；还需 approvals.enable 与单账户同时满足。
 	AllowRealAccount bool                  `yaml:"allow_real_account,omitempty" mapstructure:"allow_real_account" doc:"Allow approvals to operate a real (non dry_run) account; needs mcp.enable, approvals.enable and exactly one tradable account, and every rule must carry the real-account hard limits." doc_zh:"允许审批流操作真实（非 dry_run）账户；还需 mcp.enable、approvals.enable、仅一个可交易账户，且每条规则带齐真实账户的硬性限额"`
 	Approvals        LiveMCPApprovalConfig `yaml:"approvals,omitempty" mapstructure:"approvals" doc:"Write-operation approval settings (rules, kill switch, slippage buffer)." doc_zh:"写操作审批配置（规则、阻断开关、滑点缓冲）"`
+	CallLog          LiveMCPCallLogConfig  `yaml:"call_log,omitempty" mapstructure:"call_log" doc:"Record of tool calls on the live MCP endpoint, shown to account administrators." doc_zh:"实盘 MCP 入口的工具调用记录，仅账户管理员可查看"`
 	GatewayRead      *GatewayReadConfig    `yaml:"gateway_read,omitempty" mapstructure:"gateway_read" doc:"Dedicated read-only entry for a fleet gateway; needs a credential separate from jwt_secret_key and a bound account." doc_zh:"供多机器人网关只读访问的专用入口；需与 jwt_secret_key 不同的凭据，且机器人绑定单个账户"`
 	GatewayLink      *GatewayLinkConfig    `yaml:"gateway_link,omitempty" mapstructure:"gateway_link" doc:"Make the robot dial out to a fleet gateway over WebSocket; one node serves one runtime-bound account." doc_zh:"让机器人主动通过 WebSocket 连接多机器人网关；一个节点对应一个运行时绑定账户"`
+}
+
+// LiveMCPCallLogConfig bounds the record of tool calls made on the live MCP endpoint.
+type LiveMCPCallLogConfig struct {
+	Disable       bool `yaml:"disable,omitempty" mapstructure:"disable" doc:"Stop recording tool calls of the live MCP endpoint; recording is on by default." doc_zh:"停止记录实盘 MCP 入口的工具调用；默认记录"`
+	RetentionDays int  `yaml:"retention_days,omitempty" mapstructure:"retention_days" doc:"Days a tool call record is kept, 1-365; 0 = 30." doc_zh:"调用记录保留天数（1-365），0 表示 30"`
+	MaxRows       int  `yaml:"max_rows,omitempty" mapstructure:"max_rows" doc:"Cap on records per account, oldest dropped first, 1-200000; 0 = 20000." doc_zh:"每个账户的记录条数上限，超出先删最旧的（1-200000），0 表示 20000"`
 }
 
 type LiveMCPApprovalConfig struct {

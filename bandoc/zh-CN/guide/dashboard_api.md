@@ -169,6 +169,10 @@ title: "Dashboard 与统计 API 载荷"
 
 `series` 的值是累计贡献而非净值：策略（市场）在当日结束前已平订单的净盈亏（含手续费与资金费）加上当日仍持有订单的浮动盈亏。每一天、每个维度都满足 `equity[i] = initial + Σ series[*][i] + unattributed[i]`，当日仍持有订单的浮动盈亏按每笔订单自己的策略与市场归属，不进 `unattributed`。`unattributed` 是余数，只含没有订单归属的部分：实盘/模拟盘（曲线是 bot 基数加订单净盈亏，充提不在其中）为浮点舍入、订单库里已不存在或事后被改写的订单，以及改动前写入且没有持仓拆分的快照里多个策略（市场）同时持仓那几天的持仓盈亏（每个权益快照现在都带持仓盈亏按策略、按市场的拆分，旧行没有）；回测（账户权益）另含入金、出金、转账、闲置资金利息、不在订单上的费用或资金费、汇率重估、缺汇率的币种、强平清零。JSON 形状不变。该曲线没有账户历史（无任务）时返回空数组而非错误。
 
+## AI 客户端调用
+
+`GET /api/bot/mcp_calls` 按时间倒序返回 AI 客户端在本账户实盘 MCP 入口上的工具调用，要求该账户的 `admin` 角色。查询参数：`from_ms`、`to_ms`、`tool`、`outcome`（`ok`、表示任意失败的 `error` 或错误码）、`key`（API 密钥 id）、`cursor`、`limit`（缺省 50，上限 200）。返回 `enabled`、`retention_days`、`dropped`、`next_cursor` 与 `calls[]`（`at_ms`、`tool`、`level`、`class`、`key_id`、`client`、`outcome`、`error`、`duration_ms`）。记录内容见[调用记录](../advanced/mcp.md)。
+
 ## AI 决策
 
 查看 [AI 建议](ai_advice.md) 做过的决定，一律限定在本机器人与请求账户，`read` 级。
