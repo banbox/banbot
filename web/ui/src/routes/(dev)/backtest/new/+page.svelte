@@ -14,7 +14,7 @@
 	import { alerts } from '$lib/stores/alerts';
 	import AllConfig from '$lib/dev/AllConfig.svelte';
 	import Modal from '$lib/kline/Modal.svelte';
-	import { localizeHref } from '$lib/paraglide/runtime';
+	import { getLocale, localizeHref } from '$lib/paraglide/runtime';
 	import { site } from '$lib/stores/site';
 	import { clickCompile } from '$lib/dev/common';
 	import { backtestSnapshot, rerunBacktest, submitGrid } from '$lib/backtest/api';
@@ -57,6 +57,7 @@
 		engines: string[];
 		execution_mode: string;
 		data_checked: boolean;
+		data_check?: { code: string; message: string; messageZh: string };
 		data_coverage?: (DataSelection & {
 			pair: string;
 			gaps?: [number, number][];
@@ -90,6 +91,12 @@
 	let savingFactors = $state(false);
 	let factorEditStale = $state(false);
 	let inspection = $state<Inspection | null>(null);
+	// data_check replaces the static "coverage not checked" warning
+	const shownWarnings = $derived(
+		(inspection?.warnings ?? []).filter(
+			(warning) => !(inspection?.data_check && warning.code === 'data_not_checked')
+		)
+	);
 	let checking = $state(false);
 	let checkedDraft = $state('');
 	let checkError = $state('');
@@ -620,9 +627,8 @@
 									{#if gapCount}<span class="badge badge-sm badge-soft badge-warning"
 											>{m.bt_preflight_gaps({ count: gapCount })}</span
 										>{/if}
-									{#if inspection.warnings?.length}<span
-											class="badge badge-sm badge-soft badge-warning"
-											>{m.bt_preflight_warnings({ count: inspection.warnings.length })}</span
+									{#if shownWarnings.length}<span class="badge badge-sm badge-soft badge-warning"
+											>{m.bt_preflight_warnings({ count: shownWarnings.length })}</span
 										>{/if}
 									<span class="badge badge-sm badge-soft badge-success" role="status"
 										><Icon name="check" class="size-3" />{m.preflight_passed()}</span
@@ -642,9 +648,9 @@
 						<div class="bb-panel-body flex flex-col gap-3 text-[0.8125rem]">
 							{#if checkError}<p class="text-error" role="alert">{checkError}</p>{/if}
 							{#if !inspection && !checkError}<p class="bb-muted">{m.bt_preflight_empty()}</p>{/if}
-							{#if inspection?.warnings?.length && checkedDraft === currentDraft}
+							{#if shownWarnings.length && checkedDraft === currentDraft}
 								<ul class="flex flex-col gap-1">
-									{#each inspection.warnings as warning, warnIndex (warnIndex)}
+									{#each shownWarnings as warning, warnIndex (warnIndex)}
 										<li class="text-warning">
 											<span class="font-mono text-xs">{warning.code}</span> · {warning.message}
 										</li>
@@ -662,16 +668,13 @@
 								</div>
 								<div class="flex flex-col gap-1 border-t border-base-300 pt-3">
 									<h3 class="text-xs font-semibold">{m.research_coverage()}</h3>
-									{#if !inspection.data_checked}<p class="text-warning">
-											{m.research_coverage_partial()}
-										</p>
-									{:else if !inspection.data_coverage?.some((row) => row.gaps?.length)}<p
-											class="bb-muted"
+									{#if inspection.data_check}<p
+											class:text-warning={inspection.data_check.code !== 'data_coverage_complete'}
+											class:bb-muted={inspection.data_check.code === 'data_coverage_complete'}
 										>
-											{m.research_coverage_ok()}
-										</p>{/if}
-									{#if inspection.data_coverage?.some((row) => row.gaps?.length)}<p>
-											{m.ux19_gaps_auto()}
+											{getLocale().startsWith('zh')
+												? inspection.data_check.messageZh
+												: inspection.data_check.message}
 										</p>{/if}
 									{#each inspection.data_coverage ?? [] as row (`${row.pair}:${row.timeframe}`)}
 										{#if row.gaps?.length}

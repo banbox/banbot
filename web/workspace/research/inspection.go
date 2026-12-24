@@ -37,6 +37,7 @@ type Inspection struct {
 	ExecutionMode   string                        `json:"execution_mode"`
 	DataChecked     bool                          `json:"data_checked"`
 	DataCoverage    []Coverage                    `json:"data_coverage,omitempty"`
+	DataCheck       *DataCheck                    `json:"data_check,omitempty"`
 	Strategies      []StrategyInspection          `json:"strategies"`
 	Warnings        []PreflightIssue              `json:"warnings"`
 	Origins         map[string]config.FieldOrigin `json:"origins"`

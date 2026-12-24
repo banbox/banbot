@@ -331,7 +331,7 @@ export interface DevBacktestPreflightUiInput {
 	paths?: null | Array<string>;
 }
 
-export type DevBacktestPreflightUiOutput = null | { data_checked: boolean; data_coverage?: null | Array<{ end_ms: number; gaps?: null | Array<Array<number>>; market: string; pair: string; sid?: number; start_ms: number; timeframe: string; unchecked?: boolean; venue: string; }>; effective_config: string; engines: null | Array<string>; execution_mode: string; origins: Record<string, { Env?: boolean; Kind: string; Source: string; }>; strategies: null | Array<{ account: string; engine: string; id: string; name: string; resolved?: Record<string, { origin: { Env?: boolean; Kind: string; Source: string; }; value: unknown; }>; timeframe?: string; }>; version: number; warnings: null | Array<{ code: string; message: string; }>; };
+export type DevBacktestPreflightUiOutput = null | { data_check?: null | { code: string; enforced: boolean; message: string; messageZh: string; next?: string; }; data_checked: boolean; data_coverage?: null | Array<{ end_ms: number; gaps?: null | Array<Array<number>>; market: string; pair: string; sid?: number; start_ms: number; timeframe: string; unchecked?: boolean; venue: string; }>; effective_config: string; engines: null | Array<string>; execution_mode: string; origins: Record<string, { Env?: boolean; Kind: string; Source: string; }>; strategies: null | Array<{ account: string; engine: string; id: string; name: string; resolved?: Record<string, { origin: { Env?: boolean; Kind: string; Source: string; }; value: unknown; }>; timeframe?: string; }>; version: number; warnings: null | Array<{ code: string; message: string; }>; };
 
 export interface DevRunBacktestInput {
 	separate?: boolean;

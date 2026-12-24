@@ -68,7 +68,7 @@ const mcpConfigsHelp = " configs maps a file name to YAML, laid over the workspa
 
 func (s *Handlers) backtestToolOps() []op.Op {
 	return []op.Op{
-		devapi.Pure(devapi.McpMeta("backtest_preflight", "Check inline backtest YAML and local K-line coverage before submit_backtest."+mcpConfigsHelp, op.Read),
+		devapi.Pure(devapi.McpMeta("backtest_preflight", "Check inline backtest YAML before submit_backtest and report local K-line coverage (data_check: reported, not enforced)."+mcpConfigsHelp, op.Read),
 			func(ctx context.Context, in mcpPreflightIn) (*common.BacktestInspection, error) {
 				if len(in.Paths) == 0 {
 					in.Paths = artifact.DefaultPaths(in.Configs)

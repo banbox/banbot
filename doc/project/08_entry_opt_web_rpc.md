@@ -949,7 +949,7 @@ binance,BTC/USDT:USDT,2022-01-01,5,0.001,0.0004
 
 - `strategy_catalog` 和开发 MCP 的 `list_strategies` 以 `factor_strategies` 返回因子定义声明，保留 `definitions` 的名称数组。MCP `get_strategy_params` 接受因子目录 ID，或传入注册名和 `engine: factor`；裸名称重名时沿用时序策略的查询结果。
 - 新建回测页用声明生成数值、布尔、文本和枚举控件。`POST /api/dev/factor_params_draft` 从最后指定 `run_policy` 的 YAML 配置层读取策略和显式参数；添加策略或应用参数后只返回该层的编辑器草稿。草稿只写入用户编辑的值，保留现有的 `params.k` 别名及 YAML 中其他策略，可选文本清空时删除相应键。表达式策略以及引用、锚点或合并而无法安全修改的节点可从 YAML 编辑器修改。普通提交仍将有效配置交给与 CLI 共用的因子校验。
-- 预检按显式时序策略的品种、周期和请求时间窗读取当前数据运行时登记的本地 K 线区段，并按周期解析到物理存储周期，返回半开区间缺口和无法核实的条目。`data_checked` 表示覆盖查询完整执行，可同时存在缺口。动态品种、因子归档、扩展时序、预热和跨数据库的覆盖不能据此确认。界面可从缺口进入数据详情并经现有下载预览启动下载；数据页可以按 K 线区段或用户选定时间窗预填时序回测，沿用原提交与配置校验。
+- 预检按显式时序策略的品种、周期和请求时间窗读取当前数据运行时登记的本地 K 线区段，并按周期解析到物理存储周期，返回半开区间缺口和无法核实的条目。`data_checked` 表示覆盖查询完整执行，可同时存在缺口。动态品种、因子归档、扩展时序、预热和跨数据库的覆盖不能据此确认。界面可从缺口进入数据详情并经现有下载预览启动下载；数据页可以按 K 线区段或用户选定时间窗预填时序回测，沿用原提交与配置校验。预检响应（界面与 MCP `backtest_preflight`）带 `data_check`（`web/workspace/research/datacheck.go`：`code` 为 `data_coverage_complete`/`gaps`/`partial`/`not_checked` 之一，前缀 `data_coverage_`，`enforced` 恒 false、`message`/`messageZh`、有缺口时 `next`）：预检通过只表示配置校验通过，覆盖只报告不强制。缺口时未设 `bt_no_kline_download` 则回测自行下载缺失的公开 K 线，否则需先下载。扫过覆盖行但不完整时，`data_not_checked` 警告文字改为指向 `data_check`。
 
 #### 回测详情与报告页
 
