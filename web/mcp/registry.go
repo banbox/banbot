@@ -116,6 +116,8 @@ type Registry struct {
 	// instructions overrides the default of the server name; restricted marks a WithAllowedTools copy.
 	instructions string
 	restricted   bool
+	// keyLabel names the API key of a request.
+	keyLabel func(secret string) (string, bool)
 }
 
 // Protocol server names match the client configuration entry names.
@@ -316,7 +318,7 @@ func (r *Registry) server(level Level, stdio bool) *protocol.Server {
 			Annotations: &protocol.ToolAnnotations{ReadOnlyHint: tool.Level == Read, IdempotentHint: tool.Idempotent,
 				DestructiveHint: tool.destructiveHint(), OpenWorldHint: tool.OpenWorld}},
 			func(ctx context.Context, req *protocol.CallToolRequest) (*protocol.CallToolResult, error) {
-				result := r.Call(withProgress(ctx, req), level, tool.Name, req.Params.Arguments)
+				result := r.Call(WithCaller(withProgress(ctx, req), r.callerOf(req)), level, tool.Name, req.Params.Arguments)
 				if stdio && result.Error == nil && result.Source.TaskID != nil {
 					result.Notice = "In stdio mode, running tasks stop when the Banbot host process exits."
 				}

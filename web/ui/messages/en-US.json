@@ -3679,5 +3679,7 @@
 	"ux3_status_succeeded": "succeeded",
 	"ux3_status_failed": "failed",
 	"ux3_status_cancelled": "cancelled",
-	"ux3_status_interrupted": "interrupted"
+	"ux3_status_interrupted": "interrupted",
+	"ux5_cfm_client": "Requested by: {name}",
+	"ux5_cfm_client_reported": "Requested by: {name} (name reported by the client; it uses no access key)"
 }

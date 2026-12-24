@@ -16,6 +16,9 @@
 	import { clickCompile } from '$lib/dev/common';
 	import { onMount, setContext, tick, untrack } from 'svelte';
 	import AgentPanel from '$lib/agent/AgentPanel.svelte';
+	import { countPending, pendingConfirms } from '$lib/ai/pending';
+	import { pollWhileVisible } from '$lib/visible-poll';
+	import type { DevListConfirmsOutput } from '$lib/api.gen';
 	import { agentAsk } from '$lib/agent/ask';
 	import { AppShell, CopyButton, ThemeSwitch, type NavGroup } from '$lib/ui';
 	import Palette from '../../lib/palette/Palette.svelte';
@@ -64,7 +67,7 @@
 		if ($agentAsk) showAgent = true;
 	});
 
-	const navGroups: NavGroup[] = [
+	const navGroups: NavGroup[] = $derived([
 		{
 			label: m.nav_start(),
 			items: [{ href: localizeHref('/'), label: m.nav_overview(), icon: 'home' }]
@@ -101,7 +104,12 @@
 			items: [
 				{ href: localizeHref('/setting'), label: m.setting(), icon: 'setting' },
 				{ href: localizeHref('/agent'), label: m.agent_settings_title(), icon: 'academic' },
-				{ href: localizeHref('/ai'), label: m.ai_title(), icon: 'link' },
+				{
+					href: localizeHref('/ai'),
+					label: m.ai_title(),
+					icon: 'link',
+					badge: $pendingConfirms
+				},
 				{
 					href: `https://docs.banbot.site/${getLocale()}/`,
 					label: m.document(),
@@ -110,7 +118,7 @@
 				}
 			]
 		}
-	];
+	]);
 
 	site.update((s) => {
 		if (dev) {
@@ -133,6 +141,17 @@
 		return () => {
 			active = false;
 		};
+	});
+
+	// Approvals waiting for the person; the overview of a server in setup has none.
+	$effect(() => {
+		if (setup !== 'done') return;
+		return pollWhileVisible(async () => {
+			const res = await getApi('/dev/confirms');
+			if (res.code === 200) {
+				pendingConfirms.set(countPending((res as unknown as DevListConfirmsOutput).items));
+			}
+		}, 10000);
 	});
 
 	let showLogs = $state(false);

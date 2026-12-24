@@ -1530,12 +1530,12 @@ binance,BTC/USDT:USDT,2022-01-01,5,0.001,0.0004
 
 **研究端破坏性操作确认**（`web/workspace/confirm`）。`apply_setup_config`、`delete_bt_reports`、`manage_strategy_file`（delete）、`run_data_maintenance`、`start_deploy`、`stop_deploy` 经 `Store.Ask`/`Store.Run`：
 
-- MCP 客户端（任何未经 `confirm.InUI` 标记的调用）：`confirm: true` 返回 `forbidden`；首次调用返回 `confirmation_required`、`confirm_id`、`confirm_url`（`/ai#confirm=<id>`）、`expires_at_ms`、`preview`，不执行；用户批准后以相同参数加 `confirm_id` 重发。确认项绑定工具名、参数哈希（不含 `confirm`/`confirm_id`）与目标状态摘要（报告为 ID/状态/创建时间/路径，策略文件为内容摘要，数据维护为计划、品种与目录文件清单，部署为预览或运行摘要及运行是否已存在，配置为两个工作区文件的摘要与改动项），TTL 5 分钟、一次性、仅内存、每进程至多 50 个。同一请求复用同一项；被拒绝的请求在过期前不能重提。未批准或被拒返回 `forbidden`，过期、已用、换参数或目标变化返回 `conflict`，均带 `next`。消费发生在幂等段内，已执行调用按同一 `idempotency_key` 重发得到原结果。
+- MCP 客户端（任何未经 `confirm.InUI` 标记的调用）：`confirm: true` 返回 `forbidden`；首次调用返回 `confirmation_required`、`confirm_id`、`confirm_url`（`/ai#confirm=<id>`；`bot web` 按自身监听地址给出绝对 URL，通配地址取 `127.0.0.1`，从不取请求头）、`expires_at_ms`、`preview`，不执行；用户批准后以相同参数加 `confirm_id` 重发。确认项绑定工具名、参数哈希（不含 `confirm`/`confirm_id`）与目标状态摘要（报告为 ID/状态/创建时间/路径，策略文件为内容摘要，数据维护为计划、品种与目录文件清单，部署为预览或运行摘要及运行是否已存在，配置为两个工作区文件的摘要与改动项），TTL 5 分钟、一次性、仅内存、每进程至多 50 个。同一请求复用同一项；被拒绝的请求在过期前不能重提。未批准或被拒返回 `forbidden`，过期、已用、换参数或目标变化返回 `conflict`，均带 `next`。消费发生在幂等段内，已执行调用按同一 `idempotency_key` 重发得到原结果。确认项记录发起方（`mcp.Caller`，仅供展示、不参与授权）：研究 API 密钥取签发时的标签（`Registry.SetKeyLabels`、`connect.Service.TokenLabels`），否则取客户端在 `initialize` 中自报的名称并标注为自报；去掉控制与不可见字符、至多 64 字符，相同请求的不同发起方一并列出。
 - 配置预览（`setup/review.go:ReviewYAML`）逐键列出改动，值按编辑视图遮盖（密钥改动仍列出），超过 500 项拒绝。研究端启用脚本不在此列：客户端回传 `fingerprint` 确认，研究节点上没有人参与。
 - 浏览器内置助手：`dev/api_dev.go:regAgentAPI` 以 `confirm.InUI` 标记其调用，沿用对话内确认后传 `confirm=true`。
 - 批准接口（`dev/ops_confirm.go`，仅 REST）：`GET /api/dev/confirms`、`POST /api/dev/confirms/decide`（`{id,approve}`）。后者在开发端鉴权与同源校验之上要求带匹配的 `Origin`、JSON 请求体、无 Bearer 凭据。它区分不了持有 Web 密码（或无密码时本机任意进程）而伪造请求头的客户端。
 - `Store` 仅在 `RegAPI` 挂载批准接口后启用；`bot mcp`（stdio）下这些工具返回 `forbidden`。
-- 界面：`/ai` 页的 `ui/src/lib/ai/PendingConfirms.svelte` 轮询列表，预览一律按纯文本显示。卡片按固定字段顺序展示预览与剩余时间（m:ss）；批准后提示让 AI 重发请求，拒绝有回执，没有待批准项时显示一行说明。
+- 界面：`/ai` 页的 `ui/src/lib/ai/PendingConfirms.svelte` 轮询列表，预览与发起方一律按纯文本显示；开发端布局另在标签页可见时每 10 秒查询一次（`ui/src/lib/visible-poll.ts`），导航的 `/ai` 项以角标显示待批准数（`ui/src/lib/ai/pending.ts`）。卡片按固定字段顺序展示预览与剩余时间（m:ss）；批准后提示让 AI 重发请求，拒绝有回执，没有待批准项时显示一行说明。
 - 测试：`web/dev/confirm_test.go`、`web/dev/deploy/confirm_test.go`。
 
 守护测试：`web/dev/mcp_coverage_test.go` 的 `TestMCPCoverageToolsAreLabelledAndLeveled`（表中工具的级别、`[research]` 前缀、写工具必有 `idempotency_key`，部署控制与包导出不在默认注册表）、`TestMCPCoverageWritesNeedWriteLevel`（写工具在 `run` 级别被拒）。研究端 `--read-only` 集合见「权限、传输与注册表」：上表所有 read 工具自动在内（`factor_research_*`、`get_deploy_package_status` 仍受研究开关约束）；研究档诊断放行等级不高于 `run` 的工具，`test_setup` 与 `factor_research_submit` 属其中。模型外发白名单（`web/agent/privacy.go`）对本表工具只含元数据：`get_onboarding_status`、`get_symbol_gaps`、`get_symbol_info`、`get_indicator_catalog`、`factor_validate`，`factor_research_submit/status` 只回传任务 ID 与状态，其余结果（配置、K 线、报告、部署预览）仅在浏览器可见。

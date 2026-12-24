@@ -3679,5 +3679,7 @@
 	"ux3_status_succeeded": "成功",
 	"ux3_status_failed": "失败",
 	"ux3_status_cancelled": "已取消",
-	"ux3_status_interrupted": "被中断"
+	"ux3_status_interrupted": "被中断",
+	"ux5_cfm_client": "发起方：{name}",
+	"ux5_cfm_client_reported": "发起方：{name}（客户端自报的名称，未使用访问密钥）"
 }

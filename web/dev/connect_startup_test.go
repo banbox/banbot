@@ -2,6 +2,7 @@ package dev
 
 import (
 	"context"
+	"encoding/json"
 	"io"
 	"net"
 	"net/http"
@@ -13,7 +14,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
+	protocol "github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
 func freePort(t *testing.T) int {
@@ -72,10 +75,19 @@ func TestWebStartupIssuesPairingCode(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	root := t.TempDir()
+	if err := os.WriteFile(filepath.Join(root, "a.go"), []byte("package sample\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var server *DevServer
 	done := make(chan error, 1)
 	go func() {
-		done <- runWebWithFactory(&CmdArgs{Host: "127.0.0.1", Port: port, MCP: true, MCPPort: mcpPort, Ctx: ctx},
-			func(*CmdArgs) (*DevServer, func(), error) { return newTestDevServer(dir), nil, nil })
+		done <- runWebWithFactory(&CmdArgs{Host: "127.0.0.1", Port: port, MCP: true, MCPWrite: true, MCPPort: mcpPort, Ctx: ctx},
+			func(*CmdArgs) (*DevServer, func(), error) {
+				server = newTestDevServer(dir)
+				server.Data.Config = config.NewSpecWithDirs(nil, dir, root)
+				return server, nil, nil
+			})
 	}()
 	t.Cleanup(func() {
 		cancel()
@@ -99,6 +111,7 @@ func TestWebStartupIssuesPairingCode(t *testing.T) {
 			if res.StatusCode != http.StatusOK {
 				t.Fatalf("code: %d %s", res.StatusCode, out.String())
 			}
+			checkApprovalRequest(t, server, "http://127.0.0.1:"+strconv.Itoa(mcpPort), origin)
 			return
 		}
 		select {
@@ -111,5 +124,24 @@ func TestWebStartupIssuesPairingCode(t *testing.T) {
 			t.Fatalf("web server did not start: %v", err)
 		}
 		time.Sleep(100 * time.Millisecond)
+	}
+}
+
+// An approval names the client that asked and links to the Web UI's own address.
+func checkApprovalRequest(t *testing.T, s *DevServer, mcpURL, origin string) {
+	t.Helper()
+	session := connectDevMCP(t, mcpURL, nil)
+	result, err := session.CallTool(t.Context(), &protocol.CallToolParams{Name: "manage_strategy_file",
+		Arguments: map[string]any{"op": "delete", "path": "a.go", "idempotency_key": "k"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	items := s.McpWrites.Confirms.List()
+	if len(items) != 1 || items[0].Client != "test" || items[0].ClientVerified {
+		t.Fatalf("client of the approval: %+v", items)
+	}
+	raw, _ := json.Marshal(result.StructuredContent)
+	if want := `"confirm_url":"` + origin + "/ai#confirm=" + items[0].ID + `"`; !strings.Contains(string(raw), want) {
+		t.Fatalf("want %s in %s", want, raw)
 	}
 }

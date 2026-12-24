@@ -165,8 +165,8 @@ A live robot offers `get_advice_status`, `list_advice` (pass `id` for one decisi
 
 `apply_setup_config`, `delete_bt_reports`, `manage_strategy_file` (delete), `run_data_maintenance` (all actions), `start_deploy` and `stop_deploy` do not run on an MCP client's word:
 
-1. Call the tool without `confirm`. The reply carries `confirmation_required`, `confirm_id`, `confirm_url` (`/ai#confirm=<id>` on the `bot web` address), `expires_at_ms` and a `preview` built from the current target. Nothing changes.
-2. The user opens the link and approves or rejects. Only the Web UI can decide; no tool, API token or MCP connection can.
+1. Call the tool without `confirm`. The reply carries `confirmation_required`, `confirm_id`, `confirm_url` (the `/ai#confirm=<id>` page at the address `bot web` listens on; with `0.0.0.0` it names `127.0.0.1`, so replace the host when you open it from another machine), `expires_at_ms` and a `preview` built from the current target. Nothing changes.
+2. The user opens the link and approves or rejects. The card names the client that asked (its access key label, or the name the client reports about itself), and the navigation entry shows how many requests are waiting. Only the Web UI can decide; no tool, API token or MCP connection can.
 3. Repeat the identical call, including `idempotency_key`, adding `confirm_id`.
 
 A confirmation expires after 5 minutes, works once, and is bound to the tool, its arguments and the state of the target: a changed target returns `conflict`. `confirm: true` is rejected. Under stdio (`bot mcp`) these tools return `forbidden` because no Web UI serves the approval; use `bot web`, or the Web UI and CLI directly. The process holds at most 50 confirmations, in memory.

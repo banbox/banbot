@@ -165,8 +165,8 @@ api_server:
 
 `apply_setup_config`、`delete_bt_reports`、`manage_strategy_file`（删除）、`run_data_maintenance`（全部动作）、`start_deploy`、`stop_deploy` 不会凭 MCP 客户端一句话执行：
 
-1. 不带 `confirm` 调用。返回 `confirmation_required`、`confirm_id`、`confirm_url`（`bot web` 地址上的 `/ai#confirm=<id>`）、`expires_at_ms` 和按目标当前状态生成的 `preview`，不做任何改动。
-2. 用户打开链接批准或拒绝。只有 Web 界面能作决定，任何工具、API 令牌或 MCP 连接都不能。
+1. 不带 `confirm` 调用。返回 `confirmation_required`、`confirm_id`、`confirm_url`（`bot web` 监听地址上的 `/ai#confirm=<id>` 页面；监听 `0.0.0.0` 时链接写 `127.0.0.1`，从其他机器打开请换成实际主机）、`expires_at_ms` 和按目标当前状态生成的 `preview`，不做任何改动。
+2. 用户打开链接批准或拒绝。只有 Web 界面能作决定，任何工具、API 令牌或 MCP 连接都不能。卡片会写明发起请求的客户端（访问密钥的标签，或客户端自报的名称），导航项上显示等待处理的数量。
 3. 原样重复同一调用（含 `idempotency_key`），加上 `confirm_id`。
 
 确认 5 分钟过期、只能用一次，绑定工具、参数和目标状态：目标变化返回 `conflict`。传 `confirm: true` 一律拒绝。stdio（`bot mcp`）下没有可批准的 Web 界面，这些工具返回 `forbidden`，请改用 `bot web`，或直接用 Web 界面和命令行。确认只存内存，每个进程最多 50 个。
