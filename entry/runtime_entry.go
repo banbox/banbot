@@ -16,6 +16,7 @@ import (
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
 	datasource "github.com/banbox/banbot/data/source"
+	exacct "github.com/banbox/banbot/execution/account"
 	exgmarket "github.com/banbox/banbot/exg/market"
 	exgvenue "github.com/banbox/banbot/exg/venue"
 	"github.com/banbox/banbot/goods"
@@ -321,7 +322,11 @@ func initLeverageBrackets(markets *exgmarket.Markets, snapshot *config.Spec, mod
 			// A live account trades under its own margin tiers: default tiers would size the maintenance margin
 			// and the liquidation distance of a leveraged position wrongly, so the start stops here instead of
 			// carrying on with a warning. Without credentials (dry_run, a Hub host) the defaults are expected.
-			return errs.NewMsg(err.Code, "account %s: the leverage brackets of %s could not be loaded, a live start does not fall back to default tiers: %s", account, exgvenue.VenueID(exchange), err.Short())
+			code := core.ErrBadConfig
+			if exacct.TransientAccountReadError(err) {
+				code = err.Code // the venue did not answer: a restart may succeed
+			}
+			return errs.NewMsg(code, "account %s: the leverage brackets of %s could not be loaded, a live start does not fall back to default tiers: %s", account, exgvenue.VenueID(exchange), err.Short())
 		}
 		if logger != nil {
 			if err.Code == errs.CodeCredsRequired {
