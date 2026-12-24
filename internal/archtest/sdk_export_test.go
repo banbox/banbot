@@ -61,6 +61,9 @@ func TestSDKExportMatchesGuard(t *testing.T) {
 				have = append(have, s.Kind+" "+s.Name)
 			}
 			slices.Sort(have)
+			if p.ImportPath == "github.com/banbox/banexg" {
+				have, live = slices.DeleteFunc(have, isPendingSDKName), slices.DeleteFunc(live, isPendingSDKName)
+			}
 			if !slices.Equal(have, live) {
 				t.Errorf("%s: exported symbols differ from the live surface (export %d, source %d)", p.ImportPath, len(have), len(live))
 			}

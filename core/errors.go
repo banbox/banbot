@@ -104,3 +104,8 @@ func init() {
 		ErrOutOfResource:         "OutOfResource",
 	})
 }
+
+// ExgCodeClockSkew is banexg's CodeClockSkew (a venue refused the request timestamp; the request was not executed).
+// banexg appends it after CodePrecisionViolation; it is spelled this way so banbot also builds against the releases
+// that lack it. Replace it with errs.CodeClockSkew once go.mod requires a release that has it.
+const ExgCodeClockSkew = errs.CodePrecisionViolation - 1

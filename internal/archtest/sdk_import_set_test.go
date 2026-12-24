@@ -72,6 +72,7 @@ func TestSDKImportSetSurface(t *testing.T) {
 			lines = append(lines, pkg+" "+n)
 		}
 	}
+	lines = slices.DeleteFunc(lines, isPendingSDKName)
 	got := strings.Join(lines, "\n") + "\n"
 	path := sdkSnapshotPath
 	if os.Getenv("UPDATE_SDK_SURFACE") != "" {
@@ -238,4 +239,15 @@ func TestEngineOnlyNamesExistAndStayOutOfTheSnapshot(t *testing.T) {
 			}
 		}
 	}
+}
+
+// pendingBanexgNames are exported by banexg after the release go.mod requires. banbot is built against that release
+// and against the banexg head (the site's replace), so the surface comparisons ignore them. When go.mod requires a
+// release that has them, fold them into the snapshot (UPDATE_SDK_SURFACE=1) and empty this list.
+var pendingBanexgNames = map[string]bool{"method OrderBook.Trim": true}
+
+// isPendingSDKName accepts "kind name" (the export) and "package kind name" (the snapshot).
+func isPendingSDKName(line string) bool {
+	name := strings.TrimPrefix(line, "github.com/banbox/banexg ")
+	return pendingBanexgNames[name]
 }

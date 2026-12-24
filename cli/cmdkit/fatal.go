@@ -125,6 +125,7 @@ var exgCodes = map[int]string{
 	errs.CodeDuplicateRequest: "order_rejected", errs.CodeNoChange: "order_rejected", errs.CodeOrderWouldTrigger: "order_rejected",
 	errs.CodeOrderNotCancelable: "order_rejected", errs.CodeLeverageInvalid: "order_rejected",
 	errs.CodePrecisionViolation: "order_rejected",
+	core.ExgCodeClockSkew:       "remote_error", // the local clock differs from the venue's
 }
 
 // CodeOf is the stable fatal code of a banexg / core error code, "" for a code outside both tables.

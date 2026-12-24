@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/execution/account"
 	"github.com/banbox/banbot/execution/ledger"
 	"github.com/banbox/banbot/execution/store"
@@ -21,7 +22,8 @@ func definiteSubmitRefusal(ctx context.Context, err error) bool {
 }
 
 func TestDefiniteSubmitRefusalCodeSet(t *testing.T) {
-	definite := []int{errs.CodeOrderRejected, errs.CodeInsufficientFunds, errs.CodeInsufficientMargin, errs.CodeReduceOnlyRejected, errs.CodePrecisionViolation, errs.CodeRiskLimit, errs.CodeOrderWouldTrigger}
+	definite := []int{errs.CodeOrderRejected, errs.CodeInsufficientFunds, errs.CodeInsufficientMargin, errs.CodeReduceOnlyRejected, errs.CodePrecisionViolation, errs.CodeRiskLimit, errs.CodeOrderWouldTrigger,
+		core.ExgCodeClockSkew} // a refused request timestamp: the venue did not execute the request
 	for _, code := range definite {
 		err := fmt.Errorf("wrap: %w", errs.NewMsg(code, "refused"))
 		if !definiteSubmitRefusal(context.Background(), err) {

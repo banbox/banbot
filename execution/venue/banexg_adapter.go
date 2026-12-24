@@ -12,6 +12,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/execution/account"
 	"github.com/banbox/banbot/execution/dnum"
 	"github.com/banbox/banbot/execution/ledger"
@@ -468,7 +469,8 @@ func (a *BanexgAdapter) Submit(ctx context.Context, intent ledger.OrderIntent, c
 // created no order, and the refusal code (submit_policy.go). Only unified codes that banexg derives exclusively
 // from a venue error response about the request itself qualify. Timeouts, network, cancellation, server errors,
 // CodeExecutionUnknown, CodeDuplicateRequest (the order may exist), CodeParamInvalid (also raised locally) and
-// unclassified CodeExchangeError stay uncertain. A cancelled/expired caller context never qualifies, as the
+// unclassified CodeExchangeError stay uncertain. CodeClockSkew
+// qualifies: the venue refused the request timestamp without executing the request. A cancelled/expired caller context never qualifies, as the
 // response may have been lost.
 func venueSubmitRefusal(ctx context.Context, err error) (string, bool) {
 	if err == nil || ctx.Err() != nil {
@@ -497,7 +499,9 @@ func venueSubmitRefusal(ctx context.Context, err error) (string, bool) {
 		return account.RejectVenueAccount, true
 	case errs.CodePositionModeConflict:
 		return account.RejectVenuePositionMode, true
-	case errs.CodeOrderRejected:
+	case errs.CodeOrderRejected, core.ExgCodeClockSkew:
+		// A refused request timestamp: every adapter that reports it (banexg ClockRejects) does so from the venue's
+		// authentication check, before the order exists, and never resends a trading request itself.
 		return storepkg.RejectVenueRefused, true
 	}
 	return "", false
