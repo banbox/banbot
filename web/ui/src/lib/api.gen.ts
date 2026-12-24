@@ -149,7 +149,7 @@ export interface DevGetCenterTaskInput {
 	id: number;
 }
 
-export type DevGetCenterTaskOutput = { build?: null | { arch: string; artifact: boolean; name: string; os: string; }; canCancel: boolean; createAt: number; error?: string; id: number; log?: string; logPartial?: boolean; maintenance?: null | { archive?: string; events?: null | Array<string>; failure?: string; failure_code?: string; market?: string; records?: null | number; stage: string; updated_at: number; venue?: string; }; mode: string; pairs?: string; periods?: string; progress: number; script?: null | { asof_ms: number; bytes?: number; duration_ms?: number; error?: null | { col?: number; hint?: string; kind: string; line?: number; message: string; retryable?: boolean; }; granted?: null | Array<string>; hash: string; name: string; params?: Record<string, unknown>; rows?: number; seed: number; slot: string; stage: string; updated_at: number; }; stage: string; startAt?: number; status: number; stopAt?: number; strats?: string; };
+export type DevGetCenterTaskOutput = { build?: null | { arch: string; artifact: boolean; name: string; os: string; }; canCancel: boolean; createAt: number; error?: string; id: number; log?: string; logPartial?: boolean; maintenance?: null | { archive?: string; events?: null | Array<string>; failure?: string; failure_code?: string; market?: string; records?: null | number; stage: string; updated_at: number; venue?: string; }; mode: string; pairs?: string; periods?: string; progress: number; script?: null | { asof_ms: number; bytes?: number; duration_ms?: number; error?: null | { col?: number; hint?: string; kind: string; line?: number; message: string; retryable?: boolean; starved?: boolean; }; granted?: null | Array<string>; hash: string; name: string; params?: Record<string, unknown>; rows?: number; seed: number; slot: string; stage: string; updated_at: number; }; stage: string; startAt?: number; status: number; stopAt?: number; strats?: string; };
 
 export interface DevCancelTaskInput {
 	task_id: number;
@@ -489,7 +489,7 @@ export interface DevScriptApiRunInput {
 	idempotency_key?: string;
 }
 
-export type DevScriptApiRunOutput = { data?: unknown; error?: null | { col?: number; hint?: string; kind: string; line?: number; message: string; retryable?: boolean; }; };
+export type DevScriptApiRunOutput = { data?: unknown; error?: null | { col?: number; hint?: string; kind: string; line?: number; message: string; retryable?: boolean; starved?: boolean; }; };
 
 export interface DevScriptApiConfirmPreviewInput {
 	kind: "activate" | "rollback" | "disable";
