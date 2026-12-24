@@ -109,7 +109,7 @@ func (h Host) MCPOps() []op.Op {
 			func(ctx context.Context, in artifact.BatchLookupArgs) (artifact.Receipt, error) {
 				return store.ReadBatch(ctx, in.BatchID)
 			}),
-		bindArtifact(run("rerun_backtest", "Queue a new backtest from a saved configuration snapshot"),
+		bindArtifact(run("rerun_backtest", "Queue a new backtest from a saved configuration snapshot; the database settings come from the workspace"),
 			func(ctx context.Context, in artifact.RerunArgs) (map[string]any, error) {
 				task, err := store.Rerun(ctx, in.Key, in.TaskID)
 				if err != nil {

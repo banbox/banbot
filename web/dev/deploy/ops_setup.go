@@ -52,7 +52,7 @@ func (s *Handlers) SetupOps() []op.Op {
 			func(ctx context.Context, svc *setup.Service, in setup.ChangeRequest) (setup.OKOut, error) {
 				return setup.OKOut{OK: true}, svc.Test(ctx, in)
 			}),
-		devapi.WsBind(svc, routeMeta("get_setup_yaml", "/setup/yaml", "Read one workspace YAML file (base or local) with secrets masked, plus the digest required to edit it. Masked values (••••••••) work only with preview_setup_config and apply_setup_config, not in backtest configs", op.Read, false),
+		devapi.WsBind(svc, routeMeta("get_setup_yaml", "/setup/yaml", "Read one workspace YAML file (base or local) with secrets masked, plus the digest required to edit it. Backtest configs lie over the workspace, so there is no need to copy this file into them; other masked values (••••••••) are accepted only by preview_setup_config and apply_setup_config", op.Read, false),
 			func(_ context.Context, svc *setup.Service, in setup.YAMLIn) (setup.YAMLOut, error) {
 				return svc.YAML(in.File)
 			}),

@@ -21,6 +21,9 @@ import (
 // runConfigDir holds those files, below the data directory. "$" paths keep task arguments free of spaces.
 const runConfigDir = ".run-config"
 
+// HoldSecrets is holdSecrets for a submitter that stored its own task rows.
+func (s *Scheduler) HoldSecrets(id int64, full, stored []byte) { s.holdSecrets(id, full, stored) }
+
 // holdSecrets remembers a submitted configuration whose stored form lost credentials.
 func (s *Scheduler) holdSecrets(id int64, full, stored []byte) {
 	if bytes.Equal(full, stored) {

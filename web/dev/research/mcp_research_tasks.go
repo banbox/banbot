@@ -2,6 +2,7 @@ package research
 
 import (
 	"context"
+	"errors"
 	"github.com/banbox/banbot/web/workspace/btops"
 	"github.com/banbox/banbot/web/workspace/devapi"
 	"strings"
@@ -56,9 +57,26 @@ func (s *Handlers) researchTaskOps() []op.Op {
 				if err := s.bt.PrepareMCPTaskStatus(ctx); err != nil {
 					return nil, devapi.McpResearchTaskError(err, "submission", "configs")
 				}
+				scrub := func(text string) string { return text }
+				if len(in.Request.Configs) > 0 {
+					paths := in.Request.Paths
+					if len(paths) == 0 {
+						paths = artifact.DefaultPaths(in.Request.Configs)
+					}
+					var err error
+					in.Request.Configs, in.Request.Paths, scrub, err = s.Workspace().Under(s.ProjectPath, in.Request.Configs, paths, false)
+					if err != nil {
+						return nil, devapi.McpError("validation", "configs", err.Error())
+					}
+				}
 				id, err := s.SubmitOptimize(ctx, in.Request)
 				if err != nil {
-					return nil, devapi.McpResearchTaskError(err, "submission", "configs")
+					out := devapi.McpResearchTaskError(err, "submission", "configs")
+					var failure *mcp.ToolError
+					if errors.As(out, &failure) {
+						failure.Reason = scrub(failure.Reason)
+					}
+					return nil, out
 				}
 				view, err := s.bt.McpGetTask(ctx, backtest.McpTaskStatusArgs{TaskID: id}, op.SourceFrom(ctx))
 				out, _ := view.(map[string]any)

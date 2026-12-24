@@ -56,6 +56,11 @@ type Deps struct {
 	Load func(files []string) (Loaded, error)
 	// NewTicket opens the idempotency journal entry of a submission.
 	NewTicket func(mode, key string, input any) (Ticket, error)
+	// Overlay puts the workspace configuration below the inline configs of a client (nil: none). databaseOnly
+	// takes only the database section, for a re-run of a stored configuration.
+	Overlay func(configs map[string]string, paths []string, databaseOnly bool) (map[string]string, []string, error)
+	// Hold keeps the credentials of a committed run that its stored configuration lacks.
+	Hold func(id int64, full, stored []byte)
 	// Notify wakes the scheduler for a committed task.
 	Notify func(*ormu.Task)
 }
@@ -164,7 +169,7 @@ func (s *Store) SubmitBatch(ctx context.Context, mode, key string, runs []Run, g
 	batchID := rand.Text()
 	var items []item
 	for _, run := range runs {
-		prepared, err := s.prepareRun(ctx, run, combinations)
+		prepared, err := s.prepareRun(ctx, run, combinations, false)
 		if err != nil {
 			return receipt, err
 		}
@@ -225,7 +230,7 @@ func (s *Store) Rerun(ctx context.Context, key string, id int64) (*ormu.Task, er
 	}
 	items, err := s.prepareRun(ctx, Run{
 		Configs: map[string]string{"@config.yml": string(raw)}, Paths: []string{"@config.yml"}, Separate: report.Separate(task),
-	}, nil)
+	}, nil, true)
 	if err != nil {
 		return nil, err
 	}
@@ -236,7 +241,13 @@ func (s *Store) Rerun(ctx context.Context, key string, id int64) (*ormu.Task, er
 	return tasks[0], nil
 }
 
-func (s *Store) prepareRun(ctx context.Context, run Run, combinations []map[string]float64) ([]item, error) {
+func (s *Store) prepareRun(ctx context.Context, run Run, combinations []map[string]float64, databaseOnly bool) ([]item, error) {
+	if s.Overlay != nil {
+		var err error
+		if run.Configs, run.Paths, err = s.Overlay(run.Configs, run.Paths, databaseOnly); err != nil {
+			return nil, fail(Invalid, "configs", err.Error())
+		}
+	}
 	tempDir, files, err := s.Prepare(run.Configs, run.Paths)
 	if err != nil {
 		return nil, fail(Invalid, "configs", "could not prepare inline configuration files")
@@ -292,6 +303,7 @@ func (s *Store) commit(ctx context.Context, tx *sql.Tx, ticket Ticket, items []i
 		}
 	}()
 	tasks := make([]*ormu.Task, 0, len(items))
+	kept := make([][]byte, 0, len(items))
 	for _, it := range items {
 		dir, err := config.AllocateOutputDir(filepath.Join(s.BacktestDir(), textx.MD5(it.Raw)[:10]))
 		if err != nil {
@@ -327,12 +339,16 @@ func (s *Store) commit(ctx context.Context, tx *sql.Tx, ticket Ticket, items []i
 			return nil, err
 		}
 		tasks = append(tasks, task)
+		kept = append(kept, stored)
 	}
 	if err := ticket.Finish(ctx, tx, tasks[0].ID); err != nil {
 		return nil, err
 	}
 	committed = true
-	for _, task := range tasks {
+	for i, task := range tasks {
+		if s.Hold != nil {
+			s.Hold(task.ID, items[i].Raw, kept[i])
+		}
 		s.Notify(task)
 	}
 	return tasks, nil
