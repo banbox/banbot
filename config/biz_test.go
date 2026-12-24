@@ -230,7 +230,7 @@ func TestConfigClonePreservesOmittedFieldsAndDesensitizesLLMKeys(t *testing.T) {
 
 	sanitized := orig.Desensitize()
 	model := sanitized.LLMModels["primary"]
-	if model == nil || model.APIKey != "" || model.Name != "gpt-probe" || model.BaseURL != "https://llm.example" {
+	if model == nil || model.APIKey != "" || model.Name != "gpt-probe" || model.BaseURL != "" {
 		t.Fatalf("LLM model secret retained or non-sensitive fields lost: %#v", model)
 	}
 	if orig.LLMModels["primary"].APIKey != "llm-secret" {
@@ -357,7 +357,7 @@ func TestDesensitizeDoesNotMutateOrShareSensitiveConfig(t *testing.T) {
 		sanitized.APIServer.Users[0].AllowIPs[0] != "10.0.0.1" {
 		t.Fatal("API server secret was retained or non-sensitive fields were dropped")
 	}
-	if model := sanitized.LLMModels["primary"]; model == nil || model.APIKey != "" || model.BaseURL != "https://llm.example" {
+	if model := sanitized.LLMModels["primary"]; model == nil || model.APIKey != "" || model.BaseURL != "" {
 		t.Fatal("LLM secret was retained or non-sensitive fields were dropped")
 	}
 }

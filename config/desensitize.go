@@ -19,7 +19,7 @@ rpc_channels.*.*secret
 signal_push.secret
 api_server.jwt_secret_key
 api_server.users[*].{pwd,pwd_hash}
-llm_models.*.api_key
+llm_models.*.{api_key,base_url}
 */
 func (c *Config) Desensitize() *Config {
 	res := c.Clone()
@@ -62,7 +62,7 @@ func (c *Config) Desensitize() *Config {
 	}
 	for _, model := range res.LLMModels {
 		if model != nil {
-			model.APIKey, model.BaseURL = "", textx.MaskDBUrl(model.BaseURL)
+			model.APIKey, model.BaseURL = "", "" // the endpoint may be a private gateway
 		}
 	}
 	return res

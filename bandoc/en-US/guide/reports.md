@@ -209,7 +209,7 @@ The result directory of a time-series backtest contains:
 | `run_card.json` | What the run used, what it assumed and how sensitive the result is, see [run card](#run_card) |
 | `advice.json` | Only with `ai_advice.mode: replay`: source and coverage of the recording, entries passed, shrunk and refused, see [AI advice](./ai_advice.md#replay_report) |
 | `assets.html`, `enters.html` | Asset curve and entry distribution charts |
-| `config.yml` | Desensitized configuration of the run |
+| `config.yml` | Configuration of the run without credentials and without the `base_url` of `llm_models` |
 | `out.log` | Run log and text report |
 
 Timezones: `assets.html` and `plots.labels` of `detail.json` are UTC; `orders.csv`, date groups and `enters.html` use the run's `display_timezone` (the server timezone when unset). The backtest detail and comparison pages convert chart times to your browser timezone preference without changing the files; date groups stay in the run timezone, which the page names when the two differ.

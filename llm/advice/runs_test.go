@@ -3,6 +3,7 @@ package advice
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"math/rand"
 	"path/filepath"
 	"strings"
@@ -322,5 +323,41 @@ func TestForgetPosturesOfTheFuture(t *testing.T) {
 	tl.Forget(rec.VisibleAtMS - 1)
 	if _, state := tl.At("p", "a", rec.VisibleAtMS); state != PostureNone {
 		t.Fatal(state)
+	}
+}
+
+// A question the provider cannot have processed costs nothing. Any other failure keeps its reservation, and what the total
+// of a day only estimates is told apart from what calls are known to have cost.
+func TestFailedCallsAreChargedForWhatMayHaveRun(t *testing.T) {
+	c := newClock()
+	var reply Reply
+	var failure error
+	o := testOptions(openTestStore(t, ""), c, fakeBackend(func(context.Context) (Reply, error) { return reply, failure }))
+	o.PriceInUSD, o.PriceOutUSD = 1, 1
+	e := testEngine(t, o)
+	usage := func() Usage {
+		u, err := o.Store.Usage(t.Context(), dayStartMS(c.Now().UnixMilli()))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return u
+	}
+	failure = &CallError{Code: "unauthorized", Free: true, Err: errors.New("the api_key was rejected")}
+	rec, _ := ask(e, c, entryPoint, time.Minute)
+	kept := stored(t, o.Store, rec.ID)
+	if rec.Status != StatusError || rec.ErrorCode != "unauthorized" || kept.Error != "unauthorized: the api_key was rejected" || kept.CostUSD == nil || *kept.CostUSD != 0 || usage() != (Usage{}) {
+		t.Fatalf("free: %+v, usage %+v", kept, usage())
+	}
+	failure = &CallError{Code: "provider_error", Err: errors.New("502")}
+	rec, _ = ask(e, c, entryPoint, time.Minute)
+	kept = stored(t, o.Store, rec.ID)
+	if u := usage(); kept.CostUSD != nil || kept.Charge.USD <= 0 || u.Calls != 1 || u.USD != kept.Charge.USD || u.EstimatedUSD != u.USD {
+		t.Fatalf("may have run: %+v, usage %+v", kept, u)
+	}
+	cost := 0.25
+	failure, reply = nil, Reply{Text: goodEntry, StopReason: "stop", InTokens: 10, OutTokens: 10, UsageKnown: true, CostUSD: &cost}
+	ask(e, c, entryPoint, time.Minute)
+	if u := usage(); u.Calls != 2 || u.USD != u.EstimatedUSD+cost {
+		t.Fatalf("known cost: %+v", u)
 	}
 }

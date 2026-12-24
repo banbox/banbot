@@ -25,6 +25,18 @@ type Backend interface {
 	Call(ctx context.Context, system, user string, schema json.RawMessage, maxTokens int) (Reply, error)
 }
 
+// CallError is a Backend error that says what happened. Its text is stored and shown.
+type CallError struct {
+	Code string // stable, such as unauthorized
+	// Free means that the provider cannot have processed the request, so that it costs nothing: the reservation is
+	// released. Leave it false when in doubt.
+	Free bool
+	Err  error
+}
+
+func (e *CallError) Error() string { return e.Code + ": " + e.Err.Error() }
+func (e *CallError) Unwrap() error { return e.Err }
+
 // Reply is the result of a Backend call. StopReason is "stop" for a complete answer, "length" for a cut
 // one and "refusal" for a refusal; an answer with any other reason is not read. InTokens includes cached
 // input tokens.
@@ -259,6 +271,12 @@ func (e *Engine) ask(ctx context.Context, pt Point, p Prompt, s Snapshot, b Boun
 	rec.Status, rec.Verdict = status, v
 	if err != nil {
 		rec.Error = e.redact(err.Error())
+	}
+	if failed := (*CallError)(nil); errors.As(err, &failed) {
+		rec.ErrorCode = failed.Code
+		if failed.Free {
+			rec.Charge, rec.CostUSD = Usage{}, new(float64)
+		}
 	}
 	return e.finish(ctx, rec, deadlineMS)
 }

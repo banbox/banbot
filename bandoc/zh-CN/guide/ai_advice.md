@@ -58,28 +58,66 @@ title: "AI 建议（实验）"
 
 ## 在模拟盘中使用 {#paper}
 
-1. 确认机器人为 `env: dry_run`，并为交易品种持续采集 K 线到数据库：模型看到的是库中已收盘的 bar，没有近期数据时不会提问。
-2. 在 `llm_models` 中添加模型与密钥，启用 `ai_advice`：
+下面是一份完整的模拟盘配置，只用公开行情，不需要交易所密钥；所有私密值都引用环境变量。已有配置只需加入 `name`、`llm_models` 与 `ai_advice`。
 
-```yaml
-name: my-bot            # paper 必填；每个机器人各不相同
+```yaml title="advice.yml"
+name: my-bot                       # paper 必填；每个机器人各不相同
 env: dry_run
+markets:
+  crypto: {venue: binance, type: linear}
+pairs: ['BTC/USDT:USDT', 'ETH/USDT:USDT']
+wallet_amounts: {USDT: 10000}
+stake_amount: 500
+leverage: 2
+run_policy:
+  - {name: 'examples:ma_cross', engine: time_series, run_timeframes: [1m]}   # 内置示例
+accounts:
+  user1: {}
+database:
+  db_type: timescale
+  url: ${BOT_DATABASE_URL}
+  auto_create: true
+api_server:
+  enable: true
+  bind_ip: 127.0.0.1
+  port: 8001
+  jwt_secret_key: ${BOT_JWT_SECRET}
+  users:
+    - {user: user1, pwd: '${BOT_PASSWORD}', acc_roles: {user1: admin}}
 llm_models:
   advisor:
     name: your-model-id
     api_key: ${ADVISOR_API_KEY}
-    base_url: https://your-provider/v1
+    base_url: ${ADVISOR_BASE_URL}   # 如 https://your-provider/v1
 ai_advice:
-  mode: shadow          # 确认无误后再改为 paper
+  mode: shadow                     # 确认无误后再改为 paper
   model: advisor
   posture:
     every: 1h
-    ttl: 2h             # 建议至少为 every 的两倍
+    ttl: 2h                        # 至少为 every 的两倍
   budget:
     calls_per_day: 100
 ```
 
-3. 启动后在看板 API 的 `/advice/status`、`/advice/decisions` 与 `/advice/score` 或对应的 MCP 工具中查看，见[看板 API](./dashboard_api.md#ai-决策)。`/advice/export` 下载的记录可直接作回测录制。
+```sh
+export BOT_DATABASE_URL='postgresql://user:password@127.0.0.1:5432/banbot?sslmode=disable'
+export BOT_JWT_SECRET="$(openssl rand -base64 48)" BOT_PASSWORD='choose-one'
+export ADVISOR_API_KEY='...' ADVISOR_BASE_URL='https://your-provider/v1'
+./bot trade --datadir "$PWD/data" --no-default --config advice.yml
+```
+
+机器人会自行把交易品种的已收盘 K 线采集入库，无需先下载。模型只看到已采集的部分：每个品种最多 48 根，因此**最初几问看到的更少**；近期 bar 不足 5 根时不提问（`no_data`）。此前为同一品种与周期下载的 K 线同样有效，只要接续到当前。
+
+登录并查看状态，`X-Account` 为账户名：
+
+```sh
+TOKEN=$(curl -sS http://127.0.0.1:8001/api/login -H 'Content-Type: application/json' \
+  -d "{\"username\":\"user1\",\"password\":\"$BOT_PASSWORD\"}" | python3 -c 'import json,sys; print(json.load(sys.stdin)["token"])')
+curl -sS http://127.0.0.1:8001/api/bot/advice/status -H "X-Authorization: Bearer $TOKEN" -H 'X-Account: user1'
+curl -sS 'http://127.0.0.1:8001/api/bot/advice/decisions?limit=5' -H "X-Authorization: Bearer $TOKEN" -H 'X-Account: user1'
+```
+
+`/advice/score` 与 `/advice/export` 用法相同，也有对应的 MCP 工具，见[看板 API](./dashboard_api.md#ai-决策)。`/advice/export` 下载的记录可直接作回测录制。
 
 ### 看懂看板页面 {#dashboard}
 
@@ -96,14 +134,20 @@ ai_advice:
 
 模型写的内容一律按纯文本显示。
 
-启动时先问一轮，之后按 `every` 对每个策略各问一次，每次最多等 2 分钟。回答从得到时起生效，到 `ttl` 为止；失败的提问不改变上一个姿态。策略因此没有有效姿态时，隔 30 秒、2 分钟、8 分钟各补问一次。`ttl` 与 `every` 相同时，回答的耗时会在两个姿态之间留下短暂空档，期间 `paper` 拒绝开仓。
+启动时先问一轮，之后按 `every` 对每个策略各问一次，每次最多等 2 分钟。**重启后**，若本机器人上一个姿态的有效期超过下一次定时提问，启动时不再提问。回答从得到时起生效，到 `ttl` 为止；失败的提问不改变上一个姿态。
+
+**任何**一问失败后，都会隔 30 秒、再隔 2 分钟、8 分钟各补问一次。仍然失败而上一个姿态尚未到期时，在它到期前约 2 分钟与到期时再各问一次，之后按同样间隔补问。补问会占用当天定时提问所需的次数时，不再补问。
+
+`ttl` 请至少为 `every` 的两倍，不足时启动会告警：某一问失败或回答较晚时，只剩 `ttl` − `every` 的时间取得新姿态，否则 `paper` 开始拒绝开仓；两者相等时，仅回答的耗时就会留下空档。
+
+**提问失败时**，日志与状态中的 `last_error` 以 `<代码>: <说明>` 给出原因：`unauthorized`（所指 `llm_models` 条目的密钥被拒绝）、`forbidden`、`payment_required`、`model_not_found`、`not_found`（检查 `base_url`）、`bad_request`、`rate_limited`、`unreachable`、`timeout`、`provider_error`、`bad_response`、`invalid_answer`（模型的回答不是姿态）、`refused`、`no_data`。两处都不含密钥与 URL。
 
 **模型看到什么**：品种代码、周期，最近 48 根已收盘 bar 的收益率、波动、区间位置和其余数值列的相对变化，全部品种的涨跌比例，持仓的方向、相对权益的敞口与盈亏比例，权益与峰值之比，以及策略可开的方向。**默认不发送金额**；`share_account_data: true` 才会发送权益、可用资金与持仓成本。不发送密钥、账户名、策略名、策略源码、新闻，也不会把模型以前写的理由再发给它。这些数据会送到你配置的模型提供方。
 
 **费用**：**每个策略在每个账户上**每天 24 小时 ÷ `every` 次调用，另加失败后的补问。`budget` 按 UTC 日限制调用、token 与（需要单价的）美元；用尽后当天不再提问，**`paper` 随之拒绝开仓直到 UTC 零点**。默认上限为 200 次与 300,000 token，并非总是够用：
 
 - `every: 5m` 时一个策略一个账户每天需要 288 次。`calls_per_day` 须为失败与重启留出余量：比一天的提问数多四分之一，再为每个策略与账户加 3 次（`every: 1h` 时为 33 次而不是 24 次）。不足时 `paper` 拒绝启动，`shadow` 记告警。每个机器人只检查自己：多个机器人共用数据目录时，请把各自所需相加。
-- 描述 20 个品种的一问约预留 17,000 token，事后只按实际用量计。提供方不返回用量时按预留全额计，300,000 token 约够 17 问。按已得回答推算一天会超过 `tokens_per_day` 时，日志中有告警。
+- 描述 20 个品种的一问约预留 17,000 token，事后只按实际用量计。提供方不返回用量时按预留全额计，300,000 token 约够 17 问。失败的提问，若提供方不可能处理过，则**不计费**：没有建立连接，或请求被拒绝（HTTP 4xx 且未报告用量）。超时、连接中断或 HTTP 5xx 时可能已处理，仍按预留计；此时单条决策的费用未知，当天的美元合计以估算值计入。按已得回答推算一天会超过 `tokens_per_day` 时，日志中有告警。
 
 **一个数据目录中的多个机器人**共用存储与这份预算：一个可能替所有人用完，见状态中的 `shared_usage`。其余一切按机器人的 `name` 与账户分开：不会执行、显示、打分或导出别的机器人的姿态。因此请给它们不同的名称；`name` 与账户名都相同的两个机器人无法区分。没有 `name` 时 `paper` 拒绝启动；`shadow` 记告警，因为它的记录会与其他未命名的机器人混在一起。改名后历史从头开始，没有机器人标识的记录不属于任何机器人。重启后只接续自己在同一模型下的姿态。
 

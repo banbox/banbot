@@ -371,7 +371,7 @@ banbot tool compare-backtests /path/to/left-run /path/to/right-run
 | --- | --- |
 | `model.go`、`tool_model.go` | `ModelConfigProvider`/`ModelNamesProvider` 接口与 `NewToolCallingChatModel`（`web/agent`、`cli/tool/inspect.go` 使用）：`api_type` 为 `glm-plan` 时用 GLM 实现，`anthropic` 返回不支持错误，其它值用 OpenAI 兼容实现。无进程级缓存，调用方自行持有模型实例。 |
 | `glm.go` | 智谱 GLM 的 `model.ToolCallingChatModel` 实现，流式与非流式接口都传递工具调用及工具消息。 |
-| `structured.go` | `StructuredRequest`/`StructuredReply`/`StructuredCaller`、`NewStructuredCaller` 与共用的 JSON HTTP 客户端。 |
+| `structured.go` | `StructuredRequest`/`StructuredReply`/`StructuredCaller`、`NewStructuredCaller` 与共用的 JSON HTTP 客户端。调用失败返回 `CallError`：稳定的 `Code`、HTTP `Status`、`Unprocessed`（没有建立连接，或 3xx/4xx（408 除外）且响应未报告用量，即模型不可能运行过）；文本不含密钥、地址与 URL。 |
 | `anthropic.go`、`openai.go` | 结构化调用的 Claude Messages API 适配与 chat/completions 适配（OpenAI 兼容、GLM）。 |
 | `cost.go` | `CostUSD`：按条目单价估算一次回复的费用。 |
 

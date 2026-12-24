@@ -206,3 +206,58 @@ func TestNarrowAdvice(t *testing.T) {
 		t.Fatal("the full configuration changed")
 	}
 }
+
+// What a result, a stored task or a page keeps of a configuration names no model endpoint: an expanded base_url may be a
+// private gateway. Loading it again takes the endpoint from the local configuration.
+func TestModelEndpointIsNotKept(t *testing.T) {
+	t.Setenv("ADVICE_TEST_URL", "https://gateway.internal.example/v1")
+	t.Setenv("ADVICE_TEST_KEY", "k-very-private")
+	const text = "config_version: 2\nmarkets: {crypto: {venue: binance, type: linear}}\nbase_currency: USDT\n" +
+		"llm_models: {advisor: {name: m, api_key: '${ADVICE_TEST_KEY}', base_url: '${ADVICE_TEST_URL}', price_in: 1}}\n"
+	spec, loadErr := ParseSpec([]byte(text), "x.yml", EnvExpandAll())
+	if loadErr != nil {
+		t.Fatal(loadErr)
+	}
+	if spec.View().LLMModels["advisor"].BaseURL != "https://gateway.internal.example/v1" {
+		t.Fatal("not expanded")
+	}
+	full, err := spec.EffectiveYAML(false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stored, changed, err := SnapshotText(full)
+	if err != nil || !changed {
+		t.Fatal(changed, err)
+	}
+	snapshot, snapErr := spec.View().SnapshotYAML()
+	public, publicErr := spec.View().PublicYAML()
+	effective, effErr := spec.EffectiveYAML(true)
+	if snapErr != nil || publicErr != nil || effErr != nil {
+		t.Fatal(snapErr, publicErr, effErr)
+	}
+	for name, kept := range map[string][]byte{"result": snapshot, "page": public, "effective": effective, "task": stored} {
+		if strings.Contains(string(kept), "gateway") || strings.Contains(string(kept), "very-private") || !strings.Contains(string(kept), "price_in") {
+			t.Errorf("%s: %s", name, kept)
+		}
+	}
+	restored, err := RestoreSecrets(stored, full)
+	if err != nil || !strings.Contains(string(restored), "gateway.internal") {
+		t.Errorf("%v: %s", err, restored)
+	}
+	if shown := RedactConfigText(text); !strings.Contains(shown, "${ADVICE_TEST_URL}") {
+		t.Errorf("a reference reveals nothing and stays: %s", shown)
+	}
+}
+
+// A posture that lasts less than two rounds leaves little time to ask again after a failure.
+func TestAdviceShortPosture(t *testing.T) {
+	for _, tc := range []struct {
+		every, ttl, source string
+		short              bool
+	}{{"", "", "", false}, {"33m", "33m", "", true}, {"1h", "1h59m", "", true}, {"1h", "2h", "", false}, {"1h", "1h", PosturePush, false}} {
+		a := &AIAdviceConfig{Mode: AdvicePaper, Posture: AIAdvicePosture{Every: tc.every, TTL: tc.ttl, Source: tc.source}}
+		if note := a.ShortPosture(); (note != "") != tc.short {
+			t.Errorf("%+v: %q", tc, note)
+		}
+	}
+}

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"log"
 	"math"
 	"net"
 	"net/http"
@@ -247,6 +248,83 @@ func TestCostUSD(t *testing.T) {
 		usd, known := CostUSD(c.cfg, c.reply)
 		if known != c.known || math.Abs(usd-c.usd) > 1e-9 {
 			t.Errorf("CostUSD(%+v) = %v, %v", c.cfg, usd, known)
+		}
+	}
+}
+
+// Why a call failed has a stable code; its text names neither key nor address, and only a request the provider cannot
+// have run counts as unprocessed.
+func TestCallErrors(t *testing.T) {
+	status := func(status int, body string) func(*testing.T) error {
+		return func(t *testing.T) error {
+			_, _, err := call(t, providers[1], config.LLMModelConfig{}, status, body)
+			return err
+		}
+	}
+	to := func(base string, seconds int) func(*testing.T) error {
+		return func(t *testing.T) error {
+			c, err := NewStructuredCaller(&config.LLMModelConfig{Name: "m", APIKey: testKey, BaseURL: base, Timeout: seconds})
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, err = c.CallStructured(context.Background(), testRequest())
+			return err
+		}
+	}
+	closed := httptest.NewServer(http.NotFoundHandler())
+	gone := closed.URL
+	closed.Close()
+	cut := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.Copy(io.Discard, r.Body)
+		if strings.HasPrefix(r.URL.Path, "/slow") {
+			<-r.Context().Done()
+			return
+		}
+		panic(http.ErrAbortHandler)
+	}))
+	defer cut.Close()
+	private := httptest.NewTLSServer(http.NotFoundHandler())
+	private.Config.ErrorLog = log.New(io.Discard, "", 0)
+	defer private.Close()
+	const usage = `,"usage":{"prompt_tokens":9}`
+	for _, tc := range []struct {
+		name, code, text string
+		unprocessed      bool
+		call             func(*testing.T) error
+	}{
+		{"model", CallModelNotFound, "not supported by any", true, status(404, `{"error":{"code":"model_not_found","type":"x","message":"Model \"y\" is not supported by any configured account"}}`)},
+		{"model by message", CallModelNotFound, "Not Exist", true, status(400, `{"error":{"code":"invalid_request_error","message":"Model Not Exist"}}`)},
+		{"path", CallNotFound, "404", true, status(404, `404 page not found`)},
+		{"key", CallUnauthorized, "api_key was rejected", true, status(401, `{"error":{"message":"Incorrect API key provided: secr***-key"}}`)},
+		{"region", CallForbidden, "403", true, status(403, `{}`)},
+		{"balance", CallPaymentRequired, "402", true, status(402, `{"error":{"message":"Insufficient Balance"}}`)},
+		{"rate", CallRateLimited, "slow down", true, status(429, `{"error":{"code":1302,"message":"slow down, see https://gateway.example/limits?k=1"}}`)},
+		{"format", CallBadRequest, "json_schema is not supported by this model", true, status(400, `{"error":{"message":"response_format type json_schema is not supported by this model"}}`)},
+		{"billed rejection", CallBadRequest, "400", false, status(400, `{"error":{"message":"no"}`+usage+`}`)},
+		{"redirect", CallBadRequest, "redirects", true, status(307, ``)},
+		{"request timeout", CallTimeout, "408", false, status(408, ``)},
+		{"server", CallProviderError, "502", false, status(502, `<html>`)},
+		{"no json", CallBadResponse, "malformed", false, status(200, `<html>`)},
+		{"no choice", CallBadResponse, "malformed", false, status(200, `{}`)},
+		{"refused", CallUnreachable, "connection refused", true, to(gone, 5)},
+		{"no host", CallUnreachable, "cannot be resolved", true, to("http://nowhere.invalid", 5)},
+		{"certificate", CallUnreachable, "certificate", true, to(private.URL, 5)},
+		{"broken off", CallBadResponse, "request failed", false, to(cut.URL, 5)},
+		{"slow", CallTimeout, "no answer in time", false, to(cut.URL+"/slow", 1)},
+	} {
+		err := tc.call(t)
+		var failed *CallError
+		if !errors.As(err, &failed) {
+			t.Errorf("%s: %v", tc.name, err)
+			continue
+		}
+		if failed.Code != tc.code || failed.Unprocessed != tc.unprocessed || !strings.Contains(err.Error(), tc.text) {
+			t.Errorf("%s: %s, unprocessed %v: %v", tc.name, failed.Code, failed.Unprocessed, err)
+		}
+		for _, leak := range []string{testKey, "secr***", "127.0.0.1", "nowhere", "://", "gateway"} {
+			if strings.Contains(err.Error(), leak) {
+				t.Errorf("%s: %q in %v", tc.name, leak, err)
+			}
 		}
 	}
 }

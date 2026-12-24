@@ -70,3 +70,35 @@ func TestCommandsCheckAdviceWithFactorPolicies(t *testing.T) {
 		}
 	}
 }
+
+// The complete example of the guide starts a dry run as it is, in both languages, and mode paper only needs its mode changed.
+func TestGuideAdviceExample(t *testing.T) {
+	values := map[string]string{"BOT_DATABASE_URL": "postgresql://u:p@127.0.0.1:5432/x", "BOT_JWT_SECRET": strings.Repeat("s", 40), "BOT_PASSWORD": "p",
+		"ADVISOR_API_KEY": "k", "ADVISOR_BASE_URL": "https://example.com/v1"}
+	for _, lang := range []string{"en-US", "zh-CN"} {
+		page, err := os.ReadFile(filepath.Join("..", "bandoc", lang, "guide", "ai_advice.md"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, body, found := strings.Cut(string(page), "```yaml title=\"advice.yml\"\n")
+		body, _, closed := strings.Cut(body, "```")
+		if !found || !closed {
+			t.Fatalf("%s: no example", lang)
+		}
+		for _, mode := range []string{"shadow", "paper"} {
+			spec, err := config.LoadSpec(&config.LoadOptions{NoDefault: true, TimeRangeOptional: true, DataDir: t.TempDir(), ConfigData: strings.Replace(body, "mode: shadow", "mode: "+mode, 1),
+				Env: config.EnvLookup(func(name string) (string, bool) { v, ok := values[name]; return v, ok })}, false)
+			if err != nil {
+				t.Fatalf("%s: %v", lang, err)
+			}
+			plan, err2 := NewRunPlan(spec, CommandTrade)
+			cfg := spec.View()
+			if err2 != nil || cfg.AdviceMode() != mode || len(plan.Accounts) != 1 || plan.Accounts[0] != "user1" || cfg.APIServer.Users[0].AccRoles["user1"] != "admin" {
+				t.Errorf("%s %s: %+v %v", lang, mode, plan, err2)
+			}
+			if short, err := cfg.AdviceBudgetShortage(); short != "" || err != nil || cfg.AIAdvice.ShortPosture() != "" {
+				t.Errorf("%s: %s %v", lang, short, err)
+			}
+		}
+	}
+}

@@ -103,6 +103,9 @@ func sensitiveField(node *yaml.Node, path, key string) bool {
 		(strings.Contains(path, `["rpc_channels"]`) && (lower == "url" || lower == "webhook")) {
 		return true
 	}
+	if keys := pathKeys(path); len(keys) == 3 && keys[0] == "llm_models" && keys[2] == "base_url" {
+		return true // an expanded reference may name a private gateway
+	}
 	if node.Kind == yaml.ScalarNode && config.SecretScalar(pathKeys(path), node.Value) {
 		return true
 	}

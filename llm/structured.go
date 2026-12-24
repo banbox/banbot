@@ -3,13 +3,18 @@ package llm
 import (
 	"bytes"
 	"context"
+	"crypto/tls"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
+	"net/http/httptrace"
 	"net/url"
+	"regexp"
 	"strings"
+	"sync/atomic"
 	"time"
 	"unicode"
 
@@ -75,6 +80,35 @@ func NewStructuredCaller(cfg *config.LLMModelConfig) (StructuredCaller, error) {
 	}
 }
 
+// Codes of a CallError.
+const (
+	CallUnreachable     = "unreachable"      // no connection to the endpoint
+	CallTimeout         = "timeout"          // no complete answer in time
+	CallUnauthorized    = "unauthorized"     // 401
+	CallForbidden       = "forbidden"        // 403
+	CallPaymentRequired = "payment_required" // 402
+	CallModelNotFound   = "model_not_found"
+	CallNotFound        = "not_found" // 404 that does not speak of the model: most likely a wrong base_url
+	CallRateLimited     = "rate_limited"
+	CallBadRequest      = "bad_request"    // any other 4xx, and an endpoint that redirects
+	CallProviderError   = "provider_error" // 5xx
+	CallBadResponse     = "bad_response"   // success with a body that is no reply, or a connection that broke off
+)
+
+// CallError is why a call brought no reply. Its text holds no key, address or URL.
+type CallError struct {
+	Code   string
+	Status int // HTTP status, 0 without an answer
+	// Unprocessed means that the provider cannot have run the model: no connection was made, or it turned the request
+	// down and reported no usage. Everything else may be billed.
+	Unprocessed bool
+	msg         string
+	cause       error
+}
+
+func (e *CallError) Error() string { return e.msg }
+func (e *CallError) Unwrap() error { return e.cause }
+
 // jsonClient posts one JSON request with a timeout and a response size cap. Errors never carry the API key,
 // the request URL or the request body.
 type jsonClient struct {
@@ -102,9 +136,11 @@ func (c jsonClient) post(ctx context.Context, body map[string]any, out any) erro
 	if err != nil {
 		return fmt.Errorf("llm: encode %s request: %w", c.provider, err)
 	}
+	var connected atomic.Bool // the transport may still be dialling when the call is given up
+	ctx = httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{GotConn: func(httptrace.GotConnInfo) { connected.Store(true) }})
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.url, bytes.NewReader(raw))
 	if err != nil {
-		return fmt.Errorf("llm: invalid %s base_url", c.provider)
+		return &CallError{Code: CallUnreachable, Unprocessed: true, msg: fmt.Sprintf("llm: invalid %s base_url", c.provider)}
 	}
 	req.Header.Set("Content-Type", "application/json")
 	for k, v := range c.headers {
@@ -112,56 +148,127 @@ func (c jsonClient) post(ctx context.Context, body map[string]any, out any) erro
 	}
 	resp, err := c.http.Do(req)
 	if err != nil {
-		return c.transportError(err)
+		return c.transportError(err, connected.Load())
 	}
 	defer resp.Body.Close()
 	data, err := io.ReadAll(io.LimitReader(resp.Body, maxResponseBytes+1))
 	if err != nil {
-		return c.transportError(err)
+		return c.transportError(err, true)
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		return c.statusError(resp.StatusCode, data)
 	}
 	if len(data) > maxResponseBytes {
-		return fmt.Errorf("llm: %s response exceeds %d bytes", c.provider, maxResponseBytes)
+		return &CallError{Code: CallBadResponse, msg: fmt.Sprintf("llm: %s response exceeds %d bytes", c.provider, maxResponseBytes)}
 	}
 	if err := json.Unmarshal(data, out); err != nil {
-		return fmt.Errorf("llm: malformed %s response: %w", c.provider, err)
+		return malformed(c.provider, err.Error())
 	}
 	return nil
 }
 
-func (c jsonClient) transportError(err error) error {
-	var urlErr *url.Error
-	if errors.As(err, &urlErr) {
-		err = urlErr.Err // the URL may embed credentials
-	}
-	return fmt.Errorf("llm: %s request failed: %w", c.provider, err)
+func malformed(provider, detail string) error {
+	return &CallError{Code: CallBadResponse, msg: "llm: malformed " + provider + " response: " + detail}
 }
 
+// transportError describes a call without a complete answer; connected tells whether the request may have been sent.
+func (c jsonClient) transportError(err error, connected bool) error {
+	out := &CallError{Code: CallUnreachable, Unprocessed: !connected, cause: err}
+	if connected {
+		out.Code = CallBadResponse
+	}
+	var netErr net.Error
+	detail := c.transportCause(err)
+	if errors.Is(err, context.DeadlineExceeded) || errors.As(err, &netErr) && netErr.Timeout() {
+		out.Code, detail = CallTimeout, "no answer in time"
+		if !connected {
+			detail = "no connection in time"
+		}
+	}
+	out.msg = fmt.Sprintf("llm: %s request failed: %s", c.provider, detail)
+	return out
+}
+
+// transportCause is the reason of a transport error without the address, which may be private.
+func (c jsonClient) transportCause(err error) string {
+	var dns *net.DNSError
+	var cert *tls.CertificateVerificationError
+	var op *net.OpError
+	var urlErr *url.Error
+	switch {
+	case errors.As(err, &dns):
+		return "the host name of base_url cannot be resolved"
+	case errors.As(err, &cert):
+		return "the TLS certificate of the endpoint is not valid"
+	case errors.As(err, &op) && op.Err != nil:
+		return c.transportCause(op.Err)
+	case errors.As(err, &urlErr):
+		return c.transportCause(urlErr.Err) // the URL may embed credentials
+	}
+	return c.clean(err.Error())
+}
+
+// missingModel matches the message of a provider that does not know or serve the model.
+var missingModel = regexp.MustCompile(`(?i)\bmodel\b.*\b(not (exist|found|supported|available)|unknown)\b|\b(unknown|no such) model\b`)
+
+// statusError describes an answer with an HTTP error status.
 func (c jsonClient) statusError(status int, data []byte) error {
 	var body struct {
-		Error struct {
-			Type    string `json:"type"`
-			Message string `json:"message"`
-		} `json:"error"`
+		Error json.RawMessage `json:"error"`
+		Usage json.RawMessage `json:"usage"`
 	}
 	_ = json.Unmarshal(data, &body)
-	msg := fmt.Sprintf("llm: %s API status %d", c.provider, status)
-	if t := c.clean(body.Error.Type); t != "" {
-		msg += " (" + t + ")"
+	var info struct {
+		Type    string `json:"type"`
+		Code    any    `json:"code"` // some send a number
+		Message string `json:"message"`
 	}
-	if m := c.clean(body.Error.Message); m != "" {
-		msg += ": " + m
+	_ = json.Unmarshal(body.Error, &info)
+	kind := info.Type
+	if code, ok := info.Code.(string); ok && code == CallModelNotFound {
+		kind = code
 	}
-	return errors.New(msg)
+	noUsage := len(body.Usage) == 0 || string(body.Usage) == "null"
+	out := &CallError{Status: status, Code: CallBadRequest, Unprocessed: status >= 300 && status < 500 && status != http.StatusRequestTimeout && noUsage}
+	switch {
+	case status == http.StatusUnauthorized:
+		// the message may quote a part of the key
+		out.Code, kind, info.Message = CallUnauthorized, "", "the api_key was rejected"
+	case status == http.StatusPaymentRequired:
+		out.Code = CallPaymentRequired
+	case status == http.StatusForbidden:
+		out.Code = CallForbidden
+	case status == http.StatusRequestTimeout:
+		out.Code = CallTimeout
+	case status == http.StatusTooManyRequests:
+		out.Code = CallRateLimited
+	case status < 200 || status >= 500:
+		out.Code = CallProviderError
+	case status < 400:
+		info.Message = "base_url redirects, which is not followed"
+	case kind == CallModelNotFound || missingModel.MatchString(info.Message):
+		out.Code = CallModelNotFound
+	case status == http.StatusNotFound:
+		out.Code = CallNotFound
+	}
+	out.msg = fmt.Sprintf("llm: %s API status %d", c.provider, status)
+	if t := c.clean(kind); t != "" {
+		out.msg += " (" + t + ")"
+	}
+	if m := c.clean(info.Message); m != "" {
+		out.msg += ": " + m
+	}
+	return out
 }
+
+var anyURL = regexp.MustCompile(`[A-Za-z][A-Za-z0-9+.\-]*://\S+`)
 
 // clean makes provider-supplied error text safe to log.
 func (c jsonClient) clean(s string) string {
 	if c.apiKey != "" {
 		s = strings.ReplaceAll(s, c.apiKey, "***")
 	}
+	s = anyURL.ReplaceAllString(s, "[url]")
 	s = strings.Map(func(r rune) rune {
 		if unicode.IsControl(r) {
 			return ' '
