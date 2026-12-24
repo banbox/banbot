@@ -36,6 +36,7 @@ npm run preview
   - `Icon` 默认 `aria-hidden`；传 `title` 时输出 `role="img"` 与 `<title>`。
 - API 请求集中在 `src/lib/netio.ts`（`getApi`、`postApi`、`getAccApi`、`postAccApi`，分别对应开发端与实盘账户接口）。
 - 所有面向用户的文案走 paraglide：`import * as m from '$lib/paraglide/messages.js'; m.hello()`。新增文案用 `node scripts/add-msg.mjs <key> "<中文>" "<English>"`，同时写入 `messages/zh-CN.json` 与 `messages/en-US.json`；新增语言需在 `project.inlang/settings.json` 登记并在 `messages/` 添加文件。
+- inlang 的两个插件是 `package.json` 的开发依赖，`project.inlang/settings.json` 按 `node_modules` 本地路径加载，编译文案不访问 CDN。插件缺失时 `paraglide.config.js` 直接报错；`messages.js` 为空或过期时，执行 `npm ci`，删除 `src/lib/paraglide`（以及旧的 `project.inlang/cache`），再 `npm run messages`。
 - 云端指标：后端提供 `/kline/all_inds` 与 `/kline/calc_ind`，参数见 `src/lib/kline/indicators/cloudInds.ts`。
 
 ## 源码结构

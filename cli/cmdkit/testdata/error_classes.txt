@@ -80,6 +80,7 @@ var biz/orders.errTSEntryRejected internal
 var cli/mcp.errNoToken internal
 var config.ErrSecretPlaceholder internal
 var config.errMaskUnsupported internal
+var data/live.ErrIntakeStopped internal
 var entry.ErrNoDecision internal
 var entry.ErrNoFactorPolicy internal
 var entry.ErrNoScreen internal

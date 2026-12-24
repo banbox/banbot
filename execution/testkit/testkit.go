@@ -75,12 +75,16 @@ func NewBanexgAdapter(ctx context.Context, exchange banexg.Venue, config BanexgA
 	return venue.NewBanexgAdapter(ctx, exchange, config)
 }
 
-// RecordCancelAttempt leaves the durable trace of a cancel the owner asked for, as a process that died right after
-// the venue confirmed it would.
+// RecordCancelAttempt leaves the durable trace of a cancel whose answer was never recorded. It writes under the
+// account owner's admission like every production event writer: a commit beside it can land between the snapshot and
+// the events a running robot reads for its projection, which stops that robot.
 func RecordCancelAttempt(ctx context.Context, borrow *account.SharedAccountBorrow, orderID string) error {
-	st := borrow.Service().AccountStore
-	return st.Commit(ctx, func(tx *store.StoreTxn) error {
-		return st.RecordOrderAttempt(tx, ledger.OrderAttempt{OrderID: orderID, Number: 2, Kind: ledger.CancelAttempt,
-			Generation: 1, AtMS: 1, Phase: ledger.AttemptStarted, Result: string(ledger.OrderCancelPending)})
+	return borrow.Use(func(s *account.SharedAccount) error {
+		return s.Owner.DoLocal(s.Owner.Token(), func(context.Context) error {
+			return s.AccountStore.Commit(ctx, func(tx *store.StoreTxn) error {
+				return s.AccountStore.RecordOrderAttempt(tx, ledger.OrderAttempt{OrderID: orderID, Number: 2, Kind: ledger.CancelAttempt,
+					Generation: 1, AtMS: 1, Phase: ledger.AttemptStarted, Result: string(ledger.OrderCancelPending)})
+			})
+		})
 	})
 }
