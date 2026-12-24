@@ -1,28 +1,28 @@
 {
   "name": "banbot",
-  "version": "0.2.0",
-  "description": "Local read-only Banbot research MCP and Banbot workflow skills for non-technical users, including connection, routing, risk confirmation and daily checks.",
+  "version": "0.3.0",
+  "description": "Local read-only Banbot research MCP and Banbot workflow skills for non-technical users, including connection, routing, risk confirmation, result review and daily checks.",
   "author": {
     "name": "Banbox"
   },
   "userConfig": {
     "binary": {
-      "type": "file",
+      "type": "string",
       "title": "Banbot executable",
-      "description": "Absolute path to the Banbot executable built with your strategy project.",
-      "required": true
+      "description": "The Banbot executable built with your strategy project. Keep the default to use banbot from PATH.",
+      "default": "banbot"
     },
     "project_dir": {
       "type": "directory",
       "title": "Strategy project directory",
-      "description": "Absolute path to the strategy project root.",
-      "required": true
+      "description": "Leave empty to detect it: BanStratDir, else the folder Claude Code runs in or the executable's folder when it is a strategy project.",
+      "default": ""
     },
     "data_dir": {
       "type": "directory",
       "title": "Research data directory",
-      "description": "Absolute path to your Banbot research data directory.",
-      "required": true
+      "description": "Leave empty to use BanDataDir.",
+      "default": ""
     }
   }
 }

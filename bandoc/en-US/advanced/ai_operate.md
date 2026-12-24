@@ -14,6 +14,8 @@ Connect Banbot to your AI assistant (Claude, Codex, Cursor and others) and descr
 
 > Screenshot placeholder: the Connect AI page with the Copy button highlighted.
 
+For research with Claude Code you can skip the page and install the read-only plugin with `claude plugin install banbot --marketplace banbox/banbot`; see [one-step install](./mcp.md#one-step-install) for what it needs.
+
 After the restart, ask the AI "What can Banbot do now?". It runs a read-only demo and changes nothing. The sentence expires quickly; copy a fresh one from the page if it stops working. `bot web` already serves the developer MCP by default (`127.0.0.1:8001`), so no extra flag is needed. For manual setup and diagnostics see the [MCP guide](./mcp.md). For the overall journey see the [Typical workflow](../guide/workflow.md).
 
 ## What you can say

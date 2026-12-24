@@ -1,0 +1,14 @@
+{
+  "name": "banbot",
+  "owner": {
+    "name": "Banbox"
+  },
+  "description": "Banbot quant trading: read-only research MCP server and workflow skills.",
+  "plugins": [
+    {
+      "name": "banbot",
+      "source": "./packaging/mcp/claude-plugin",
+      "description": "Read-only Banbot research MCP server and Banbot workflow skills."
+    }
+  ]
+}

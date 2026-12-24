@@ -19,7 +19,7 @@
 
 | 文件 | 内容 |
 |------|------|
-| [kb/skills/](../kb/skills/) | 15 个内置工作流 skill（接入、连接、路由、写操作确认、巡检、复盘、排障、上线检查、研究、优化、因子、数据维护、实盘、脚本），经 `list_skills`/`get_skill` 提供，并由 `go run ./packaging/mcp` 生成 Claude 插件与独立 skills |
+| [kb/skills/](../kb/skills/) | 18 个内置工作流 skill（接入、连接、路由、写操作确认、巡检、复盘、排障、上线检查、模拟盘毕业核对、研究、反方评审、优化、因子、数据维护、实盘、脚本编写与运维、策略迁移），经 `list_skills`/`get_skill` 提供，并由 `go run ./packaging/mcp` 生成 Claude 插件与独立 skills |
 | [packaging/mcp/README.md](../packaging/mcp/README.md) | 插件与独立 skills 的分发、再生成与校验 |
 | [bandoc 用户指南](../bandoc/zh-CN/advanced/ai_operate.md) | 面向零基础用户的“用 AI 操作 Banbot”指南（中英文） |
 

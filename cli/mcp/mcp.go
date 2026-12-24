@@ -56,6 +56,18 @@ func NewCommand(factory dev.ServerFactory) *cobra.Command {
 			if err := research.CaptureExecutable(); err != nil {
 				return err
 			}
+			// An empty --project-dir (an unset plugin option) asks for detection.
+			detected := args.StrategyDir == "" && cmd.Flags().Changed("project-dir")
+			if detected {
+				if config.ResolveDataDir(args.DataDir) == "" {
+					return noDataDir()
+				}
+				dir, err := detectProjectDir()
+				if err != nil {
+					return err
+				}
+				args.StrategyDir = dir
+			}
 			if args.StrategyDir != "" {
 				var err error
 				args.StrategyDir, err = mcpAbsolutePath(args.StrategyDir, "--project-dir")
@@ -68,6 +80,10 @@ func NewCommand(factory dev.ServerFactory) *cobra.Command {
 			}
 			server, cleanup, err := factory(args)
 			if err != nil {
+				// A plugin user sees only this process: say where setup happens.
+				if detected {
+					err = fmt.Errorf("%w; finish the workspace setup with `bot web --datadir <data directory>`, then restart this client", err)
+				}
 				return err
 			}
 			if cleanup != nil {
