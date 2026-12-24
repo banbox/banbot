@@ -344,7 +344,7 @@ func (s *simulation) run(steps []replayStep) error {
 	r.onWould = s.apply
 	s.runner = r
 	s.entry = &entry{id: s.spec.ID, ctx: s.ctx, queued: map[string]bool{}, seen: map[string]bool{}, barRows: map[string]barCache{}}
-	closedSent := false
+	closedSent, called := false, map[string]bool{}
 	for _, step := range steps {
 		if s.ctx.Err() != nil {
 			s.res.Truncated = true
@@ -358,16 +358,29 @@ func (s *simulation) run(steps []replayStep) error {
 			closedSent = true
 			r.record(s.spec, Event{Kind: EventState, Level: "info", Symbol: rp.pos.Symbol, OrderID: replayOrderID,
 				Message: "synthetic position closed: " + s.closeBy, Detail: map[string]any{"state": "closed", "stop": rp.pos.StopPrice}})
+			called[OrderExitFill] = true
 			s.order(OrderExitFill, step.at)
 		}
 		switch step.kind {
 		case TriggerOrder:
+			called[step.change] = true
 			s.order(step.change, step.at)
 		case TriggerBar:
 			tfMS, _ := TFMillis(step.tf)
 			s.call(job{kind: TriggerBar, pair: step.symbol, tf: step.tf, open: step.at - tfMS, end: step.at})
 		case TriggerTick, TriggerCron:
 			s.call(job{kind: step.kind, pair: step.symbol, tf: s.tf, end: step.at})
+		}
+	}
+	// a rule whose callbacks the window never triggered still has to run once, or one waiting for a close could not
+	// be tested at all
+	if rp.pos != nil && s.res.Evaluations == 0 && s.ctx.Err() == nil {
+		for _, change := range []string{OrderExitFill, OrderEnterRejected} {
+			if !called[change] && contains(s.spec.Act.OrderEvents, change) {
+				rp.now = s.in.ToMS
+				s.res.Notes = append(s.res.Notes, "onOrder("+change+") was tried once at the end of the window")
+				s.order(change, s.in.ToMS)
+			}
 		}
 	}
 	return nil

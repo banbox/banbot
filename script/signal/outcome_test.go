@@ -181,6 +181,14 @@ func TestReplayReportsWhatItDidNotEvaluate(t *testing.T) {
 	if len(res.Errors) != 0 || res.Position == nil || res.Position.EntryPrice <= 0 || res.Position.Symbol != btc || res.Fires == 0 {
 		t.Fatalf("synthetic position: %+v", res)
 	}
+	// an order rule listening for a close runs even when the position survives the window
+	res = run(`function onOrder(ctx){ ctx.notify('info', ctx.change) }`, first+2*86400_000, end,
+		&signal.SyntheticPosition{Side: "long"}, func(a *signal.Activation) {
+			a.TimeFrames, a.OrderEvents = nil, []string{signal.OrderExitFill}
+		})
+	if res.Evaluations != 1 || res.Fires != 1 {
+		t.Fatalf("exit_fill only: %+v", res)
+	}
 	// an error names its line
 	res = run("function onBar(ctx){\n  const a = null;\n  a.here();\n}", first+2*86400_000, end, nil, nil)
 	if len(res.Errors) == 0 || !strings.Contains(res.Errors[0], "(line ") {
