@@ -127,7 +127,8 @@ func TestMCPNoteAndDeleteGuards(t *testing.T) {
 		t.Fatalf("long note accepted: %+v", result)
 	}
 	// A queued task is not terminal and so cannot be deleted.
-	del := map[string]any{"task_ids": []int64{id}, "confirm": true, "idempotency_key": "del-1"}
+	s.McpWrites.Confirms.Enable()
+	del := map[string]any{"task_ids": []int64{id}, "idempotency_key": "del-1"}
 	if result := callMCP(t, r, mcp.Edit, "delete_bt_reports", del); result.Error == nil || result.Error.Code != mcp.CodeConflict {
 		t.Fatalf("queued task deleted: %+v", result)
 	}
@@ -147,6 +148,7 @@ func TestMCPStrategyFileManagement(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(root, "old.go"), []byte("package sample\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	s.McpWrites.Confirms.Enable()
 	r := s.MCPRegistry()
 	bad := []map[string]any{
 		{"op": "rename", "path": "../x.go", "target": "y.go", "idempotency_key": "k"},
@@ -179,7 +181,8 @@ func TestMCPStrategyFileManagement(t *testing.T) {
 	if result := callMCP(t, r, mcp.Edit, "manage_strategy_file", rename); result.Error != nil {
 		t.Fatalf("rename replay: %+v", result)
 	}
-	del := map[string]any{"op": "delete", "path": "new.go", "confirm": true, "idempotency_key": "del-1"}
+	del := map[string]any{"op": "delete", "path": "new.go", "idempotency_key": "del-1"}
+	approveConfirm(t, s, r, "manage_strategy_file", del)
 	if result := callMCP(t, r, mcp.Edit, "manage_strategy_file", del); result.Error != nil {
 		t.Fatalf("delete: %+v", result)
 	}

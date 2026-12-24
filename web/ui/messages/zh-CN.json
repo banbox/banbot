@@ -3440,5 +3440,18 @@
 	"rc_window": "数据区间",
 	"rc_source_hash": "策略源码哈希",
 	"rc_config_hash": "配置哈希",
-	"rc_symbols_hash": "品种集合哈希（{count}）"
+	"rc_symbols_hash": "品种集合哈希（{count}）",
+	"cfm_title": "等待你批准",
+	"cfm_hint": "AI 客户端请求的操作。你在这里批准、且客户端重新调用之后才会执行。",
+	"cfm_tool_delete_reports": "删除回测报告",
+	"cfm_tool_delete_file": "删除策略文件",
+	"cfm_tool_data": "执行数据维护",
+	"cfm_tool_start_deploy": "启动模拟盘部署",
+	"cfm_tool_stop_deploy": "停止模拟盘部署",
+	"cfm_approve": "批准",
+	"cfm_reject": "拒绝",
+	"cfm_approved": "已批准，AI 客户端重新调用后执行。",
+	"cfm_expires": "{seconds} 秒后失效",
+	"cfm_gone": "该请求已过期、已拒绝或已执行。",
+	"cfm_failed": "决定未记录，请求可能已过期。"
 }

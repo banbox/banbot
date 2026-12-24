@@ -7,7 +7,7 @@ import "strings"
 const (
 	researchInstructions = `banbot research server: write, test and compare trading strategies on local market data. Deployments started here are paper only.
 Start with read-only tools: get_onboarding_status (readiness), get_strategy_research_guide and get_kb (how to write and test strategies), list_strategies, get_data_coverage, list_tasks and list_backtests (existing work). Long operations return a task ID: poll get_task.
-Writes: some tools first return a plan or confirmation_required, and each description says so. Show the user what will change and confirm only after their explicit approval; never confirm on your own. Reuse an idempotency_key only to retry the identical request.
+Writes: deleting strategy files or backtest reports, data maintenance and starting or stopping a deployment first return confirmation_required: ask the user to approve at confirm_url in the Web UI, then repeat the identical call with confirm_id; never send confirm=true. Other tools that return a plan or preview: show it and confirm only after their explicit approval. Reuse an idempotency_key only to retry the identical request.
 Numbers: quote returns, drawdown, trade counts and other figures only from tool results, with their task ID. Do not estimate them or recall them from memory; say when evidence is missing.
 On an error, follow error.next when present.`
 

@@ -139,6 +139,18 @@ On connect, the research server, a live robot and the gateway each send server i
 
 When a tool fails, `error.next` suggests what to do next (missing permission, rate limit, state conflict, operation in progress, not found). Tools that delete data, close positions, stop or pause something, cancel tasks or start and stop deployments carry the `destructiveHint` annotation, so a client can ask you before calling them. Annotations are hints only; the server still enforces permission levels and approvals.
 
+## Approving destructive research tools
+
+`delete_bt_reports`, `manage_strategy_file` (delete), `run_data_maintenance` (all actions), `start_deploy` and `stop_deploy` do not run on an MCP client's word:
+
+1. Call the tool without `confirm`. The reply carries `confirmation_required`, `confirm_id`, `confirm_url` (`/ai#confirm=<id>` on the `bot web` address), `expires_at_ms` and a `preview` built from the current target. Nothing changes.
+2. The user opens the link and approves or rejects. Only the Web UI can decide; no tool, API token or MCP connection can.
+3. Repeat the identical call, including `idempotency_key`, adding `confirm_id`.
+
+A confirmation expires after 5 minutes, works once, and is bound to the tool, its arguments and the state of the target: a changed target returns `conflict`. `confirm: true` is rejected. Under stdio (`bot mcp`) these tools return `forbidden` because no Web UI serves the approval; use `bot web`, or the Web UI and CLI directly. The process holds at most 50 confirmations, in memory.
+
+`apply_setup_config` (`confirm: true`) and script activation on a research server (`confirm_fingerprint`) are confirmed by the client itself.
+
 ## Research workflow
 
 1. Call `get_kb` and `list_strategies` to find engines and strategies. Use `get_config_schema` for configuration field types.

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"github.com/banbox/banbot/web/base"
 	"github.com/banbox/banbot/web/workspace/devapi"
+	"maps"
 
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/orm/ormu"
@@ -12,6 +13,7 @@ import (
 	"github.com/banbox/banbot/web/dev/common"
 	"github.com/banbox/banbot/web/mcp"
 	"github.com/banbox/banbot/web/op"
+	"github.com/banbox/banbot/web/workspace/confirm"
 	"github.com/banbox/banbot/web/workspace/deploy"
 	"github.com/gofiber/fiber/v2"
 )
@@ -115,18 +117,36 @@ func (s *Handlers) controlOp(name, summary string, ask func(id string) (map[stri
 			if err := s.deployment.Require(); err != nil {
 				return nil, err
 			}
-			summary, err := ask(args.ID)
+			keyed := args
+			keyed.Confirm, keyed.ConfirmID = false, ""
+			var action map[string]any
+			call := confirm.Call{Tool: name, Args: keyed, Confirm: args.Confirm, ID: args.ConfirmID,
+				Describe: func() (map[string]any, any, error) {
+					var err error
+					action, err = ask(args.ID)
+					return action, action, err
+				}}
+			pending, err := ask(args.ID)
 			if err != nil {
 				return nil, err
 			}
-			if summary != nil {
-				if pending, need := devapi.McpNeedConfirm(args.Confirm, summary); need {
-					return pending, nil
+			// A run that already started has nothing to approve, but confirm=true is still refused.
+			if pending != nil || args.Confirm {
+				prompt, err := s.McpWrites.Confirms.Ask(ctx, call)
+				if err != nil {
+					return nil, err
+				}
+				if prompt != nil {
+					out := maps.Clone(action)
+					return prompt.Fields(out), nil
 				}
 			}
-			keyed := args
-			keyed.Confirm = false
 			return s.McpWrites.Do(name, args.Key, keyed, func() (any, error) {
+				if pending != nil {
+					if err := s.McpWrites.Confirms.Run(ctx, call); err != nil {
+						return nil, err
+					}
+				}
 				out, err := do(ctx, args.ID)
 				return out, devapi.WorkspaceError(err)
 			})
@@ -140,9 +160,9 @@ func (s *Handlers) controlOp(name, summary string, ask func(id string) (map[stri
 func (s *Handlers) RegisterMCPDeployControls(r *mcp.Registry) {
 	op.MCP(r, s.DeployOps()...)
 	op.MCP(r,
-		s.controlOp("start_deploy", "Start a previewed paper deployment as a managed local process. Needs the preview ID and, after the user approved, confirm=true",
+		s.controlOp("start_deploy", "Start a previewed paper deployment as a managed local process. Needs the preview ID; the first call returns a confirmation the user approves in the Web UI (confirm_url), then repeat the identical call with confirm_id",
 			s.deployment.ConfirmStart, s.deployment.Start),
-		s.controlOp("stop_deploy", "Stop a managed paper deployment run. Needs confirm=true after the user approved",
+		s.controlOp("stop_deploy", "Stop a managed paper deployment run. The first call returns a confirmation the user approves in the Web UI (confirm_url), then repeat the identical call with confirm_id",
 			s.deployment.ConfirmStop, func(_ context.Context, id string) (deploy.Run, error) { return s.deployment.Stop(id) }))
 }
 

@@ -3440,5 +3440,18 @@
 	"rc_window": "Data window",
 	"rc_source_hash": "Strategy source hash",
 	"rc_config_hash": "Configuration hash",
-	"rc_symbols_hash": "Symbol set hash ({count})"
+	"rc_symbols_hash": "Symbol set hash ({count})",
+	"cfm_title": "Waiting for your approval",
+	"cfm_hint": "Actions an AI client asked for. Nothing runs until you approve it here and the client repeats the call.",
+	"cfm_tool_delete_reports": "Delete backtest reports",
+	"cfm_tool_delete_file": "Delete a strategy file",
+	"cfm_tool_data": "Run data maintenance",
+	"cfm_tool_start_deploy": "Start a paper deployment",
+	"cfm_tool_stop_deploy": "Stop a paper deployment",
+	"cfm_approve": "Approve",
+	"cfm_reject": "Reject",
+	"cfm_approved": "Approved. It runs when the AI client repeats the call.",
+	"cfm_expires": "Expires in {seconds} s",
+	"cfm_gone": "That request has expired, was rejected or has already run.",
+	"cfm_failed": "The decision was not recorded; the request may have expired."
 }

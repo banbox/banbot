@@ -319,6 +319,7 @@ banbot tool compare-backtests /path/to/left-run /path/to/right-run
 
 **脚本、部署与助手**。
 
+- 破坏性工具调用的批准：`GET /api/dev/confirms`、`POST /api/dev/confirms/decide`，见「研究端破坏性操作确认」。
 - 脚本操作 `script/{list,history,runs,get,run,confirm_preview,activate,rollback,disable}`（`ScriptOps`，与实盘 `/api/bot/script/*` 的只读四个共用 `scriptmcp` 定义）。
 - 部署（逻辑在 `web/workspace/deploy.Paper`，路由为 `web/dev/deploy/ops_deploy.go` 的 `op.Operation`，经 `Paper.Guard` 要求本机密码模式与回环同源；`get_deploy_options`、`preview_deploy` 同时是研究 MCP 工具，其余仅 REST）：`GET /api/dev/deploy/options`、`POST /api/dev/deploy/preview` 和 `POST /api/dev/deploy/start` 预检并启动模拟盘。用 `GET /api/dev/deploy/runs` 或 `GET /api/dev/deploy/run?id=…` 观察，`POST /api/dev/deploy/stop` 请求优雅停机，`POST /api/dev/deploy/live-preview` 生成实盘配置差异和检查单。
 - 实盘部署包（构建逻辑在 `web/workspace/pkg.Service`，路由适配在 `web/dev/deploy/ops_package.go`）：`POST /api/dev/deploy_package`（`create_deploy_package`）创建导出任务并立即返回 `task_id` 与一次性访问信息 `access`；`GET /api/dev/deploy_package_status?id=`（`get_deploy_package_status`，同时是 MCP 工具，MCP 结果不含下载地址）查询 `building|ready|failed`、进度与下载地址；`POST /api/dev/deploy_package_cancel`（请求体 `{id}`）取消构建。`POST /api/dev/deploy_package_resume`（`resume_deploy_package`）返回最新的未关闭且处于构建中/已就绪的任务与尚未释放的 `access`；`POST /api/dev/deploy_package_release`（`{id,dismiss}`）清除服务端内存中的明文访问信息，`dismiss=true` 时不再续接。二者仅 Web UI 可用（不注册为 MCP 工具）。这些都是 `op.Operation`，响应为裸对象，均挂在 `base.SameOriginGuard` 之后。`GET /api/dev/deploy_package_file?id=` 下载 zip，是返回 `op.Stream` 的操作，同样挂 `base.SameOriginGuard`。构建任务写入任务中心由 `pkg.Journal` 接口注入（`dev/common/ops_package.go` 的 `PackageJournal`）。
@@ -1139,6 +1140,7 @@ binance,BTC/USDT:USDT,2022-01-01,5,0.001,0.0004
 | `web/workspace/access` | 研究 API 密钥服务（一次性配对码、密钥列表与吊销），仅界面使用 |
 | `web/workspace/artifact` | 回测 artifact：批量/参数网格提交、重跑与受限读取器 |
 | `web/workspace/btops` | 回测报告、文件/流式回复与 MCP artifact 工具的操作表 |
+| `web/workspace/confirm` | 研究端破坏性工具调用的待批准项 |
 | `web/workspace/data` | 存储数据服务：审计报告、序列诊断与读取、下载规则、命令面板、数据工具校验 |
 | `web/workspace/deploy` | 托管模拟盘部署：运行器、预览与转实盘检查 |
 | `web/workspace/devapi` | 统一错误映射、操作辅助、MCP 参数与幂等日志、MCP 资源与提示词、命令行参数与 MCP 监听 |
@@ -1178,7 +1180,7 @@ binance,BTC/USDT:USDT,2022-01-01,5,0.001,0.0004
 - **`workspace/research`**：因子与研究服务。`ValidateExpression`/`EditDraft`/`EditParams`（因子表达式校验与 YAML 草稿编辑，只返回文本）、`FactorJobs`（因子研究子进程任务：一次一个、32 个任务目录上限、结果分页，依赖 `FactorDeps` 注入数据目录、后台工作登记与进程组配置）、`Space`/`WithRun`/`SelectProtocol`（研究 run 目录边界、工作区校验与协议选择）、`Workflow`（研究 MCP 工具的参数类型 `RunArgs`/`InitArgs`/`StageArgs`/… 与 `Init`/`Stage`/`Advance`/`Audit` 等流程；`Backtests` 把服务端回测任务适配为研究后端）、`DraftSecrets`/`RedactOptimize`/`RestoreOptimize`/`Evidence`/`DraftConfigPaths`/`DraftSource`（回测与优化草稿的凭据脱敏、占位符还原与来源标识；还原只接受同源请求，缓存一小时、最多 64 项）、`ParamsArgs.Check`/`CheckJobID`（因子参数与任务 ID 校验）、`BarSource`（审计用执行 K 线）、`OptimizeDraft`/`DataDraft`/`TrialDraft`（回测与优化草稿的 YAML 变换）、`BacktestCoverage`/`CoverageGaps`、`Benchmark`/`HoldBenchmark`、`WithRuntime`（研究运行元数据；配置与输入指纹使用 `workspace/report` 的 `ConfigFingerprint`/`InputFingerprint`）。
 - **`workspace/fail`**：工作区服务的单一错误词汇：`*fail.Error` 带 `Kind`（invalid/not_found/unavailable/conflict/busy/forbidden/failed）、`Stage`、`Field`、`Reason`，可带显式 HTTP 状态（`New`/`WithStatus`）与表单字段原因（`WithFields`）。`devapi.WorkspaceError`（`web/workspace/devapi/errors.go`）是唯一映射：有显式状态按状态（REST 保留状态、表单字段进 `details`），否则按 `Kind` 映射为 `mcp.ToolError`；`workspace/fail` 自身不导入 Fiber 或 MCP。
 
-**作为操作挂载的开发端路由**：`/api/kline` 的 `hist`、`symbols`、`data_sources`、`series`、`all_inds`、`calc_ind`；开发端 `symbol_info`、`symbol_gaps`、`symbol_data`、`strategy_catalog`、`series_ranges`、`palette`、`script/{list,history,runs,get,run,confirm_preview,activate,rollback,disable}`、`data_source_capabilities`、`data_series_diagnostics`、`connect/{code,tokens,revoke}`。
+**作为操作挂载的开发端路由**：`/api/kline` 的 `hist`、`symbols`、`data_sources`、`series`、`all_inds`、`calc_ind`；开发端 `symbol_info`、`symbol_gaps`、`symbol_data`、`strategy_catalog`、`series_ranges`、`palette`、`script/{list,history,runs,get,run,confirm_preview,activate,rollback,disable}`、`data_source_capabilities`、`data_series_diagnostics`、`connect/{code,tokens,revoke}`、`confirms`、`confirms/decide`。
 
 - **回测域**（`web/dev/backtest/ops_bt.go`、`web/dev/research/ops_optimize.go`、`web/dev/tasks/ops_tasks.go`）的全部路由：`bt_tasks`、`bt_options`、`bt_detail`、`bt_orders`、`bt_order_summary`、`bt_config`、`bt_strat_tree`、`bt_strat_text`、`bt_order_lifecycle`、`bt_logs`、`bt_signals`、`logs`、`update_note`、`del_bt_reports`、`backtest_preflight`、`run_backtest`、`backtest_snapshot`、`cancel_backtest`、`rerun_backtest`、`run_backtest_grid`、`backtest_batch`、`compare_metrics`、`compare_backtest_results`、`bt_benchmark`、`bt_research_curve`、`bt_factor_timeline`、`bt_data_draft`、`bt_optimize_draft`、`opt_*`、`run_optimize`、`cancel_optimize`、`download_task` 与任务中心。
 - **界面与 MCP**：仅界面使用的路由声明 `NoMCP`，同名 MCP 工具（`list_backtests`、`get_backtest_summary` 等）经 `op.RegisterTool`/`op.Tool` 注册为只含 MCP 的操作，沿用 `mcp.Source` 报告任务与游标。
@@ -1487,16 +1489,25 @@ binance,BTC/USDT:USDT,2022-01-01,5,0.001,0.0004
 | `get_kline`、`get_indicator_catalog`、`calc_indicator` | read | K 线读取（参数 `market` 可选，为运行时市场标签，缺省在全部市场内查找 `symbol`；范围至多 1500 根，即 `base.KlineToolOp`）与纯计算指标（至多 20000 行）。 |
 | `list_symbols`、`get_data_coverage`（与 `GET series_ranges` 同一操作）、`submit_data_download` | read、read、run | 品种页（`market` 标签可选，按 SID 排序，每项为 `SymbolView`）、按 `source`/`timeframe`/`sid` 查询存储覆盖，`submit_data_download` 以 `market` 标签（运行时有多个市场时必填）、`pairs`、`periods` 排队幂等下载。 |
 | `get_symbol_info`、`get_symbol_gaps` | read | 品种数据范围与缺口分页（按 `id`（sid）选品种，`limit` ≤ 1000；缺口按品种所在表族与存储周期的 `bar_<family>_<tf>` 范围行查询，市场由品种决定）。 |
-| `run_data_maintenance` | edit | `export`/`import`/`purge`/`correct`，任务化，`folder` 须在数据目录内；`purge`/`correct` 的 `market` 为市场标签（多市场运行时必填）。不带 `confirm` 只返回计划（`wdata.StartTool` 的非强制路径），`confirm=true` 加 `idempotency_key` 才创建任务；下载仍用 `submit_data_download`。 |
+| `run_data_maintenance` | edit | `export`/`import`/`purge`/`correct`，任务化，`folder` 须在数据目录内；`purge`/`correct` 的 `market` 为市场标签（多市场运行时必填）。批准前只返回计划（`wdata.StartTool` 的非强制路径），见「研究端破坏性操作确认」；下载仍用 `submit_data_download`。 |
 | `get_backtest_benchmark`、`get_opt_trial_detail`、`get_task_artifact` | read | 基准对比、优化 trial 详情、构建产物名称与大小（不返回文件）。 |
-| `update_bt_note`、`delete_bt_reports` | edit | 备注（≤ 2000 字符）与删除已结束回测（≤ 50 个；运行中拒绝；先不带 `confirm` 列出目标）。 |
-| `create_strategy`、`manage_strategy_file` | edit | 新建策略（固定模板，不生成 agent 脚手架）；`.go` 文件重命名或删除（删除须 `confirm`）。 |
+| `update_bt_note`、`delete_bt_reports` | edit | 备注（≤ 2000 字符）与删除已结束回测（≤ 50 个；运行中拒绝；删除须经确认）。 |
+| `create_strategy`、`manage_strategy_file` | edit | 新建策略（固定模板，不生成 agent 脚手架）；`.go` 文件重命名或删除（删除须经确认）。 |
 | `get_onboarding_status`、`get_setup_config`、`get_setup_yaml` | read | 首检状态与脱敏配置，密钥保持脱敏；与对应 REST 路由是同一个 Operation。 |
 | `preview_setup_config`、`apply_setup_config`、`test_setup` | read、edit、run | 配置 YAML 编辑须先预览（校验与行 diff，不写入）再 `confirm=true` 应用，摘要过期返回 `conflict`；`test_setup` 的 `target` 为 `database` 或 `market`（可带 `market` 标签），检查数据库或该市场数据场所的公开行情连通性。校验共用 `setup.Service` 的 YAML 准备流程。 |
 | `factor_validate`、`factor_draft`、`factor_params_draft` | read | 因子表达式编译、草稿编辑与参数草稿，只返回文本。 |
 | `factor_research_submit`、`factor_research_status`、`factor_research_artifact` | run、read、read | 因子研究任务，须开启研究开关（`web --factor-research`，未开启返回 `forbidden`），一次一个任务，结果分页。 |
-| `get_deploy_options`、`preview_deploy`、`start_deploy`、`stop_deploy` | read、run、edit、edit | 仅模拟盘部署，注册在回环认证注册表（同 `list_deployments`）。`start_deploy` 不带 `confirm` 返回脱敏预览，`confirm=true` 才启动，实盘账户由预览服务拒绝。 |
+| `get_deploy_options`、`preview_deploy`、`start_deploy`、`stop_deploy` | read、run、edit、edit | 仅模拟盘部署，注册在回环认证注册表（同 `list_deployments`）。`start_deploy` 返回脱敏预览，`start_deploy`/`stop_deploy` 须经确认，实盘账户由预览服务拒绝。 |
 | `get_deploy_package_status` | read | 只读服务器包构建状态。不提供包创建：响应带一次性访问密钥，不能进入模型上下文。 |
+
+**研究端破坏性操作确认**（`web/workspace/confirm`）。`delete_bt_reports`、`manage_strategy_file`（delete）、`run_data_maintenance`、`start_deploy`、`stop_deploy` 经 `Store.Ask`/`Store.Run`：
+
+- MCP 客户端（任何未经 `confirm.InUI` 标记的调用）：`confirm: true` 返回 `forbidden`；首次调用返回 `confirmation_required`、`confirm_id`、`confirm_url`（`/ai#confirm=<id>`）、`expires_at_ms`、`preview`，不执行；用户批准后以相同参数加 `confirm_id` 重发。确认项绑定工具名、参数哈希（不含 `confirm`/`confirm_id`）与目标状态摘要（报告为 ID/状态/创建时间/路径，策略文件为内容摘要，数据维护为计划、品种与目录文件清单，部署为预览或运行摘要），TTL 5 分钟、一次性、仅内存、每进程至多 50 个。同一请求复用同一项；被拒绝的请求在过期前不能重提。未批准或被拒返回 `forbidden`，过期、已用、换参数或目标变化返回 `conflict`，均带 `next`。消费发生在幂等段内，已执行调用按同一 `idempotency_key` 重发得到原结果。
+- 浏览器内置助手：`dev/api_dev.go:regAgentAPI` 以 `confirm.InUI` 标记其调用，沿用对话内确认后传 `confirm=true`。
+- 批准接口（`dev/ops_confirm.go`，仅 REST）：`GET /api/dev/confirms`、`POST /api/dev/confirms/decide`（`{id,approve}`）。后者在开发端鉴权与同源校验之上要求带匹配的 `Origin`、JSON 请求体、无 Bearer 凭据。它区分不了持有 Web 密码（或无密码时本机任意进程）而伪造请求头的客户端。
+- `Store` 仅在 `RegAPI` 挂载批准接口后启用；`bot mcp`（stdio）下这些工具返回 `forbidden`。
+- 界面：`/ai` 页的 `ui/src/lib/ai/PendingConfirms.svelte` 轮询列表，预览一律按纯文本显示。
+- 测试：`web/dev/confirm_test.go`。
 
 守护测试：`web/dev/mcp_coverage_test.go` 的 `TestMCPCoverageToolsAreLabelledAndLeveled`（表中工具的级别、`[research]` 前缀、写工具必有 `idempotency_key`，部署控制与包导出不在默认注册表）、`TestMCPCoverageWritesNeedWriteLevel`（写工具在 `run` 级别被拒）。研究端 `--read-only` 集合见「权限、传输与注册表」：上表所有 read 工具自动在内（`factor_research_*`、`get_deploy_package_status` 仍受研究开关约束）；研究档诊断放行等级不高于 `run` 的工具，`test_setup` 与 `factor_research_submit` 属其中。模型外发白名单（`web/agent/privacy.go`）对本表工具只含元数据：`get_onboarding_status`、`get_symbol_gaps`、`get_symbol_info`、`get_indicator_catalog`、`factor_validate`，`factor_research_submit/status` 只回传任务 ID 与状态，其余结果（配置、K 线、报告、部署预览）仅在浏览器可见。
 
