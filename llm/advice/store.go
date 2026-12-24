@@ -1,6 +1,7 @@
 package advice
 
 import (
+	"context"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -9,25 +10,37 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
+	"time"
 
-	_ "modernc.org/sqlite"
+	"modernc.org/sqlite"
 )
 
-// Store keeps decisions.
+// Store keeps decisions. Every call must give up when its context ends, and reading must not hold up
+// writing.
 type Store interface {
-	Begin(Record) error  // writes the pending record before the call
-	Finish(Record) error // completes a pending or abandoned record
-	// Mark records what a verdict did and, once the ledger confirms it, the order it belongs to.
-	Mark(id string, effect Effect, orderID string) error
-	Abandon() (int, error) // turns pending records into abandoned ones
-	Usage(dayStartMS int64) (Usage, error)
-	List(Query) ([]Record, error)
-	Export(w io.Writer, q Query) error // JSONL
+	// Reserve checks the budget of the record's UTC day and writes the pending record with its Charge in one
+	// atomic step, also across processes. It reports false, writing nothing, when the budget does not allow it.
+	Reserve(ctx context.Context, r Record, b Budget) (bool, error)
+	Begin(ctx context.Context, r Record) error // writes a pending record of a decision that is not budgeted
+	// Finish completes a pending or abandoned record. It calls stamp inside the write transaction, once the
+	// write lock is held, and stores the record as stamp leaves it.
+	Finish(ctx context.Context, r *Record, stamp func(*Record)) error
+	// Expire turns an ok record into an expired one without a verdict.
+	Expire(ctx context.Context, id, reason string) error
+	// Mark records what an ok verdict did and, once the ledger confirms it, the order it belongs to.
+	Mark(ctx context.Context, id string, effect Effect, orderID string) error
+	Abandon(ctx context.Context) (int, error) // turns pending records into abandoned ones
+	Usage(ctx context.Context, dayStartMS int64) (Usage, error)
+	List(ctx context.Context, q Query) ([]Record, error)
+	Export(ctx context.Context, w io.Writer, q Query) error // JSONL, closed by a trailer
 	Close() error
 }
 
-type sqliteStore struct{ db *sql.DB }
+// sqliteStore writes through one connection and reads through others; in WAL mode readers do not block the
+// writer.
+type sqliteStore struct{ db, reads *sql.DB }
 
 const storeSchema = `
 CREATE TABLE IF NOT EXISTS decisions (
@@ -80,7 +93,7 @@ func split(r *Record) (names []string, values []any) {
 }
 
 // OpenStore opens or creates the decision database, usually <datadir>/advice/advice.sqlite.
-func OpenStore(path string) (Store, error) {
+func OpenStore(ctx context.Context, path string) (Store, error) {
 	path, err := filepath.Abs(path)
 	if err != nil {
 		return nil, fmt.Errorf("advice: store path: %w", err)
@@ -99,44 +112,87 @@ func OpenStore(path string) (Store, error) {
 	if !strings.HasPrefix(dbPath, "/") {
 		dbPath = "/" + dbPath
 	}
-	opts := url.Values{"mode": {"rw"}, "_pragma": {"busy_timeout(10000)", "synchronous(FULL)"}, "_txlock": {"immediate"}}
-	db, err := sql.Open("sqlite", (&url.URL{Scheme: "file", Path: dbPath, RawQuery: opts.Encode()}).String())
-	if err != nil {
-		return nil, fmt.Errorf("advice: open store: %w", err)
+	open := func(conns int, pragmas ...string) (*sql.DB, error) {
+		// the busy timeout is short because busy waits are retried here, where the context can stop them
+		opts := url.Values{"mode": {"rw"}, "_pragma": append([]string{"busy_timeout(20)", "synchronous(FULL)"}, pragmas...)}
+		if conns == 1 {
+			opts.Set("_txlock", "immediate")
+		}
+		db, err := sql.Open("sqlite", (&url.URL{Scheme: "file", Path: dbPath, RawQuery: opts.Encode()}).String())
+		if err != nil {
+			return nil, fmt.Errorf("advice: open store: %w", err)
+		}
+		db.SetMaxOpenConns(conns)
+		return db, nil
 	}
-	db.SetMaxOpenConns(1)
-	s := &sqliteStore{db: db}
-	err = s.write(func(tx *sql.Tx) error {
-		var version int
-		if err := tx.QueryRow("PRAGMA user_version").Scan(&version); err != nil {
-			return err
-		}
-		if version > SchemaVersion {
-			return fmt.Errorf("schema version %d is newer than %d", version, SchemaVersion)
-		}
-		_, err := tx.Exec(storeSchema + fmt.Sprintf("PRAGMA user_version=%d;", SchemaVersion))
-		return err
-	})
+	db, err := open(1)
+	if err != nil {
+		return nil, err
+	}
+	reads, err := open(4, "query_only(1)")
 	if err != nil {
 		_ = db.Close()
+		return nil, err
+	}
+	s := &sqliteStore{db: db, reads: reads}
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	err = retryBusy(ctx, func() error {
+		_, err := db.ExecContext(ctx, "PRAGMA journal_mode=WAL")
+		return err
+	})
+	if err == nil {
+		err = s.write(ctx, func(tx *sql.Tx) error {
+			var version int
+			if err := tx.QueryRow("PRAGMA user_version").Scan(&version); err != nil {
+				return err
+			}
+			if version > SchemaVersion {
+				return fmt.Errorf("schema version %d is newer than %d", version, SchemaVersion)
+			}
+			_, err := tx.Exec(storeSchema + fmt.Sprintf("PRAGMA user_version=%d;", SchemaVersion))
+			return err
+		})
+	}
+	if err != nil {
+		_ = s.Close()
 		return nil, fmt.Errorf("advice: initialize store: %w", err)
 	}
 	return s, nil
 }
 
-func (s *sqliteStore) Close() error { return s.db.Close() }
+func (s *sqliteStore) Close() error { return errors.Join(s.reads.Close(), s.db.Close()) }
 
-// write runs apply in a BEGIN IMMEDIATE transaction, which takes the writer lock before any read.
-func (s *sqliteStore) write(apply func(*sql.Tx) error) error {
-	tx, err := s.db.Begin()
-	if err != nil {
-		return err
+// retryBusy repeats fn while the database is locked by someone else and ctx lasts.
+func retryBusy(ctx context.Context, fn func() error) error {
+	for {
+		err := fn()
+		var e *sqlite.Error
+		if !errors.As(err, &e) || e.Code()&0xff != 5 && e.Code()&0xff != 6 { // SQLITE_BUSY, SQLITE_LOCKED
+			return err
+		}
+		select {
+		case <-ctx.Done():
+			return errors.Join(ctx.Err(), err)
+		case <-time.After(5 * time.Millisecond):
+		}
 	}
-	defer func() { _ = tx.Rollback() }()
-	if err := apply(tx); err != nil {
-		return err
-	}
-	return tx.Commit()
+}
+
+// write runs apply in a BEGIN IMMEDIATE transaction, which takes the writer lock before any read. apply
+// may run again after a busy database.
+func (s *sqliteStore) write(ctx context.Context, apply func(*sql.Tx) error) error {
+	return retryBusy(ctx, func() error {
+		tx, err := s.db.BeginTx(ctx, nil)
+		if err != nil {
+			return err
+		}
+		defer func() { _ = tx.Rollback() }()
+		if err := apply(tx); err != nil {
+			return err
+		}
+		return tx.Commit()
+	})
 }
 
 func insert(tx *sql.Tx, r Record) error {
@@ -152,13 +208,14 @@ func insert(tx *sql.Tx, r Record) error {
 	return err
 }
 
-func (s *sqliteStore) Begin(r Record) error {
-	return s.write(func(tx *sql.Tx) error { return insert(tx, r) })
+func (s *sqliteStore) Begin(ctx context.Context, r Record) error {
+	return s.write(ctx, func(tx *sql.Tx) error { return insert(tx, r) })
 }
 
-func (s *sqliteStore) reserve(r Record, b Budget) (ok bool, err error) {
-	err = s.write(func(tx *sql.Tx) error {
-		used, err := usage(tx, dayStartMS(r.AskedMS))
+func (s *sqliteStore) Reserve(ctx context.Context, r Record, b Budget) (ok bool, err error) {
+	err = s.write(ctx, func(tx *sql.Tx) error {
+		ok = false
+		used, err := usage(ctx, tx, dayStartMS(r.AskedMS))
 		if err != nil || b.exceededBy(used, r.Charge) {
 			return err
 		}
@@ -166,6 +223,11 @@ func (s *sqliteStore) reserve(r Record, b Budget) (ok bool, err error) {
 		return insert(tx, r)
 	})
 	return ok && err == nil, err
+}
+
+func dayStartMS(ms int64) int64 {
+	const day = 24 * 60 * 60 * 1000
+	return ms - ms%day
 }
 
 // one reports an error unless a statement changed exactly one row.
@@ -181,23 +243,52 @@ func one(res sql.Result, err error) error {
 	return nil
 }
 
-func (s *sqliteStore) Finish(r Record) error {
-	names, values := split(&r)
-	return s.write(func(tx *sql.Tx) error {
-		args := append(values[1:], r.ID, StatusPending, StatusAbandoned)
+func (s *sqliteStore) Finish(ctx context.Context, r *Record, stamp func(*Record)) error {
+	var done Record
+	err := s.write(ctx, func(tx *sql.Tx) error {
+		done = *r
+		if stamp != nil {
+			stamp(&done)
+		}
+		names, values := split(&done)
+		args := append(values[1:], done.ID, StatusPending, StatusAbandoned)
 		return one(tx.Exec("UPDATE decisions SET "+strings.Join(names[1:], "=?,")+
 			"=? WHERE id=? AND status IN (?,?)", args...))
 	})
+	if err == nil {
+		*r = done
+	}
+	return err
 }
 
-func (s *sqliteStore) Mark(id string, effect Effect, orderID string) error {
-	return s.write(func(tx *sql.Tx) error {
-		return one(tx.Exec("UPDATE decisions SET effect=?, order_id=? WHERE id=?", effect, orderID, id))
+func (s *sqliteStore) Expire(ctx context.Context, id, reason string) error {
+	verdict := jsonColumn{&Verdict{}}
+	return s.write(ctx, func(tx *sql.Tx) error {
+		return one(tx.Exec("UPDATE decisions SET status=?, error=?, verdict_json=? WHERE id=? AND status=?",
+			StatusExpired, reason, verdict, id, StatusOK))
 	})
 }
 
-func (s *sqliteStore) Abandon() (n int, err error) {
-	err = s.write(func(tx *sql.Tx) error {
+// acted lists the effects under which an order can exist.
+func acted(e Effect) bool {
+	return slices.Contains([]Effect{EffectPassed, EffectReduced, EffectExited, EffectStopMoved}, e)
+}
+
+func (s *sqliteStore) Mark(ctx context.Context, id string, effect Effect, orderID string) error {
+	if !acted(effect) && !slices.Contains([]Effect{EffectNone, EffectBlocked, EffectDropped}, effect) {
+		return fmt.Errorf("advice: unknown effect %q", effect)
+	}
+	if orderID != "" && !acted(effect) {
+		return fmt.Errorf("advice: effect %s cannot belong to an order", effect)
+	}
+	return s.write(ctx, func(tx *sql.Tx) error {
+		return one(tx.Exec("UPDATE decisions SET effect=?, order_id=CASE WHEN ?='' THEN order_id ELSE ? END"+
+			" WHERE id=? AND status=?", effect, orderID, orderID, id, StatusOK))
+	})
+}
+
+func (s *sqliteStore) Abandon(ctx context.Context) (n int, err error) {
+	err = s.write(ctx, func(tx *sql.Tx) error {
 		res, err := tx.Exec("UPDATE decisions SET status=?, error=? WHERE status=?",
 			StatusAbandoned, "left pending by a stopped process", StatusPending)
 		if err != nil {
@@ -211,18 +302,24 @@ func (s *sqliteStore) Abandon() (n int, err error) {
 }
 
 type queryer interface {
-	QueryRow(query string, args ...any) *sql.Row
+	QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row
 }
 
-func usage(q queryer, dayStart int64) (u Usage, err error) {
+func usage(ctx context.Context, q queryer, dayStart int64) (u Usage, err error) {
 	const day = 24 * 60 * 60 * 1000
-	err = q.QueryRow(`SELECT COALESCE(SUM(charge_calls),0), COALESCE(SUM(charge_tokens),0),
+	err = q.QueryRowContext(ctx, `SELECT COALESCE(SUM(charge_calls),0), COALESCE(SUM(charge_tokens),0),
  COALESCE(SUM(charge_usd),0.0) FROM decisions WHERE asked_ms>=? AND asked_ms<?`, dayStart, dayStart+day).
 		Scan(&u.Calls, &u.Tokens, &u.USD)
 	return u, err
 }
 
-func (s *sqliteStore) Usage(dayStartMS int64) (Usage, error) { return usage(s.db, dayStartMS) }
+func (s *sqliteStore) Usage(ctx context.Context, dayStartMS int64) (u Usage, err error) {
+	err = retryBusy(ctx, func() error {
+		u, err = usage(ctx, s.reads, dayStartMS)
+		return err
+	})
+	return u, err
+}
 
 func buildQuery(q Query) (string, []any) {
 	var where []string
@@ -258,39 +355,45 @@ func buildQuery(q Query) (string, []any) {
 	return text, args
 }
 
-func (s *sqliteStore) each(q Query, fn func(Record) error) error {
-	text, args := buildQuery(q)
-	rows, err := s.db.Query(text, args...)
-	if err != nil {
+func (s *sqliteStore) List(ctx context.Context, q Query) (out []Record, err error) {
+	err = retryBusy(ctx, func() error {
+		out, err = s.list(ctx, q)
 		return err
-	}
-	defer rows.Close()
-	for rows.Next() {
-		var r Record
-		_, targets := split(&r)
-		if err := rows.Scan(targets...); err != nil {
-			return err
-		}
-		if err := fn(r); err != nil {
-			return err
-		}
-	}
-	return rows.Err()
-}
-
-func (s *sqliteStore) List(q Query) ([]Record, error) {
-	var out []Record
-	err := s.each(q, func(r Record) error {
-		out = append(out, r)
-		return nil
 	})
 	return out, err
 }
 
-// Export writes one record per line. It reads everything first, so that a slow writer does not hold the
-// only database connection.
-func (s *sqliteStore) Export(w io.Writer, q Query) error {
-	records, err := s.List(q)
+func (s *sqliteStore) list(ctx context.Context, q Query) ([]Record, error) {
+	text, args := buildQuery(q)
+	rows, err := s.reads.QueryContext(ctx, text, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []Record
+	for rows.Next() {
+		var r Record
+		_, targets := split(&r)
+		if err := rows.Scan(targets...); err != nil {
+			return nil, err
+		}
+		out = append(out, r)
+	}
+	return out, rows.Err()
+}
+
+// exportTrailer is the last line of an export; a file without it was cut.
+type exportTrailer struct {
+	Records int `json:"records"`
+}
+
+type trailerLine struct {
+	Trailer *exportTrailer `json:"export_trailer"`
+}
+
+// Export writes one record per line and then the trailer.
+func (s *sqliteStore) Export(ctx context.Context, w io.Writer, q Query) error {
+	records, err := s.List(ctx, q)
 	if err != nil {
 		return err
 	}
@@ -301,5 +404,5 @@ func (s *sqliteStore) Export(w io.Writer, q Query) error {
 			return err
 		}
 	}
-	return nil
+	return enc.Encode(trailerLine{&exportTrailer{Records: len(records)}})
 }

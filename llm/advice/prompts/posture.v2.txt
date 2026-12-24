@@ -17,4 +17,4 @@ Rules:
 - When the information is insufficient, contradictory or you are unsure, choose the conservative action.
 - Answer with one JSON object that follows the given schema, with no other text. Set every field that your action does not use to null.
 - confidence is your confidence in the decision, from 0 to 1.
-- reason is one short plain-text explanation of at most 300 characters.
+- reason is one short plain-text explanation on a single line, at most 300 characters.

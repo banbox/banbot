@@ -17,7 +17,7 @@
 
 ## 决策种类与校验
 
-模型只回答一个扁平 JSON 对象，公共字段 `action`、`confidence`（[0,1]）、`reason`（≤300 字符纯文本，视为不可信）。`Validate` 全部是硬规则，越界整条作废，不夹取、不修补：未知/重复/大小写不符的字段、嵌套值、多余内容、非有限数、超过 16 KiB 一律拒绝；`null` 视为缺省；动作不使用的字段必须缺省。
+模型只回答一个扁平 JSON 对象，公共字段 `action`、`confidence`（[0,1]）、`reason`（单行纯文本，≤300 字符；拒绝控制字符、行/段分隔符、零宽与标签等格式字符；内容视为不可信）。`Validate` 全部是硬规则，越界整条作废，不夹取、不修补：未知（即使值为 `null`）/重复/大小写不符的字段、嵌套值、多余内容、非有限数、超过 16 KiB 一律拒绝；已知字段的 `null` 视为缺省；动作不使用的字段必须缺省。
 
 | Kind | action | 字段 | 额外拒绝条件 | 通过后的 `Verdict` |
 |---|---|---|---|---|
@@ -26,44 +26,56 @@
 | `entry_review` | `accept` | 可带 `stop_price` | 带 `ratio` | `Allow`、`Ratio`=1 |
 | | `reduce` | `ratio`∈(0,1]，可带 `stop_price` | | `Allow`、`Ratio` |
 | | `skip` | 无 | 带 `ratio` 或 `stop_price` | 零值 |
-| `exit_review` | `hold` | 无 | | 零值 |
+| `exit_review` | `hold`（保守动作） | 无 | | 零值 |
 | | `reduce` | `ratio`∈(0,1]（平仓比例） | | `Allow`、`Ratio` |
 | | `exit` | 无 | | `Allow`、`Ratio`=1 |
 | | `tighten_stop` | `stop_price` | 不比现有止损更近 | `Allow`、`StopPrice`，`Ratio`=0 |
-| `entry_proposal` | `long` `short` | `ratio`∈(0,1]（最大仓位的比例）、`stop_price` | 与 `Bounds.Side` 不符；止损距离超过 `MaxStopDist×RefPrice`；`MaxStopDist` 不在 (0,1) | `Allow`、`Side`、`Ratio`、`StopPrice` |
+| `entry_proposal` | `long` `short` | `ratio`∈(0,1]（最大仓位的比例）、`stop_price` | 与 `Bounds.Side` 不符；止损距离不在 `[MinStopDist, MaxStopDist]×RefPrice` 内；两个距离不满足 0<min≤max<1 | `Allow`、`Side`、`Ratio`、`StopPrice` |
 | | `none` | 无 | | 零值 |
 
-止损规则：`Bounds.Side` 与正的 `RefPrice` 已知，新止损在亏损一侧（多头低于现价、空头高于现价）；入场复核不得比 `Bounds.StopPrice` 远（相等允许），持仓收紧必须严格更近；没有现有止损时允许新增。品种、杠杆、最大仓位由代码给定，模型无从指定。`Verdict` 零值表示不开仓、不平仓、不动止损。提前平仓算收紧（降低敞口），但可能放弃收益。
+止损规则：`Bounds.Side` 与正的 `RefPrice` 已知，新止损在亏损一侧（多头低于现价、空头高于现价）。复核用 `Bounds.HasStop` 声明是否已有止损：`HasStop` 与非零的正 `StopPrice` 必须同时给出，只给其一是输入错误。有止损时，入场复核不得更远（相等允许），持仓收紧必须严格更近；`HasStop=false` 时允许新增。最小止损距离防止按“风险/止损距离”定量的调用方得到荒唐的仓位。品种、杠杆、最大仓位由代码给定。提前平仓算收紧（降低敞口），但可能放弃收益。
+
+读取裁决只用访问器（`Verdict.Ratio` 的含义随 `Kind` 变化）：`EntryScale()`（入场复核与提议）、`CloseFraction()`（持仓复核）、`Scale(side)`（姿态）。返回 `false` 时比例为 0，含义是不开/不平，绝不是“默认仓位”。零值 `Verdict` 表示不开仓、不平仓、不动止损。
 
 ## 调用、记录与预算
 
-`Engine.Ask(ctx, point, prompt, snapshot, bounds, deadline)` 返回 `(Record, Verdict)`，不 panic、不重试：
+`Engine.Ask(ctx, point, prompt, snapshot, bounds, deadline)` 返回 `(Record, Verdict)`，不 panic、不重试，在截止时间前返回（失败记录另有 2s 的写入宽限）：
 
-1. `Snapshot.Freeze` 生成规范化 JSON（叶子只能是 nil、布尔、字符串、有限数；≤256 KiB）。`MarketHash` 覆盖时间与行情，`AccountHash` 覆盖账户与上限。用户消息是 `{decision, bounds, data}`，整条是数据；账户名与 policy 不发给模型。
-2. 占用预算并写入 `pending` 记录；写不进就不调用模型。
-3. 调用 `Backend`，到 `deadline` 停止等待（即使后端不理会 ctx）。只有 `StopReason=="stop"` 的回答才解析：`refusal`→`refused`，其他→`invalid`。
-4. 写回结果；`visible_at_ms` 是落库时刻。写不进则丢弃裁决。
+1. 交叉检查输入：policy、instrument 非空且为合法 UTF-8；提示的 `ID` 等于 `Kind`；复核要求 `point.Side == bounds.Side` 且为 long/short。不符记 `error`，不调用模型。
+2. `Snapshot.Freeze` 生成规范化 JSON（叶子只能是 nil、布尔、字符串、有限数；nil 与空 map/slice 相同；≤256 KiB）。`MarketHash` 覆盖时间与行情，`AccountHash` 覆盖账户与上限。用户消息是 `{decision, bounds, data}`，整条是数据；账户名与 policy 不发给模型。
+3. `ctx` 已取消记 `abandoned`、截止已过记 `expired`，均不计费。`Store.Reserve` 检查预算并写 `pending`；写不进就不调用模型。占用完成后重新计算剩余时间。
+4. 调用 `Backend`，到截止停止等待（即使后端不理会 ctx）。只有 `StopReason=="stop"` 的回答才解析：`refusal`→`refused`，其他→`invalid`。
+5. `Store.Finish` 在写事务内取 `visible_at_ms`。裁决只有在 `visible_at_ms < 截止` 时有效；事务内或提交后发现迟了，返回零裁决并把记录置为 `expired`。写不进则丢弃裁决（记录停在 `pending`）。
 
-状态：`ok`、`timeout`、`invalid`、`refused`、`error`、`over_budget`、`expired`（发起前已过期）、`abandoned`（取消或进程遗留）；`stale`、`miss` 供调用方使用。错误文本先脱敏。
+引擎时间戳只增不减（时钟回拨时停在最大值，重启后从库中最新记录续上，领先超过 24h 的记录忽略）。状态：`ok`、`timeout`、`invalid`、`refused`、`error`、`over_budget`、`expired`、`abandoned`；`stale`、`miss` 供调用方使用。
 
-预算按 UTC 日：调用次数、token 数、可选美元额度（需要单价）。发起前按 `MaxTokens`（默认 4096，推理模型的思考计入其中）`+ 输入字节/3` 预占，拿到用量后换成实际值；用量未知保留预占值。SQLite 实现在一个写事务内检查并占用，多进程共用一个库文件也不超额。超限记 `over_budget` 且不计费。`NewEngine` 把遗留 `pending` 改为 `abandoned`，占用保留。
+错误与日志文本先脱敏：先按原文删除 `Options.Secrets`（API 密钥等应在此列出），再按模式删除凭据样式的内容；后端 panic 在闭包内恢复后脱敏记录。`Model` 名与 `SourceRef` 有长度上限。
 
-`Store` 落在调用方给定的路径（约定 `<datadir>/advice/advice.sqlite`）：表 `decisions`（列名同 JSONL 字段，`charge_*` 对应 `charge`）与按哈希去重的 `prompts`。`Mark` 回填 `effect`、`order_id`；`Engine` 只写 `effect=none`。`Push` 把外部算好的姿态按同一校验落库（`mode=push`），TTL 不得超过 `PostureTTL`，不占预算。
+预算按 UTC 日：调用次数、token 数、可选美元额度（需要单价）。发起前按“请求每字节一个 token + 1024 固定开销 + `MaxTokens`（默认 4096，推理模型的思考计入其中）”预占，拿到用量后换成实际值；用量未知或输入 token 为 0 时保留预占值；负数或单项超过 1000 万视为异常，记 `error`。实际用量超出预占即关闭当日。检查与占用在一个写事务内（`Store.Reserve` 是接口的一部分），多进程、多连接共用一个库文件也不超额。超限记 `over_budget` 且不计费。`NewEngine(ctx, …)` 把遗留 `pending` 改为 `abandoned`，占用保留。
+
+`OpenStore(ctx, path)`（约定 `<datadir>/advice/advice.sqlite`）使用 WAL：一个写连接，读（`List`、`Export`、`Usage`）走独立连接，不阻塞写；忙等待随 ctx 结束。表 `decisions`（列名同 JSONL 字段，`charge_*` 对应 `charge`）与按哈希去重的 `prompts`。`Mark` 只改 `ok` 记录，`effect` 限定枚举，`order_id` 只能配 `passed/reduced/exited/stop_moved` 且不会被空值覆盖；`Engine` 只写 `effect=none`。`Push` 把外部算好的姿态按同一校验落库（`mode=push`，影子引擎记 `shadow`），TTL 不得超过 `PostureTTL`，不占预算。
 
 ## 姿态时间轴与回放
 
-`Timeline`（每账户一个）只接受 `ok` 的姿态记录，按 policy × instrument 保留最新一条，`visible_at_ms ≤ now < expires_at_ms` 时有效；失败的一轮不覆盖旧姿态。具体品种与 `*` 同时有效时取两者都允许的部分（`Ratio` 取小、到期取早），消费方读 `Record.Verdict`。
+姿态状态 `PostureState`：`PostureNone`、`PostureActive`、`PostureExpired`、`PostureNotYetVisible`。**生效模式下 `PostureActive` 以外一律禁止开新仓。**
 
-`Replay` 读取单账户的 JSONL 导出。`Lookup` 按 `Point.Key()`（不含账户名）查：行情哈希不同或无记录为 `Miss`，账户哈希不同为 `Drifted`，否则 `Exact`；同键取最后一次。复核与提议**必须**用 `Record.Apply(当前 Bounds)` 取裁决：录制时的止损对回放中的持仓可能是放宽。`PostureAt` 规则同 `Timeline`，新姿态过期后不回退到更早的；`Coverage` 给出首条可见到最后到期的区间，区分录制内空档与未录制。
+`Timeline`（每账户一个）只接受 `ok` 的 `paper`/`push` 姿态记录；影子记录只能进 `ShadowTimeline`（仅供报告）。按 policy × instrument × 来源（引擎自身/推送）各保留最新一条，新旧按 `asked_ms` 再按 `visible_at_ms` 比较；`visible_at_ms ≤ now < expires_at_ms` 时有效。失败的一轮不覆盖旧姿态。同时有效的具体品种与 `*`、引擎与推送，取全部都允许的部分（`Ratio` 取小、到期取早）。
+
+`Export` 末行是记录数尾标。`LoadReplay` 要求尾标且数量相符、ID 不重复、单账户；对每条 `ok` 记录按回答原文与输入中的 `Bounds` 重新校验并与存储裁决取交集，拒绝时间区间不成立的记录；非 `ok` 记录的裁决清零。
+
+`Replay.Lookup(point, frozen, nowMS)` 只考虑 `visible_at_ms ≤ now < expires_at_ms` 的记录（复核与提议的 `expires_at_ms` 是当时的截止时间），返回 `Exact`、`Drifted`（账户哈希不同）、`NotInForce`（有记录但此刻不可用）或 `Miss`（无记录或行情不同）；后两者不带记录。同键多条时取最早一次（账户相同者优先），后来的提问不覆盖它。查询时刻是决策时刻加录制延迟：`pt.BarEndMS + Delay(pt)`。复核与提议**必须**用 `Record.Apply(当前 Bounds)` 取裁决：录制时的止损对回放中的持仓可能是放宽；`Apply` 对任何种类都重新校验回答并与存储裁决取交集。`PostureAt` 规则同 `Timeline`（计入所有模式），新姿态过期后不回退到更早的；`Coverage` 给出首条可见到最后到期的区间。
 
 ## 扩展与修改
 
-- 改提示文字必须改 `promptVersion` 并新增版本文件，`TestPrompts` 固定文本哈希。
+- 改提示文字必须改 `promptVersion` 并换版本文件，`TestPrompts` 固定文本哈希。
 - 答案 Schema 由 `schema_test.go` 的结构生成：`UPDATE_ADVICE_SCHEMA=1 go test ./llm/advice/ -run TestSchema`。Schema 不含数值与长度约束（并非所有提供方支持），由 `Validate` 执行。
 - 放宽任何校验前确认 `FuzzValidate` 的不变量仍成立。
+- 自定义 `Store` 必须在 ctx 结束时放弃、让读不阻塞写，并在写事务内执行 `Finish` 的 `stamp` 与 `Reserve` 的预算检查。
 
 ## 已知限制与设计取舍
 
 - 同一决策点不去重；调用方用 `Seq` 区分同键的多次提问。
 - 忽略 ctx 的后端在超时后其 goroutine 继续运行，直到自行返回。
+- 提交本身跨过截止、且随后的置 `expired` 写入也失败时，库中会留下调用方未采用的 `ok` 记录（写错误日志）。
+- `HasStop=false` 且 `StopPrice=0` 表示没有止损；调用方两者都漏填时模型可以新增任意一侧合法的止损。
 - `Export` 与 `Limit=0` 的 `List` 把匹配记录全部读入内存；记录不自动清理。

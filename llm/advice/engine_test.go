@@ -42,7 +42,7 @@ func openTestStore(t *testing.T, path string) Store {
 	if path == "" {
 		path = filepath.Join(t.TempDir(), "advice", "advice.sqlite")
 	}
-	s, err := OpenStore(path)
+	s, err := OpenStore(context.Background(), path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -59,7 +59,7 @@ func testOptions(s Store, c *clock, b Backend) Options {
 
 func testEngine(t *testing.T, o Options) *Engine {
 	t.Helper()
-	e, err := NewEngine(o)
+	e, err := NewEngine(context.Background(), o)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -69,7 +69,7 @@ func testEngine(t *testing.T, o Options) *Engine {
 var (
 	entryPoint  = Point{Kind: KindEntry, Policy: "p1", Account: "paper", Instrument: "spot@BTC/USDT", TimeFrame: "1h", BarEndMS: 1000, Tag: "t", Side: SideLong}
 	entrySnap   = Snapshot{AsOfMS: 1000, Market: map[string]any{"returns": []float64{0.01, -0.02}}, Account: map[string]any{"exposure": 0.2}}
-	entryBounds = Bounds{Side: SideLong, RefPrice: 100, StopPrice: 90}
+	entryBounds = Bounds{Side: SideLong, RefPrice: 100, HasStop: true, StopPrice: 90}
 )
 
 func ask(e *Engine, c *clock, pt Point, wait time.Duration) (Record, Verdict) {
@@ -79,7 +79,7 @@ func ask(e *Engine, c *clock, pt Point, wait time.Duration) (Record, Verdict) {
 
 func stored(t *testing.T, s Store, id string) Record {
 	t.Helper()
-	list, err := s.List(Query{ID: id})
+	list, err := s.List(context.Background(), Query{ID: id})
 	if err != nil || len(list) != 1 {
 		t.Fatalf("record %s: %d %v", id, len(list), err)
 	}
@@ -90,7 +90,7 @@ func TestAskRecords(t *testing.T) {
 	s, c := openTestStore(t, ""), newClock()
 	e := testEngine(t, testOptions(s, c, replying(goodEntry)))
 	rec, v := ask(e, c, entryPoint, time.Minute)
-	want := Verdict{Allow: true, Ratio: 0.5, StopPrice: 95}
+	want := Verdict{Kind: KindEntry, Allow: true, Ratio: 0.5, StopPrice: 95}
 	if rec.Status != StatusOK || v != want {
 		t.Fatalf("%s %s %+v", rec.Status, rec.Error, v)
 	}
@@ -105,13 +105,13 @@ func TestAskRecords(t *testing.T) {
 		got.Model != "m-1" || got.MarketHash == "" || !strings.Contains(got.InputJSON, `"ref_price":100`) || strings.Contains(got.InputJSON, "paper") {
 		t.Fatalf("%+v", got)
 	}
-	if err := s.Mark(rec.ID, EffectReduced, "42"); err != nil {
+	if err := s.Mark(context.Background(), rec.ID, EffectReduced, "42"); err != nil {
 		t.Fatal(err)
 	}
 	if got = stored(t, s, rec.ID); got.Effect != EffectReduced || got.OrderID != "42" {
 		t.Fatalf("mark: %+v", got)
 	}
-	if s.Mark("nope", EffectPassed, "") == nil {
+	if s.Mark(context.Background(), "nope", EffectPassed, "") == nil {
 		t.Fatal("marking an unknown record must fail")
 	}
 }
@@ -190,93 +190,80 @@ func TestAskLateAndCancelled(t *testing.T) {
 	}
 }
 
-type brokenStore struct {
-	Store
-	begin, finish, usage error
-	panicFinish          bool
-}
-
-func (b brokenStore) Begin(r Record) error {
-	if b.begin != nil {
-		return b.begin
-	}
-	return b.Store.Begin(r)
-}
-
-func (b brokenStore) Finish(r Record) error {
-	if b.panicFinish {
-		panic("disk")
-	}
-	if b.finish != nil {
-		return b.finish
-	}
-	return b.Store.Finish(r)
-}
-
-func (b brokenStore) Usage(day int64) (Usage, error) {
-	if b.usage != nil {
-		return Usage{}, b.usage
-	}
-	return b.Store.Usage(day)
-}
-
+// The failures are provoked in the database itself, so that the real SQLite paths run.
 func TestUnrecordedDecisionIsNotUsed(t *testing.T) {
-	disk := errors.New("disk full")
-	for name, broken := range map[string]brokenStore{
-		"begin": {begin: disk}, "finish": {finish: disk}, "usage": {usage: disk}, "panic": {panicFinish: true},
+	overflow := `INSERT INTO decisions SELECT 'o'||x, schema_version, kind, policy, account, instrument, timeframe, bar_end_ms,
+ tag, side, seq, key, mode, prompt_id, prompt_version, system_hash, input_json, market_hash, account_hash, response_text,
+ response_truncated, model_entry, model, in_tokens, out_tokens, usage_known, cost_usd, asked_ms, answered_ms, latency_ms,
+ visible_at_ms, expires_at_ms, status, error, verdict_json, effect, order_id, source_ref, charge_calls,
+ 9223372036854775807, charge_usd FROM decisions, (SELECT 1 x UNION SELECT 2)`
+	for name, sabotage := range map[string]string{
+		"begin":  `CREATE TRIGGER t BEFORE INSERT ON decisions BEGIN SELECT RAISE(ABORT,'disk full'); END`,
+		"finish": `CREATE TRIGGER t BEFORE UPDATE ON decisions BEGIN SELECT RAISE(ABORT,'disk full'); END`,
+		"usage":  overflow,
 	} {
-		c := newClock()
-		broken.Store = openTestStore(t, "")
+		s, c := openTestStore(t, ""), newClock()
 		var calls atomic.Int64
-		e := testEngine(t, testOptions(broken, c, fakeBackend(func(ctx context.Context) (Reply, error) {
+		e := testEngine(t, testOptions(s, c, fakeBackend(func(ctx context.Context) (Reply, error) {
 			calls.Add(1)
 			return replying(goodEntry)(ctx)
 		})))
+		if name == "usage" {
+			ask(e, c, entryPoint, time.Minute)
+			calls.Store(0)
+		}
+		if _, err := s.(*sqliteStore).db.Exec(sabotage); err != nil {
+			t.Fatal(name, err)
+		}
 		rec, v := ask(e, c, entryPoint, time.Minute)
 		if rec.Status != StatusError || v != (Verdict{}) || rec.Verdict != (Verdict{}) {
 			t.Errorf("%s: %s %+v", name, rec.Status, v)
 		}
-		if (name == "begin" || name == "usage") && calls.Load() != 0 {
+		if name != "finish" && calls.Load() != 0 {
 			t.Errorf("%s: the model was called without a record", name)
 		}
 	}
 }
 
+// Several engines, each with its own connections, share one file.
 func TestBudgetConcurrent(t *testing.T) {
-	for _, fallback := range []bool{false, true} {
-		s, c := openTestStore(t, ""), newClock()
-		var calls atomic.Int64
-		o := testOptions(s, c, fakeBackend(func(ctx context.Context) (Reply, error) {
-			calls.Add(1)
-			return replying(goodEntry)(ctx)
-		}))
-		if fallback {
-			o.Store = brokenStore{Store: s} // hides the transactional reservation
-		}
+	path := filepath.Join(t.TempDir(), "advice.sqlite")
+	c := newClock()
+	var calls, ids atomic.Int64
+	backend := fakeBackend(func(ctx context.Context) (Reply, error) {
+		calls.Add(1)
+		return replying(goodEntry)(ctx)
+	})
+	var engines []*Engine
+	for range 5 {
+		o := testOptions(openTestStore(t, path), c, backend)
 		o.Budget.CallsPerDay = 7
-		e := testEngine(t, o)
-		var wg sync.WaitGroup
-		var ok, over atomic.Int64
-		for range 50 {
-			wg.Add(1)
-			go func() {
-				defer wg.Done()
-				switch rec, _ := ask(e, c, entryPoint, time.Minute); rec.Status {
-				case StatusOK:
-					ok.Add(1)
-				case StatusOverBudget:
-					over.Add(1)
-				}
-			}()
-		}
-		wg.Wait()
-		if calls.Load() != 7 || ok.Load() != 7 || over.Load() != 43 {
-			t.Fatalf("fallback=%v calls=%d ok=%d over=%d", fallback, calls.Load(), ok.Load(), over.Load())
-		}
-		c.Advance(12 * time.Hour) // next UTC day
-		if rec, _ := ask(e, c, entryPoint, time.Minute); rec.Status != StatusOK {
-			t.Fatalf("next day: %s", rec.Status)
-		}
+		o.NewID = func(time.Time) string { return "id-" + strconv.FormatInt(ids.Add(1), 10) }
+		engines = append(engines, testEngine(t, o))
+	}
+	var wg sync.WaitGroup
+	var ok, over atomic.Int64
+	for i := range 50 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			switch rec, _ := ask(engines[i%len(engines)], c, entryPoint, time.Minute); rec.Status {
+			case StatusOK:
+				ok.Add(1)
+			case StatusOverBudget:
+				over.Add(1)
+			default:
+				t.Error(rec.Status, rec.Error)
+			}
+		}()
+	}
+	wg.Wait()
+	if calls.Load() != 7 || ok.Load() != 7 || over.Load() != 43 {
+		t.Fatalf("calls=%d ok=%d over=%d", calls.Load(), ok.Load(), over.Load())
+	}
+	c.Advance(12 * time.Hour) // next UTC day
+	if rec, _ := ask(engines[0], c, entryPoint, time.Minute); rec.Status != StatusOK {
+		t.Fatalf("next day: %s", rec.Status)
 	}
 }
 
@@ -291,7 +278,7 @@ func TestBudgetTokensAndMoney(t *testing.T) {
 	rec, _ := ask(e, c, entryPoint, time.Minute)
 	p, _ := PromptFor(KindEntry)
 	schema, _ := Schema(KindEntry)
-	want := int64(len(p.System)+len(rec.InputJSON)+len(schema))/3 + 1 + 500
+	want := int64(len(p.System)+len(rec.InputJSON)+len(schema)) + reserveOverhead + 500
 	if rec.Status != StatusOK || rec.UsageKnown || rec.InTokens != nil || rec.Charge.Tokens != want {
 		t.Fatalf("unknown usage: %s %+v want %d", rec.Status, rec.Charge, want)
 	}
@@ -326,7 +313,7 @@ func TestRestart(t *testing.T) {
 	ask(e, c, entryPoint, time.Minute)
 	left := e.newRecord(entryPoint, ModePaper)
 	left.ID, left.Charge = "left", Usage{Calls: 1, Tokens: 900}
-	if err := s.Begin(left); err != nil {
+	if err := s.Begin(context.Background(), left); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.Close(); err != nil {
@@ -337,7 +324,7 @@ func TestRestart(t *testing.T) {
 	if got := stored(t, o.Store, "left"); got.Status != StatusAbandoned || got.Charge.Tokens != 900 {
 		t.Fatalf("%+v", got)
 	}
-	if u, err := o.Store.Usage(dayStartMS(c.Now().UnixMilli())); err != nil || u.Calls != 2 || u.Tokens != 1020 {
+	if u, err := o.Store.Usage(context.Background(), dayStartMS(c.Now().UnixMilli())); err != nil || u.Calls != 2 || u.Tokens != 1020 {
 		t.Fatalf("%+v %v", u, err)
 	}
 	if rec, _ := ask(e, c, entryPoint, time.Minute); rec.Status != StatusOverBudget {
@@ -358,7 +345,7 @@ func TestNewEngineRejects(t *testing.T) {
 	} {
 		o := testOptions(s, c, replying(goodEntry))
 		mutate(&o)
-		if _, err := NewEngine(o); err == nil {
+		if _, err := NewEngine(context.Background(), o); err == nil {
 			t.Errorf("%s accepted", name)
 		}
 	}

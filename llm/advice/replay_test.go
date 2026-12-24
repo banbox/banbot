@@ -22,15 +22,18 @@ func TestReplayRoundTrip(t *testing.T) {
 	other.Seq = 1
 	c.Advance(time.Second)
 	failed, _ := ask(e, c, other, -time.Second)
+	if failed.Status != StatusExpired {
+		t.Fatal(failed.Status)
+	}
 	var buf bytes.Buffer
-	if err := s.Export(&buf, Query{Account: "paper"}); err != nil {
+	if err := s.Export(context.Background(), &buf, Query{Account: "paper"}); err != nil {
 		t.Fatal(err)
 	}
 	rp, err := LoadReplay(bytes.NewReader(buf.Bytes()))
 	if err != nil {
 		t.Fatal(err)
 	}
-	list, _ := s.List(Query{})
+	list, _ := s.List(context.Background(), Query{})
 	got, want := rp.Records(), list
 	a, _ := json.Marshal(got)
 	b, _ := json.Marshal(want)
@@ -39,20 +42,30 @@ func TestReplayRoundTrip(t *testing.T) {
 	}
 
 	frozen, _ := entrySnap.Freeze()
+	delay, ok := rp.Delay(entryPoint)
+	if !ok || delay != first.VisibleAtMS-entryPoint.BarEndMS {
+		t.Fatalf("delay %d %v", delay, ok)
+	}
+	now := entryPoint.BarEndMS + delay
 	renamed := entryPoint
 	renamed.Account = "backtest"
-	if rec, m := rp.Lookup(renamed, frozen); m != Exact || rec.ID != first.ID {
+	if rec, m := rp.Lookup(renamed, frozen, now); m != Exact || rec.ID != first.ID {
 		t.Fatalf("exact: %v %s", m, rec.ID)
+	}
+	for _, at := range []int64{first.VisibleAtMS - 1, first.ExpiresAtMS} {
+		if rec, m := rp.Lookup(entryPoint, frozen, at); m != NotInForce || rec.ID != "" {
+			t.Fatalf("outside the window: %v %s", m, rec.ID)
+		}
 	}
 	drift := entrySnap
 	drift.Account = map[string]any{"exposure": 0.9}
 	df, _ := drift.Freeze()
-	rec, m := rp.Lookup(entryPoint, df)
+	rec, m := rp.Lookup(entryPoint, df, now)
 	if m != Drifted || rec.ID != first.ID {
 		t.Fatalf("drifted: %v", m)
 	}
 	// the recorded stop 95 would move this run's tighter stop away, so it must not apply
-	if _, v, err := rec.Apply(Bounds{Side: SideLong, RefPrice: 100, StopPrice: 97}); err == nil || v != (Verdict{}) {
+	if _, v, err := rec.Apply(Bounds{Side: SideLong, RefPrice: 100, HasStop: true, StopPrice: 97}); err == nil || v != (Verdict{}) {
 		t.Fatalf("loosening replay applied: %+v", v)
 	}
 	if _, v, err := rec.Apply(entryBounds); err != nil || v != first.Verdict {
@@ -61,16 +74,24 @@ func TestReplayRoundTrip(t *testing.T) {
 	moved := entrySnap
 	moved.Market = map[string]any{"returns": []float64{0.5}}
 	mf, _ := moved.Freeze()
-	if rec, m := rp.Lookup(entryPoint, mf); m != Miss || rec.ID != "" {
+	if rec, m := rp.Lookup(entryPoint, mf, now); m != Miss || rec.ID != "" {
 		t.Fatalf("other market: %v", m)
 	}
 	missing := entryPoint
 	missing.BarEndMS++
-	if _, m := rp.Lookup(missing, frozen); m != Miss {
+	if _, m := rp.Lookup(missing, frozen, now); m != Miss {
 		t.Fatalf("unknown point: %v", m)
 	}
-	if rec, m := rp.Lookup(other, frozen); m != Miss && rec.ID != failed.ID {
+	// the expired ask has an empty window: it is recorded, but never in force
+	if rec, m := rp.Lookup(other, frozen, failed.VisibleAtMS); m != NotInForce {
 		t.Fatalf("failed record: %v %s", m, rec.ID)
+	}
+	for _, r := range rp.Records() {
+		if r.ID == failed.ID {
+			if _, v, err := r.Apply(entryBounds); err == nil || v != (Verdict{}) {
+				t.Fatal("a failed record applied")
+			}
+		}
 	}
 
 	for name, bad := range map[string]string{
@@ -114,14 +135,14 @@ func TestPostureTimeline(t *testing.T) {
 	if rec := round(); rec.Status != StatusInvalid {
 		t.Fatalf("%s", rec.Status)
 	}
-	if rec, ok := tl.At("p1", "a", c.Now().UnixMilli()); !ok || rec.ID != first.ID {
+	if rec, st := tl.At("p1", "a", c.Now().UnixMilli()); st != PostureActive || rec.ID != first.ID {
 		t.Fatal("a failed round must keep the earlier posture")
 	}
 	c.Advance(2 * time.Hour) // gap
 	third := round()
 
 	var buf bytes.Buffer
-	if err := s.Export(&buf, Query{}); err != nil {
+	if err := s.Export(context.Background(), &buf, Query{}); err != nil {
 		t.Fatal(err)
 	}
 	rp, err := LoadReplay(&buf)
@@ -129,21 +150,23 @@ func TestPostureTimeline(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, q := range []struct {
-		at   int64
-		want string
+		at    int64
+		want  string
+		state PostureState
 	}{
-		{first.VisibleAtMS - 1, ""}, {first.AskedMS, ""}, {first.VisibleAtMS, first.ID},
-		{first.ExpiresAtMS - 1, first.ID}, {first.ExpiresAtMS, ""}, {third.VisibleAtMS - 1, ""}, {third.VisibleAtMS, third.ID},
+		{first.VisibleAtMS - 1, "", PostureNotYetVisible}, {first.VisibleAtMS, first.ID, PostureActive},
+		{first.ExpiresAtMS - 1, first.ID, PostureActive}, {first.ExpiresAtMS, "", PostureExpired},
+		{third.VisibleAtMS - 1, "", PostureExpired}, {third.VisibleAtMS, third.ID, PostureActive},
 	} {
-		rec, ok := rp.PostureAt("p1", "a", q.at)
-		if rec.ID != q.want || ok != (q.want != "") {
-			t.Errorf("replay at %d: %s, want %s", q.at, rec.ID, q.want)
+		rec, state := rp.PostureAt("p1", "a", q.at)
+		if rec.ID != q.want || state != q.state {
+			t.Errorf("replay at %d: %s %d, want %s %d", q.at, rec.ID, state, q.want, q.state)
 		}
 	}
-	if _, ok := tl.At("p1", "a", third.VisibleAtMS-1); ok {
+	if _, st := tl.At("p1", "a", third.VisibleAtMS-1); st != PostureNotYetVisible {
 		t.Fatal("visible before the answer")
 	}
-	if _, ok := tl.At("p2", "a", third.VisibleAtMS); ok {
+	if _, st := tl.At("p2", "a", third.VisibleAtMS); st != PostureNone {
 		t.Fatal("another policy")
 	}
 	from, to, ok := rp.Coverage("p1", "a")
@@ -152,20 +175,20 @@ func TestPostureTimeline(t *testing.T) {
 	}
 
 	// a posture for all instruments and one for a single instrument: only what both allow
-	push, _, err := e.Push(PushedPosture{Policy: "p1", Instrument: AllInstruments, TTL: time.Minute, SourceRef: "site",
+	push, _, err := e.Push(context.Background(), PushedPosture{Policy: "p1", Instrument: AllInstruments, TTL: time.Minute, SourceRef: "site",
 		Answer: json.RawMessage(postureText("short_only", false, true, 0.8))})
 	if err != nil {
 		t.Fatal(err)
 	}
 	tl.Put(push)
-	rec, ok := tl.At("p1", "a", push.VisibleAtMS)
+	rec, st := tl.At("p1", "a", push.VisibleAtMS)
 	if _, v, err := rec.Apply(Bounds{}); err != nil || v != rec.Verdict {
 		t.Fatalf("apply must keep the combined verdict: %+v %v", v, err)
 	}
-	if !ok || rec.Verdict.Allow || rec.Verdict.AllowLong || rec.Verdict.AllowShort || rec.Verdict.Ratio != 0.5 || rec.ExpiresAtMS != push.ExpiresAtMS {
-		t.Fatalf("combined: %v %+v", ok, rec.Verdict)
+	if st != PostureActive || rec.Verdict.Allow || rec.Verdict.AllowLong || rec.Verdict.AllowShort || rec.Verdict.Ratio != 0.5 || rec.ExpiresAtMS != push.ExpiresAtMS {
+		t.Fatalf("combined: %v %+v", st, rec.Verdict)
 	}
-	if rec, ok := tl.At("p1", "b", push.VisibleAtMS); !ok || rec.ID != push.ID {
+	if rec, st := tl.At("p1", "b", push.VisibleAtMS); st != PostureActive || rec.ID != push.ID {
 		t.Fatal("wildcard posture")
 	}
 }
@@ -176,23 +199,23 @@ func TestPush(t *testing.T) {
 	o.Mode, o.Budget = ModePush, Budget{}
 	e := testEngine(t, o)
 	good := PushedPosture{Policy: "p", Instrument: "*", TTL: time.Hour, Answer: json.RawMessage(postureText("no_new", false, false, 0))}
-	rec, v, err := e.Push(good)
-	if err != nil || v != (Verdict{}) || rec.Status != StatusOK || rec.Mode != ModePush || rec.ExpiresAtMS != rec.VisibleAtMS+3_600_000 {
+	rec, v, err := e.Push(context.Background(), good)
+	if err != nil || v != (Verdict{Kind: KindPosture}) || rec.Status != StatusOK || rec.Mode != ModePush || rec.ExpiresAtMS != rec.VisibleAtMS+3_600_000 {
 		t.Fatalf("%v %+v", err, rec)
 	}
 	for _, ttl := range []time.Duration{0, 3 * time.Hour} {
 		bad := good
 		bad.TTL = ttl
-		if _, _, err := e.Push(bad); err == nil {
+		if _, _, err := e.Push(context.Background(), bad); err == nil {
 			t.Errorf("ttl %s accepted", ttl)
 		}
 	}
 	bad := good
 	bad.Answer = json.RawMessage(postureText("normal", true, true, 2))
-	if _, v, err := e.Push(bad); err == nil || v != (Verdict{}) {
+	if _, v, err := e.Push(context.Background(), bad); err == nil || v != (Verdict{}) {
 		t.Fatal("invalid push accepted")
 	}
-	if list, _ := s.List(Query{Status: StatusInvalid}); len(list) != 1 {
+	if list, _ := s.List(context.Background(), Query{Status: StatusInvalid}); len(list) != 1 {
 		t.Fatalf("invalid push not recorded: %d", len(list))
 	}
 }
@@ -211,7 +234,7 @@ func TestListPaging(t *testing.T) {
 	var seen []string
 	q := Query{Kind: KindEntry, Policy: "p1", Instrument: entryPoint.Instrument, Newest: true, Limit: 2, FromMS: 1, ToMS: 1 << 60}
 	for {
-		page, err := s.List(q)
+		page, err := s.List(context.Background(), q)
 		if err != nil {
 			t.Fatal(err)
 		}

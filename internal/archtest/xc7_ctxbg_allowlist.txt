@@ -42,6 +42,7 @@ rtenv/env.go 1  # the one sanctioned fallback for an Env with no bound runtime S
 runtime/order_notify.go 1  # notifier start outside a request
 runtime/shared_sources_update.go 1  # generation join during runtime swap, detached from callers
 script/signal/runner.go 1  # runner lifecycle root
+llm/advice/engine.go 1  # a decision is recorded even after the caller cancelled, under its own time limit
 llm/model.go 1  # model construction, no I/O
 web/dev/backtest/common.go 1  # WithoutCancel: collecting the results of a finished backtest task must survive the server ctx being canceled
 web/dev/common/core.go 1  # web server lifecycle root

@@ -15,15 +15,15 @@ func answer(fields string) []byte {
 }
 
 func TestValidate(t *testing.T) {
-	long := Bounds{Side: SideLong, RefPrice: 100, StopPrice: 90}
-	short := Bounds{Side: SideShort, RefPrice: 100, StopPrice: 110}
+	long := Bounds{Side: SideLong, RefPrice: 100, HasStop: true, StopPrice: 90}
+	short := Bounds{Side: SideShort, RefPrice: 100, HasStop: true, StopPrice: 110}
 	bare := Bounds{Side: SideLong, RefPrice: 100}
-	prop := Bounds{RefPrice: 100, MaxStopDist: 0.05}
+	prop := Bounds{RefPrice: 100, MinStopDist: 0.01, MaxStopDist: 0.05}
 	posture := func(action, l, s, ratio string) string {
 		return `"action":"` + action + `","allow_long":` + l + `,"allow_short":` + s + `,"ratio":` + ratio
 	}
 	full := func(ratio float64) Verdict {
-		return Verdict{Allow: true, Ratio: ratio, AllowLong: true, AllowShort: true}
+		return Verdict{Kind: KindPosture, Allow: true, Ratio: ratio, AllowLong: true, AllowShort: true}
 	}
 	cases := []struct {
 		name   string
@@ -34,10 +34,10 @@ func TestValidate(t *testing.T) {
 	}{
 		{"normal", KindPosture, posture("normal", "true", "true", "1"), Bounds{}, ptr(full(1))},
 		{"reduce", KindPosture, posture("reduce", "true", "true", "0.5"), Bounds{}, ptr(full(0.5))},
-		{"reduce to zero", KindPosture, posture("reduce", "true", "true", "0"), Bounds{}, &Verdict{AllowLong: true, AllowShort: true}},
-		{"long only", KindPosture, posture("long_only", "true", "false", "1"), Bounds{}, &Verdict{Allow: true, Ratio: 1, AllowLong: true}},
-		{"short only", KindPosture, posture("short_only", "false", "true", "1"), Bounds{}, &Verdict{Allow: true, Ratio: 1, AllowShort: true}},
-		{"no new", KindPosture, posture("no_new", "false", "false", "0"), Bounds{}, &Verdict{}},
+		{"reduce to zero", KindPosture, posture("reduce", "true", "true", "0"), Bounds{}, &Verdict{Kind: KindPosture, AllowLong: true, AllowShort: true}},
+		{"long only", KindPosture, posture("long_only", "true", "false", "1"), Bounds{}, &Verdict{Kind: KindPosture, Allow: true, Ratio: 1, AllowLong: true}},
+		{"short only", KindPosture, posture("short_only", "false", "true", "1"), Bounds{}, &Verdict{Kind: KindPosture, Allow: true, Ratio: 1, AllowShort: true}},
+		{"no new", KindPosture, posture("no_new", "false", "false", "0"), Bounds{}, &Verdict{Kind: KindPosture}},
 		{"ratio above 1", KindPosture, posture("normal", "true", "true", "1.01"), Bounds{}, nil},
 		{"ratio negative", KindPosture, posture("reduce", "true", "true", "-0.1"), Bounds{}, nil},
 		{"ratio huge", KindPosture, posture("normal", "true", "true", "1e999"), Bounds{}, nil},
@@ -52,14 +52,14 @@ func TestValidate(t *testing.T) {
 		{"posture stop", KindPosture, posture("normal", "true", "true", "1") + `,"stop_price":95`, Bounds{}, nil},
 		{"posture foreign action", KindPosture, `"action":"exit"`, Bounds{}, nil},
 
-		{"accept", KindEntry, `"action":"accept","ratio":null,"stop_price":null,"allow_long":null`, long, &Verdict{Allow: true, Ratio: 1}},
-		{"accept without bounds", KindEntry, `"action":"accept"`, Bounds{}, &Verdict{Allow: true, Ratio: 1}},
-		{"accept closer stop", KindEntry, `"action":"accept","stop_price":95`, long, &Verdict{Allow: true, Ratio: 1, StopPrice: 95}},
-		{"accept same stop", KindEntry, `"action":"accept","stop_price":90`, long, &Verdict{Allow: true, Ratio: 1, StopPrice: 90}},
-		{"accept new stop", KindEntry, `"action":"accept","stop_price":50`, bare, &Verdict{Allow: true, Ratio: 1, StopPrice: 50}},
-		{"reduce entry", KindEntry, `"action":"reduce","ratio":0.25`, long, &Verdict{Allow: true, Ratio: 0.25}},
-		{"reduce ratio 1", KindEntry, `"action":"reduce","ratio":1`, long, &Verdict{Allow: true, Ratio: 1}},
-		{"short closer stop", KindEntry, `"action":"reduce","ratio":0.5,"stop_price":105`, short, &Verdict{Allow: true, Ratio: 0.5, StopPrice: 105}},
+		{"accept", KindEntry, `"action":"accept","ratio":null,"stop_price":null,"allow_long":null`, long, &Verdict{Kind: KindEntry, Allow: true, Ratio: 1}},
+		{"accept without bounds", KindEntry, `"action":"accept"`, Bounds{}, &Verdict{Kind: KindEntry, Allow: true, Ratio: 1}},
+		{"accept closer stop", KindEntry, `"action":"accept","stop_price":95`, long, &Verdict{Kind: KindEntry, Allow: true, Ratio: 1, StopPrice: 95}},
+		{"accept same stop", KindEntry, `"action":"accept","stop_price":90`, long, &Verdict{Kind: KindEntry, Allow: true, Ratio: 1, StopPrice: 90}},
+		{"accept new stop", KindEntry, `"action":"accept","stop_price":50`, bare, &Verdict{Kind: KindEntry, Allow: true, Ratio: 1, StopPrice: 50}},
+		{"reduce entry", KindEntry, `"action":"reduce","ratio":0.25`, long, &Verdict{Kind: KindEntry, Allow: true, Ratio: 0.25}},
+		{"reduce ratio 1", KindEntry, `"action":"reduce","ratio":1`, long, &Verdict{Kind: KindEntry, Allow: true, Ratio: 1}},
+		{"short closer stop", KindEntry, `"action":"reduce","ratio":0.5,"stop_price":105`, short, &Verdict{Kind: KindEntry, Allow: true, Ratio: 0.5, StopPrice: 105}},
 		{"skip", KindEntry, `"action":"skip"`, long, &Verdict{}},
 		{"accept with ratio", KindEntry, `"action":"accept","ratio":1`, long, nil},
 		{"reduce without ratio", KindEntry, `"action":"reduce"`, long, nil},
@@ -75,15 +75,15 @@ func TestValidate(t *testing.T) {
 		{"stop zero", KindEntry, `"action":"accept","stop_price":0`, bare, nil},
 		{"stop without side", KindEntry, `"action":"accept","stop_price":95`, Bounds{RefPrice: 100}, nil},
 		{"stop without price", KindEntry, `"action":"accept","stop_price":95`, Bounds{Side: SideLong}, nil},
-		{"NaN existing stop", KindEntry, `"action":"accept","stop_price":95`, Bounds{Side: SideLong, RefPrice: 100, StopPrice: math.NaN()}, nil},
+		{"NaN existing stop", KindEntry, `"action":"accept","stop_price":95`, Bounds{Side: SideLong, RefPrice: 100, HasStop: true, StopPrice: math.NaN()}, nil},
 		{"entry flags", KindEntry, `"action":"accept","allow_long":true`, long, nil},
 
 		{"hold", KindExit, `"action":"hold"`, long, &Verdict{}},
-		{"exit", KindExit, `"action":"exit"`, long, &Verdict{Allow: true, Ratio: 1}},
-		{"exit reduce", KindExit, `"action":"reduce","ratio":0.5`, long, &Verdict{Allow: true, Ratio: 0.5}},
-		{"tighten", KindExit, `"action":"tighten_stop","stop_price":95`, long, &Verdict{Allow: true, StopPrice: 95}},
-		{"tighten short", KindExit, `"action":"tighten_stop","stop_price":105`, short, &Verdict{Allow: true, StopPrice: 105}},
-		{"tighten adds stop", KindExit, `"action":"tighten_stop","stop_price":80`, bare, &Verdict{Allow: true, StopPrice: 80}},
+		{"exit", KindExit, `"action":"exit"`, long, &Verdict{Kind: KindExit, Allow: true, Ratio: 1}},
+		{"exit reduce", KindExit, `"action":"reduce","ratio":0.5`, long, &Verdict{Kind: KindExit, Allow: true, Ratio: 0.5}},
+		{"tighten", KindExit, `"action":"tighten_stop","stop_price":95`, long, &Verdict{Kind: KindExit, Allow: true, StopPrice: 95}},
+		{"tighten short", KindExit, `"action":"tighten_stop","stop_price":105`, short, &Verdict{Kind: KindExit, Allow: true, StopPrice: 105}},
+		{"tighten adds stop", KindExit, `"action":"tighten_stop","stop_price":80`, bare, &Verdict{Kind: KindExit, Allow: true, StopPrice: 80}},
 		{"tighten same", KindExit, `"action":"tighten_stop","stop_price":90`, long, nil},
 		{"tighten farther", KindExit, `"action":"tighten_stop","stop_price":85`, long, nil},
 		{"tighten wrong side", KindExit, `"action":"tighten_stop","stop_price":101`, long, nil},
@@ -95,8 +95,8 @@ func TestValidate(t *testing.T) {
 		{"reduce with stop", KindExit, `"action":"reduce","ratio":0.5,"stop_price":95`, long, nil},
 		{"exit foreign action", KindExit, `"action":"accept"`, long, nil},
 
-		{"propose long", KindPropose, `"action":"long","ratio":1,"stop_price":95`, prop, &Verdict{Allow: true, Ratio: 1, StopPrice: 95, Side: SideLong, AllowLong: true}},
-		{"propose short", KindPropose, `"action":"short","ratio":0.2,"stop_price":105`, prop, &Verdict{Allow: true, Ratio: 0.2, StopPrice: 105, Side: SideShort, AllowShort: true}},
+		{"propose long", KindPropose, `"action":"long","ratio":1,"stop_price":95`, prop, &Verdict{Kind: KindPropose, Allow: true, Ratio: 1, StopPrice: 95, Side: SideLong, AllowLong: true}},
+		{"propose short", KindPropose, `"action":"short","ratio":0.2,"stop_price":105`, prop, &Verdict{Kind: KindPropose, Allow: true, Ratio: 0.2, StopPrice: 105, Side: SideShort, AllowShort: true}},
 		{"propose none", KindPropose, `"action":"none","ratio":null,"stop_price":null`, prop, &Verdict{}},
 		{"none with ratio", KindPropose, `"action":"none","ratio":0.5`, prop, nil},
 		{"propose without stop", KindPropose, `"action":"long","ratio":0.5`, prop, nil},
@@ -107,9 +107,15 @@ func TestValidate(t *testing.T) {
 		{"propose short too far", KindPropose, `"action":"short","ratio":1,"stop_price":105.1`, prop, nil},
 		{"propose wrong side", KindPropose, `"action":"long","ratio":1,"stop_price":101`, prop, nil},
 		{"propose no max distance", KindPropose, `"action":"long","ratio":1,"stop_price":99`, Bounds{RefPrice: 100}, nil},
-		{"propose distance 1", KindPropose, `"action":"long","ratio":1,"stop_price":99`, Bounds{RefPrice: 100, MaxStopDist: 1}, nil},
-		{"propose without price", KindPropose, `"action":"long","ratio":1,"stop_price":99`, Bounds{MaxStopDist: 0.1}, nil},
-		{"propose blocked side", KindPropose, `"action":"short","ratio":1,"stop_price":101`, Bounds{Side: SideLong, RefPrice: 100, MaxStopDist: 0.1}, nil},
+		{"propose distance 1", KindPropose, `"action":"long","ratio":1,"stop_price":99`, Bounds{RefPrice: 100, MinStopDist: 0.01, MaxStopDist: 1}, nil},
+		{"propose without price", KindPropose, `"action":"long","ratio":1,"stop_price":99`, Bounds{MinStopDist: 0.01, MaxStopDist: 0.1}, nil},
+		{"propose blocked side", KindPropose, `"action":"short","ratio":1,"stop_price":101`, Bounds{Side: SideLong, RefPrice: 100, MinStopDist: 0.001, MaxStopDist: 0.1}, nil},
+		{"propose too close", KindPropose, `"action":"long","ratio":1,"stop_price":99.5`, prop, nil},
+		{"propose at minimum", KindPropose, `"action":"long","ratio":1,"stop_price":99`, prop, &Verdict{Kind: KindPropose, Allow: true, Ratio: 1, StopPrice: 99, Side: SideLong, AllowLong: true}},
+		{"propose no min distance", KindPropose, `"action":"long","ratio":1,"stop_price":97`, Bounds{RefPrice: 100, MaxStopDist: 0.1}, nil},
+		{"unfilled stop price", KindExit, `"action":"hold"`, Bounds{Side: SideLong, RefPrice: 100, HasStop: true}, nil},
+		{"stop without has_stop", KindExit, `"action":"tighten_stop","stop_price":50`, Bounds{Side: SideLong, RefPrice: 100, StopPrice: 90}, nil},
+		{"entry stop without has_stop", KindEntry, `"action":"accept"`, Bounds{Side: SideLong, RefPrice: 100, StopPrice: 90}, nil},
 		{"propose leverage", KindPropose, `"action":"long","ratio":1,"stop_price":99,"leverage":10`, prop, nil},
 
 		{"unknown kind", Kind("x"), `"action":"accept"`, long, nil},
@@ -172,7 +178,7 @@ func FuzzValidate(f *testing.F) {
 	kinds := []Kind{KindPosture, KindEntry, KindExit, KindPropose}
 	f.Fuzz(func(t *testing.T, k int, raw []byte, side string, ref, stop, dist float64) {
 		kind := kinds[uint(k)%4]
-		b := Bounds{Side: side, RefPrice: ref, StopPrice: stop, MaxStopDist: dist}
+		b := Bounds{Side: side, RefPrice: ref, HasStop: stop != 0, StopPrice: stop, MinStopDist: dist / 10, MaxStopDist: dist}
 		_, v, err := Validate(kind, raw, b)
 		if err != nil && v != (Verdict{}) {
 			t.Fatalf("rejected answer with verdict %+v", v)
@@ -189,7 +195,7 @@ func FuzzValidate(f *testing.F) {
 		dir := b.Side
 		if kind == KindPropose {
 			dir = v.Side
-			if math.Abs(v.StopPrice-ref) > dist*ref || (side != "" && side != dir) {
+			if math.Abs(v.StopPrice-ref) > dist*ref || math.Abs(v.StopPrice-ref) < dist/10*ref || (side != "" && side != dir) {
 				t.Fatalf("proposal outside bounds: %+v %+v", v, b)
 			}
 		}
