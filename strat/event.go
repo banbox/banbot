@@ -264,6 +264,7 @@ func (s *StratJob) rejectEntry(req *EnterReq, reason string, qty, price float64,
 		return // a warm-up places no orders: nothing is refused, nothing is delivered
 	}
 	req.refusal = reason
+	s.noteRefusal(req, reason, msg)
 	if h := s.host(); h != nil {
 		h.CountReject(s.Ins.Symbol, reason)
 	}

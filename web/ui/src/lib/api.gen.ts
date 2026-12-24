@@ -1235,6 +1235,18 @@ export interface LiveListOrdersInput {
 
 export type LiveListOrdersOutput = { items: null | Array<null | { curPrice: number; enter: null | { amount: number; average: number; create_at: number; enter: boolean; fee: number; fee_quote: number; fee_type: string; filled: number; id: number; inout_id: number; order_id: string; order_type: string; price: number; side: string; status: number; symbol: string; task_id: number; update_at: number; }; enter_at: number; enter_intent: { is_exit: boolean; position_side: string; }; enter_tag: string; exit: null | { amount: number; average: number; create_at: number; enter: boolean; fee: number; fee_quote: number; fee_type: string; filled: number; id: number; inout_id: number; order_id: string; order_type: string; price: number; side: string; status: number; symbol: string; task_id: number; update_at: number; }; exit_at: number; exit_intent?: null | { is_exit: boolean; position_side: string; }; exit_tag: string; history_shared_across_accounts?: boolean; id: number; info: Record<string, unknown>; init_price: number; leverage: number; max_draw_down: number; max_pft_rate: number; oco_group?: string; order_ref?: string; profit: number; profit_rate: number; quote_cost: number; short: boolean; sid: number; status: number; stg_ver: number; stop: number; strategy: string; symbol: string; task_id: number; timeframe: string; }>; next_cursor?: string; };
 
+export interface LiveListRefusedEntriesInput {
+	cursor?: string;
+	limit?: number;
+	from_ms?: number;
+	to_ms?: number;
+	code?: string;
+	pair?: string;
+	strategy?: string;
+}
+
+export type LiveListRefusedEntriesOutput = { capacity: number; dropped?: number; items: null | Array<{ account: string; advice_record_id?: string; code: string; detail?: string; pair: string; side: string; strategy: string; tag?: string; time_ms: number; timeframe?: string; }>; next_cursor?: string; since_ms?: number; };
+
 export interface LiveListExchangeOrdersInput {
 	symbol: string;
 	side?: "long" | "short";
@@ -1827,6 +1839,7 @@ export const liveOperations = {
 	list_kline_symbols: { method: 'GET', path: '/api/kline/symbols', level: 'read' },
 	list_mcp_calls: { method: 'GET', path: '/api/bot/mcp_calls', level: 'read' },
 	list_orders: { method: 'GET', path: '/api/bot/orders', level: 'read' },
+	list_refused_entries: { method: 'GET', path: '/api/bot/refused_entries', level: 'read' },
 	list_script_approvals: { method: 'GET', path: '/api/bot/script_approvals', level: 'read' },
 	list_script_preauth_rules: { method: 'GET', path: '/api/bot/script_preauth', level: 'read' },
 	list_strat_jobs: { method: 'GET', path: '/api/bot/stg_jobs', level: 'read' },
@@ -1929,6 +1942,7 @@ export interface LiveOperationTypes {
 	list_kline_symbols: { input: LiveListKlineSymbolsInput; output: LiveListKlineSymbolsOutput };
 	list_mcp_calls: { input: LiveListMcpCallsInput; output: LiveListMcpCallsOutput };
 	list_orders: { input: LiveListOrdersInput; output: LiveListOrdersOutput };
+	list_refused_entries: { input: LiveListRefusedEntriesInput; output: LiveListRefusedEntriesOutput };
 	list_script_approvals: { input: LiveListScriptApprovalsInput; output: LiveListScriptApprovalsOutput };
 	list_script_preauth_rules: { input: LiveListScriptPreauthRulesInput; output: LiveListScriptPreauthRulesOutput };
 	list_strat_jobs: { input: LiveListStratJobsInput; output: LiveListStratJobsOutput };

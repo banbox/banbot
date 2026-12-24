@@ -12,6 +12,7 @@
 	import { alerts } from '$lib/stores/alerts';
 	import Modal from '$lib/kline/Modal.svelte';
 	import { fmtTime as formatTime, parseInputTime, fmtDateStr } from '$lib/dateutil';
+	import RefusedEntries from '$lib/dash/RefusedEntries.svelte';
 	import SharedHistory from '$lib/dash/SharedHistory.svelte';
 	import { InOutOrderDetail, ExgOrderDetail, ExgPositionDetail } from '$lib/order';
 	import type { InOutOrder, BanExgOrder, Position } from '$lib/order';
@@ -1085,6 +1086,7 @@
 				{/key}
 			{/if}
 		</Disclosure>
+		<RefusedEntries />
 	{:else if tabName === 'exchange' && $acc.env !== 'dry_run' && privateData === 'ready'}
 		<Panel title={m.exchange_orders()} count={exgodList.length || undefined} flush>
 			{#snippet toolbar()}

@@ -45,6 +45,8 @@ type State struct {
 	// It is separate from Config because StakePctAmt changes while a run is live.
 	runtimeAccounts *rtenv.AccountBook
 	runtimeOrders   *ormo.OrderState
+	// refusals keeps refused entries for the dashboard; nil until EnableRefusalLog.
+	refusals atomic.Pointer[refusalLog]
 	// adjEventSubs observe adjustment events (ex-dates, contract rolls), see ApplyAdjEvent.
 	adjEventMu            sync.RWMutex
 	adjEventSubs          []FnAdjEvent

@@ -282,6 +282,8 @@ func (s *apiServer) Attach(lifecycle ServerLifecycle, deps *biz.RuntimeDeps) (*A
 func (s *apiServer) newMember(lifecycle ServerLifecycle, cfg *config.APIServerConfig, deps *biz.RuntimeDeps) *member {
 	h := newAPIHandlers(deps)
 	h.Core.Fleet = s.fleet
+	// refused entries are listed by the dashboard from the start of the account's runtime
+	deps.Strategies.EnableRefusalLog()
 	s.fleet.Add(deps.DefaultAccount, deps)
 	if s.front != nil {
 		h.Core.ConnectSvc = s.front.ConnectService()

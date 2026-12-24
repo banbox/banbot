@@ -164,6 +164,10 @@ title: "Dashboard 与统计 API 载荷"
 
 `GET /api/bot/close_preview?source=bot&order_id=<ID|all>`（或 `source=position`）返回 `items[]`：`symbol`、`side`、`quantity`、`notional`、`pnl`，以及它们的单位：`currency`（`notional` 与 `pnl` 的币种：反向合约为结算币，否则为计价币）、`price_currency` 和 `quantity_unit`（基础币；按张或手计数时为 `contract`）。品种未知时省略单位字段。本接口不会平任何仓位。
 
+## 被拒绝的开仓
+
+`GET /api/bot/refused_entries` 回答“为什么没有交易”：按账户列出引擎拒绝的策略开仓，新在前（`time_ms`、`pair`、`strategy`、`timeframe`、`side`、`tag`、`code`，AI 建议拒绝另带 `advice_record_id`）。过滤 `from_ms`、`to_ms`（不含）、`code`、`pair`、`strategy`；用 `cursor` 与 `limit` 分页（默认 50，最大 200）。记录只保存在内存中：`since_ms` 是开始记录的时间（机器人启动），每账户最多保留 `capacity`（500）条，`dropped` 是未能记录的条数，重启后清空。手动开仓不列入。订单页在机器人订单下方显示。
+
 ## 分策略分市场日净值
 
 `GET /api/bot/strategy_equity?start_ms=&end_ms=`（MCP `get_strategy_equity`，`read` 级）把账户的净值曲线按策略与市场拆分。`start_ms`、`end_ms` 限定日期范围（毫秒，缺省不限，起点晚于终点为 400）。回测 `detail.json` 的 `strategyEquity` 是同一结构。Dashboard「绩效」页和回测报告「收益」页都据此画出各策略（或各市场）的累计贡献线，并单独画出账户净值变化与 `unattributed`；没有该字段的旧回测报告只显示一行说明。

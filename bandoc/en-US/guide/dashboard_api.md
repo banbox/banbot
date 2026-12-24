@@ -164,6 +164,10 @@ Each order returned by `GET /api/bot/orders` (`list_orders`), `GET /api/bot/orde
 
 `GET /api/bot/close_preview?source=bot&order_id=<ID|all>` (or `source=position`) returns `items[]` with `symbol`, `side`, `quantity`, `notional`, `pnl` and their units: `currency` (of `notional` and `pnl`: the settlement coin of an inverse contract, else the quote currency), `price_currency` and `quantity_unit` (the base coin, or `contract` for contracts or lots). The unit fields are omitted when the instrument is unknown. Nothing is closed by this call.
 
+## Refused entries
+
+`GET /api/bot/refused_entries` answers "why did it not trade": the strategy entries the engine refused for the account, newest first (`time_ms`, `pair`, `strategy`, `timeframe`, `side`, `tag`, `code`, and `advice_record_id` for an advice refusal). Filters: `from_ms`, `to_ms` (exclusive), `code`, `pair`, `strategy`; paging by `cursor` and `limit` (default 50, at most 200). The list is kept in memory only: `since_ms` is when recording started (the bot start), at most `capacity` (500) refusals per account are kept and `dropped` counts those not recorded. A restart empties it. Manual openings are not listed. The Orders page shows it below the bot orders.
+
 ## Daily equity by strategy and market
 
 `GET /api/bot/strategy_equity?start_ms=&end_ms=` (MCP `get_strategy_equity`, `read` level) splits the account equity curve by strategy and by market. `start_ms` and `end_ms` bound the days (milliseconds, unbounded by default; a start after the end is 400). The backtest `detail.json` key `strategyEquity` has the same structure. The Dashboard Performance page and the backtest report Returns tab draw the cumulative contribution of each strategy (or market) from it, with the account equity change and `unattributed` shown as their own lines; an older backtest report without the key shows a short note instead.

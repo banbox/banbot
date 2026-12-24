@@ -175,7 +175,7 @@ func TestLiveMCPEndpointAuthentication(t *testing.T) {
 
 func TestLiveMCPToolLevels(t *testing.T) {
 	read := []string{"get_account_snapshot", "get_balance", "get_bot_info", "get_config", "get_exec_status", "get_operation", "get_performance",
-		"get_risk_summary", "list_orders", "list_strat_jobs", "query_series", "tail_log", "get_order_lifecycle",
+		"get_risk_summary", "list_orders", "list_refused_entries", "list_strat_jobs", "query_series", "tail_log", "get_order_lifecycle",
 		"get_shutdown_progress", "get_factor_state", "get_order_detail", "get_trade_diagnostics", "query_audit",
 		"get_inspect_result", "list_operations", "get_kill_switch", "list_approval_rules",
 		"get_equity_curve", "get_strategy_equity", "get_today_stats", "get_statistics", "get_group_stats", "get_task_pairs", "list_incomes",

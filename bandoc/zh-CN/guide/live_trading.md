@@ -216,6 +216,8 @@ Telegram 自建模式配置 `token` 与 `chat_id`；未配置 token 的仪表盘
 - 通知类型与 Telegram 命令见[消息通知](./notifications.md)。入口需由机器人启动流程调用 `runtime.StartScriptSignal`。
 
 ### DashBoard UI
+订单页列出机器人启动以来被拒绝的开仓（为什么没有交易）；接口仍可访问但行情停滞时，各页面都会给出提示。
+
 您可在yml中配置`api_server`，这将会在启动机器人时同时启动一个web服务，然后您可在机器人启动后通过配置的账号密码访问机器人的DashBoard，查看交易概况并管理机器人。
 ```yaml
 api_server:

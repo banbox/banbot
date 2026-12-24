@@ -7,6 +7,8 @@ import (
 	"slices"
 	"time"
 
+	"github.com/banbox/banbot/strat/refusal"
+
 	"github.com/banbox/banbot/orm/odvalue"
 	"github.com/banbox/banbot/rtenv"
 
@@ -414,6 +416,9 @@ func (s *StratJob) gateEntryDirection(req *EnterReq, dirType int) (done bool, er
 				zap.Int("dir", dirType))
 		}
 		s.addFailOpen(FailOpenBadDirtOrLimit)
+		if !s.IsWarmUp() {
+			s.noteRefusal(req, refusal.OpenDisabled, "")
+		}
 		return true, errOpenDisabled()
 	}
 	return false, nil

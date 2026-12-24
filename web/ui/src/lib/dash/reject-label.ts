@@ -51,7 +51,19 @@ const labels: Record<(typeof rejectCodes)[number], () => string> = {
 	advice_stale: m.advice_reject_stale,
 	advice_scale_zero: m.advice_reject_scale_zero,
 	advice_miss: m.advice_reject_miss,
-	advice_invalid: m.advice_reject_invalid
+	advice_invalid: m.advice_reject_invalid,
+	insufficient_funds_pending: m.ux24_reject_insufficient_funds_pending,
+	pair_banned: m.ux24_reject_pair_banned,
+	no_order_mode: m.ux24_reject_no_order_mode,
+	account_entry_disabled: m.ux24_reject_account_entry_disabled,
+	max_open_orders: m.ux24_reject_max_open_orders,
+	max_simul_open: m.ux24_reject_max_simul_open,
+	strategy_max_open: m.ux24_reject_strategy_max_open,
+	strategy_max_simul_open: m.ux24_reject_strategy_max_simul_open,
+	open_disabled: m.ux24_reject_open_disabled,
+	size_rejected: m.ux24_reject_size_rejected,
+	ladder_unsupported: m.ux24_reject_ladder_unsupported,
+	venue_minimum: m.ux24_reject_venue_minimum
 };
 
 /** The translated label of a typed rejection code; an unknown code is shown as it is. */

@@ -32,6 +32,7 @@
 | `strat/engine/state_accessors.go` | `State` 的 job 注册表读写、快照（`CollectJobs`、`LookupJob`、`SetJobMap`）、env/version 访问 |
 | `strat/engine/state_ext.go` | `State` 的每实例扩展槽 `Ext/SetExt/LoadOrStoreExt`（脚本宿主存放其中） |
 | `strat/engine/reject.go` | 拒单统一出口：`NotifyOrderRejected/NotifyRequestRejected`、`RejectCounts`/`RejectCountsBySymbol` |
+| `strat/refusal/`、`strat/refusal_note.go`、`strat/engine/refusals.go` | 被拒入场记录（不属于策略 SDK）：纯值 `refusal.Refusal`、闸门/订单管理器原因码 `refusal.Codes`、可选 Host 扩展 `refusal.Recorder`；`State.EnableRefusalLog` 后按账户保留最近 500 条内存环（`NoteRefusal` 只 `TryLock`、忙则丢弃计数、不分配；重启即清空）。写入点：`StratJob.rejectEntry` 与关闭开仓方向（`open_disabled`）、`State.NotifyOrderRejected`（仅入场）/`NotifyRequestRejected`、入场闸门与 Hub 账户限额拒绝；不记手动开仓（`user_open`）。未启用时（回测）无任何行为 |
 | `strat/funnel.go` | 入场漏斗计数（只计数的诊断）：`FunnelKind`、`EntryFunnel`、可选 Host 扩展 `FunnelHost`（`State.CountFunnel/EntryFunnel`，`strat/engine/host.go`）；挂点：`DeliverMain`/`DeliverData`、`submitEnter`、`Feeds().Env` 查空；结果写入回测 `detail.json` 的 `entryFunnel`（见 08） |
 | `strat/advice.go`、`strat/engine/advice.go` | 开仓的建议闸门：策略可见的纯值 `AdviceView`、`AdviceGate`、`AdviceEntry`，可选 Host 扩展 `AdviceHost`，`StratJob.Facts().Advice()`；`engine.AdvicePort` 与 `State.BindAdvice`，见「建议闸门」 |
 | `strat/engine/order_request_observer.go` | `State.SetOrderRequestObserver`：普通时序回测在回放边界绑定。策略 API 直接拒绝的入场/出场请求、无持仓的出场请求以及转为保护单的限价出场从这里导出；正常入队的请求由订单管理器记录；预热不产生记录；实盘不设置 |

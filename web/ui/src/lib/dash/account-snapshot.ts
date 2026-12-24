@@ -353,7 +353,19 @@ export const rejectCodes = [
 	'advice_stale',
 	'advice_scale_zero',
 	'advice_miss',
-	'advice_invalid'
+	'advice_invalid',
+	'insufficient_funds_pending',
+	'pair_banned',
+	'no_order_mode',
+	'account_entry_disabled',
+	'max_open_orders',
+	'max_simul_open',
+	'strategy_max_open',
+	'strategy_max_simul_open',
+	'open_disabled',
+	'size_rejected',
+	'ladder_unsupported',
+	'venue_minimum'
 ] as const;
 
 /** Rejection counts sorted by count (descending), then code; invalid counts are dropped. */

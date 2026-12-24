@@ -4,6 +4,7 @@ import (
 	dashboardpkg "github.com/banbox/banbot/biz/dashboard"
 	"github.com/banbox/banbot/execution/account"
 	exacct "github.com/banbox/banbot/execution/account"
+	"github.com/banbox/banbot/strat/refusal"
 
 	"encoding/json"
 	"fmt"
@@ -221,6 +222,8 @@ func (m *TSOrderMgr) queueCommandDropLocked(command *HubFrozenCommand, code stri
 	// max_open_orders / max_simul_open refusals are silent in SimBroker (no
 	// order, no callback); the owner's account-wide limit is the same gate.
 	if code == account.RejectAdmissionLimit {
+		// silent for the strategy, as in the simulated ledger, but listed on the dashboard
+		m.noteAdmissionRefusal(command, code)
 		return
 	}
 	md := command.Pending.Metadata
@@ -231,6 +234,21 @@ func (m *TSOrderMgr) queueCommandDropLocked(command *HubFrozenCommand, code stri
 	}
 	msg := "entry rejected: " + code
 	m.queueDropLocked("drop/"+command.Pending.ID, m.dropOrderLocked(md.StrategyName, md.Symbol, md.TimeFrame, payload.SID, &payload.Request, md.OrderID, md.CreatedMS, md.InitPrice.InexactFloat64(), code, msg))
+}
+
+// noteAdmissionRefusal records an entry the owner refused without a callback to the strategy.
+func (m *TSOrderMgr) noteAdmissionRefusal(command *HubFrozenCommand, code string) {
+	state := m.Deps.Strategies
+	if state == nil || !state.RecordsRefusals() {
+		return
+	}
+	md := command.Pending.Metadata
+	var payload TimeSeriesEntryPayload
+	if json.Unmarshal(md.Payload, &payload) != nil || payload.Request.Tag == core.EnterTagUserOpen {
+		return
+	}
+	state.NoteRefusal(refusal.Refusal{TimeMS: m.Deps.Clock.TimeMS(), Account: m.Deps.DefaultAccount, Pair: md.Symbol,
+		Strategy: md.StrategyName, TimeFrame: md.TimeFrame, Short: payload.Request.Short, Tag: payload.Request.Tag, Code: code})
 }
 
 // deliverDrops delivers queued dropped-entry callbacks outside m.mu, oldest
