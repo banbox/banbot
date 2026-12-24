@@ -57,7 +57,12 @@ func (a scriptAccount) Positions(_ context.Context, account string) ([]map[strin
 	}
 	open, lock := a.deps.Orders.GetOpenODs(a.account)
 	lock.Lock()
-	defer lock.Unlock()
+	locked := true
+	defer func() {
+		if locked {
+			lock.Unlock()
+		}
+	}()
 	list := make([]script.Position, 0, len(open))
 	for _, od := range open {
 		if od == nil || od.IOrder == nil || od.Status >= ormo.InOutStatusFullExit {
@@ -66,6 +71,22 @@ func (a scriptAccount) Positions(_ context.Context, account string) ([]map[strin
 		list = append(list, scriptPosition(od))
 	}
 	slices.SortFunc(list, func(x, y script.Position) int { return cmp.Compare(x.ID, y.ID) })
+	lock.Unlock()
+	locked = false
+	if owner, ok := biz.GetOdMgr(a.deps.Trading, a.account).(interface {
+		ProtectedStops() (func(strategy, lot string) float64, error)
+	}); ok && slices.ContainsFunc(list, func(p script.Position) bool { return p.SharedLot != "" }) {
+		// the stop an order holds is the owner's, not the robot's view of it
+		stops, err := owner.ProtectedStops()
+		if err != nil {
+			return nil, fmt.Errorf("positions are unavailable: cannot read the orders' stops: %w", err)
+		}
+		for i, p := range list {
+			if p.SharedLot != "" {
+				list[i].StopPrice = stops(p.Strategy, p.SharedLot)
+			}
+		}
+	}
 	out := make([]map[string]any, len(list))
 	for i, p := range list {
 		out[i] = p.Map()
@@ -76,7 +97,8 @@ func (a scriptAccount) Positions(_ context.Context, account string) ([]map[strin
 // scriptPosition is the script view of one open order.
 func scriptPosition(od *ormo.InOutOrder) script.Position {
 	p := script.Position{ID: od.ID, Symbol: od.Symbol, Short: od.Short, Strategy: od.Strategy, EnterPrice: od.InitPrice,
-		Amount: od.HoldAmount(), EnterAt: od.EnterAt, Profit: od.Profit, Leverage: od.Leverage}
+		Amount: od.HoldAmount(), EnterAt: od.EnterAt, Profit: od.Profit, Leverage: od.Leverage,
+		SharedLot: od.GetInfoString("shared_lot")}
 	if od.Enter != nil && od.Enter.Filled > 0 {
 		rate := od.ProfitRate
 		p.ProfitRate = &rate

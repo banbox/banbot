@@ -121,7 +121,11 @@ type sink struct {
 	ids   []int64 // order ids returned for every submitted intent
 	// resolve, when set, makes the sink name the order of entry n later (signal.EntryResolver).
 	resolve map[int]int64
+	// protects is the answer of signal.Protector.
+	protects atomic.Bool
 }
+
+func (s *sink) Protects(signal.IntentCall) bool { return s.protects.Load() }
 
 func (s *sink) setResolve(n int, id int64) {
 	s.mu.Lock()

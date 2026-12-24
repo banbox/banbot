@@ -1,7 +1,6 @@
 package signal_test
 
 import (
-	"errors"
 	"os"
 	"path/filepath"
 	"testing"
@@ -176,4 +175,19 @@ func TestEventsCarryTheSharedLot(t *testing.T) {
 	t.Fatal(e.events())
 }
 
-var _ = errors.New
+// Q-014: on a real account without a pre-authorization the script's own positions are still closed and protected,
+// and nothing is opened.
+func TestProtectiveIntentsNeedNoPreAuthorization(t *testing.T) {
+	e := newEnv(t, func(e *env) { e.testEnv = signal.Env{Real: true} })
+	e.sink.protects.Store(true)
+	e.book.set(position(5, 0, 45000, 44000))
+	e.one("p", `function onTick(ctx){ ctx.enter({side:'long'}); ctx.setStop({orderId:5, price:44500}); ctx.exit({orderId:5}) }`, nil)
+	e.step(1000, 1)
+	got := e.sinkActions()
+	if len(got) != 2 || got[0] != script.ActionSetStop || got[1] != script.ActionExit {
+		t.Fatalf("%v %v", got, e.kinds())
+	}
+	if e.count(signal.EventBlocked) != 1 {
+		t.Fatal(e.kinds())
+	}
+}

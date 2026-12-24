@@ -29,7 +29,8 @@ func (r *Runner) env(act Activation) Env {
 // realMoney reports whether trading in env needs the operator's pre-authorization.
 func (r *Runner) realMoney(env Env) bool { return env.Real && !(r.opt.Managed && env.Testnet) }
 
-func (r *Runner) tradeAllowed(spec Spec) (bool, string) {
+// protective marks an exit or stop on the script's own positions (see Protector): it needs no pre-authorization.
+func (r *Runner) tradeAllowed(spec Spec, protective ...bool) (bool, string) {
 	env := r.env(spec.Act)
 	if !spec.Act.HasCap(script.CapTrade) {
 		return false, "trade capability not granted"
@@ -44,7 +45,9 @@ func (r *Runner) tradeAllowed(spec Spec) (bool, string) {
 	}
 	real := r.realMoney(env)
 	preAuthorized, summary := false, ""
-	if real {
+	if real && len(protective) > 0 && protective[0] {
+		preAuthorized, summary = true, "closes or protects the script's own position"
+	} else if real {
 		if r.opt.PreAuth == nil {
 			return false, "trade on a real account needs a pre-authorization rule (not wired)"
 		}
@@ -450,13 +453,17 @@ func (v *evaluation) submit(in script.Intent, pos *script.Position, key string, 
 		v.ok = false
 		return
 	}
-	if allowed, why := r.tradeAllowed(*spec); !allowed {
-		refused(why)
-		return
-	}
 	call := IntentCall{
 		Script: spec.ID, Hash: spec.Hash, Event: v.eventID(), Seq: v.seq, Symbol: in.Symbol, TimeFrame: v.j.tf,
 		Intent: in, Act: spec.Act, Env: r.env(spec.Act), Managed: r.opt.Managed,
+	}
+	protective := false
+	if p, ok := r.opt.Intents.(Protector); ok && in.Action != script.ActionEnter {
+		protective = p.Protects(call)
+	}
+	if allowed, why := r.tradeAllowed(*spec, protective); !allowed {
+		refused(why)
+		return
 	}
 	entry := in.Action == script.ActionEnter
 	undo, guard := func() {}, ""

@@ -99,6 +99,12 @@ type IntentResult struct {
 	SharedLots []string `json:"shared_lots,omitempty"`
 }
 
+// Protector is an IntentSink that knows which positions a script opened itself: exits and stop tightening on them
+// only reduce risk and need no pre-authorization.
+type Protector interface {
+	Protects(call IntentCall) bool
+}
+
 // EntryResolver is an IntentSink that can tell which order an entry command created, once it has one.
 type EntryResolver interface {
 	EntryOrder(call IntentCall) (orderID int64, sharedLot string, ok bool)

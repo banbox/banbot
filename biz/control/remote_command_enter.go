@@ -90,8 +90,7 @@ func (s *RemoteCommandService) runForceEnter(cmd RemoteCommand) (*RemoteCommandR
 		req.OrderType = core.OrderTypeLimit
 	}
 	if cmd.Idempotency != "" {
-		scope, _ := json.Marshal([]string{cmd.Source, cmd.commandPrincipal(), cmd.Account, cmd.Action, cmd.Idempotency})
-		req.CommandID = fmt.Sprintf("remote/%x", sha256.Sum256(scope))
+		req.CommandID = entryCommandID(cmd)
 	}
 	if cmd.Approval != nil {
 		req.CommandID = "approval/" + cmd.Approval.Id
@@ -149,6 +148,12 @@ func (s *RemoteCommandService) runEntryPause(cmd RemoteCommand) (*RemoteCommandR
 		return s.runApprovedMCPEntryPause(cmd)
 	}
 	return s.runTradingSwitch(cmd)
+}
+
+// entryCommandID is the order manager's id of the entry a remote command queues.
+func entryCommandID(cmd RemoteCommand) string {
+	scope, _ := json.Marshal([]string{cmd.Source, cmd.commandPrincipal(), cmd.Account, cmd.Action, cmd.Idempotency})
+	return fmt.Sprintf("remote/%x", sha256.Sum256(scope))
 }
 
 // commandOrders is an order manager that knows which order an entry command created.

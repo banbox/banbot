@@ -596,16 +596,9 @@ func (k scriptIntentSink) SubmitIntent(_ context.Context, c scriptsignal.IntentC
 	default:
 		return none, fmt.Errorf("unsupported intent %q", c.Intent.Action)
 	}
-	sc := &control.RemoteScript{
-		ID: c.Script, Hash: c.Hash, Carrier: c.Act.Carrier, MaxCost: c.Act.MaxCost, Event: c.Event, Seq: c.Seq,
-		Symbol: c.Symbol, Side: c.Intent.Side, Cost: c.Act.MaxCost, CommandID: c.CommandID(),
-		OrderID: c.Intent.OrderID, StopPrice: c.Intent.Price, Rule: c.Managed, MaxLeverage: c.Act.Limits.MaxLeverage,
-	}
-	if c.Intent.Action != script.ActionEnter {
-		sc.Tag = c.Intent.Tag
-	}
-	if err := applyIntentArgs(sc, c.Intent); err != nil {
-		return none, err
+	sc, serr := remoteScriptOf(c)
+	if serr != nil {
+		return none, serr
 	}
 	res, err := k.s.svc.Run(control.RemoteCommand{
 		Source: control.RemoteSourceScript, Actor: "script:" + c.Script, Principal: "script:" + c.Script,
@@ -615,12 +608,42 @@ func (k scriptIntentSink) SubmitIntent(_ context.Context, c scriptsignal.IntentC
 	out := scriptsignal.IntentResult{}
 	if res != nil {
 		out.Submitted, out.OrderIDs = res.Submitted || res.CloseNum > 0, res.OrderIDs
+		for _, id := range res.OrderIDs {
+			out.SharedLots = append(out.SharedLots, k.s.svc.SharedLot(k.s.accountForCommand(c.Act.Account), id))
+		}
 	}
 	if err != nil {
 		// The text goes into the rule's events and notices: code and message only, never the stack with server paths.
 		return out, errors.New(err.Short())
 	}
 	return out, nil
+}
+
+// remoteScriptOf is the command payload of an intent.
+func remoteScriptOf(c scriptsignal.IntentCall) (*control.RemoteScript, error) {
+	sc := &control.RemoteScript{
+		ID: c.Script, Hash: c.Hash, Carrier: c.Act.Carrier, MaxCost: c.Act.MaxCost, Event: c.Event, Seq: c.Seq,
+		Symbol: c.Symbol, Side: c.Intent.Side, Cost: c.Act.MaxCost, CommandID: c.CommandID(),
+		OrderID: c.Intent.OrderID, StopPrice: c.Intent.Price, Rule: c.Managed, MaxLeverage: c.Act.Limits.MaxLeverage,
+	}
+	if c.Intent.Action != script.ActionEnter {
+		sc.Tag = c.Intent.Tag
+	}
+	if err := applyIntentArgs(sc, c.Intent); err != nil {
+		return nil, err
+	}
+	return sc, nil
+}
+
+// Protects implements signal.Protector.
+func (k scriptIntentSink) Protects(c scriptsignal.IntentCall) bool {
+	sc, err := remoteScriptOf(c)
+	return err == nil && k.s.svc.ScriptProtects(k.s.accountForCommand(c.Act.Account), *sc)
+}
+
+// EntryOrder implements signal.EntryResolver.
+func (k scriptIntentSink) EntryOrder(c scriptsignal.IntentCall) (int64, string, bool) {
+	return k.s.svc.ScriptEntryOrder(k.s.accountForCommand(c.Act.Account), c.Script, c.CommandID())
 }
 
 // applyIntentArgs copies the arguments of an intent into the command. An argument that the live path cannot honour

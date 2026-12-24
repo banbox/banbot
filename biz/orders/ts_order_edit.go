@@ -48,7 +48,7 @@ func (m *TSOrderMgr) EditOrder(od *ormo.InOutOrder, action string) {
 	}
 	m.Mu.Lock()
 	m.started = true
-	err := m.editLocked(od, action)
+	err := m.editLocked(od, action, nil)
 	m.Mu.Unlock()
 	var skipped *errHubEditSkipped
 	switch {
@@ -69,7 +69,8 @@ func (m *TSOrderMgr) EditOrder(od *ormo.InOutOrder, action string) {
 	}
 }
 
-func (m *TSOrderMgr) editLocked(od *ormo.InOutOrder, action string) error {
+// editLocked freezes and submits one edit of od; sent, when set, receives the frozen command.
+func (m *TSOrderMgr) editLocked(od *ormo.InOutOrder, action string, sent func(*HubFrozenCommand)) error {
 	_, b, err := m.strategy(od.Strategy)
 	if err != nil {
 		return hubEditSkip(err)
@@ -194,6 +195,9 @@ func (m *TSOrderMgr) editLocked(od *ormo.InOutOrder, action string) error {
 	m.Journal.Commands[string(b.ID)+"/edit/"+command.ID] = frozen
 	if err = m.saveLocked(); err != nil {
 		return err
+	}
+	if sent != nil {
+		sent(frozen)
 	}
 	return m.submitLocked(frozen)
 }

@@ -176,8 +176,10 @@ func (r *guardRun) journal() string {
 
 const (
 	setStopEvent = "stop guard: set_stop"
-	noStopEvent  = "no stop could be set on the order, closing it"
-	beyondEvent  = "the price is beyond the stop and the order is still open, closing it"
+	// a stop the owner does not hold is reported as failed, never as moved
+	lostStopEvent = "stop guard: set_stop failed: "
+	noStopEvent   = "no stop could be set on the order, closing it"
+	beyondEvent   = "the price is beyond the stop and the order is still open, closing it"
 )
 
 // Without faults the order's own stop closes it and the guard stays quiet: what the fault runs below observe is
@@ -201,7 +203,10 @@ func TestStopGuardClosesAnOrderThatCannotHoldAStop(t *testing.T) {
 		wait(noStopEvent, 60*time.Second)
 		r.waitHeld(false, 20*time.Second)
 		before, _, _ := strings.Cut(r.journal(), noStopEvent)
-		if got := strings.Count(before, `"message":"`+setStopEvent+`"`); got != 3 {
+		if got := strings.Count(before, `"message":"`+setStopEvent+`"`); got != 0 {
+			t.Fatalf("a lost stop was reported as set %d times:\n%s", got, r.journal())
+		}
+		if got := strings.Count(before, `"message":"`+lostStopEvent); got != 3 {
 			t.Fatalf("stop set %d times before closing, want 3:\n%s", got, r.journal())
 		}
 	})

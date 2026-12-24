@@ -576,6 +576,15 @@ CREATE TABLE IF NOT EXISTS script_preauth_usage (
     cnt INTEGER NOT NULL DEFAULT 0,
     PRIMARY KEY (rule_id, day)
 );
+CREATE TABLE IF NOT EXISTS script_orders (
+    account TEXT NOT NULL,
+    script TEXT NOT NULL,
+    command_id TEXT NOT NULL,
+    order_id INTEGER NOT NULL DEFAULT 0,
+    created_at INTEGER NOT NULL,
+    PRIMARY KEY (account, command_id)
+);
+CREATE INDEX IF NOT EXISTS script_orders_owner ON script_orders (account, script);
 `
 
 func openScriptPreAuthStore(dataDir string) (*scriptPreAuthStore, error) {
