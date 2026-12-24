@@ -23,6 +23,7 @@ import (
 	"github.com/banbox/banbot/execution/venue"
 	exgmarket "github.com/banbox/banbot/exg/market"
 
+	"github.com/banbox/banbot/internal/botlease"
 	"github.com/banbox/banbot/internal/goroutine"
 	"github.com/banbox/banbot/internal/lifecycle"
 	"github.com/banbox/banbot/market/rule"
@@ -393,7 +394,7 @@ func (s *hubSession) openHubAccount(ctx context.Context, root, leaseDir string, 
 		return nil, err
 	}
 	var adapter ledger.ExecutionAdapter
-	options := account.SharedExecutionOptions{AuthoritativeSnapshot: true, TakeoverStrategy: c.Takeover}
+	options := account.SharedExecutionOptions{AuthoritativeSnapshot: true, TakeoverStrategy: c.Takeover, Lease: botlease.Process()}
 	directory := hubAccountDirectory(root, request.Account)
 	if mkdirErr := os.MkdirAll(directory, 0700); mkdirErr != nil {
 		return nil, mkdirErr

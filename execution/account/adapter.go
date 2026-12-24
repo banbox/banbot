@@ -9,6 +9,9 @@ import (
 
 	"github.com/banbox/banbot/execution/ledger"
 	"github.com/banbox/banbot/execution/store"
+	"github.com/banbox/banbot/internal/botlease"
+	"github.com/banbox/banexg/log"
+	"go.uber.org/zap"
 )
 
 type OwnerExecutor struct {
@@ -23,6 +26,8 @@ type OwnerExecutor struct {
 	Guard *SubmitGuard
 	// Gate is the in-memory entry-gate state of the account (entry_gate.go); nil reads the store.
 	Gate *gateCache
+	// Lease is the placement lease of the bot this account trades for (lease.go); nil applies none.
+	Lease *botlease.Guard
 }
 
 func (e *OwnerExecutor) local(call func(context.Context) error) error {
@@ -88,6 +93,9 @@ func (e *OwnerExecutor) sendPreflight(ctx context.Context, id string, nowMS int6
 		return err
 	}
 	if preview.State == ledger.OrderPrepared {
+		if err := e.leaseRefusal(preview.Intent); err != nil {
+			return err
+		}
 		// the order-rate guard counts every first send; a halted account sends nothing
 		if err := e.Guard.AdmitNow(); err != nil {
 			return err
@@ -256,6 +264,11 @@ func (e *OwnerExecutor) MarkUncertain(ctx context.Context, id string, ev ledger.
 func (e *OwnerExecutor) submitWithPolicy(ctx context.Context, order ledger.StoredOrder) (ledger.SubmitReceipt, error) {
 	var spent time.Duration
 	for sends := 1; ; sends++ {
+		// the one place an order reaches a venue: the lease is judged again before every send, resends included
+		if err := e.leaseRefusal(order.Intent); err != nil {
+			log.Warn("execution: order not sent", zap.String("order", order.Intent.ID), zap.Error(err))
+			return ledger.SubmitReceipt{Rejected: true, Reason: RejectEntriesClosed}, nil
+		}
 		receipt, err := e.Adapter.Submit(ctx, order.Intent, order.ClientID)
 		var throttled *SubmitThrottled
 		if err == nil || !errors.As(err, &throttled) {
@@ -532,6 +545,10 @@ func (e *OwnerExecutor) ApplyTrades(reports []ledger.FillReport) error {
 
 func (e *OwnerExecutor) Cancel(id string, nowMS int64) error {
 	return e.local(func(ctx context.Context) error {
+		// a superseded process sends nothing, cancels included: the orders belong to the current placement
+		if e.Lease.Superseded() {
+			return botlease.ErrSuperseded
+		}
 		var order ledger.StoredOrder
 		err := e.Store.Commit(ctx, func(tx *store.StoreTxn) error {
 			var err error

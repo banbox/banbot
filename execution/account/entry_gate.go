@@ -82,7 +82,7 @@ func (e *OwnerExecutor) EntriesOpen(now int64) (open, ok bool) {
 	if op == nil || pause == nil {
 		return false, false
 	}
-	if op.Closed || pause.untilMS > now || e.Guard != nil && e.Guard.State().Halted {
+	if op.Closed || pause.untilMS > now || e.Guard != nil && e.Guard.State().Halted || !e.Lease.EntriesAllowed() {
 		return false, true
 	}
 	return true, true
@@ -91,6 +91,17 @@ func (e *OwnerExecutor) EntriesOpen(now int64) (open, ok bool) {
 // EntryGate merges every reason the account's entries are closed at now: the operator closure, the loss-stop
 // pause (loss_stop / maintenance_margin) and the order-rate halt. It reads the cache when loaded, else the store.
 func (e *OwnerExecutor) EntryGate(ctx context.Context, now int64) (store.EntryGateStatus, error) {
+	status, err := e.storedEntryGate(ctx, now)
+	if err != nil || e.Lease.EntriesAllowed() {
+		return status, err
+	}
+	status.Open = false
+	status.Reasons = append(status.Reasons, store.EntryGateReason{Code: store.GateLeaseExpired})
+	return status, nil
+}
+
+// storedEntryGate is the entry gate without the lease, which has no stored state.
+func (e *OwnerExecutor) storedEntryGate(ctx context.Context, now int64) (store.EntryGateStatus, error) {
 	var halt store.OrderHalt
 	if e.Guard != nil {
 		halt = e.Guard.State()
@@ -228,6 +239,9 @@ func clampEntries(request ledger.CombinedRebalance, snapshot ledger.AccountSnaps
 // entryGateClosedNow reports whether new entries are closed at the plan's decision time (any reason except the
 // order-rate halt, which stops every send before a plan is prepared).
 func (e *OwnerExecutor) entryGateClosedNow(ctx context.Context, decisionMS int64) (bool, error) {
+	if !e.Lease.EntriesAllowed() {
+		return true, nil
+	}
 	if e.Gate != nil {
 		if op, pause := e.Gate.op.Load(), e.Gate.pause.Load(); op != nil && pause != nil {
 			return op.Closed || pause.untilMS > decisionMS, nil

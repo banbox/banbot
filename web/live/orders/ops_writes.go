@@ -14,6 +14,7 @@ import (
 	"github.com/banbox/banbot/core"
 	exgmarket "github.com/banbox/banbot/exg/market"
 	exgvenue "github.com/banbox/banbot/exg/venue"
+	"github.com/banbox/banbot/internal/botlease"
 	"github.com/banbox/banbot/marketstate"
 	"github.com/banbox/banbot/pkg/textx"
 	"github.com/banbox/banbot/web/live/common"
@@ -203,6 +204,9 @@ func (h *Orders) closeExchangePosition(ctx context.Context, acc string, in close
 		Confirmed:   true,
 		ExitTag:     core.ExitTagUserExit,
 		ExecClose: func() (int, int, *errs.Error) {
+			if botlease.Process().Superseded() {
+				return 0, 0, errs.New(core.ErrBadConfig, botlease.ErrSuperseded)
+			}
 			var reqs []closePositionIn
 			trader, capErr := exgvenue.Require[banexg.OrderTrader](exchange)
 			if capErr != nil {

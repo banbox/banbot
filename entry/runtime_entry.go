@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/banbox/banbot/biz"
@@ -38,6 +39,8 @@ import (
 )
 
 type explicitEntrySession struct {
+	// started: a robot of the run reached its trading loop (live_supervise.go).
+	started atomic.Bool
 	// root is the process owner the session belongs to; a session built without one gets a Root of its own
 	// (sessionRoot).
 	root        *Root

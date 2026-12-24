@@ -150,6 +150,7 @@ var factor/core.ErrSnapshotIncomplete internal
 var factor/research.ErrBadRunManifest internal
 var factor/research.ErrNoRunManifest internal
 var factor/runner.errLiveHistoryIC internal
+var internal/botlease.ErrSuperseded lease_superseded
 var internal/defs.ErrUnregisteredDefinition internal
 var internal/fsroot.ErrEscape invalid_path
 var internal/registry.ErrFrozen internal

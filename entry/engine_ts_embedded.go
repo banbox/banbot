@@ -26,6 +26,7 @@ import (
 	"github.com/banbox/banbot/execution/venue"
 	venuepkg "github.com/banbox/banbot/execution/venue"
 	"github.com/banbox/banbot/factor/runner"
+	"github.com/banbox/banbot/internal/botlease"
 	"github.com/banbox/banbot/internal/lifecycle"
 	runtimepkg "github.com/banbox/banbot/runtime"
 )
@@ -249,6 +250,7 @@ func (s *explicitEntrySession) runTimeSeriesExecutionAccount(ctx context.Context
 		return err
 	}
 	defer journal.BeginStop()
+	s.markStarted()
 	return unmanagedPositions(handle.Runtime, c.AccountID, waitTimeSeriesEmbedded(ctx, handle.Runtime, account, installation, reports, c.AccountID))
 }
 
@@ -340,7 +342,7 @@ func (s *explicitEntrySession) assembleTimeSeriesExecution(ctx context.Context, 
 	if err != nil {
 		return nil, err
 	}
-	options := exacct.SharedExecutionOptions{StorePath: c.Execution.StorePath, SenderLeaseDir: c.Execution.SenderLeaseDir, Adapter: asm.adapter, AuthoritativeSnapshot: true, Instruments: ruleBoundUnits(plan.units), SubmitGuard: orders.SubmitGuardOf(cfg), EntryGate: orders.EntryGateOf(cfg)}
+	options := exacct.SharedExecutionOptions{StorePath: c.Execution.StorePath, SenderLeaseDir: c.Execution.SenderLeaseDir, Adapter: asm.adapter, AuthoritativeSnapshot: true, Instruments: ruleBoundUnits(plan.units), SubmitGuard: orders.SubmitGuardOf(cfg), EntryGate: orders.EntryGateOf(cfg), Lease: botlease.Process()}
 	if options.TakeoverStrategy, err = executionTakeoverOwner(cfg, &asm.bridge); err != nil {
 		return nil, err
 	}

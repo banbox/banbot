@@ -18,6 +18,7 @@ import (
 	"github.com/banbox/banbot/execution/ledger"
 	storepkg "github.com/banbox/banbot/execution/store"
 	exgvenue "github.com/banbox/banbot/exg/venue"
+	"github.com/banbox/banbot/internal/botlease"
 	"github.com/banbox/banbot/internal/goroutine"
 	"github.com/banbox/banbot/market/rule"
 	"github.com/banbox/banexg"
@@ -254,6 +255,9 @@ func (a *BanexgAdapter) resolveLeverageDeclarations() (declared, leverageDeclare
 func (a *BanexgAdapter) Bound() bool { return a != nil }
 
 func (a *BanexgAdapter) ApplyLeverage(ctx context.Context) error {
+	if botlease.Process().Superseded() {
+		return botlease.ErrSuperseded
+	}
 	if a.leveraged.Load() {
 		return nil
 	}

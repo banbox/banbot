@@ -46,6 +46,8 @@ func (m *TSOrderMgr) EditOrder(od *ormo.InOutOrder, action string) {
 	if od == nil {
 		return
 	}
+	key := fmt.Sprintf("%d/%s", od.ID, action)
+	revision := m.edits.next(key)
 	m.Mu.Lock()
 	m.started = true
 	err := m.editLocked(od, action, nil)
@@ -56,6 +58,10 @@ func (m *TSOrderMgr) EditOrder(od *ormo.InOutOrder, action string) {
 		return
 	case errors.As(err, &skipped):
 		m.Deps.Logger().Warn("hub order edit not applied", zap.Int64("order_id", od.ID), zap.String("action", action), zap.Error(skipped.err))
+		if m.degraded(skipped.err) {
+			// taken before the poll below overwrites od with what the owner holds
+			m.retryEdit(editSnapshot(od), action, key, revision, skipped.err)
+		}
 		// A closed lot is refreshed by the projection; a failed poll is fatal as always.
 		err = m.Poll(false)
 	case errors.Is(err, errHubEditUnconfirmed):

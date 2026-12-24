@@ -30,6 +30,7 @@ import (
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/entry"
+	"github.com/banbox/banbot/internal/botlease"
 	"github.com/banbox/banbot/internal/goroutine"
 	_ "github.com/banbox/banbot/strat/examples" // registers the built-in example strategies (group "examples")
 	"github.com/banbox/banbot/web"
@@ -98,6 +99,9 @@ func (a *App) RunCmd() {
 			code = cmdkit.WriteFatalJSON(os.Stderr, err)
 		} else {
 			writeCommandError(os.Stderr, err)
+			if errors.Is(err, botlease.ErrSuperseded) {
+				code = cmdkit.ExitConfig
+			}
 		}
 		a.root.StopAndWaitProcesses()
 		os.Exit(code)

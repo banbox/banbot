@@ -86,6 +86,15 @@ func (h *Hub) ScopeRecovery(accounts []string) {
 }
 
 // readHubRecoveryFile decodes and validates the registry file: every record is waiting for authentication.
+// ReadRecoveryRegistry reads the accounts a Hub of this data directory has registered; none when no file exists.
+func ReadRecoveryRegistry(path string) ([]HubRecoveryStatus, error) {
+	records, err := readHubRecoveryFile(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	return records, err
+}
+
 func readHubRecoveryFile(path string) ([]HubRecoveryStatus, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {

@@ -79,6 +79,7 @@ func (s *explicitEntrySession) runTimeSeriesHubAccount(ctx context.Context, snap
 	}
 	defer func() { installation.Stop(); result = errors.Join(result, installation.Join()) }()
 	defer journal.BeginStop()
+	s.markStarted()
 	return unmanagedPositions(handle.Runtime, c.AccountID, waitTimeSeriesHub(ctx, handle.Runtime, installation, c.AccountID))
 }
 

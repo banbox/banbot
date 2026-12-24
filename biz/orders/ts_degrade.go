@@ -4,6 +4,7 @@ import (
 	"time"
 
 	exacct "github.com/banbox/banbot/execution/account"
+	"github.com/banbox/banbot/internal/botstatus"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/strat"
 	"go.uber.org/zap"
@@ -69,6 +70,7 @@ func (o *hubOutage) failed(logger *zap.Logger, warning string, err error) {
 		o.since = time.Now()
 	case !o.alarmed && time.Since(o.since) >= hubOutageAlarm:
 		o.alarmed = true
+		botstatus.Set(botstatus.HubDegraded, "reads", "degraded: account data cannot be read; new entries are refused")
 		logger.Error("hub reads keep failing: orders and positions shown by this robot are stale, new entries are refused",
 			zap.Duration("for", time.Since(o.since)), zap.Error(err))
 	}
@@ -77,6 +79,7 @@ func (o *hubOutage) failed(logger *zap.Logger, warning string, err error) {
 func (o *hubOutage) recovered(logger *zap.Logger) {
 	if !o.since.IsZero() {
 		logger.Info("hub reads recovered", zap.Duration("after", time.Since(o.since)))
+		botstatus.Clear(botstatus.HubDegraded, "reads")
 		*o = hubOutage{}
 	}
 }

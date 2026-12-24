@@ -19,6 +19,7 @@ import (
 	accountpkg "github.com/banbox/banbot/execution/account"
 	"github.com/banbox/banbot/execution/ledger"
 	"github.com/banbox/banbot/execution/store"
+	"github.com/banbox/banbot/internal/botlease"
 
 	"github.com/banbox/banbot/internal/goroutine"
 	"github.com/banbox/banbot/internal/lifecycle"
@@ -248,6 +249,9 @@ func (c *HubClient) Snapshot(ctx context.Context, account ledger.AccountKey) (le
 }
 
 func (c *HubClient) RebalanceStrategy(ctx context.Context, account ledger.AccountKey, request accountpkg.StrategyRebalance, nowMS int64) error {
+	if botlease.Process().Superseded() {
+		return botlease.ErrSuperseded
+	}
 	_, err := CallHub(ctx, c, RouteRebalance, hubRebalanceReq{account, request, nowMS})
 	return err
 }
@@ -278,6 +282,16 @@ func (c *HubClient) ObservePendingFeed(ctx context.Context, account ledger.Accou
 }
 
 func (c *HubClient) ApplyPendingCommand(ctx context.Context, account ledger.AccountKey, command accountpkg.PendingCommand) (int64, error) {
+	// the owner of the account enforces the lease of the process that hosts it; an external Hub has none of the
+	// robot's, so the robot refuses its own entries too
+	switch botlease.Process().Check().State {
+	case botlease.Superseded:
+		return 0, botlease.ErrSuperseded
+	case botlease.Expired:
+		if command.Action == accountpkg.PendingCreate {
+			return 0, ledger.RejectedAt(accountpkg.RejectEntriesClosed, "execution: "+botlease.PausedText+" (lease_expired)", ledger.RejectionScope{Strategy: command.Strategy, Lot: command.Lot, Kind: ledger.EntryIntent})
+		}
+	}
 	return CallHub(ctx, c, RoutePendingCommand, HubAccountCmd[accountpkg.PendingCommand]{account, command})
 }
 
@@ -286,6 +300,9 @@ func (c *HubClient) PendingOrders(ctx context.Context, account ledger.AccountKey
 }
 
 func (c *HubClient) ApplyTimeSeriesExit(ctx context.Context, account ledger.AccountKey, command accountpkg.TimeSeriesExitCommand) ([]accountpkg.TimeSeriesExitResult, error) {
+	if botlease.Process().Superseded() {
+		return nil, botlease.ErrSuperseded
+	}
 	return CallHub(ctx, c, RouteTSExit, HubAccountCmd[accountpkg.TimeSeriesExitCommand]{account, command})
 }
 

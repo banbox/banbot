@@ -26,6 +26,7 @@ import (
 	"github.com/banbox/banbot/execution/venue"
 	faccount "github.com/banbox/banbot/factor/account"
 	"github.com/banbox/banbot/factor/runner"
+	"github.com/banbox/banbot/internal/botlease"
 	"github.com/banbox/banbot/internal/lifecycle"
 	runtimepkg "github.com/banbox/banbot/runtime"
 )
@@ -221,7 +222,7 @@ func (s *explicitEntrySession) assembleFactorLive(ctx context.Context, snapshot 
 		return nil, err
 	}
 	asm.cfg = s.liveAccountConfig(snapshot, plan.c.AccountID)
-	opts := exacct.SharedExecutionOptions{StorePath: e.StorePath, SenderLeaseDir: e.SenderLeaseDir, Adapter: asm.adapter, AuthoritativeSnapshot: true, Instruments: ruleBoundUnits(plan.units), SubmitGuard: orders.SubmitGuardOf(asm.cfg), EntryGate: orders.EntryGateOf(asm.cfg)}
+	opts := exacct.SharedExecutionOptions{StorePath: e.StorePath, SenderLeaseDir: e.SenderLeaseDir, Adapter: asm.adapter, AuthoritativeSnapshot: true, Instruments: ruleBoundUnits(plan.units), SubmitGuard: orders.SubmitGuardOf(asm.cfg), EntryGate: orders.EntryGateOf(asm.cfg), Lease: botlease.Process()}
 	if binding.TS != nil {
 		if asm.bridge, err = asm.tsBridge(binding, plan); err != nil {
 			return nil, err
@@ -455,6 +456,7 @@ func runEmbeddedFactorEngines(ctx context.Context, launcher *Launcher, handle *L
 	launcher.StartCrons(handle, provider, tsSubscriptions(binding))
 	streamErrors := sourceOwner.Errors()
 	var result error
+	launcher.Session.markStarted()
 	// Only a time-series order manager can stop the runtime by itself.
 	var runtimeDone <-chan struct{}
 	if asm.hubBridge != nil {
@@ -482,6 +484,7 @@ func runEmbeddedFactorEngines(ctx context.Context, launcher *Launcher, handle *L
 	provider.Join()
 	sourceOwner.Stop()
 	result = errors.Join(result, sourceOwner.Join())
+	result = unmanagedLots(ctx, rt, plan.c.AccountID, account.Snapshot, result)
 	// Source Join retains producer failures even when provider shutdown wins
 	// the select. Complete owned source/report lifecycles before draining causes.
 	rt.Shutdown()

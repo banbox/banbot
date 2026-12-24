@@ -1,5 +1,6 @@
 # time.Now() call sites. Allowed only for wall-clock concerns; business time uses btime.ClockState.
 # Format: <file> <count>  # reason (why wall-clock is correct, or 'pending cleanup')
+internal/botlease/lease.go 2  # the lease of a live process is wall-clock and monotonic real time (written by the hosting worker), never strategy time
 pkg/banio/wire.go 1  # rate limit of the drop warning log (5s window); a log throttle, not business time
 biz/account/wallet.go 3  # exchange balance-sync staleness (SyncMS stamp and its max-age check) of a real account; simulated accounts have no venue fetch, so no backtest time is read
 biz/orders/ts_committer.go 1  # journalCommitter.now: the live/dry-run journal committer stamps commands with wall-clock time; replayCommitter uses the simulated clock

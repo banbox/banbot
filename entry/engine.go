@@ -12,6 +12,7 @@ import (
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/execution/hub"
 	"github.com/banbox/banbot/factor/runner"
+	"github.com/banbox/banbot/internal/botlease"
 	"github.com/banbox/banbot/internal/registry"
 	runtimepkg "github.com/banbox/banbot/runtime"
 	"github.com/banbox/banexg/errs"
@@ -111,6 +112,8 @@ type LiveEnv struct {
 	closers      []func() error
 	clients      []*hub.HubClient
 	state        map[string]any
+	// lease is the placement lease of the run; nil is botlease.Process() (tests set it).
+	lease *botlease.Guard
 }
 
 // SetState stores the engine's private per-run state.

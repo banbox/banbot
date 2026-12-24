@@ -265,6 +265,7 @@ func (w *reportWorker) run() {
 
 // onTick returns false when the worker must end.
 func (w *reportWorker) onTick() bool {
+	w.enforceLease()
 	if w.outage.Paused() {
 		return true
 	}

@@ -3,6 +3,8 @@ package orders
 import (
 	"cmp"
 	exacct "github.com/banbox/banbot/execution/account"
+	"github.com/banbox/banbot/internal/botstatus"
+	"strconv"
 
 	"github.com/banbox/banbot/strat/engine"
 
@@ -130,6 +132,7 @@ type TSOrderMgr struct {
 	infoMu     sync.Mutex
 	infoStage  map[int64]map[string]hubInfoWrite
 	infoWarned map[string]bool
+	edits      editRevisions // gives a retried edit way to a newer one (ts_edit_retry.go)
 	lastError  error
 	started    bool
 	Ctx        context.Context
@@ -637,6 +640,9 @@ func (m *TSOrderMgr) finishSendLocked(command *HubFrozenCommand, results []exacc
 		if refused || command.Attempts >= hubEditAttempts {
 			m.finishCommandLocked(command, true)
 			m.Deps.Logger().Warn("hub edit dropped", zap.String("action", string(command.Pending.Action)), zap.String("reason", code), zap.Int("attempts", command.Attempts), zap.Int64("order_id", command.OrderID), zap.String("lot", string(command.Pending.Lot)), zap.Error(err))
+			if command.Pending.Action == exacct.PendingSetProtections {
+				m.editFailed(command.OrderID, ormo.OdInfoStopLoss, err)
+			}
 			if saveErr := m.saveLocked(); saveErr != nil {
 				return saveErr
 			}
@@ -651,6 +657,9 @@ func (m *TSOrderMgr) finishSendLocked(command *HubFrozenCommand, results []exacc
 		return err
 	}
 	m.finishCommandLocked(command, false)
+	if command.Pending != nil && command.Pending.Action == exacct.PendingSetProtections {
+		botstatus.Clear(botstatus.StopEditFailed, strconv.FormatInt(command.OrderID, 10))
+	}
 	return m.saveLocked()
 }
 
@@ -667,17 +676,28 @@ func hubRetryable(err error) bool {
 // succeeds, fails permanently or the manager stops. Skipped when once is set.
 func (m *TSOrderMgr) retryHub(what string, once bool, op func() error) error {
 	delay := HubRetryBase
+	var waited time.Duration
+	alarmed := false
 	for attempt := 1; ; attempt++ {
 		err := op()
 		if err == nil || once || !hubRetryable(err) || m.Ctx.Err() != nil || m.committer().capabilities().FailFast {
+			if alarmed && err == nil {
+				botstatus.Clear(botstatus.HubDegraded, what)
+			}
 			return err
 		}
 		m.Deps.Logger().Warn("hub operation failed, retrying", zap.String("op", what), zap.Int("attempt", attempt), zap.Duration("wait", delay), zap.Error(err))
+		if !alarmed && waited >= hubOutageAlarm {
+			alarmed = true
+			m.Deps.Logger().Error("hub operation keeps failing", zap.String("op", what), zap.Duration("waited", waited), zap.Error(err))
+			botstatus.Set(botstatus.HubDegraded, what, "degraded: the order owner keeps failing ("+what+"); orders wait until it answers")
+		}
 		select {
 		case <-m.Ctx.Done():
 			return err
 		case <-time.After(delay):
 		}
+		waited += delay
 		delay = min(delay*2, 30*time.Second)
 	}
 }

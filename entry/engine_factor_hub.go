@@ -40,7 +40,10 @@ func (s *explicitEntrySession) runFactorHubAccount(ctx context.Context, snapshot
 		return err
 	}
 	defer handle.Shutdown()
-	return runFactorHubEngines(ctx, launcher, handle, configs, &binding, client, journal, out, robot.Options.Config, c.AccountID)
+	err = runFactorHubEngines(ctx, launcher, handle, configs, &binding, client, journal, out, robot.Options.Config, c.AccountID)
+	return unmanagedLots(ctx, handle.Runtime, c.AccountID, func(read context.Context) (ledger.AccountSnapshot, error) {
+		return client.Snapshot(read, binding.Account)
+	}, err)
 }
 
 // factorHubRobot assembles the launch of a Hub factor robot. Robot runtimes own public inputs and computation
@@ -170,6 +173,7 @@ func runFactorHubEngines(ctx context.Context, launcher *Launcher, handle *LiveHa
 	}
 	launcher.StartCrons(handle, provider, tsSubscriptions(binding))
 	defer journal.BeginStop()
+	launcher.Session.markStarted()
 	select {
 	case <-ctx.Done():
 		return ctx.Err()

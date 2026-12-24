@@ -13,6 +13,7 @@ import (
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/execution/account"
 	"github.com/banbox/banbot/execution/ledger"
+	"github.com/banbox/banbot/internal/botlease"
 	"github.com/banbox/banbot/internal/fsroot"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/qdbx"
@@ -67,6 +68,8 @@ var FatalCodes = map[string]int{
 	"auth_failed": ExitAuth,
 	"liquidation": ExitTrading, "low_funds": ExitTrading, "low_amount": ExitTrading, "exchange_not_ready": ExitTrading,
 	"order_rejected": ExitTrading,
+	// another process owns the bot now (internal/botlease): a restart would only find the same
+	"lease_superseded": ExitConfig,
 	// a declaration that differs from what the account is registered with and that the rules refuse (detail = the
 	// rule code, field = the registration field of the first refused change)
 	"registration_change_refused": ExitConfig,
@@ -195,6 +198,9 @@ func typedCode(err error) (code, detail string) {
 // usage error, database kind, typed config issue, banexg/core error code, typed error without a code,
 // cancellation, otherwise internal. A run-plan refusal (config.RunPlanError) carries its rule in Detail.
 func ClassifyError(err error) (FatalError, int) {
+	if errors.Is(err, botlease.ErrSuperseded) {
+		return FatalError{SchemaVersion: FatalSchemaVersion, Code: "lease_superseded", Message: botlease.ErrSuperseded.Error()}, ExitConfig
+	}
 	var unmanaged *account.UnmanagedPositionsError
 	if errors.As(err, &unmanaged) {
 		// the cause keeps its own class; the report says that positions are left unwatched

@@ -15,6 +15,7 @@ import (
 	"github.com/banbox/banbot/execution/dnum"
 	"github.com/banbox/banbot/execution/ledger"
 	storepkg "github.com/banbox/banbot/execution/store"
+	"github.com/banbox/banbot/internal/botlease"
 	"github.com/banbox/banexg/log"
 	"go.uber.org/zap"
 )
@@ -48,6 +49,8 @@ type SharedExecutionOptions struct {
 	EntryGate *bool
 	// Timing is the report worker cadence (zero fields = defaults); not part of the borrower identity.
 	Timing ExecutionTiming
+	// Lease fences the sends of a live bot's account (lease.go); nil applies none.
+	Lease *botlease.Guard `json:"-"`
 }
 
 func (o SharedExecutionOptions) Validate() error {
@@ -169,7 +172,7 @@ func NewSharedAccount(owner *AccountHandle, opts SharedExecutionOptions) (*Share
 	ctx, cancel := context.WithCancel(context.Background())
 	guard := NewSubmitGuard(opts.SubmitGuard)
 	guard.Clock = opts.Timing.Clock
-	account := &SharedAccount{Ctx: ctx, cancel: cancel, Owner: owner, AccountStore: store, env: env, Guard: guard, Executor: &OwnerExecutor{Handle: owner, Token: owner.Token(), Store: store, Adapter: opts.Adapter, Guard: guard, Gate: &gateCache{}}, Opts: opts}
+	account := &SharedAccount{Ctx: ctx, cancel: cancel, Owner: owner, AccountStore: store, env: env, Guard: guard, Executor: &OwnerExecutor{Handle: owner, Token: owner.Token(), Store: store, Adapter: opts.Adapter, Guard: guard, Gate: &gateCache{}, Lease: opts.Lease}, Opts: opts}
 	// the halted state of the order-rate guard is stored: a restart keeps the account halted until it is reset
 	if err := account.BindOrderHalt(ctx); err != nil {
 		cancel()
@@ -782,14 +785,14 @@ func (s *SharedAccount) sendPreparedRebalance(prepared PreparedRebalance, nowMS 
 		}
 		if err := s.executorFor(ctx).Send(id, s.sendTime(max(nowMS, prepared.Plan.DecisionMS))); err != nil {
 			var halted *ledger.RejectedError
-			if errors.As(err, &halted) && halted.Code == RejectOrderHalted {
-				// the order-rate guard tripped on this order: it is never sent, the entry/exit that planned it ends
+			if errors.As(err, &halted) && (halted.Code == RejectOrderHalted || halted.Code == RejectEntriesClosed) {
+				// the lease of the bot ran out (lease.go), or the order-rate guard tripped on this order: it is never sent, the entry/exit that planned it ends
 				// with a typed rejection instead of being planned again (the guard says so, loudly)
 				if cancelErr := s.executorFor(ctx).Cancel(id, s.sendTime(max(nowMS, prepared.Plan.DecisionMS))); cancelErr != nil {
 					return errors.Join(err, cancelErr)
 				}
 				if unsent, readErr := s.AccountStore.Order(settled, id); readErr == nil {
-					refused = append(refused, refusedOrder{order: unsent, code: RejectOrderHalted})
+					refused = append(refused, refusedOrder{order: unsent, code: halted.Code})
 				}
 				continue
 			}

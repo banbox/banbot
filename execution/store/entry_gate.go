@@ -14,6 +14,7 @@ import (
 //	loss_stop            the loss circuit breaker paused entries (LossStopStatus, time limited)
 //	maintenance_margin   a paper account fell below the maintenance margin of its positions (LossStopStatus, 10 min)
 //	order_rate_halt      the order-rate guard tripped (OrderHalt: nothing is sent, entries included)
+//	lease_expired        the placement lease of a live bot is not valid (internal/botlease)
 //
 // Only the operator reason has a record of its own; the others are read from the state that owns them, so a
 // restart restores every reason without a second copy. SharedAccount.EntryGateStatus merges them; the owner
@@ -28,6 +29,7 @@ const (
 	GateLossStop          = "loss_stop"
 	GateMaintenanceMargin = "maintenance_margin"
 	GateOrderRateHalt     = "order_rate_halt"
+	GateLeaseExpired      = "lease_expired"
 )
 
 // EntryGateRecord is the stored operator closure. Opening stores Closed=false with the time and operator, which

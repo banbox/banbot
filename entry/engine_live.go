@@ -41,7 +41,7 @@ func runTrade(ctx context.Context, opts RunOptions, spec *config.Spec, startup r
 	if err != nil {
 		return err
 	}
-	return runLive(ctx, &LiveEnv{Options: opts, Spec: spec, Plan: plan, Provider: options.Provider, Out: options.Out, Startup: startup, engine: engine, configs: options.Configs})
+	return runSupervised(ctx, &LiveEnv{Options: opts, Spec: spec, Plan: plan, Provider: options.Provider, Out: options.Out, Startup: startup, engine: engine, configs: options.Configs}, runLive)
 }
 
 func runLive(ctx context.Context, env *LiveEnv) (result error) {
@@ -255,5 +255,5 @@ func runLiveEngine(ctx context.Context, opts RunOptions, spec *config.Spec, engi
 	if err != nil {
 		return err
 	}
-	return runLive(ctx, &LiveEnv{Options: opts, Spec: spec, Plan: plan, Provider: options.Provider, Out: options.Out, Startup: startup, engine: engine, configs: options.Configs})
+	return runSupervised(ctx, &LiveEnv{Options: opts, Spec: spec, Plan: plan, Provider: options.Provider, Out: options.Out, Startup: startup, engine: engine, configs: options.Configs}, runLive)
 }

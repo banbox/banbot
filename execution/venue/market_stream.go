@@ -212,7 +212,7 @@ func (r *marketRun) start(instruments []ledger.Instrument, validate, activate fu
 		switch {
 		case watchErr != nil:
 			// a public subscription: its failure text carries no credential
-			return fmt.Errorf("execution: account depth subscription unavailable: %s", watchErr.Short())
+			return &quoteSourceError{msg: "execution: account depth subscription unavailable: " + watchErr.Short(), cause: watchErr}
 		case updates == nil:
 			return errors.New("execution: account depth subscription unavailable")
 		}

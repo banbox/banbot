@@ -73,9 +73,16 @@ dnum ← ledger ← store ← account ← {hub, venue}        sim、testkit（�
 
 实现要点：`OwnerExecutor.Send` 对 Prepared 订单先过 `SubmitGuard.admit`（滑动窗口速率保护，跳闸后状态 `OrderHalt` 在拒绝触发订单前经 `OnTrip` 写入账户存储，见下“熔断持久化”），再 `submitWithPolicy`（限流重试同一 client id）。订单以 `Rejected` 结束时，`sendPreparedRebalance` 收集被拒订单，`endRefusedPending`（`account/pending_refusal.go`）在同一事务中终结对应 pending 入场/退出（保护性退出走 `ProtectionRefusals/ProtectionRetryAtMS` 的有界保持）并提交 `StrategyAcceptedEvent{Rejected: code}`；机器人侧 `biz/orders/ts_order_projection.go` 把它投影成 `NotifyOrderRejected`。回归测试 `biz/trader/live_fake_venue_retry_test.go` 保证被拒订单不会因 owner tick 反复重新规划而重复下单。配置键 `order_guard` 见 `config/types.go:OrderGuardConfig`，`biz/orders/order_guard.go` 转换为 `SubmitGuardConfig`。
 
+**下单租约**（`internal/botlease`、`account/lease.go`）：`OwnerExecutor.Lease`（`SharedExecutionOptions.Lease`，实盘装配传 `botlease.Process()`，nil 不检查）。所有订单经唯一发送点 `OwnerExecutor.submitWithPolicy`/`Send`（含限流重试、重发、规则/脚本、远程命令与换月订单）：
+
+- 租约过期、缺失或读不出（`Expired`）：可能开仓或加仓的订单（非只减仓、非条件单、且含非 `ExitIntent` 分摊）以 `entries_closed` 拒绝（`entries paused: lease expired`）；开仓闸门同时关闭；账户 worker 每个节拍撤销挂着的入场单（`CancelLeaseEntries`，结果未知的订单恢复后再撤）。出场、保护单、止损处理与撤单照常。
+- 代次不同（`Superseded`，锁定不可恢复）：`Send`、`submitWithPolicy`、`Cancel`、杠杆设置、直接平仓接口与 `HubClient` 的写命令全部返回 `botlease.ErrSuperseded`。
+- 读取缓存 1 秒；过期按单调时钟判断（同一份租约的单调截止时间不因墙钟回拨延后），墙钟比较容忍 2 秒偏差，剩余时长上限 2 分钟。
+- 外部 `bot hub` 账户只在机器人侧执行（`HubClient` 拒绝新入场命令与被取代后的写命令），不撤 Hub 上已挂的入场单。
+
 **开仓闸门（entry gate）**（`execution/store/entry_gate.go`、`execution/account/entry_gate.go`）：账户级“是否允许新开仓”，由账户 owner 执行，对该账户的所有机器人生效。它与业务层的 `orders.EntryGate`（`biz/orders/entry_gate.go`：机器人进程内按 `max_open_orders`/`max_simul_open` 等配置限额做的入场数量准入，不落盘）是两回事，后者见 [05](05_biz_orders_live.md)「核心类型与接口」。
 
-- **状态与原因**：`EntryGateStatus{allow_open, reasons[]}` 由 `MergeEntryGate` 合并四个原因，除操作员记录外不存第二份：`operator`（操作员关闭，`EntryGateRecord` 存为 `account-risk` 的检查点 `entry-gate-v1`，含 `by`/`at_ms`/`note`，重启后仍关闭，只有操作员重新打开）、`loss_stop`（亏损熔断暂停，取自 `LossStopStatus`，带 `until_ms`）、`maintenance_margin`（模拟账户低于维持保证金，暂停 10 分钟，同样经 `LossStopStatus`）、`order_rate_halt`（下单速率熔断，见上表）。
+- **状态与原因**：`EntryGateStatus{allow_open, reasons[]}` 由 `MergeEntryGate` 合并四个原因，另有进程级的下单租约原因 `lease_expired`（见「下单租约」，不落盘）；除操作员记录外不存第二份：`operator`（操作员关闭，`EntryGateRecord` 存为 `account-risk` 的检查点 `entry-gate-v1`，含 `by`/`at_ms`/`note`，重启后仍关闭，只有操作员重新打开）、`loss_stop`（亏损熔断暂停，取自 `LossStopStatus`，带 `until_ms`）、`maintenance_margin`（模拟账户低于维持保证金，暂停 10 分钟，同样经 `LossStopStatus`）、`order_rate_halt`（下单速率熔断，见上表）。
 - **新入场命令**：闸门关闭时 `PendingCreate` 在 `AdmitPendingGate` 被类型化拒绝 `entries_closed`（`RejectEntriesClosed`，在 `HubRejectCodes` 内；拒绝前不落盘），策略收到 `EvtOrderRejected` 与订单事件 `reject_code=entries_closed`。
 - **计划**：因操作员关闭或亏损/保证金暂停而关闭时（`entryGateClosedNow`；速率熔断不在此列，它在计划准备之前就挡住全部发送），owner 准备的每个计划经 `clampEntries` 收敛为只减仓：会开新 lot 或加仓的目标被压回 lot 已确认持仓，反向目标只减到 0，被压回 lot 的入场约束同被隔离的入场一样丢弃。被压回的目标不静默：不属于待发时序入场的 lot（因子/策略目标）由 `reportGated` 在同一事务提交 `StrategyAcceptedEvent{Rejected: entries_closed}`（命令 id `gated-<planID>`，重放同计划只报一次），并在 `PreparedRebalance.Gated`（`GatedTarget{Strategy, Lot, Instrument, Wanted, Held, Flip}`）返回；flip 的出场腿照常成交、入场腿被报告。
 - **已挂起的入场**：自主节拍在闸门关闭时先对尚未发出的待发入场调 `IsolateEntries`（复用隔离的 `excludeCandidate`：撤销定义、丢弃约束、报一次 `entries_closed`），机器人侧经既有路径得到 `EvtOrderRejected` 与订单 `reject_code`。

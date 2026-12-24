@@ -9,6 +9,7 @@ import (
 	"github.com/banbox/banbot/execution/ledger"
 	"github.com/banbox/banbot/execution/store"
 	exgvenue "github.com/banbox/banbot/exg/venue"
+	"github.com/banbox/banbot/internal/botlease"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
 )
@@ -143,6 +144,9 @@ func IsFencedExchange(exchange banexg.Venue) bool {
 }
 
 func (e *FencedExchange) invoke(params map[string]any, call func(map[string]any) error) *errs.Error {
+	if botlease.Process().Superseded() {
+		return errs.New(errs.CodeRunTime, botlease.ErrSuperseded)
+	}
 	e.mu.Lock()
 	if e.stopped || e.ctx.Err() != nil {
 		e.mu.Unlock()
