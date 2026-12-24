@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -44,7 +45,15 @@ func (x *adviceRun) reviewSettled(t *testing.T, n int64) AdviceReviewStatus {
 		for _, c := range st.Skipped {
 			done += c
 		}
-		return done >= n
+		if done < n {
+			return false
+		}
+		// an answered review has also stored what it would have done: the worker no longer reads the fixture's quotes
+		rows, err := x.s.Store().Outcomes(context.Background(), advice.Query{}, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return int64(len(slices.DeleteFunc(rows, func(o advice.Outcome) bool { return o.Trigger == "" }))) >= st.OK
 	})
 	return st
 }
