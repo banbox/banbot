@@ -38,6 +38,8 @@
 		refusal = '';
 		done = '';
 		if (Object.keys(errors).length) return;
+		// busy from the question on: a second submit must not ask (and push) again
+		busy = true;
 		const body = pushBody(form);
 		const confirmed = await modals.confirm(
 			// one block, so the dialog's layout does not split the sentence at the values
@@ -50,8 +52,10 @@
 				mode: htmlText(status.mode ?? '')
 			})}</p>`
 		);
-		if (!confirmed) return;
-		busy = true;
+		if (!confirmed) {
+			busy = false;
+			return;
+		}
 		const rsp = await pushPosture(body);
 		busy = false;
 		if (rsp.code !== 200) {
@@ -65,7 +69,7 @@
 
 {#snippet err(key: keyof PushErrors)}
 	{#if errors[key]}<span class="text-xs text-error" role="alert"
-			>{pushErrorLabel(errors[key]!)}</span
+			>{pushErrorLabel(errors[key]!, ttlMax)}</span
 		>{/if}
 {/snippet}
 

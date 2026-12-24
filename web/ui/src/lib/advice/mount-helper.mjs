@@ -11,7 +11,14 @@ const here = fileURLToPath(new URL('.', import.meta.url));
 const lib = join(here, '..');
 
 // the calls of the requests module go to globalThis.__adviceApi
-const apiStub = ['getDecision', 'listDecisions', 'pushPosture']
+const apiStub = [
+	'downloadExport',
+	'getDecision',
+	'getScore',
+	'getStatus',
+	'listDecisions',
+	'pushPosture'
+]
 	.map((n) => `export const ${n} = (...args) => globalThis.__adviceApi.${n}(...args);`)
 	.join('\n');
 
@@ -21,7 +28,8 @@ export const goto = () => {};
 export const afterNavigate = () => {};
 export const beforeNavigate = () => {};`;
 
-export async function loadComponents(names) {
+/** names are components of this directory, or `Name: '$lib/...'` entries elsewhere. */
+export async function loadComponents(names, others = {}) {
 	const dir = mkdtempSync(join(here, '.tmp-mount-'));
 	try {
 		const entry = join(dir, 'entry.js');
@@ -30,7 +38,8 @@ export async function loadComponents(names) {
 			[
 				"export { mount, unmount, flushSync } from 'svelte';",
 				"export { modals } from '$lib/stores/modals';",
-				...names.map((n) => `export { default as ${n} } from '$lib/advice/${n}.svelte';`)
+				...names.map((n) => `export { default as ${n} } from '$lib/advice/${n}.svelte';`),
+				...Object.entries(others).map(([n, from]) => `export * as ${n} from '${from}';`)
 			].join('\n')
 		);
 		await build({
@@ -41,7 +50,12 @@ export async function loadComponents(names) {
 					name: 'advice-api-stub',
 					enforce: 'pre',
 					resolveId: (id) =>
-						id === './api' ? '\0advice-api' : id.startsWith('$app/') ? '\0app' : null,
+						// the alias plugin rewrites $lib before this one sees the id
+						id === './api' || id === join(lib, 'advice/api')
+							? '\0advice-api'
+							: id.startsWith('$app/')
+								? '\0app'
+								: null,
 					load: (id) => (id === '\0advice-api' ? apiStub : id === '\0app' ? appStub : null)
 				},
 				svelte({ configFile: false, preprocess: vitePreprocess(), emitCss: false })

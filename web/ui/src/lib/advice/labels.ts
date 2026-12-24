@@ -46,11 +46,10 @@ const effects: Record<Effect, () => string> = {
 	dropped: m.advice_effect_dropped,
 	none: m.advice_effect_none
 };
-const errors: Record<PushError, () => string> = {
+const errors: Record<Exclude<PushError, 'ttl'>, () => string> = {
 	required: m.advice_err_required,
 	text: m.advice_err_text,
-	range: m.advice_err_range,
-	ttl: m.advice_err_ttl
+	range: m.advice_err_range
 };
 
 export const kindLabel = (v: string) => pick(kinds, v);
@@ -58,7 +57,9 @@ export const statusLabel = (v: string) => pick(statuses, v);
 export const stateLabel = (v: string) => pick(states, v);
 export const actionLabel = (v: string) => pick(actions, v);
 export const effectLabel = (v: Effect) => effects[v]();
-export const pushErrorLabel = (v: PushError) => errors[v]();
+/** maxMinutes is the longest validity the form accepts, named by the ttl error. */
+export const pushErrorLabel = (v: PushError, maxMinutes: number) =>
+	v === 'ttl' ? m.ux14_advice_err_ttl({ max: maxMinutes }) : errors[v]();
 
 const skips = {
 	posture_blocked: m.ux8_review_skip_posture_blocked,

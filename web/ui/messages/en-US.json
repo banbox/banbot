@@ -3634,7 +3634,6 @@
 	"advice_err_required": "Required",
 	"advice_err_text": "Plain single-line text within the length limit",
 	"advice_err_range": "A number from 0 to 1",
-	"advice_err_ttl": "From 1 to 1440 minutes",
 	"advice_reject_direction": "AI posture forbids this side",
 	"advice_reject_stale": "No AI posture in force",
 	"advice_reject_scale_zero": "AI posture allows size zero",
@@ -3833,5 +3832,6 @@
 	"ux8_hint_not_found": "Check base_url of the llm_models entry.",
 	"ux8_hint_unreachable": "Check base_url of the llm_models entry and the network of the robot.",
 	"ux8_hint_no_data": "Check that bars of the instruments are being collected.",
-	"ux8_hint_entry": "llm_models entry:"
+	"ux8_hint_entry": "llm_models entry:",
+	"ux14_advice_err_ttl": "Enter minutes above 0 and at most {max}"
 }

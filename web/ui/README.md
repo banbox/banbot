@@ -16,7 +16,7 @@ npm run build      # 静态资源输出到 dist/
 npm run preview
 ```
 
-`src/lib/paraglide`（已忽略）由 `npm run messages` 生成，`check`、`lint`、`test` 会先运行它，`dev`、`build` 由 vite 插件生成；两者共用 `paraglide.config.js`。单元测试是 `src/**/*.test.mjs`、`scripts/*.test.{mjs,ts}`，基于 `node:test`，用 `node --test <文件>` 运行。
+`src/lib/paraglide`（已忽略）由 `npm run messages` 生成，`check`、`lint`、`test` 会先运行它，`dev`、`build` 由 vite 插件生成；两者共用 `paraglide.config.js`。单元测试是 `src/**/*.test.mjs`、`scripts/*.test.{mjs,ts}`，基于 `node:test`，用 `node --test <文件>` 运行。需要交互的组件测试用 `src/lib/advice/mount-helper.mjs`（vite 打包真实组件，挂载到 happy-dom，请求函数由测试替换）。
 
 发布：后端 `web/ui/run.go` 在 `uidist/version.txt` 与 `core.UIVersion`（`core/data.go`）不一致时从发布页下载 `dist.zip`。修改前端并重新编译打包后，需把 `core.UIVersion` 更新为新版本号；`.github/workflows/node.js.yml` 在前端文件变更后自动编译并上传 `dist` 构建物。
 
