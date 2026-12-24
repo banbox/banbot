@@ -2,6 +2,7 @@ package orders
 
 import (
 	"cmp"
+	"github.com/banbox/banbot/btime"
 	exacct "github.com/banbox/banbot/execution/account"
 	"github.com/banbox/banbot/internal/botstatus"
 	"strconv"
@@ -112,11 +113,12 @@ type TSOrderMgr struct {
 	Journal  HubOrderJournal
 	// stamp mirrors Journal.Serial/Cursor and counts the sends in flight, so the account reader can read them without
 	// m.Mu: a poll holds Mu while it saves the journal (an fsync) on every tick, which must not look like a command.
-	stamp    orderStamp
-	Jobs     map[TSJobIdentity]*strat.StratJob
-	archiver orderArchiver
-	Pending  map[string]ledger.PendingDefinition
-	Backoff  map[string]*hubBackoff // per-lot follow-up retry state, memory only
+	stamp     orderStamp
+	Jobs      map[TSJobIdentity]*strat.StratJob
+	archiver  orderArchiver
+	Pending   map[string]ledger.PendingDefinition
+	Backoff   map[string]*hubBackoff    // per-lot follow-up retry state, memory only
+	unwatched map[string]*unwatchedSpan // late bars per symbol (stopsUnwatched), memory only
 	// takeoverWarned dedupes takeover warnings; memory only.
 	takeoverWarned map[string]bool
 	// tombstoneSweepAt is when Journal.Retired is next swept for tombstones past their memory (memory only).
@@ -1185,7 +1187,8 @@ func (m *TSOrderMgr) RelayOrders(ods []*ormo.InOutOrder) *errs.Error {
 	return nil
 }
 
-func (m *TSOrderMgr) UpdateByDataSeries(_ []*ormo.InOutOrder, evt *orm.DataSeries) *errs.Error {
+func (m *TSOrderMgr) UpdateByDataSeries(open []*ormo.InOutOrder, evt *orm.DataSeries) *errs.Error {
+	m.stopsUnwatched(open, evt, btime.UTCStamp())
 	if err := m.observeLedgerBar(evt); err != nil && !m.degraded(err) {
 		return tsBridgeError(err)
 	}
