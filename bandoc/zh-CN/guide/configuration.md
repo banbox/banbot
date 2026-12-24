@@ -870,6 +870,7 @@ accounts:
 | `entry_gate` | map |  |  | 每个执行账户的开仓闸门启动状态（见 POST /api/bot/open_gate） |
 | `signal_push` | map |  |  | 实盘订单成交后推送到 bansite 信号，供跟单使用 |
 | `llm_models` | map |  |  | LLM 模型定义 |
+| `ai_advice` | map |  |  | 实验功能：模型可放行、缩小或拦截模拟盘的新开仓，其决策录制可在回测中回放。省略即关闭 |
 
 #### `markets.<label>`
 

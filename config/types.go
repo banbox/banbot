@@ -120,6 +120,7 @@ type Config struct {
 	EntryGate        *EntryGateConfig                  `yaml:"entry_gate,omitempty" mapstructure:"entry_gate" doc:"Startup state of the account entry gate of every execution account (see POST /api/bot/open_gate)." doc_zh:"每个执行账户的开仓闸门启动状态（见 POST /api/bot/open_gate）"`
 	SignalPush       *SignalPushConfig                 `yaml:"signal_push,omitempty" mapstructure:"signal_push" doc:"Push filled live order legs to a bansite signal (copy trading); only for live env prod/test." doc_zh:"实盘订单成交后推送到 bansite 信号，供跟单使用"`
 	LLMModels        map[string]*LLMModelConfig        `yaml:"llm_models" mapstructure:"llm_models" doc:"LLM model definitions (name, extend, api_type, api_key, base_url ...)." doc_zh:"LLM 模型定义"`
+	AIAdvice         *AIAdviceConfig                   `yaml:"ai_advice,omitempty" mapstructure:"ai_advice" doc:"Experimental: a model may pass, shrink or block new entries of a paper account, and a recording of its decisions can be replayed in a backtest. Missing = off." doc_zh:"实验功能：模型可放行、缩小或拦截模拟盘的新开仓，其决策录制可在回测中回放。省略即关闭"`
 
 	// scrub masks the values ${VAR} expansion put into this configuration in every message the Config returns.
 	scrub *envScrub

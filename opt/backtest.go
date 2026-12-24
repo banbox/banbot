@@ -63,6 +63,7 @@ type BackTestLite struct {
 	eqDirty      bool             // the wallet or an open order changed since the last equity check, see checkEquityDepleted
 	// investPending: TotalInvest still has to be valued, see priceInvest
 	investPending bool
+	advice        *adviceReplay // the replayed recording of ai_advice, nil when none is
 }
 
 type BackTest struct {
@@ -277,6 +278,7 @@ func newBackTestLite(trader trd.Trader, symbols *ormCatalog.Catalog, mode Backte
 		stopBacktest = b.dp.Terminate
 	}
 	ords.InitSimOrderMgr(deps, b.orderCB, mode == ModeFull, stopBacktest)
+	b.setRunError(b.bindAdvice(deps))
 	return b
 }
 
@@ -1114,6 +1116,7 @@ func (b *BackTest) RunContext(ctx context.Context) *errs.Error {
 	if err := ctx.Err(); err != nil {
 		return errs.New(core.ErrRunTime, err)
 	}
+	b.finishAdvice()
 	b.runAfterBacktestCallback()
 	if err := ctx.Err(); err != nil {
 		return errs.New(core.ErrRunTime, err)

@@ -102,10 +102,12 @@ bot backtest --datadir /path/to/data --config experiment.yml --separate
 | `HIGH_TURNOVER_LOW_EDGE` | high | 成交额/初始权益 >100，且毛利 < 手续费+滑点，或手续费+滑点 ≥ 毛利的 80% | 提高单笔优势或降低换手 |
 | `CAPACITY_VOLUME_PARTICIPATION` | medium | 有成交超过所在 bar 成交额的 5%（给出最大值、p90、笔数） | 降低规模，或用 `bt_volume_cap_pct` 截断 |
 | `ZERO_SLIPPAGE` | medium | `bt_slippage_bps` 为 0 且订单数 >5000 | 设置合理滑点 |
-| `REJECT_HEAVY` | low | 拒单数 > 成交订单数的 50%。`insufficient_funds` 同时包含挂单成交时因余额不足被自动取消的订单，引擎目前无法按原因码区分“挂单竞争”与“真正的开仓被拒”，所以只作低级提示 | 可能是预期的挂单竞争（先成交者胜，其余因余额不足取消）；如关心路径依赖再增大本金或降低仓位复核 |
+| `REJECT_HEAVY` | low | 拒单数 > 成交订单数的 50%（不含 AI 建议拒绝的开仓）。`insufficient_funds` 同时包含挂单成交时因余额不足被自动取消的订单，引擎目前无法按原因码区分“挂单竞争”与“真正的开仓被拒”，所以只作低级提示 | 可能是预期的挂单竞争（先成交者胜，其余因余额不足取消）；如关心路径依赖再增大本金或降低仓位复核 |
 | `LEVERAGE_OVER_LIMIT` | medium | 有订单杠杆高于配置杠杆（通常是策略用 `strat.Leverage` 指定了更高的杠杆） | 配置杠杆并非实际生效杠杆，确认是否有意 |
 | `CONCENTRATION` | medium | 订单数 <200，且利润前 3 笔订单或前 3 个 UTC 日占总利润 >60% | 结果不稳健 |
 | `NEG_STOP_PARAM` | medium | 止损/止盈阈值为负数，已按绝对值生效（Freqtrade 约定）；0 仍表示关闭 | 修正参数范围 |
+| `ADVICE_REPLAY_PARTIAL` | high | 回放的 AI 决策录制没有覆盖整个回测，且 `ai_advice.replay.on_miss` 为 `block`：范围外的开仓全部被跳过 | 缩短回测区间或导出更长的录制，见 [AI 建议](./ai_advice.md) |
+| `ADVICE_NOT_APPLIED` | low | 配置的 `ai_advice.mode` 是 `shadow` 或 `paper`，在回测中不生效：AI 未参与，结果等同于 `off` | 需要回测 AI 决策时用 `replay` |
 
 `bt_volume_cap_pct`（默认 0 关闭）：大于 0 时入场成交量不超过成交 bar 成交额的该百分比（所有入场单，不限于显式 Notional），超出部分不成交，余量低于最小手数按 `below_lot` 拒单。成交额取该 bar 的计价币成交额，无成交额的数据不受限。毛利按 利润+手续费 计，换手按 2×入场名义累计，滑点按 `bt_slippage_bps` 估算。
 

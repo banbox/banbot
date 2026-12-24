@@ -33,6 +33,7 @@
 | `strat/engine/state_ext.go` | `State` 的每实例扩展槽 `Ext/SetExt/LoadOrStoreExt`（脚本宿主存放其中） |
 | `strat/engine/reject.go` | 拒单统一出口：`NotifyOrderRejected/NotifyRequestRejected`、`RejectCounts`/`RejectCountsBySymbol` |
 | `strat/funnel.go` | 入场漏斗计数（只计数的诊断）：`FunnelKind`、`EntryFunnel`、可选 Host 扩展 `FunnelHost`（`State.CountFunnel/EntryFunnel`，`strat/engine/host.go`）；挂点：`DeliverMain`/`DeliverData`、`submitEnter`、`Feeds().Env` 查空；结果写入回测 `detail.json` 的 `entryFunnel`（见 08） |
+| `strat/advice.go`、`strat/engine/advice.go` | 开仓的建议闸门：策略可见的纯值 `AdviceView`、`AdviceGate`、`AdviceEntry`，可选 Host 扩展 `AdviceHost`，`StratJob.Facts().Advice()`；`engine.AdvicePort` 与 `State.SetAdvicePort`，见「建议闸门」 |
 | `strat/engine/order_request_observer.go` | `State.SetOrderRequestObserver`：普通时序回测在回放边界绑定。策略 API 直接拒绝的入场/出场请求、无持仓的出场请求以及转为保护单的限价出场从这里导出；正常入队的请求由订单管理器记录；预热不产生记录；实盘不设置 |
 | `strat/engine/account_metrics.go`、`bridge.go`、`bond.go`、`derived.go` | `BindAccountMetrics`/净值峰值 `ObserveAccountEquity`；`BindAccountBridge`（账本视图）；`SetBondLoader`；`ConfigureDerivedJob`（外部绑定的 Job 注册派生流） |
 | `strat/engine/tf_score_report.go` | `TfScoreReport`/`TfScoreMiss`：最近一次加载中低于 `min_tf_score` 的品种及各周期评分 |
@@ -173,6 +174,19 @@
 4. 止损：`StopLossDist`（`StopLossVal`）> `StopLoss` > `Spec.StopLoss`（`strat/base.go:resolveStopLossPrice`）；方向错误返回错误。`Spec.LocalStopLoss` 时写入 `ormo.OdInfoLocalStopLoss` 标记，实盘不在远端交易所预挂止损/追踪条件单，但回测与实盘均继续保留本地价格监控止损。
 5. 止盈：指定 `TakeProfitLadder`（`TakeProfits`）时校验各级 `Price/Val/Rate` 与 `ExitRate`（总和不超过 1，且与单级止盈互斥，忽略 `Spec.TakeProfit`）；否则按 `TakeProfitDist` > `TakeProfit` > `Spec.TakeProfit`（`strat/base.go:resolveTakeProfitPrice`）解析并校验方向；`Spec.LocalTakeProfit` 时写入 `ormo.OdInfoLocalTakeProfit` 标记仅本地监控止盈。
 6. `enqueueEntry`（`strat/execution_state.go:enqueueEntry`）：预热期返回 false（调用方仍得到 nil）；否则追加到私有入场队列并增加内部未完成订单计数（`Orders().Count` 只读订单列表，不含已入队请求）。
+
+#### 建议闸门（`strat/advice.go`）
+
+`openOrder` 在止损、止盈与 `finishLimitEntry` 之后、`enqueueEntry` 之前调用一次 `passAdvice`：此时方向、价格、止损、金额与最小下单量都已确定，`Amount` 或 `LegalCost` 必有其一。闸门只能让**新的**开仓请求原样通过、缩小或拒绝，不改价格、止损、杠杆、品种，也不产生订单。没有绑定端口时一切与没有闸门时相同，不增加分配（`TestEntryWithoutAdviceAllocatesNothingMore`、`TestBacktestUnchangedWithoutAdvice`）。
+
+- 端口：组合根在首根 bar 前调用 `State.SetAdvicePort(engine.AdvicePort)`；`strat` 与 `strat/engine` 不导入 `llm`。`GateEntry(job, req, AdviceEntry{Price, StopPrice, HasStop})` 拿到请求的副本，返回 `AdviceGate{Act, Ratio, Reason, RecordID}`；`View(job)` 返回正在生效的姿态。只记录不生效的端口：`GateEntry` 恒返回 `AdvicePass`，`View` 返回 `ok=false`。
+- 动作：`AdvicePass` 原样；`AdviceScale` 把 `Amount` 与 `LegalCost` 乘以 `Ratio`∈[0,1]，再做一次 `probeEntry`，低于最小下单量按原有原因码拒绝；`AdviceBlock` 以 `Reason` 拒绝。零值、`AdviceHold`（未支持）、缺原因的 `AdviceBlock` 与越界或非数的 `Ratio` 一律拒绝（`advice_invalid`）。
+- 拒绝走拒单统一出口（`EvtOrderRejected` 与 `RejectCounts`），原因码：`advice_direction`（姿态不许该方向）、`advice_stale`（没有有效姿态）、`advice_scale_zero`、`advice_miss`（仅回放）、`advice_invalid`；有决策记录时 `Msg` 为 `advice record <ID>`。
+- 不经过闸门：预热期；换月续仓（`TakeRollEntries` 直接入队，`EnterReq.Rolled` 另有判断）；非回测中标签为 `core.EnterTagUserOpen` 的人工或审批开仓；一切出场、止损止盈、强平与停机。计划任务在 `submitEnter` 已被拒绝。
+- 决策的归属名统一用 `State.AdviceSubject(job)`：`run_policy` 的 ID（`name`、`name_2`……）与 `<市场标签>@<品种>`。
+- `StratJob.Facts().Advice() (AdviceView, bool)` 供策略读取姿态：`ok=false` 表示没有建议在起作用（关闭、只记录、预热），照常交易；`ok=true` 且 `Active=false` 表示新开仓正在被拒绝。
+- 因子与统计套利引擎不经过 `openOrder`，不受闸门约束。
+
 
 ### 5. 平仓意图（`Exit` → `strat/base.go:submitExit` → `closeOrders`）
 1. 同向无订单直接返回 nil；`Tag` 必填。

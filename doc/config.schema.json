@@ -263,6 +263,192 @@
         "additionalProperties": false
       }
     },
+    "ai_advice": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "properties": {
+        "budget": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "properties": {
+            "calls_per_day": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "description": "Model calls per day.",
+              "default": 200,
+              "minimum": 0
+            },
+            "tokens_per_day": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "description": "Input and output tokens per day.",
+              "default": 300000,
+              "minimum": 0
+            },
+            "usd_per_day": {
+              "type": [
+                "number",
+                "null"
+              ],
+              "description": "Cost per day in USD, 0 = no limit; needs price_in and price_out of the model entry.",
+              "minimum": 0
+            }
+          },
+          "description": "Limits of one UTC day; nothing is asked once one is reached.",
+          "additionalProperties": false
+        },
+        "mode": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "off; shadow records decisions without applying them; paper applies them to a dry_run account; replay applies a recording in a backtest. Only off is accepted with env prod or test.",
+          "default": "off",
+          "enum": [
+            "off",
+            "shadow",
+            "paper",
+            "replay"
+          ]
+        },
+        "model": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Entry name of llm_models that answers; not used by replay or by pushed postures."
+        },
+        "policies": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "description": "run_policy names it applies to (name, name_2 ... when a name repeats); empty = all."
+        },
+        "posture": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "properties": {
+            "every": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "description": "Interval of the builtin posture, at least 5m.",
+              "default": "1h"
+            },
+            "source": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "description": "builtin asks the model on a timer; push accepts postures computed outside; off has none.",
+              "default": "builtin",
+              "enum": [
+                "off",
+                "builtin",
+                "push"
+              ]
+            },
+            "ttl": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "description": "Validity of a posture; without a valid one nothing new is opened.",
+              "default": "2h"
+            }
+          },
+          "description": "Market posture: which sides may be opened and at what fraction of the size.",
+          "additionalProperties": false
+        },
+        "replay": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "properties": {
+            "file": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "description": "Exported recording (JSONL); $ or @ stands for the data directory."
+            },
+            "on_miss": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "description": "An entry at a time the recording does not cover: error fails the backtest, block skips the entry and flags the report.",
+              "default": "error",
+              "enum": [
+                "error",
+                "block"
+              ]
+            }
+          },
+          "description": "Recording applied by mode replay.",
+          "additionalProperties": false
+        },
+        "review": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "properties": {
+            "deadline": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "description": "Longest wait for an answer, at most 60s. Not supported yet."
+            },
+            "entries": {
+              "type": [
+                "boolean",
+                "null"
+              ],
+              "description": "Review every entry. Not supported yet."
+            },
+            "exits_every": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "description": "Interval of reviewing open positions, e.g. 4h. Not supported yet."
+            }
+          },
+          "description": "Per-order review. Not supported yet: any value is refused.",
+          "additionalProperties": false
+        },
+        "share_account_data": {
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "description": "true sends account amounts to the model; false (default) only ratios."
+        }
+      },
+      "description": "Experimental: a model may pass, shrink or block new entries of a paper account, and a recording of its decisions can be replayed in a backtest. Missing = off.",
+      "additionalProperties": false
+    },
     "api_server": {
       "type": [
         "object",

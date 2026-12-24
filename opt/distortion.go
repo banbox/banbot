@@ -31,6 +31,8 @@ const (
 	DistConcentration       = "CONCENTRATION"
 	DistAuxOrderDropped     = "AUX_CALLBACK_ORDER_DROPPED"
 	DistNegStopParam        = engine.WarnNegStopParam
+	DistAdviceReplayPartial = "ADVICE_REPLAY_PARTIAL"
+	DistAdviceNotApplied    = "ADVICE_NOT_APPLIED"
 )
 
 // Severity values of DistortionWarning.Severity.
@@ -112,9 +114,13 @@ func DetectDistortions(in DistortionInput) []DistortionWarning {
 	for _, check := range []func(DistortionInput, func(DistortionWarning)){checkPathAssumptions, checkMetricArtifacts, checkTurnover, checkCapacity, checkRunHealth, checkParamWarnings} {
 		check(in, add)
 	}
+	sortDistortions(out)
+	return out
+}
+
+func sortDistortions(out []DistortionWarning) {
 	rank := map[string]int{SevHigh: 0, SevMedium: 1, SevLow: 2}
 	sort.SliceStable(out, func(i, j int) bool { return rank[out[i].Severity] < rank[out[j].Severity] })
-	return out
 }
 
 // checkPathAssumptions: fills that relied on an assumed price path inside a bar, and auxiliary-timeframe decisions.
@@ -251,8 +257,10 @@ func checkRunHealth(in DistortionInput, add func(DistortionWarning)) {
 			Detail:    map[string]any{"orders": n}, Suggest: map[string]string{"bt_slippage_bps": "5"}})
 	}
 	rejected := 0
-	for _, c := range in.RejectCounts {
-		rejected += c
+	for reason, c := range in.RejectCounts {
+		if !strings.HasPrefix(reason, "advice_") { // refused on purpose, not for lack of funds or size
+			rejected += c
+		}
 	}
 	if n > 0 && float64(rejected) > DistRejectShare*float64(n) {
 		add(DistortionWarning{Code: DistRejectHeavy, Severity: SevLow,

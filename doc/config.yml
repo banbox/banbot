@@ -439,6 +439,27 @@ llm_models:  # 浏览器助手使用的模型，按键排序选用首个；仅�
     # price_cache_read: 1.25  # 缓存命中输入单价，不设置=price_in
     # knowledge_cutoff: "2025-01-31"  # 模型训练数据截止日期
 
+# ai_advice:  # 实验功能：模型可放行、缩小或拦截新开仓，不能放大仓位、改止损或自己下单；省略即关闭。见 bandoc 指南 guide/ai_advice
+#   mode: off  # off；replay 在回测中按录制执行；shadow 只记录、paper 在 dry_run 账户生效（两者尚未接入交易进程，启动会报错；回测中等同 off）。env 为 prod/test 只接受 off
+#   model: gpt4  # llm_models 的条目名；replay 与推送姿态不需要
+#   policies: []  # 生效的 run_policy 名（同名为 name、name_2……）；为空表示全部
+#   posture:  # 市场姿态：允许的开仓方向与比例
+#     source: builtin  # builtin 定时询问模型；push 接收外部推送；off 不使用
+#     every: 1h  # 询问间隔，最小 5m
+#     ttl: 2h  # 有效期；没有有效姿态时不开新仓
+#   review:  # 逐单复核，尚不支持：设置任何值都会报错
+#     entries: false
+#     exits_every: 4h
+#     deadline: 60s
+#   budget:  # 每个 UTC 日的上限
+#     calls_per_day: 200
+#     tokens_per_day: 300000
+#     usd_per_day: 0  # 0 为不限；需要模型条目的 price_in 与 price_out
+#   share_account_data: false  # true 时把账户金额发给模型；默认只发送比例
+#   replay:
+#     file: $advice/recording.jsonl  # 录制文件（JSONL），$ 或 @ 表示数据目录
+#     on_miss: error  # 开仓时刻不在录制范围内：error 使回测失败；block 跳过并在报告中标记
+
 # === 可选场景 A：普通存储上的因子 weights 研究 ===
 # 这是覆盖示例；替换上方 run_policy，并按实际市场修改 pairs、markets 和时间范围。
 # 数据库需有已导入行情及 metadata；static-approximation 明确允许最新值历史近似。

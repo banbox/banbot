@@ -383,6 +383,9 @@ func (s *StratJob) openOrder(req *EnterReq) *errs.Error {
 	if err := s.finishLimitEntry(req, curPrice); err != nil {
 		return err
 	}
+	if !s.passAdvice(req, enterPrice) {
+		return nil
+	}
 	if s.enqueueEntry(req) {
 		if s.IsLive() {
 			s.rtCore().Log().Info("OpenOrder", req.GetZapFields(s)...)
