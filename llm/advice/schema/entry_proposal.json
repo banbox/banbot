@@ -1,0 +1,43 @@
+{
+  "type": "object",
+  "properties": {
+    "action": {
+      "type": "string",
+      "enum": [
+        "long",
+        "short",
+        "none"
+      ]
+    },
+    "confidence": {
+      "type": "number",
+      "description": "confidence in the decision, from 0 to 1"
+    },
+    "reason": {
+      "type": "string",
+      "description": "short plain text, at most 300 characters"
+    },
+    "ratio": {
+      "type": [
+        "null",
+        "number"
+      ],
+      "description": "with long or short: fraction of the maximum size, above 0 and at most 1; otherwise null"
+    },
+    "stop_price": {
+      "type": [
+        "null",
+        "number"
+      ],
+      "description": "with long or short: the stop price; otherwise null"
+    }
+  },
+  "required": [
+    "action",
+    "confidence",
+    "reason",
+    "ratio",
+    "stop_price"
+  ],
+  "additionalProperties": false
+}

@@ -1,6 +1,6 @@
 # banbot 项目总览
 
-> 本文由 `doc/project/01~11` 各模块文档提炼而成，以当前源码为准。
+> 本文由 `doc/project/01~12` 各模块文档提炼而成，以当前源码为准。
 > 先读本文了解全貌，改动具体模块时再读对应的详细文档。行号和细节以源码为准。**修改本目录文档前先读第 8 节维护规约。**
 
 ## 1. 项目是什么
@@ -54,6 +54,7 @@ banbot 是一个 Go 编写的量化交易系统，覆盖：策略配置、品种
 | `market/pricing/` | 纯包：债券（应计利息、收益率、久期凸性）、收益率曲线、欧式期权（BSM、Black-76、希腊字母、隐含波动率）的解析定价 | [11_pricing.md](11_pricing.md) |
 | `strat/ strat/engine/ strat/kit/ strat/perf/ strat/migrate/ strat/migrate/equiv/ strat/examples/ runtime/ runtime/plan/` | 策略 SDK（`TradeStrat` = `Spec` + `Handlers`、单一数据入口 `OnData`、选项式 `Enter/Exit`、`StratJob` 的 SDK 方法与 `strat.Host` 端口）与 `strat/engine`（`State`、Job 注册表/派发表、加载/轮换、pair update、批量池、执行状态记账，`strat` 不 import 它）、`strat/kit` 会话算法纯函数、`strat/migrate` 策略源码迁移器（`tool migrate-strategy`）与 `strat/migrate/equiv`（仅测试：转换结果在真库上与旧引擎结果的逐单等价回归）、`strat/perf` Job 绩效评分、七个模式示例策略（含测试）、策略接口（含 `Ins`/`Rules`/`Cal`/`Exposure`/`OnEvent`/`Mapped`/`Fin`/`Option`/`Bond` 等 Job 事实与事件）、StratJob、信号意图、连续合约任务、Job 加载/轮换、Process→Runtime 所有权与启动同步、数据计划编译、内置示例策略 | [04_strategy_runtime.md](04_strategy_runtime.md) |
 | `biz/ biz/dashboard/ biz/account/ biz/rolls/ biz/orders/ biz/trader/ biz/control/ biz/dataio/ entry/preflight/ script/signal/ entry/datadir/ data/feaserver/` | 业务层按依赖方向拆成编译器强制的包（`internal/archtest` 的 `bizDirection`）：`biz`（`RuntimeDeps`、`TradingState`、桥配置等共享运行时状态）、`biz/dashboard`（订单/余额变动流）、`biz/account`（`AccountLedger`、`VenueBalances`、`Account`、`IOrderMgr` 契约）、`biz/rolls`（连续合约换月状态机）、`biz/orders`（回测 `SimBroker`、唯一的时序订单管理器 `TSOrderMgr`、时序投影/阶梯止盈/准入、Hub 账户读取器、journal 检查点与接管）、`biz/trader`（Trader、派生序列、每 bar 账户快照）、`control`（远程命令、审批、审计、脚本预授权、熔断、平仓）、`biz/dataio`（离线 K 线/订单缓存工具）、`entry/preflight`（启动前账户体检）、`script/signal`（脚本信号运行器；外壳 `LiveShell`、定时任务与脚本信号接入在 `runtime` 的 `live_hooks.go`、`script_signal*.go`，同在 05 描述）、`entry/datadir`（数据目录初始化）、`data/feaserver`（gRPC 特征服务） | [05_biz_orders_live.md](05_biz_orders_live.md) |
+| `llm/advice/` | 模型决策核心：决策种类与硬性校验（只收紧）、冻结输入、期限与按日预算、SQLite 决策记录与 JSONL、姿态时间轴、回放与打分；模型调用经 `Backend` 接口注入 | [12_llm_advice.md](12_llm_advice.md) |
 | `execution/ledger/` | 纯内存记账内核：领域类型、多资产账本 `Book`（现金、持仓、保证金、期权/债券）、品种估值/保证金/结算模型、`Ledger`/`Sleeve`、订单状态机转移表、纯规划与结算事件发射；零 I/O | [06_execution.md](06_execution.md) |
 | `execution/store/` | 账户级持久化：`Store`、类型化 `Repository`（SQLite 与内存实现）、schema 与迁移、发送方租约、事件归档 | [06_execution.md](06_execution.md) |
 | `execution/account/` | 账户服务：单写入者账户所有权（`AccountRegistry`/`AccountHandle`）、`SharedAccount`/`SharedAccountBorrow`、`ExecutionAdapter`/`SimulatedVenue` 契约、pending 引擎、时序命令、策略政策、提交失败策略、恢复与对账、只读状态 | [06_execution.md](06_execution.md) |
@@ -135,6 +136,7 @@ banbot 是一个 Go 编写的量化交易系统，覆盖：策略配置、品种
 | 改连续合约/换月 | [02](02_data_storage.md)（换月表）、[04](04_strategy_runtime.md)、[05](05_biz_orders_live.md) |
 | 新增数据源/自定义序列 | [02](02_data_storage.md)，[../custom_data.md](../custom_data.md)、`bandoc/*/guide/custom_data.md` |
 | 新增派生 K 线表达式 | [02](02_data_storage.md) 与 [04](04_strategy_runtime.md)，`bandoc/*/guide/custom_data.md` |
+| 改模型决策的校验、预算、记录或回放 | [12](12_llm_advice.md) |
 | 改订单/钱包/平仓逻辑 | [05](05_biz_orders_live.md) 与 [06](06_execution.md) |
 | 新增命令/回测流程/优化器 | [08](08_entry_opt_web_rpc.md) |
 | 新增配置项 | [01](01_foundation.md)（配置加载链路），同步 `doc/config.yml` 模板与 `doc/config.schema.json`（由配置结构体 tag 生成） |
@@ -155,4 +157,4 @@ banbot 是一个 Go 编写的量化交易系统，覆盖：策略配置、品种
 - **与代码同步**：改动模块后同步更新对应 `0N_*.md`，再回写本文摘要；删除已不存在的符号、文件与行为。行号只作定位参考，不作为事实依据。
 - **不确定就核实**：写入前对照源码确认，不要保留“待确认”类占位；无法确认的内容不写。
 - **代码目录与文档的对应**以第 3 节表为准：新增 Go 包目录（含 `web/`、`orm/`、`factor/` 等子目录）必须在该表登记所属章节，并在对应章节的文件地图中列出；删除包时同步移除。
-- 本文是 `01~11` 的提炼摘要，应在其他文档更新后再更新。
+- 本文是 `01~12` 的提炼摘要，应在其他文档更新后再更新。

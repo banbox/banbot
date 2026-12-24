@@ -40,6 +40,7 @@ var layerOf = map[string]int{
 	"opt/metrics": 2, "opt/report": 2, "opt/tools": 2,
 	"market/calendar": 1, "exg": 1, "exg/venue": 1, "exg/market": 1, "exg/calendarsync": 1, "exg/rulemap": 1, "market/pricing": 1,
 	"marketstate": 2,
+	"llm/advice":  1,
 	"pkg/banio":   0, "market/rule": 0, "btime": 0, "pkg/cliui": 0, "pkg/colls": 0, "config": 0, "core": 0, "pkg/fsx": 0, "internal": 0, "internal/testenv": 8, "notify": 0,
 	"llm": 1,
 	"kb":  0, "pkg/exprlang": 0, "pkg/sched": 0, "pkg/stats": 0, "pkg/sysx": 0, "pkg/textx": 0, "cli/tool/offline": 0,

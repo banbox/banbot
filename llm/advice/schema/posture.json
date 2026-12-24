@@ -1,0 +1,42 @@
+{
+  "type": "object",
+  "properties": {
+    "action": {
+      "type": "string",
+      "enum": [
+        "normal",
+        "reduce",
+        "long_only",
+        "short_only",
+        "no_new"
+      ]
+    },
+    "confidence": {
+      "type": "number",
+      "description": "confidence in the decision, from 0 to 1"
+    },
+    "reason": {
+      "type": "string",
+      "description": "short plain text, at most 300 characters"
+    },
+    "allow_long": {
+      "type": "boolean"
+    },
+    "allow_short": {
+      "type": "boolean"
+    },
+    "ratio": {
+      "type": "number",
+      "description": "size factor for new positions, from 0 to 1"
+    }
+  },
+  "required": [
+    "action",
+    "confidence",
+    "reason",
+    "allow_long",
+    "allow_short",
+    "ratio"
+  ],
+  "additionalProperties": false
+}
