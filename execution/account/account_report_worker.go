@@ -102,8 +102,17 @@ func (r *reconciler) settleAndReconcile(id string) (bool, error) {
 			}
 			return false, ferr
 		}
+		if ferr := r.service.executorFor(r.ctx).CompleteFees(); ferr != nil {
+			log.Warn("execution: order fees are not complete yet", zap.Error(ferr))
+		}
 		now = r.timing.Clock.NowMS()
 		err = r.borrow.Reconcile(fmt.Sprintf("%s/%d", id, now), now)
+		// a fee still to be read from the fills explains a difference for a while: the account stays unready
+		// and is reconciled again, instead of freezing
+		if completer, ok := r.service.Opts.Adapter.(FeeCompleter); ok && errors.Is(err, store.ErrReconciliationCashMismatch) && completer.FeesOutstanding(r.ctx) {
+			log.Warn("execution: cash differs while order fees are outstanding", zap.String("stage", id), zap.Error(err))
+			return true, nil
+		}
 	}
 	if err != nil && r.outage.transient(id, err) {
 		return true, nil
@@ -268,6 +277,10 @@ func (w *reportWorker) onTick() bool {
 	w.enforceLease()
 	if w.outage.Paused() {
 		return true
+	}
+	if err := w.service.executorFor(w.ctx).CompleteFees(); err != nil {
+		// the orders are booked; only their fee is still to come
+		log.Warn("execution: order fees are not complete yet", zap.Error(err))
 	}
 	// A full venue snapshot costs request weight shared by every
 	// process on the host IP. The private stream wakes reconciliation

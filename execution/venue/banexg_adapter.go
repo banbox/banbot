@@ -5,10 +5,12 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"strconv"
 
 	"math"
 	"reflect"
 	"sort"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -104,6 +106,9 @@ type BanexgAdapter struct {
 	// leveraged is true once every declared venue leverage has been applied,
 	// or when no instrument declares one.
 	leveraged atomic.Bool
+	// feeMu guards the list of orders awaiting a fee (banexg_fees.go) and its retry times.
+	feeMu      sync.Mutex
+	feeRetries map[string]feeRetry
 }
 
 func missingBanexgBinding(value any) bool {
@@ -392,6 +397,11 @@ func venueNotional(cost dnum.Dec, instrument ledger.Instrument, filled int64, av
 }
 
 func quantitySteps(value float64, instrument ledger.Instrument) (int64, error) {
+	// banexg states contract quantities as contracts x contract size, and that float product can miss the decimal
+	// it stands for in the last bit (300 x 0.0001 = 0.030000000000000002): 15 significant digits are exact
+	if rounded, err := strconv.ParseFloat(strconv.FormatFloat(value, 'g', 15, 64), 64); err == nil {
+		value = rounded
+	}
 	quantity, err := ledger.DecimalBoundary(value)
 	if err != nil {
 		return 0, err
@@ -649,7 +659,12 @@ func (a *BanexgAdapter) Query(ctx context.Context, clientID, exchangeID string) 
 	if raw == nil {
 		return ledger.QueryResult{}, errors.New("execution: nil banexg query is inconclusive")
 	}
-	return a.orderSnapshot(raw, order)
+	result, err := a.orderSnapshot(raw, order)
+	if err == nil && raw.Fee == nil && len(result.Receipt.Fills) > 0 {
+		// listed before the fill is booked, so that a crash cannot lose the obligation
+		err = a.deferFee(ctx, raw, order)
+	}
+	return result, err
 }
 
 func (a *BanexgAdapter) orderSnapshot(raw *banexg.Order, order ledger.StoredOrder) (ledger.QueryResult, error) {
@@ -683,7 +698,12 @@ func (a *BanexgAdapter) orderSnapshot(raw *banexg.Order, order ledger.StoredOrde
 			return ledger.QueryResult{}, err
 		}
 	} else if filled > 0 {
-		return ledger.QueryResult{}, errors.New("execution: banexg cumulative fee incomplete")
+		// the fee is stated on the fills only: keep what is booked and complete it later (banexg_fees.go). An adapter
+		// whose fills cannot be read can never complete it, so the answer stays incomplete.
+		if a.exchange == nil || !exgvenue.Supports[banexg.MyTradesFetcher](a.exchange) {
+			return ledger.QueryResult{}, errors.New("execution: banexg cumulative fee incomplete")
+		}
+		fee = order.ReportedFee
 	}
 	switch raw.Status {
 	case banexg.OdStatusOpen, banexg.OdStatusPartFilled, banexg.OdStatusFilled, banexg.OdStatusCanceled, banexg.OdStatusExpired, banexg.OdStatusRejected:

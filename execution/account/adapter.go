@@ -632,6 +632,31 @@ func (e *OwnerExecutor) Cancel(id string, nowMS int64) error {
 	})
 }
 
+// FeeCompleter is an adapter whose order snapshots may lack a fee that arrives later, on the fills: CompleteFees
+// returns the corrections read since (cumulative reports without new quantity).
+type FeeCompleter interface {
+	CompleteFees(context.Context) ([]ledger.FillReport, error)
+	// FeesOutstanding reports a fee listed recently and not booked yet: venue cash may differ by it.
+	FeesOutstanding(context.Context) bool
+}
+
+// CompleteFees books the fee corrections the adapter has read. It never holds up an order: the orders concerned
+// are booked already.
+func (e *OwnerExecutor) CompleteFees() error {
+	completer, ok := e.Adapter.(FeeCompleter)
+	if !ok {
+		return nil
+	}
+	return e.local(func(ctx context.Context) error {
+		reports, err := completer.CompleteFees(ctx)
+		for _, report := range reports {
+			_, applyErr := e.Store.ApplyFill(ctx, report)
+			err = errors.Join(err, applyErr)
+		}
+		return err
+	})
+}
+
 func (e *OwnerExecutor) ApplyFill(report ledger.FillReport) error {
 	return e.local(func(ctx context.Context) error { _, err := e.Store.ApplyFill(ctx, report); return err })
 }

@@ -73,6 +73,15 @@ type reportFake struct {
 	snapCalls    int
 	queryErr     error
 	onRecover    func(context.Context, *account.SharedAccountBorrow) error
+	feesDue      bool
+}
+
+func (a *reportFake) CompleteFees(context.Context) ([]ledger.FillReport, error) { return nil, nil }
+
+func (a *reportFake) FeesOutstanding(context.Context) bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.feesDue
 }
 
 func (a *reportFake) Reports(ctx context.Context) (<-chan account.BanexgStreamReport, error) {
@@ -341,6 +350,30 @@ func TestReportWorkerPersistentCashMismatchFreezesAndStops(t *testing.T) {
 		t.Fatalf("mismatch must fetch funding exactly once on demand: %d -> %d", before, after)
 	}
 	if !rig.frozen() || rig.ready() {
+		t.Fatal("genuine cash mismatch did not fail closed")
+	}
+}
+
+// Venue cash that differs while an order's fee is still to be read from its fills is that fee: the account waits,
+// not ready, instead of freezing. Without an outstanding fee the same difference freezes it.
+func TestReportWorkerCashMismatchWaitsForOutstandingFees(t *testing.T) {
+	rig := newReportRig(t)
+	rig.wake()
+	rig.assertHealthy("baseline")
+	rig.fake.Set(func() { rig.fake.feesDue = true })
+	if err := rig.fake.ApplyCash(context.Background(), dnum.NewFromInt(-7)); err != nil {
+		t.Fatal(err)
+	}
+	rig.wake()
+	rig.assertHealthy("fee outstanding")
+	rig.fake.Set(func() { rig.fake.feesDue = false })
+	rig.wake()
+	select {
+	case <-rig.b.Service().ReportDone:
+	case <-time.After(5 * time.Second):
+		t.Fatal("worker survived a genuine cash mismatch")
+	}
+	if !rig.frozen() {
 		t.Fatal("genuine cash mismatch did not fail closed")
 	}
 }

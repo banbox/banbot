@@ -1,0 +1,239 @@
+package venue
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"maps"
+	"slices"
+	"time"
+
+	"github.com/banbox/banbot/execution/dnum"
+	"github.com/banbox/banbot/execution/ledger"
+	storepkg "github.com/banbox/banbot/execution/store"
+	exgvenue "github.com/banbox/banbot/exg/venue"
+	"github.com/banbox/banexg"
+)
+
+// Some venues state no fee on an order: it arrives only on the fills (banexg MyTradesFetcher). Such an order is
+// booked at once with the fee reported so far, so that it never stays in an unknown state for want of a fee, and
+// is listed here; CompleteFees reads its fills later and the ledger books the difference (a cumulative report
+// without new quantity is a fee correction).
+const (
+	feeCheckpointOwner = "account-risk"
+	feeCheckpointName  = "pending-fees-v1"
+
+	feeRetryFirst = 30 * time.Second
+	feeRetryMax   = time.Hour
+	feeBatch      = 5
+	// feeGrace is how long a listed fee may explain a cash difference before it counts as unexplained.
+	feeGrace = 15 * time.Minute
+	// feeWindowMS is the longest fill range one request asks for (venues bound it, KuCoin to 7 days).
+	feeWindowMS = int64(7 * 24 * time.Hour / time.Millisecond)
+)
+
+// feeNow is the wall clock: fills are asked for, retried and aged in real time (real accounts only).
+func feeNow() time.Time { return time.Now() }
+
+type pendingFee struct {
+	ExchangeID string `json:"exchange_id"`
+	SinceMS    int64  `json:"since_ms"`
+	ListedMS   int64  `json:"listed_ms"`
+}
+
+type feeRetry struct {
+	next  time.Time
+	delay time.Duration
+}
+
+func (a *BanexgAdapter) pendingFees(ctx context.Context) (map[string]pendingFee, error) {
+	list := map[string]pendingFee{}
+	store := a.store.Load()
+	if store == nil {
+		return nil, errors.New("execution: banexg adapter store unbound")
+	}
+	body, err := store.StrategyCheckpoint(ctx, feeCheckpointOwner, feeCheckpointName)
+	if errors.Is(err, sql.ErrNoRows) {
+		return list, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return list, json.Unmarshal(body, &list)
+}
+
+func (a *BanexgAdapter) savePendingFees(ctx context.Context, list map[string]pendingFee) error {
+	body, err := json.Marshal(list)
+	if err != nil {
+		return err
+	}
+	return a.store.Load().SaveStrategyCheckpoint(ctx, feeCheckpointOwner, feeCheckpointName, body)
+}
+
+// deferFee lists an order whose snapshot carried a fill but no fee.
+func (a *BanexgAdapter) deferFee(ctx context.Context, raw *banexg.Order, order ledger.StoredOrder) error {
+	a.feeMu.Lock()
+	defer a.feeMu.Unlock()
+	list, err := a.pendingFees(ctx)
+	if err != nil {
+		return err
+	}
+	if _, listed := list[order.Intent.ID]; listed {
+		return nil
+	}
+	list[order.Intent.ID] = pendingFee{ExchangeID: raw.ID, SinceMS: raw.Timestamp, ListedMS: feeNow().UnixMilli()}
+	return a.savePendingFees(ctx, list)
+}
+
+// CompleteFees reads the fills of the listed orders and returns the fee corrections to book. An order leaves the
+// list once it has ended and the ledger holds the fee of all its fills. A failed or incomplete read keeps the
+// order and is retried later; errors are returned with whatever corrections were found.
+func (a *BanexgAdapter) CompleteFees(ctx context.Context) ([]ledger.FillReport, error) {
+	a.feeMu.Lock()
+	defer a.feeMu.Unlock()
+	list, err := a.pendingFees(ctx)
+	if err != nil || len(list) == 0 {
+		return nil, err
+	}
+	store := a.store.Load()
+	var reports []ledger.FillReport
+	var failures []error
+	now, reads, changed := feeNow(), 0, false
+	for _, id := range slices.Sorted(maps.Keys(list)) {
+		if reads >= feeBatch || ctx.Err() != nil {
+			break
+		}
+		if now.Before(a.feeRetries[id].next) {
+			continue
+		}
+		order, err := store.Order(ctx, id)
+		if err != nil {
+			failures = append(failures, fmt.Errorf("order %s: %w", id, err))
+			continue
+		}
+		ended := order.State == ledger.OrderFilled || order.State == ledger.OrderCanceled || order.State == ledger.OrderRejected
+		if order.FilledSteps == 0 {
+			if ended {
+				delete(list, id)
+				changed = true
+			}
+			continue
+		}
+		reads++
+		fee, atMS, err := a.fillFees(ctx, order, list[id])
+		if err == nil && fee.Equal(order.ReportedFee) && ended {
+			delete(list, id)
+			delete(a.feeRetries, id)
+			changed = true
+			continue
+		}
+		if err != nil {
+			failures = append(failures, fmt.Errorf("order %s: %w", id, err))
+		} else if !fee.Equal(order.ReportedFee) {
+			reports = append(reports, ledger.FillReport{EventID: "fee-" + storepkg.SnapshotHashID(list[id].ExchangeID, "/", order.FilledSteps, "/", fee),
+				OrderID: id, Steps: order.FilledSteps, Price: order.Intent.Observation.Price, Cost: order.ReportedCost, Fee: fee,
+				Cumulative: true, AuthoritativeSnapshot: true, AtMS: atMS})
+			// booked now; the next pass confirms it and drops the order
+			continue
+		}
+		// nothing to book yet: the order still works, or the read failed
+		retry := a.feeRetries[id]
+		retry.delay = min(max(retry.delay*2, feeRetryFirst), feeRetryMax)
+		retry.next = now.Add(retry.delay)
+		if a.feeRetries == nil {
+			a.feeRetries = map[string]feeRetry{}
+		}
+		a.feeRetries[id] = retry
+	}
+	if changed {
+		failures = append(failures, a.savePendingFees(ctx, list))
+	}
+	return reports, errors.Join(failures...)
+}
+
+// FeesOutstanding reports an order listed within feeGrace whose fee is not booked yet.
+func (a *BanexgAdapter) FeesOutstanding(ctx context.Context) bool {
+	a.feeMu.Lock()
+	defer a.feeMu.Unlock()
+	list, err := a.pendingFees(ctx)
+	if err != nil {
+		return false
+	}
+	for _, pending := range list {
+		if feeNow().Sub(time.UnixMilli(pending.ListedMS)) < feeGrace {
+			return true
+		}
+	}
+	return false
+}
+
+// fillFees sums the fees of the order's fills, which must cover the whole booked quantity.
+func (a *BanexgAdapter) fillFees(ctx context.Context, order ledger.StoredOrder, pending pendingFee) (dnum.Dec, int64, error) {
+	instrument := order.Intent.Instrument
+	entry, ok := a.byID[instrument.ID]
+	if !ok {
+		return dnum.Zero, 0, errors.New("execution: unmapped banexg fee instrument")
+	}
+	fee, steps, lastMS := dnum.Zero, int64(0), int64(0)
+	seen := map[string]bool{}
+	nowMS := feeNow().UnixMilli()
+	since := max(pending.SinceMS-int64(time.Minute/time.Millisecond), 0)
+	// an order may rest for weeks before it fills: read window after window, for at most half a year
+	for windows := 0; steps < order.FilledSteps && windows < 26; windows++ {
+		params := a.params(ctx)
+		until := nowMS
+		if since > 0 {
+			until = min(since+feeWindowMS, nowMS)
+			params[banexg.ParamUntil] = until
+		}
+		var trades []*banexg.MyTrade
+		err := a.invoke(ctx, func() error {
+			fetcher, e := exgvenue.Require[banexg.MyTradesFetcher](a.exchange)
+			if e != nil {
+				return e
+			}
+			rows, e := fetcher.FetchMyTrades(entry.Symbol, since, 0, params)
+			if e != nil {
+				return e
+			}
+			trades = rows
+			return nil
+		})
+		if err != nil {
+			return dnum.Zero, 0, err
+		}
+		for _, trade := range trades {
+			if trade == nil || trade.Order != pending.ExchangeID || trade.ID != "" && seen[trade.ID] {
+				continue
+			}
+			seen[trade.ID] = true
+			n, err := quantitySteps(trade.Amount, instrument)
+			if err != nil {
+				return dnum.Zero, 0, err
+			}
+			steps += n
+			lastMS = max(lastMS, trade.Timestamp)
+			// banexg leaves the fee of a free fill unset
+			if trade.Fee != nil {
+				if trade.Fee.Currency != instrument.SettlementCurrency {
+					return dnum.Zero, 0, errors.New("execution: banexg fee lacks settlement currency normalization")
+				}
+				part, err := ledger.DecimalBoundary(trade.Fee.Cost)
+				if err != nil {
+					return dnum.Zero, 0, err
+				}
+				fee = fee.Add(part)
+			}
+		}
+		if since <= 0 || until >= nowMS {
+			break
+		}
+		since = until
+	}
+	if steps != order.FilledSteps {
+		return dnum.Zero, 0, fmt.Errorf("execution: the fills read cover %d of %d filled units", steps, order.FilledSteps)
+	}
+	return fee, lastMS, nil
+}

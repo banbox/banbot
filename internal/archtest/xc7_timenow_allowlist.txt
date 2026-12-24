@@ -24,6 +24,7 @@ execution/account/clock.go 2  # WallClock is the production default of the injec
 execution/account/quote_reuse.go 2  # wall-clock: quote reuse compares against venue quote stamps (AtMS/ValidUntilMS) and a real-time max age; live quote sources only
 execution/hub/embedded_hub.go 1  # wall-clock: live account hub/venue (not on the sim/backtest path); quote freshness and venue stamps
 execution/hub/hub.go 1  # wall-clock: live account hub/venue (not on the sim/backtest path); quote freshness and venue stamps
+execution/venue/banexg_fees.go 1  # feeNow: range, retry back-off and grace of fill reads of a real account; no strategy time
 execution/venue/banexg_adapter.go 1  # wallNow: the venue package's single wall-clock read; live venue stamps, quote freshness and ws pacing are wall time (BanexgAdapterConfig.NowMS injects a clock)
 pkg/fsx/file_util.go 1  # zip entry Modified header: the archive file mtime is real time
 internal/lifecycle/journal.go 4  # process lifecycle journal stamps (start, events, stop) of the real process, written for operators and crash forensics
