@@ -231,7 +231,8 @@ func (m *TSOrderMgr) afterSendLocked(command *HubFrozenCommand, err error) {
 	if !command.alarmed && now.Sub(command.failedSince) >= hubOutageAlarm {
 		command.alarmed = true
 		m.Deps.Logger().Error("hub operation keeps failing", zap.String("op", what), zap.Duration("waited", now.Sub(command.failedSince)), zap.Error(err))
-		botstatus.Set(botstatus.HubDegraded, what, "degraded: the order owner keeps failing ("+what+"); orders wait until it answers")
+		botstatus.Set(botstatus.HubDegraded, what, "degraded: the order owner keeps failing ("+what+"); orders wait until it answers",
+			map[string]any{"what": what})
 	}
 }
 

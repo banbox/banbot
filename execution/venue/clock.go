@@ -106,7 +106,8 @@ func (c *venueClock) report(skew *ClockSkewError) {
 	defer c.mu.Unlock()
 	if skew != nil && !c.skewed {
 		log.Error("account quotes are refused: clock skew", zap.Error(skew))
-		botstatus.Set(botstatus.HubDegraded, "clock", "degraded: new entries are refused; "+skew.Error())
+		botstatus.Set(botstatus.HubDegraded, "clock", "degraded: new entries are refused; "+skew.Error(),
+			map[string]any{"what": "clock"})
 	} else if skew == nil && c.skewed {
 		botstatus.Clear(botstatus.HubDegraded, "clock")
 	}

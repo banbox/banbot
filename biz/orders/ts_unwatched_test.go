@@ -15,7 +15,7 @@ import (
 func TestStopsUnwatchedAreReported(t *testing.T) {
 	t.Cleanup(func() { botstatus.Clear(botstatus.StopsUnwatched, "BTC/USDT") })
 	now := time.Now().UnixMilli()
-	od := &ormo.InOutOrder{IOrder: &ormo.IOrder{Symbol: "BTC/USDT"},
+	od := &ormo.InOutOrder{IOrder: &ormo.IOrder{ID: 9, Symbol: "BTC/USDT"}, Enter: &ormo.ExOrder{Filled: 2}, Exit: &ormo.ExOrder{Filled: 0.5},
 		Info: map[string]interface{}{ormo.OdInfoStopLoss: &ormo.TriggerState{ExitTrigger: &ormo.ExitTrigger{Price: 48296}}}}
 	m := &TSOrderMgr{}
 	bar := func(endMS int64, low, high float64) *orm.DataSeries {
@@ -39,5 +39,15 @@ func TestStopsUnwatchedAreReported(t *testing.T) {
 	m.stopsUnwatched([]*ormo.InOutOrder{od}, bar(now-540_000, 48281, 48350), now)
 	if got := open(); !strings.Contains(got, "the stop at 48296 was crossed") || !strings.Contains(got, "48281 to 48350") {
 		t.Fatalf("condition %q", got)
+	}
+	for _, c := range botstatus.Conditions() {
+		if c.Code != botstatus.StopsUnwatched || c.ResolvedMS != 0 {
+			continue
+		}
+		p := c.Params
+		if p["symbol"] != "BTC/USDT" || p["stop_price"] != 48296.0 || p["low"] != 48281.0 || p["high"] != 48350.0 || p["crossed"] != true ||
+			p["side"] != "long" || p["size"] != 1.5 || p["order_id"] != "9" || p["from_ms"] != now-600_000 || p["to_ms"] != now-540_000 {
+			t.Fatalf("params %v", p)
+		}
 	}
 }

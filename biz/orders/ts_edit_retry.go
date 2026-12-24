@@ -3,10 +3,12 @@ package orders
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 	"sync"
 	"time"
 
+	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/internal/botstatus"
 	"github.com/banbox/banbot/internal/goroutine"
 	"github.com/banbox/banbot/orm/ormo"
@@ -104,7 +106,7 @@ func (m *TSOrderMgr) retryEdit(od *ormo.InOutOrder, action, key string, revision
 				return
 			}
 			if err == nil {
-				botstatus.Clear(botstatus.StopEditFailed, strconv.FormatInt(od.ID, 10))
+				m.editApplied(od.ID, action)
 				if err = m.Poll(false); err != nil && !m.degraded(err) {
 					m.fail(err)
 				}
@@ -115,16 +117,82 @@ func (m *TSOrderMgr) retryEdit(od *ormo.InOutOrder, action, key string, revision
 	})
 }
 
+// stopActions are the edits that are reported when they fail, and whether the level limits a loss.
+var stopActions = map[string]struct {
+	name       string
+	protective bool
+}{
+	ormo.OdInfoStopLoss:   {core.StopActionStopLoss, true},
+	ormo.OdActionTrailing: {core.StopActionTrailing, true},
+	ormo.OdInfoTakeProfit: {core.StopActionTakeProfit, false},
+}
+
+// failedEdits are the reported edits of each order that were not since applied, in the order they failed.
+type failedEdits struct {
+	mu    sync.Mutex
+	items map[int64][]core.StopEditFailure
+}
+
+// publish makes the bot's condition of an order say its latest protective failure, else its latest one (f.mu held).
+func (f *failedEdits) publish(orderID int64) {
+	key := strconv.FormatInt(orderID, 10)
+	list := f.items[orderID]
+	if len(list) == 0 {
+		delete(f.items, orderID)
+		botstatus.Clear(botstatus.StopEditFailed, key)
+		return
+	}
+	show := list[len(list)-1]
+	for _, one := range list {
+		if one.Protective {
+			show = one
+		}
+	}
+	botstatus.Set(botstatus.StopEditFailed, key,
+		fmt.Sprintf("order %d: a stop/take-profit change was not applied; the previous protection stays", orderID),
+		map[string]any{"order_id": key, "action": show.Action, "protective": show.Protective,
+			"correlation_id": show.CorrelationID, "reason": botstatus.Clip(show.Reason)})
+}
+
 func (m *TSOrderMgr) editFailed(orderID int64, action string, cause error) {
-	if action != ormo.OdInfoStopLoss && action != ormo.OdInfoTakeProfit && action != ormo.OdActionTrailing {
+	kind, reported := stopActions[action]
+	if !reported {
 		m.Deps.Logger().Warn("hub order edit failed", zap.Int64("order_id", orderID), zap.String("action", action), zap.Error(cause))
 		return
 	}
 	m.Deps.Logger().Error("stop/take-profit change not applied; the previous protection stays", zap.Int64("order_id", orderID),
 		zap.String("action", action), zap.Error(cause))
-	botstatus.Set(botstatus.StopEditFailed, strconv.FormatInt(orderID, 10),
-		fmt.Sprintf("order %d: a stop/take-profit change was not applied; the previous protection stays", orderID))
-	if m.Deps != nil {
-		m.Deps.Strategies.FireStopEditFailed(m.Deps.DefaultAccount, orderID, cause.Error())
+	failure := core.StopEditFailure{OrderID: orderID, Action: kind.name, Protective: kind.protective, Reason: cause.Error(),
+		CorrelationID: fmt.Sprintf("stop_edit-%d-%s-%d", orderID, kind.name, time.Now().UnixMilli())}
+	m.failed.mu.Lock()
+	if m.failed.items == nil {
+		m.failed.items = map[int64][]core.StopEditFailure{}
 	}
+	list := m.failed.items[orderID]
+	if i := slices.IndexFunc(list, func(one core.StopEditFailure) bool { return one.Action == kind.name }); i >= 0 {
+		// the same change still not applied: the episode keeps its id
+		failure.CorrelationID = list[i].CorrelationID
+		list = slices.Delete(list, i, i+1)
+	}
+	m.failed.items[orderID] = append(list, failure)
+	m.failed.publish(orderID)
+	m.failed.mu.Unlock()
+	if m.Deps != nil {
+		m.Deps.Strategies.FireStopEditFailed(m.Deps.DefaultAccount, failure)
+	}
+}
+
+// editApplied forgets the failure of one kind of change: a later change of that kind went through.
+func (m *TSOrderMgr) editApplied(orderID int64, action string) {
+	kind, reported := stopActions[action]
+	if !reported {
+		return
+	}
+	m.failed.mu.Lock()
+	defer m.failed.mu.Unlock()
+	if len(m.failed.items[orderID]) == 0 {
+		return
+	}
+	m.failed.items[orderID] = slices.DeleteFunc(m.failed.items[orderID], func(one core.StopEditFailure) bool { return one.Action == kind.name })
+	m.failed.publish(orderID)
 }

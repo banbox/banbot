@@ -114,7 +114,8 @@ func (r *Runner) noteClosed(ev OrderEvent) {
 
 // OnStopEditFailed records a stop or take-profit change that was not applied in the journal of every rule that
 // owns the order. It never blocks: the order manager reports it while holding its own lock.
-func (r *Runner) OnStopEditFailed(account string, orderID int64, reason string) {
+func (r *Runner) OnStopEditFailed(account string, failure core.StopEditFailure) {
+	orderID := failure.OrderID
 	if !r.opt.Managed || orderID == 0 {
 		return
 	}
@@ -136,7 +137,8 @@ func (r *Runner) OnStopEditFailed(account string, orderID int64, reason string) 
 			spec := &Spec{ID: by.ID, Hash: by.Hash, Meta: script.Meta{Name: by.ID, Version: by.Version}, Act: by.Act}
 			text := fmt.Sprintf("%s #%d: a stop/take-profit change was not applied; the previous protection stays", symbol, orderID)
 			r.record(spec, Event{Kind: EventStopEditFailed, Level: "error", Symbol: symbol, OrderID: orderID, SharedLot: lot,
-				Message: text, Detail: map[string]any{"reason": reason}})
+				Message: text, Detail: map[string]any{"reason": failure.Reason, "action": failure.Action,
+					"protective": failure.Protective, "correlation_id": failure.CorrelationID}})
 			r.deliver(Message{Account: spec.Act.Account, Script: spec.ID, Hash: spec.Hash, Version: spec.Meta.Version,
 				Symbol: symbol, Level: "error", Text: text, TimeMS: r.opt.Clock()})
 		}

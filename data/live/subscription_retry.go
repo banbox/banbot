@@ -39,7 +39,8 @@ func (s *SubscriptionInstallation) retryGroupLocked(failed *liveSourceGroup, cau
 		return
 	}
 	if failed.restart == nil {
-		botstatus.Set(botstatus.SourceDown, failed.name, fmt.Sprintf("data source %s is off until the bot restarts: its data is missing", failed.name))
+		botstatus.Set(botstatus.SourceDown, failed.name, fmt.Sprintf("data source %s is off until the bot restarts: its data is missing", failed.name),
+			map[string]any{"source": failed.name, "retrying": false})
 		log.Warn("optional data source failed and stays off until restart", zap.String("source", failed.name), zap.Error(cause))
 		return
 	}
@@ -48,7 +49,8 @@ func (s *SubscriptionInstallation) retryGroupLocked(failed *liveSourceGroup, cau
 		delay = sourceRetryFirst
 	}
 	delay = min(delay, sourceRetryMax)
-	botstatus.Set(botstatus.SourceDown, failed.name, fmt.Sprintf("data source %s is down and retried: its data is missing", failed.name))
+	botstatus.Set(botstatus.SourceDown, failed.name, fmt.Sprintf("data source %s is down and retried: its data is missing", failed.name),
+		map[string]any{"source": failed.name, "retrying": true})
 	log.Warn("optional data source failed; subscribing again", zap.String("source", failed.name), zap.Duration("in", delay), zap.Error(cause))
 	s.producers.Add(1)
 	goroutine.Go(s.ctx, "live.SubscriptionInstallation.retryGroup", func() {

@@ -2,6 +2,7 @@ package orders
 
 import (
 	"context"
+	"errors"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -50,7 +51,7 @@ func TestUnreadableStopEditIsRetriedThenReported(t *testing.T) {
 		m := &TSOrderMgr{Ctx: context.Background(), Config: biz.HubOrderBridgeConfig{Client: client, Bridge: biz.SharedOrderBridgeConfig{
 			Strategies: map[string]biz.SharedStrategyBinding{"s": {ID: "s"}}}}}
 		m.Deps = &biz.RuntimeDeps{Env: &rtenv.Env{Core: &core.State{}}, Strategies: engine.NewState(), DefaultAccount: "main"}
-		m.Deps.Strategies.AddStopEditFailSub("main", func(_ string, id int64, _ string) { reported.Store(id) })
+		m.Deps.Strategies.AddStopEditFailSub("main", func(_ string, f core.StopEditFailure) { reported.Store(f.OrderID) })
 		m.Journal.Lots = map[string]*HubProjectedLot{hubLotKey("s", "lot"): {}}
 		od := &ormo.InOutOrder{IOrder: &ormo.IOrder{ID: 7, Strategy: "s"}, Info: map[string]any{"shared_lot": "lot",
 			ormo.OdInfoStopLoss: &ormo.TriggerState{ExitTrigger: &ormo.ExitTrigger{Price: 90}}}}
@@ -90,5 +91,42 @@ func TestEditSnapshotKeepsTheRequestedStop(t *testing.T) {
 	trigger.Price = 80
 	if got := snapshot.GetStopLoss().Price; got != 90 {
 		t.Fatalf("stop %v", got)
+	}
+}
+
+// One condition per order: a protective failure is the one described, a change of another kind does not clear it,
+// and a failure still standing keeps its correlation id.
+func TestStopEditFailuresAreTrackedPerKind(t *testing.T) {
+	t.Cleanup(func() { botstatus.Clear(botstatus.StopEditFailed, "7") })
+	m := &TSOrderMgr{}
+	m.Deps = &biz.RuntimeDeps{Env: &rtenv.Env{Core: &core.State{}}, Strategies: engine.NewState(), DefaultAccount: "main"}
+	var seen []core.StopEditFailure
+	m.Deps.Strategies.AddStopEditFailSub("main", func(_ string, f core.StopEditFailure) { seen = append(seen, f) })
+	params := func() map[string]any {
+		for _, c := range botstatus.Conditions() {
+			if c.Code == botstatus.StopEditFailed && c.Key == "7" && c.ResolvedMS == 0 {
+				return c.Params
+			}
+		}
+		return nil
+	}
+	refused := errors.New("refused")
+	m.editFailed(7, ormo.OdInfoStopLoss, refused)
+	m.editFailed(7, ormo.OdInfoTakeProfit, refused)
+	m.editFailed(7, ormo.OdInfoStopLoss, refused)
+	if len(seen) != 3 || !seen[0].Protective || seen[1].Protective || seen[0].CorrelationID != seen[2].CorrelationID ||
+		seen[0].CorrelationID == seen[1].CorrelationID {
+		t.Fatalf("failures %+v", seen)
+	}
+	if p := params(); p["action"] != "stop_loss" || p["protective"] != true || p["correlation_id"] != seen[0].CorrelationID {
+		t.Fatalf("params %v", p)
+	}
+	m.editApplied(7, ormo.OdInfoStopLoss)
+	if p := params(); p["action"] != "take_profit" || p["protective"] != false {
+		t.Fatalf("params %v", p)
+	}
+	m.editApplied(7, ormo.OdInfoTakeProfit)
+	if p := params(); p != nil {
+		t.Fatalf("still open %v", p)
 	}
 }

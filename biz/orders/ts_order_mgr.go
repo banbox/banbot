@@ -5,7 +5,6 @@ import (
 	"github.com/banbox/banbot/btime"
 	exacct "github.com/banbox/banbot/execution/account"
 	"github.com/banbox/banbot/internal/botstatus"
-	"strconv"
 
 	"github.com/banbox/banbot/strat/engine"
 
@@ -68,6 +67,17 @@ type HubFrozenCommand struct {
 	// when the sends started failing, and whether that was reported
 	failedSince time.Time
 	alarmed     bool
+	// the order edit (ormo.OdInfo*/OdAction*) the command carries
+	edit string
+}
+
+// editAction is the edit a set_protections command was made for; one restored from the journal, or made by the
+// manager itself, counts as a stop-loss change.
+func (c *HubFrozenCommand) editAction() string {
+	if c.edit == "" {
+		return ormo.OdInfoStopLoss
+	}
+	return c.edit
 }
 
 type HubOrderJournal struct {
@@ -136,6 +146,7 @@ type TSOrderMgr struct {
 	infoMu     sync.Mutex
 	infoStage  map[int64]map[string]hubInfoWrite
 	infoWarned map[string]bool
+	failed     failedEdits
 	edits      editRevisions // gives a retried edit way to a newer one (ts_edit_retry.go)
 	lastError  error
 	started    bool
@@ -657,7 +668,7 @@ func (m *TSOrderMgr) finishSendLocked(command *HubFrozenCommand, results []exacc
 			m.finishCommandLocked(command, true)
 			m.Deps.Logger().Warn("hub edit dropped", zap.String("action", string(command.Pending.Action)), zap.String("reason", code), zap.Int("attempts", command.Attempts), zap.Int64("order_id", command.OrderID), zap.String("lot", string(command.Pending.Lot)), zap.Error(err))
 			if command.Pending.Action == exacct.PendingSetProtections {
-				m.editFailed(command.OrderID, ormo.OdInfoStopLoss, err)
+				m.editFailed(command.OrderID, command.editAction(), err)
 			}
 			if saveErr := m.saveLocked(); saveErr != nil {
 				return saveErr
@@ -674,7 +685,7 @@ func (m *TSOrderMgr) finishSendLocked(command *HubFrozenCommand, results []exacc
 	}
 	m.finishCommandLocked(command, false)
 	if command.Pending != nil && command.Pending.Action == exacct.PendingSetProtections {
-		botstatus.Clear(botstatus.StopEditFailed, strconv.FormatInt(command.OrderID, 10))
+		m.editApplied(command.OrderID, command.editAction())
 	}
 	return m.saveLocked()
 }
@@ -706,7 +717,8 @@ func (m *TSOrderMgr) retryHub(what string, once bool, op func() error) error {
 		if !alarmed && waited >= hubOutageAlarm {
 			alarmed = true
 			m.Deps.Logger().Error("hub operation keeps failing", zap.String("op", what), zap.Duration("waited", waited), zap.Error(err))
-			botstatus.Set(botstatus.HubDegraded, what, "degraded: the order owner keeps failing ("+what+"); orders wait until it answers")
+			botstatus.Set(botstatus.HubDegraded, what, "degraded: the order owner keeps failing ("+what+"); orders wait until it answers",
+				map[string]any{"what": what})
 		}
 		select {
 		case <-m.Ctx.Done():

@@ -72,7 +72,7 @@ func runSupervised(ctx context.Context, env *LiveEnv, run func(context.Context, 
 		}
 		text := fmt.Sprintf("the start waits for the venue (attempt %d): %d open position(s) are not watched until it succeeds", attempt, held)
 		log.Warn(text, zap.Duration("retry_in", delay), zap.Error(err))
-		botstatus.Set(botstatus.StartWaiting, "", text)
+		botstatus.Set(botstatus.StartWaiting, "", text, map[string]any{"attempt": attempt, "positions": held})
 		select {
 		case <-ctx.Done():
 		case <-time.After(delay):
@@ -101,7 +101,8 @@ func runSupervised(ctx context.Context, env *LiveEnv, run func(context.Context, 
 		}
 	}
 	if unmanaged != nil {
-		botstatus.Set(botstatus.PositionsUnmanaged, "", fmt.Sprintf("%d open position(s) are UNMANAGED, their software stops are not watched", unmanaged.Positions))
+		botstatus.Set(botstatus.PositionsUnmanaged, "", fmt.Sprintf("%d open position(s) are UNMANAGED, their software stops are not watched", unmanaged.Positions),
+			map[string]any{"positions": unmanaged.Positions})
 	}
 	return err
 }

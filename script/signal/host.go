@@ -12,6 +12,7 @@ import (
 	"sync"
 	"sync/atomic"
 
+	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/script"
 	"github.com/banbox/banexg/log"
 	"go.uber.org/zap"
@@ -376,8 +377,8 @@ func (h *RuleHost) Kill(by string) (RulesState, error) {
 func (h *RuleHost) OnOrder(ev OrderEvent) { h.runner.OnOrder(ev) }
 
 // OnStopEditFailed offers the final failure of a stop or take-profit change of an order to its rules.
-func (h *RuleHost) OnStopEditFailed(account string, orderID int64, reason string) {
-	h.runner.OnStopEditFailed(account, orderID, reason)
+func (h *RuleHost) OnStopEditFailed(account string, failure core.StopEditFailure) {
+	h.runner.OnStopEditFailed(account, failure)
 }
 
 // Status returns the runner's per-rule counters.

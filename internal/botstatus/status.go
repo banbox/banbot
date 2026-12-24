@@ -9,7 +9,9 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -38,16 +40,30 @@ const resolvedKept = 24 * time.Hour
 
 // Condition is one entry of the status file. A code and key name at most one unresolved condition.
 type Condition struct {
-	Code       string `json:"code"`
-	Key        string `json:"key,omitempty"`
-	Message    string `json:"message,omitempty"`
-	SinceMS    int64  `json:"since_ms"`
-	UpdatedMS  int64  `json:"updated_ms"`
-	ResolvedMS int64  `json:"resolved_ms,omitempty"`
+	Code    string `json:"code"`
+	Key     string `json:"key,omitempty"`
+	Message string `json:"message,omitempty"`
+	// Params are the structured fields of the code; Message stays the sentence for readers that know none. Dropped
+	// once the condition is resolved.
+	Params     map[string]any `json:"params,omitempty"`
+	SinceMS    int64          `json:"since_ms"`
+	UpdatedMS  int64          `json:"updated_ms"`
+	ResolvedMS int64          `json:"resolved_ms,omitempty"`
 }
 
 type file struct {
 	Conditions []Condition `json:"conditions"`
+}
+
+// maxFileBytes keeps the file below the 64 KiB a reader takes: past it the params of the oldest conditions go.
+const maxFileBytes = 60 << 10
+
+// Clip bounds a free text kept in the params of a condition.
+func Clip(s string) string {
+	if len(s) <= 200 {
+		return s
+	}
+	return strings.ToValidUTF8(s[:200], "")
 }
 
 // Board is the set of conditions of one process.
@@ -79,7 +95,7 @@ func New(path string, now func() time.Time) *Board {
 	at := now().UnixMilli()
 	for _, c := range f.Conditions {
 		if c.ResolvedMS == 0 && c.Code != PositionsUnmanaged {
-			c.ResolvedMS, c.UpdatedMS = at, at
+			c.ResolvedMS, c.UpdatedMS, c.Params = at, at, nil
 		}
 		b.items = append(b.items, c)
 	}
@@ -87,22 +103,22 @@ func New(path string, now func() time.Time) *Board {
 	return b
 }
 
-// Set opens the condition or updates the message of the open one.
-func (b *Board) Set(code, key, message string) {
+// Set opens the condition or updates the message and params of the open one.
+func (b *Board) Set(code, key, message string, params map[string]any) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	at := b.now().UnixMilli()
 	for i := range b.items {
 		c := &b.items[i]
 		if c.Code == code && c.Key == key && c.ResolvedMS == 0 {
-			if c.Message != message {
-				c.Message, c.UpdatedMS = message, at
+			if c.Message != message || !reflect.DeepEqual(c.Params, params) {
+				c.Message, c.Params, c.UpdatedMS = message, params, at
 				b.save()
 			}
 			return
 		}
 	}
-	b.items = append(b.items, Condition{Code: code, Key: key, Message: message, SinceMS: at, UpdatedMS: at})
+	b.items = append(b.items, Condition{Code: code, Key: key, Message: message, Params: params, SinceMS: at, UpdatedMS: at})
 	b.save()
 }
 
@@ -114,7 +130,7 @@ func (b *Board) Clear(code, key string) {
 	for i := range b.items {
 		c := &b.items[i]
 		if c.Code == code && c.Key == key && c.ResolvedMS == 0 {
-			c.ResolvedMS, c.UpdatedMS = at, at
+			c.ResolvedMS, c.UpdatedMS, c.Params = at, at, nil
 			b.save()
 			return
 		}
@@ -140,6 +156,13 @@ func (b *Board) save() {
 		return
 	}
 	data, err := json.Marshal(file{Conditions: b.items})
+	if err == nil && len(data) > maxFileBytes {
+		trimmed := slices.Clone(b.items)
+		for i := 0; err == nil && len(data) > maxFileBytes && i < len(trimmed); i++ {
+			trimmed[i].Params = nil
+			data, err = json.Marshal(file{Conditions: trimmed})
+		}
+	}
 	if err == nil {
 		err = replace(b.path, data)
 	}
@@ -167,7 +190,7 @@ func replace(path string, data []byte) error {
 var process = sync.OnceValue(func() *Board { return New(os.Getenv(EnvFile), nil) })
 
 // Set opens a condition on the board of this process.
-func Set(code, key, message string) { process().Set(code, key, message) }
+func Set(code, key, message string, params map[string]any) { process().Set(code, key, message, params) }
 
 // Clear resolves a condition on the board of this process.
 func Clear(code, key string) { process().Clear(code, key) }

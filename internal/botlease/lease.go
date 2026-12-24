@@ -82,7 +82,7 @@ type Guard struct {
 	path  string
 	epoch int64
 	clock Clock
-	board func(code, key, message string, open bool)
+	board func(code, key, message string, params map[string]any, open bool)
 	// allExits is the EnvExpiredExits choice "all_exits".
 	allExits bool
 
@@ -102,9 +102,9 @@ func New(path string, epoch int64, clock Clock) *Guard {
 	if clock == nil {
 		clock = systemClock{start: time.Now()}
 	}
-	return &Guard{path: path, epoch: epoch, clock: clock, board: func(code, key, message string, open bool) {
+	return &Guard{path: path, epoch: epoch, clock: clock, board: func(code, key, message string, params map[string]any, open bool) {
 		if open {
-			botstatus.Set(code, key, message)
+			botstatus.Set(code, key, message, params)
 		} else {
 			botstatus.Clear(code, key)
 		}
@@ -133,7 +133,9 @@ func NewBound(path string, epoch int64, allExits bool, key string) *Guard {
 	g := New(path, epoch, nil)
 	g.allExits = allExits
 	board := g.board
-	g.board = func(code, _, message string, open bool) { board(code, key, message, open) }
+	g.board = func(code, _, message string, params map[string]any, open bool) {
+		board(code, key, message, params, open)
+	}
 	return g
 }
 
@@ -219,13 +221,15 @@ func (g *Guard) report(next Status) {
 		if g.reported {
 			log.Info("entries resumed: lease renewed", zap.Int64("epoch", g.epoch))
 		}
-		g.board(botstatus.LeaseExpired, "", "", false)
+		g.board(botstatus.LeaseExpired, "", "", nil, false)
 	case Expired:
 		log.Warn(PausedText, zap.String("reason", next.Reason), zap.Int64("epoch", g.epoch))
-		g.board(botstatus.LeaseExpired, "", PausedText+" ("+next.Reason+")", true)
+		g.board(botstatus.LeaseExpired, "", PausedText+" ("+next.Reason+")",
+			map[string]any{"reason": next.Reason, "epoch": g.epoch}, true)
 	case Superseded:
 		log.Error(ErrSuperseded.Error(), zap.Int64("epoch", g.epoch), zap.Int64("lease_epoch", g.lease.Epoch))
-		g.board(botstatus.Superseded, "", ErrSuperseded.Error(), true)
+		g.board(botstatus.Superseded, "", ErrSuperseded.Error(),
+			map[string]any{"epoch": g.epoch, "lease_epoch": g.lease.Epoch}, true)
 	}
 }
 

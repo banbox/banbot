@@ -199,7 +199,7 @@ func (m *TSOrderMgr) editLocked(od *ormo.InOutOrder, action string, sent func(*H
 		return err
 	}
 	command.ID, command.StrategyEpoch, command.StrategySequence = id+hubFollowupEdit, epoch, seq
-	frozen := &HubFrozenCommand{Pending: &command, OrderID: od.ID}
+	frozen := &HubFrozenCommand{Pending: &command, OrderID: od.ID, edit: action}
 	m.Journal.Commands[string(b.ID)+"/edit/"+command.ID] = frozen
 	if err = m.saveLocked(); err != nil {
 		return err

@@ -6,6 +6,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/banbox/banbot/core"
+
 	"github.com/banbox/banbot/script"
 	"github.com/banbox/banbot/script/signal"
 )
@@ -65,8 +67,9 @@ func TestCloseCausedByARuleIsRecorded(t *testing.T) {
 		e.book.set(position(5, 0, 45000, 0))
 		e.one("trail", setStop, positions)
 		e.step(1000, 1)
-		e.h.OnStopEditFailed("main", 5, "the order owner refused it")
-		e.h.OnStopEditFailed("main", 6, "not an order of any rule")
+		e.h.OnStopEditFailed("main", core.StopEditFailure{OrderID: 5, Action: core.StopActionStopLoss, Protective: true,
+			CorrelationID: "stop_edit-5", Reason: "the order owner refused it"})
+		e.h.OnStopEditFailed("main", core.StopEditFailure{OrderID: 6, Reason: "not an order of any rule"})
 		find := func() (out []signal.Event) {
 			for _, ev := range e.events() {
 				if ev.Kind == signal.EventStopEditFailed {
@@ -76,6 +79,9 @@ func TestCloseCausedByARuleIsRecorded(t *testing.T) {
 			return
 		}
 		wait(t, "stop_edit_failed", func() bool { return len(find()) > 0 })
+		if d := find()[0].Detail; d["action"] != "stop_loss" || d["protective"] != true || d["correlation_id"] != "stop_edit-5" {
+			t.Fatalf("detail %v", d)
+		}
 		if got := find(); len(got) != 1 || got[0].Rule != "trail" || got[0].OrderID != 5 || got[0].Symbol != btc ||
 			got[0].Level != "error" || got[0].Detail["reason"] != "the order owner refused it" {
 			t.Fatalf("%+v", got)

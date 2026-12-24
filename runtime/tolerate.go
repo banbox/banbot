@@ -21,7 +21,8 @@ func (r *Runtime) tolerates(err error, stage string) bool {
 	// Not replayed: the next round decides from current data and positions, while a replay would trade on the
 	// prices and targets of a moment that has passed. The skip is recorded instead.
 	if stage == "observe" || stage == "decision" {
-		botstatus.Set(botstatus.RoundSkipped, "", "a decision round was skipped and is not replayed ("+stage+"): "+err.Error())
+		botstatus.Set(botstatus.RoundSkipped, "", "a decision round was skipped and is not replayed ("+stage+"): "+err.Error(),
+			map[string]any{"stage": stage, "error": botstatus.Clip(err.Error())})
 	}
 	return true
 }

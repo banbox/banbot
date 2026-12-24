@@ -2,6 +2,8 @@ package orders
 
 import (
 	"fmt"
+	"maps"
+	"strconv"
 	"time"
 
 	"github.com/banbox/banbot/internal/botstatus"
@@ -15,6 +17,9 @@ import (
 
 // unwatchedLateMS is how long after its close a bar still counts as received in time.
 const unwatchedLateMS = 3 * 60_000
+
+// unwatchedMaxListed bounds the positions listed in one condition.
+const unwatchedMaxListed = 5
 
 // unwatchedSpan is the time and price range of the late bars of a symbol since its last bar in time.
 type unwatchedSpan struct {
@@ -48,6 +53,7 @@ func (m *TSOrderMgr) stopsUnwatched(orders []*ormo.InOutOrder, evt *orm.DataSeri
 	}
 	span.fromMS, span.toMS = min(span.fromMS, evt.TimeMS), max(span.toMS, evt.EndMS)
 	span.low, span.high = min(span.low, low), max(span.high, high)
+	var crossed []map[string]any
 	for _, od := range orders {
 		if od == nil || od.Symbol != symbol || od.RealEnterMS() >= span.toMS {
 			continue
@@ -57,9 +63,29 @@ func (m *TSOrderMgr) stopsUnwatched(orders []*ormo.InOutOrder, evt *orm.DataSeri
 			od.Short && span.high < stop.Price || !od.Short && span.low > stop.Price {
 			continue
 		}
-		at := func(ms int64) string { return time.UnixMilli(ms).UTC().Format("2006-01-02 15:04 UTC") }
-		botstatus.Set(botstatus.StopsUnwatched, symbol, fmt.Sprintf(
-			"stops of %s were not watched from %s to %s; the price ranged %g to %g in that window and the stop at %g was crossed",
-			symbol, at(span.fromMS), at(span.toMS), span.low, span.high, stop.Price))
+		side, size := "long", 0.0
+		if od.Short {
+			side = "short"
+		}
+		if od.Enter != nil {
+			size = od.Enter.Filled
+		}
+		if od.Exit != nil {
+			size -= od.Exit.Filled
+		}
+		crossed = append(crossed, map[string]any{"order_id": strconv.FormatInt(od.ID, 10), "side": side, "size": size,
+			"stop_price": stop.Price, "crossed": true})
 	}
+	if len(crossed) == 0 {
+		return
+	}
+	// the sentence and the top-level fields describe one position, the list every crossed one
+	last := crossed[len(crossed)-1]
+	params := map[string]any{"symbol": symbol, "from_ms": span.fromMS, "to_ms": span.toMS, "low": span.low, "high": span.high,
+		"positions": crossed[max(0, len(crossed)-unwatchedMaxListed):], "position_count": len(crossed)}
+	maps.Copy(params, last)
+	at := func(ms int64) string { return time.UnixMilli(ms).UTC().Format("2006-01-02 15:04 UTC") }
+	botstatus.Set(botstatus.StopsUnwatched, symbol, fmt.Sprintf(
+		"stops of %s were not watched from %s to %s; the price ranged %g to %g in that window and the stop at %g was crossed",
+		symbol, at(span.fromMS), at(span.toMS), span.low, span.high, last["stop_price"]), params)
 }
