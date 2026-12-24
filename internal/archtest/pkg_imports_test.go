@@ -17,7 +17,6 @@ var pkgBaseAllowed = map[string]string{
 	"core":               "shared constants, error codes and log helpers, layer 0",
 	"internal/goroutine": "supervised goroutine launcher, layer 0",
 	"internal/registry":  "generic registry primitive, layer 0",
-	"internal/testutil":  "test-only helper (ephemeral ports, temp dirs)",
 }
 
 // pkgThirdParty are the approved third-party modules (path prefixes) for pkg/ packages. Anything else must

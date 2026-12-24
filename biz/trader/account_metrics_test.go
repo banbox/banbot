@@ -5,8 +5,10 @@ import (
 	"github.com/banbox/banbot/strat/engine"
 
 	"context"
+	"fmt"
 	"math"
 	"testing"
+	"time"
 
 	"github.com/banbox/banbot/marketstate"
 	"github.com/banbox/banbot/rtenv"
@@ -149,7 +151,8 @@ func TestStratJobAccountMetricsCompoundingAndSameStepMultiSymbol(t *testing.T) {
 		t.Fatal(setErr)
 	}
 
-	const stratName = "ts02_test:compound_same_step"
+	// the strategy registry is process-wide and refuses a taken name, so every run (-count, -cpu) needs its own
+	stratName := fmt.Sprintf("ts02_test:compound_same_step_%d", time.Now().UnixNano())
 	type obs struct {
 		eq, ava, dd float64
 		cost        float64

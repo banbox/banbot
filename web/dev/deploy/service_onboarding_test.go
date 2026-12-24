@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/banbox/banbot/rtenv"
@@ -32,16 +33,27 @@ func TestOnboardingMarketPostgres(t *testing.T) {
 		t.Fatal("could not create PostgreSQL test pool")
 	}
 	defer pool.Close()
-	for _, query := range []string{
-		`CREATE TEMP TABLE exsymbol (id int, exchange text, exg_real text, market text, symbol text,
-			combined boolean, list_ms bigint, delist_ms bigint, agg_rules text)`,
+	// The fixtures live in this session's temporary schema, which shadows whatever the database already holds. The
+	// instrument master comes from the migration that creates it, so the fixture follows the current schema.
+	queries := []string{`SET search_path TO pg_temp`}
+	for _, section := range strings.Split(storage.DdlPgMigrations, "-- version") {
+		_, body, _ := strings.Cut(section, "\n") // drop the version number that follows the marker
+		for _, stmt := range strings.Split(body, ";") {
+			if strings.Contains(stmt, "public.instrument_sid_seq AS") || strings.Contains(stmt, "CREATE TABLE IF NOT EXISTS public.instrument\n") {
+				queries = append(queries, strings.ReplaceAll(stmt, "public.", ""))
+			}
+		}
+	}
+	if len(queries) != 3 {
+		t.Fatal("the migrations no longer create the instrument table and its sid sequence")
+	}
+	queries = append(queries,
 		`CREATE TEMP TABLE sranges (sid int, tbl text, timeframe text, start_ms bigint, stop_ms bigint, has_data boolean)`,
-		`INSERT INTO exsymbol VALUES (1, 'binance', '', 'spot', 'BTC/USDT', false, 0, 0, ''),
-			(2, 'binance', '', 'linear', 'BTC/USDT:USDT', false, 0, 0, ''),
-			(3, 'bybit', '', 'spot', 'BTC/USDT', false, 0, 0, '')`,
+		`INSERT INTO instrument (sid, scope, symbol, kind) VALUES (1, 'binance', 'BTC/USDT', 'spot'),
+			(2, 'binance', 'BTC/USDT:USDT', 'perp'), (3, 'bybit', 'BTC/USDT', 'spot')`,
 		`INSERT INTO sranges VALUES (1, 'bar_crypto_1m', '1m', 60, 120, false), (1, 'funding_rate', '1h', 60, 120, true),
-			(2, 'bar_crypto_1m', '1m', 60, 120, true), (3, 'bar_crypto_1m', '1m', 60, 120, true)`,
-	} {
+			(2, 'bar_crypto_1m', '1m', 60, 120, true), (3, 'bar_crypto_1m', '1m', 60, 120, true)`)
+	for _, query := range queries {
 		if _, err := pool.Exec(ctx, query); err != nil {
 			t.Fatalf("prepare temporary market fixtures: %v", err)
 		}

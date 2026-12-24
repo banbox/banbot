@@ -10,7 +10,6 @@ import (
 	"io"
 	"math/big"
 	"net"
-	"os"
 	"strings"
 	"sync"
 	"testing"
@@ -18,7 +17,6 @@ import (
 
 	"github.com/banbox/banbot/btime"
 	"github.com/banbox/banbot/core"
-	"github.com/banbox/banbot/internal/testutil"
 	"github.com/banbox/banexg/errs"
 	"github.com/banbox/banexg/log"
 	"go.uber.org/zap"
@@ -234,26 +232,52 @@ func TestBanConnStopJoinWaitsForAdmittedHandler(t *testing.T) {
 	}
 }
 
-func TestBanServer(t *testing.T) {
-	requireManualBanIOTest(t)
-	server := NewServerIO("127.0.0.1:6789", "")
-	go func() {
-		for {
-			time.Sleep(time.Millisecond * 300)
-			for _, conn := range server.ConnectionsSnapshot() {
-				if conn.IsClosed() {
-					continue
-				}
-				err_ := conn.WriteMsg(&IOMsg{Action: "ping", Data: 1, NoEncrypt: true})
-				if err_ != nil {
-					log.Warn("broadcast fail", zap.Error(err_))
-				}
-			}
-		}
+// A value a client sets over a real socket is stored on the server.
+func TestBanClientServerSetVal(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	server := NewServerIO("127.0.0.1:0", "")
+	serverDone := make(chan *errs.Error, 1)
+	go func() { serverDone <- server.RunForever(0, 0) }()
+	defer func() {
+		server.Stop()
+		server.Join()
 	}()
-	err := server.RunForever(0, 0)
+	for server.ListenAddr() == "" {
+		select {
+		case err := <-serverDone:
+			t.Fatalf("server did not start: %v", err)
+		case <-ctx.Done():
+			t.Fatal("server did not listen in time")
+		case <-time.After(time.Millisecond):
+		}
+	}
+
+	client, err := NewClientIOWithContext(ctx, server.ListenAddr(), "")
 	if err != nil {
-		panic(err)
+		t.Fatal(err)
+	}
+	client.RunMode = core.RunModeLive
+	clientDone := make(chan struct{})
+	go func() {
+		defer close(clientDone)
+		_ = client.RunForever()
+	}()
+	defer func() {
+		_ = client.Stop()
+		client.Join()
+		<-clientDone
+	}()
+
+	if err := client.SetVal(&KeyValExpire{Key: "vv1", Val: "vvvv"}); err != nil {
+		t.Fatal(err)
+	}
+	// the server handles messages asynchronously
+	for server.GetVal("vv1") != "vvvv" {
+		if ctx.Err() != nil {
+			t.Fatalf("server value = %q, want vvvv", server.GetVal("vv1"))
+		}
+		time.Sleep(10 * time.Millisecond)
 	}
 }
 
@@ -318,41 +342,6 @@ func TestServerIOValuesConcurrentAndExpired(t *testing.T) {
 	server.dataMu.Unlock()
 	if got := server.GetVal("expired"); got != "" {
 		t.Fatalf("expired value = %q, want empty", got)
-	}
-}
-
-func TestBanClient(t *testing.T) {
-	requireManualBanIOTest(t)
-	ctx, cancel := context.WithCancel(context.Background())
-	core.Ctx = ctx
-	_ = cancel
-	log.Setup("debug", "")
-	client, err := NewClientIOWithContext(core.Ctx, "127.0.0.1:6789", "")
-	if err != nil {
-		panic(err)
-	}
-	client.RunMode = core.RunModeLive
-	go client.LoopPingContext(core.Ctx, 1)
-	go client.RunForever()
-	err = client.SetVal(&KeyValExpire{
-		Key: "vv1",
-		Val: "vvvv",
-	})
-	if err != nil {
-		panic(err)
-	}
-	val, err := client.GetVal("vv1", 5)
-	if err != nil {
-		panic(err)
-	}
-	log.Info("get val of vv1", zap.String("val", val))
-}
-
-func requireManualBanIOTest(t *testing.T) {
-	t.Helper()
-	testutil.RequireIntegration(t)
-	if os.Getenv("BANBOT_RUN_MANUAL_BANIO_TESTS") != "1" {
-		t.Skip("set BANBOT_RUN_MANUAL_BANIO_TESTS=1 for the external server/client smoke test")
 	}
 }
 
