@@ -1478,7 +1478,7 @@ binance,BTC/USDT:USDT,2022-01-01,5,0.001,0.0004
 - **TTL 策略**（`pairing.DefaultPolicy`）：`read` 默认 7 天、上限 30 天，`operate` 默认 24 小时、上限 24 小时，`trade` 默认 8 小时、上限 24 小时。
 - **命名与受众**：条目命名 `banbot-research`、`banbot-live-<name>`、`banbot-fleet`；受众 `research`、`live`、`fleet`。
 - **创建约束**：创建令牌或配对码要求 `Creator.Human`（仅由已认证的人的路径设置）且级别不超过 `Creator.MaxLevel`，否则返回 `ErrNotHuman`/`ErrLevelExceeded`；研究端不接受 `trade`。令牌只是通道，不绕过实盘审批与真实账户限制。
-- **提示词**：`BuildPrompt` 生成一句话提示词（只含配对码，中英文）。它让 Agent 用 `bot mcp connect <code> --client X --apply --skills` 一次性完成兑换、写配置、装 skills 与自检，再运行 `bot mcp doctor`，中途不向用户确认。
+- **提示词**：`BuildPrompt` 生成一句话提示词（只含配对码，中英文）。它让 Agent 用 `bot mcp connect <code> --client X --apply --skills` 一次性完成兑换、写配置、装 skills 与自检，再运行 `bot mcp doctor`，中途不向用户确认。VS Code 的提示词带 `--token-env BANBOT_MCP_TOKEN` 并要求设置该环境变量。
 - **守护测试**：`web/mcp/pairing/pairing_test.go`（`TestTokenStoresOnlyHash`、`TestTTLCaps`、`TestPrivilegeEscalationRefused`、`TestCodeSingleUseExpiryReplay`、`TestCodeConcurrentRedeemOnce`、`TestExchangeRateLimit`、`TestGlobalRateLimit`、`TestPromptSnapshotHasNoLongLivedToken`）。
 
 **HTTP 接口**
@@ -1491,7 +1491,7 @@ binance,BTC/USDT:USDT,2022-01-01,5,0.001,0.0004
 
 **CLI**（`cli/mcp/mcp_connect.go`、`mcp_install.go`、`mcp_skills.go`）
 
-- **`bot mcp connect <code|URL> [--client auto|…] [--from BASE] [--apply|--yes] [--token-env V] [--scope user|project] [--skills]`**：默认只预览（不消耗配对码），`--no-doctor` 跳过自检。应用时先对所有目标做预检再兑换；令牌写入用户级客户端配置（0600）与 `~/.banbot/mcp/<name>.token`（目录可由 `BANBOT_MCP_HOME` 改），并记录 `connections/<name>.json`（不含令牌）。`--from` 缺省为 `http://127.0.0.1:8001` 或 `$BANBOT_CONNECT_URL`。服务端返回的 MCP 主机必须与签发主机一致，非本机明文 http 须 `--allow-insecure-http`；项目级配置写明文令牌须 `--force`。
+- **`bot mcp connect <code|URL> [--client auto|…] [--from BASE] [--apply|--yes] [--token-env V] [--scope user|project] [--skills]`**：默认只预览（不消耗配对码），`--no-doctor` 跳过自检。应用时先对所有目标做预检再兑换；令牌写入用户级客户端配置（0600）与 `~/.banbot/mcp/<name>.token`（目录可由 `BANBOT_MCP_HOME` 改），并记录 `connections/<name>.json`（不含令牌）。`--from` 缺省为 `http://127.0.0.1:8001` 或 `$BANBOT_CONNECT_URL`。服务端返回的 MCP 主机必须与签发主机一致，非本机明文 http 须 `--allow-insecure-http`；项目级配置写明文令牌须 `--force`。VS Code 的默认写入位置是项目的 `.vscode/mcp.json`，按项目级处理：用 `--token-env`（写 `${env:V}` 引用）或 `--force`，否则在兑换前拒绝；`auto` 下只跳过 VS Code 并继续配置其他客户端；写了明文时提示文件位置并要求不纳入版本控制。
 - **`bot mcp install --role/--name/--url/--token-env/--token-file/--scope --client auto|vscode|gemini|windsurf|…`**：复用同一安全编辑器（拒绝符号链接、锁文件、备份、原子替换）。HTTP 条目仅在名称为 `banbot-*` 且 URL 以 `/api/mcp` 结尾时视为受管，其它同名条目保留并报错；Codex 用 `# BEGIN/END BANBOT MCP <name>` 标记块。
 - **`bot mcp doctor --url/--name`**：检查 HTTP 握手、服务名前缀 `banbot`、工具集（`readOnlyHint` 为 `false` 的工具计入可写；缺少该声明的旧服务端按研究注册表同名工具的等级判定）和令牌有效期。`--name <条目> --client <客户端>` 在握手通过后还会确认该客户端自己的配置文件里确实包含该条目（`generic`/`auto` 无固定文件则跳过）。
 - **`bot mcp token create|list|revoke`**：管理本机研究端令牌（`--level` 为 `read` 或 `operate`），提升到 `operate` 需要交互式终端。

@@ -26,6 +26,9 @@ type PromptSpec struct {
 	InstallURL string
 }
 
+// promptTokenEnv is the variable a prompt has the client reference when the token must not be written to its config.
+const promptTokenEnv = "BANBOT_MCP_TOKEN"
+
 // DefaultInstallURL hosts the one-line installers.
 const DefaultInstallURL = "https://raw.githubusercontent.com/banbox/banbot/main/scripts/install"
 
@@ -97,6 +100,9 @@ func BuildPrompt(spec PromptSpec) string {
 		base = DefaultInstallURL
 	}
 	connect := fmt.Sprintf("bot mcp connect %s --client %s --apply --skills", spec.Code, spec.Client)
+	if spec.Client == ClientVSCode {
+		connect += " --token-env " + promptTokenEnv
+	}
 	if spec.ExchangeBase != "" {
 		connect += " --from " + spec.ExchangeBase
 	}
@@ -110,6 +116,9 @@ func BuildPrompt(spec PromptSpec) string {
 		w("Connection: name %s, address %s, access level %s, one-time pairing code %s (valid until %s, single use; if it expired ask me for a new one).", spec.ServerName, spec.URL, spec.Level, spec.Code, expires)
 		w("")
 		w("1. Run `%s`. It redeems the code, writes the configuration, installs the Banbot skills and runs the connection check. If the `bot` command is missing, install it first (macOS/Linux: `curl -fsSL %s/install.sh | sh`; Windows PowerShell: `irm %s/install.ps1 | iex`) and retry.", connect, base, base)
+		if spec.Client == ClientVSCode {
+			w("VS Code keeps MCP servers in the project's .vscode/mcp.json, so the token is not written there: after step 1, set %s (from the token file the command names, without printing it) in the environment VS Code starts from. Never add --force.", promptTokenEnv)
+		}
 		w("2. Run `bot mcp doctor --name %s --client %s` and confirm it passes; if not, read the hint and fix it, or tell me what is wrong.", spec.ServerName, spec.Client)
 		w("3. Tell me to restart %s, then after the restart demonstrate with one sentence: \"show my robot status\".", client)
 		w("")
@@ -121,6 +130,9 @@ func BuildPrompt(spec PromptSpec) string {
 	w("连接信息：名称 %s，地址 %s，权限级别 %s，一次性配对码 %s（有效至 %s，只能用一次；过期请让我重新生成）。", spec.ServerName, spec.URL, spec.Level, spec.Code, expires)
 	w("")
 	w("1. 运行 `%s`。它会兑换配对码、写入配置、安装 Banbot skills 并自检。如果提示找不到 `bot` 命令，先安装（macOS/Linux：`curl -fsSL %s/install.sh | sh`；Windows PowerShell：`irm %s/install.ps1 | iex`），再重试。", connect, base, base)
+	if spec.Client == ClientVSCode {
+		w("VS Code 的 MCP 配置在项目的 .vscode/mcp.json 里，所以令牌不会写进去：第 1 步之后，从命令提示的令牌文件（不要打印内容）设置环境变量 %s，并确保 VS Code 启动时能读到。不要添加 --force。", promptTokenEnv)
+	}
 	w("2. 运行 `bot mcp doctor --name %s --client %s` 验证；不通过就读提示修复，或告诉我哪里不对。", spec.ServerName, spec.Client)
 	w("3. 告诉我重启 %s，重启后用一句话演示：“看看我的机器人状态”。", client)
 	w("")

@@ -94,7 +94,7 @@ bot mcp doctor --name banbot-research [--client codex]               # 再次检
 bot mcp skills install --client claude-code                          # 安装 skills（codex 同理，其它客户端用 --dir）
 ```
 
-`--client` 取 `claude-code`、`codex`、`cursor`、`claude-desktop`、`vscode`、`gemini`、`windsurf`、`generic`（只输出配置片段）或 `auto`（探测本机已装客户端）。令牌默认以明文写入客户端用户级配置（文件权限 0600，并保存到 `~/.banbot/mcp/<名称>.token`）；加 `--token-env VAR` 则配置里只写环境变量引用。项目级配置可能被提交到 git，因此 `--scope project` 写明文令牌须显式加 `--force`。VS Code 例外：它的默认位置就是项目内的 `.vscode/mcp.json`，不会拦截，请用 `--token-env VAR` 或避免把该文件提交到 git。`--skills` 只支持 `claude-code` 和 `codex`。非本机的 http 地址须加 `--allow-insecure-http`，建议使用 https。
+`--client` 取 `claude-code`、`codex`、`cursor`、`claude-desktop`、`vscode`、`gemini`、`windsurf`、`generic`（只输出配置片段）或 `auto`（探测本机已装客户端）。令牌默认以明文写入客户端用户级配置（文件权限 0600，并保存到 `~/.banbot/mcp/<名称>.token`）；加 `--token-env VAR` 则配置里只写环境变量引用。项目级配置可能被提交到 git，因此向项目级配置写明文令牌须显式加 `--force`。VS Code 也一样（它的默认位置就是项目内的 `.vscode/mcp.json`）：加 `--token-env VAR`（文件里只写 `${env:VAR}`，并在启动 VS Code 的环境中设置该变量），或加 `--force` 并避免把该文件提交到 git。`--client auto` 时只跳过 VS Code，其他客户端照常配置。`--skills` 只支持 `claude-code` 和 `codex`。非本机的 http 地址须加 `--allow-insecure-http`，建议使用 https。
 
 没有配对码时可手动安装：`bot mcp install --client vscode --role live --name main --url https://host --token-env BANBOT_TOKEN [--account main] --apply`（`--yes` 等同 `--apply`，`--uninstall --apply` 卸载）。`bot mcp config --url ...` 只打印片段。研究端本机令牌：`bot mcp token create|list|revoke --datadir ...`，提升到 `operate` 需要交互式终端。安装器只修改自己创建的 `banbot-*` HTTP 条目，手写的同名条目保留并报错。
 

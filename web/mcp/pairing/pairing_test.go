@@ -378,3 +378,15 @@ func TestNaming(t *testing.T) {
 		t.Fatal("credentials in base url accepted")
 	}
 }
+
+// VS Code's MCP file lives in the project, so its prompt references an environment variable.
+func TestVSCodePromptKeepsTokenOutOfTheProject(t *testing.T) {
+	for _, lang := range []string{"en", "zh"} {
+		got := BuildPrompt(PromptSpec{Lang: lang, Role: AudienceResearch, ServerName: "banbot-research", URL: "u/api/mcp",
+			Code: "C", Client: ClientVSCode, Level: LevelRead})
+		if !strings.Contains(got, "--client vscode --apply --skills --token-env BANBOT_MCP_TOKEN") ||
+			!strings.Contains(got, ".vscode/mcp.json") || strings.Contains(got, "--force`") {
+			t.Fatalf("%s prompt:\n%s", lang, got)
+		}
+	}
+}
