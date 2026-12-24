@@ -107,6 +107,8 @@ bot backtest --datadir /path/to/data --config experiment.yml --separate
 | `CONCENTRATION` | medium | 订单数 <200，且利润前 3 笔订单或前 3 个 UTC 日占总利润 >60% | 结果不稳健 |
 | `NEG_STOP_PARAM` | medium | 止损/止盈阈值为负数，已按绝对值生效（Freqtrade 约定）；0 仍表示关闭 | 修正参数范围 |
 | `ADVICE_REPLAY_PARTIAL` | high | 回放的 AI 决策录制没有覆盖整个回测，且 `ai_advice.replay.on_miss` 为 `block`：范围外的开仓全部被跳过 | 缩短回测区间或导出更长的录制，见 [AI 建议](./ai_advice.md) |
+| `ADVICE_REPLAY_GAPS` | high | 有开仓落在回放录制的空档中而被拒，`detail.share` 是其占全部询问的比例 | 检查是提问失败、录制程序未运行，还是记录缺失 |
+| `ADVICE_BEFORE_MODEL_CUTOFF` | high | 回放区间早于作答模型的知识截止日期，模型可能已知道结果 | 只回放截止日期之后录下的决策 |
 | `ADVICE_NOT_APPLIED` | low | 配置的 `ai_advice.mode` 是 `shadow` 或 `paper`，在回测中不生效：AI 未参与，结果等同于 `off` | 需要回测 AI 决策时用 `replay` |
 
 `bt_volume_cap_pct`（默认 0 关闭）：大于 0 时入场成交量不超过成交 bar 成交额的该百分比（所有入场单，不限于显式 Notional），超出部分不成交，余量低于最小手数按 `below_lot` 拒单。成交额取该 bar 的计价币成交额，无成交额的数据不受限。毛利按 利润+手续费 计，换手按 2×入场名义累计，滑点按 `bt_slippage_bps` 估算。

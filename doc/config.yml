@@ -446,7 +446,7 @@ llm_models:  # 浏览器助手使用的模型，按键排序选用首个；仅�
 #   posture:  # 市场姿态：允许的开仓方向与比例
 #     source: builtin  # builtin 定时询问模型；push 接收外部推送；off 不使用
 #     every: 1h  # 询问间隔，最小 5m
-#     ttl: 2h  # 有效期；没有有效姿态时不开新仓
+#     ttl: 2h  # 有效期，不短于 every，最长 24h；没有有效姿态时不开新仓
 #   review:  # 逐单复核，尚不支持：设置任何值都会报错
 #     entries: false
 #     exits_every: 4h

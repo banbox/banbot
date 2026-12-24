@@ -91,6 +91,10 @@ func TestValidateAdviceLive(t *testing.T) {
 		{"no time_series policy", "time_series", func(c *Config) { c.Policies = []*RunPolicyConfig{{Name: "f", Engine: EngineFactor}} }},
 		{"often", "posture.every", func(c *Config) { c.AIAdvice.Posture.Every = "1m" }},
 		{"bad ttl", "posture.ttl", func(c *Config) { c.AIAdvice.Posture.TTL = "-2h" }},
+		{"long ttl", "posture.ttl", func(c *Config) { c.AIAdvice.Posture.TTL = "25h" }},
+		{"ttl shorter than every", "posture.every", func(c *Config) { c.AIAdvice.Posture.Every, c.AIAdvice.Posture.TTL = "2h", "1h" }},
+		{"relay", "relay_sim_unfinish", func(c *Config) { c.RelaySimUnFinish = true }},
+		{"shadow relay", "relay_sim_unfinish", func(c *Config) { c.RelaySimUnFinish, c.AIAdvice.Mode = true, AdviceShadow }},
 		{"review", "not supported yet", func(c *Config) { c.AIAdvice.Review.ExitsEvery = "4h" }},
 	} {
 		c := adviceConfig(tc.change)
@@ -140,5 +144,25 @@ func TestAdviceSectionLoads(t *testing.T) {
 		if _, err = load(section); err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("%q: %v", section, err)
 		}
+	}
+}
+
+func TestNarrowAdvice(t *testing.T) {
+	c := adviceConfig(func(c *Config) { c.AIAdvice.Mode, c.AIAdvice.Policies = AdviceReplay, []string{"a_2"} })
+	policies := c.TimeSeriesPolicies()
+	if len(policies) < 2 {
+		t.Fatal("the fixture needs two policies")
+	}
+	for _, p := range policies {
+		one := *c
+		one.Policies = []*RunPolicyConfig{p.Clone()}
+		one.NarrowAdvice()
+		covered := p.ID() == "a_2"
+		if (one.AIAdvice != nil) != covered || one.ValidateAdvicePolicies() != nil {
+			t.Errorf("%s: %+v, %v", p.ID(), one.AIAdvice, one.ValidateAdvicePolicies())
+		}
+	}
+	if len(c.AIAdvice.Policies) != 1 {
+		t.Fatal("the full configuration changed")
 	}
 }

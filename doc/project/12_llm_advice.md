@@ -53,7 +53,7 @@
 
 预算按 UTC 日：调用次数、token 数、可选美元额度（需要单价）。发起前按“请求每字节一个 token + 1024 固定开销 + `MaxTokens`（默认 4096，推理模型的思考计入其中）”预占，拿到用量后换成实际值；用量未知或输入 token 为 0 时保留预占值；负数或单项超过 1000 万视为异常，记 `error`。实际用量超出预占即关闭当日。检查与占用在一个写事务内（`Store.Reserve` 是接口的一部分），多进程、多连接共用一个库文件也不超额。超限记 `over_budget` 且不计费。`NewEngine(ctx, …)` 把遗留 `pending` 改为 `abandoned`，占用保留。
 
-`OpenStore(ctx, path)`（约定 `<datadir>/advice/advice.sqlite`）使用 WAL：一个写连接，读（`List`、`Export`、`Usage`）走独立连接，不阻塞写；忙等待随 ctx 结束。表 `decisions`（列名同 JSONL 字段，`charge_*` 对应 `charge`）与按哈希去重的 `prompts`。`Mark` 只改 `ok` 记录，`effect` 限定枚举，`order_id` 只能配 `passed/reduced/exited/stop_moved` 且不会被空值覆盖；`Engine` 只写 `effect=none`。`Push` 把外部算好的姿态按同一校验落库（`mode=push`，影子引擎记 `shadow`），TTL 不得超过 `PostureTTL`，不占预算。
+`OpenStore(ctx, path)`（约定 `<datadir>/advice/advice.sqlite`）使用 WAL：一个写连接，读（`List`、`Export`、`Usage`）走独立连接，不阻塞写；忙等待随 ctx 结束。表 `decisions`（列名同 JSONL 字段，`charge_*` 对应 `charge`）与按哈希去重的 `prompts`。`Mark` 只改 `ok` 记录，`effect` 限定枚举，`order_id` 只能配 `passed/reduced/exited/stop_moved` 且不会被空值覆盖；`Engine` 只写 `effect=none`。`Push` 把外部算好的姿态按同一校验落库（`mode=push`，影子引擎记 `shadow`），TTL 不得超过 `PostureTTL`（本身 ≤ `MaxPostureTTL`），不占预算。
 
 ## 姿态时间轴与回放
 
@@ -61,7 +61,7 @@
 
 `Timeline`（每账户一个）只接受 `ok` 的 `paper`/`push` 姿态记录；影子记录只能进 `ShadowTimeline`（仅供报告）。按 policy × instrument × 来源（引擎自身/推送）各保留最新一条，新旧按 `asked_ms` 再按 `visible_at_ms` 比较；`visible_at_ms ≤ now < expires_at_ms` 时有效。失败的一轮不覆盖旧姿态。同时有效的具体品种与 `*`、引擎与推送，取全部都允许的部分（`Ratio` 取小、到期取早）。
 
-`Export` 末行是记录数尾标。`LoadReplay` 要求尾标且数量相符、ID 不重复、单账户；对每条 `ok` 记录按回答原文与输入中的 `Bounds` 重新校验并与存储裁决取交集，拒绝时间区间不成立的记录；非 `ok` 记录的裁决清零。
+`Export` 末行是尾标：记录数与全部记录行的 SHA-256。`LoadReplay` 要求尾标、数量与摘要相符、ID 不重复、单账户；对每条 `ok` 记录按回答原文与输入中的 `Bounds` 重新校验并与存储裁决取交集，拒绝时间区间不成立（须 `asked ≤ answered ≤ visible < expires`，姿态有效期 ≤ `MaxPostureTTL`=24h）的记录；非 `ok` 记录的裁决清零。这能发现截断、损坏、自相矛盾与随手修改，不能防止重新计算摘要的伪造：录制的可信度取决于来源。
 
 `Replay.Lookup(point, frozen, nowMS)` 只考虑 `visible_at_ms ≤ now < expires_at_ms` 的记录（复核与提议的 `expires_at_ms` 是当时的截止时间），返回 `Exact`、`Drifted`（账户哈希不同）、`NotInForce`（有记录但此刻不可用）或 `Miss`（无记录或行情不同）；后两者不带记录。同键多条时取最早一次（账户相同者优先），后来的提问不覆盖它。查询时刻是决策时刻加录制延迟：`pt.BarEndMS + Delay(pt)`。复核与提议**必须**用 `Record.Apply(当前 Bounds)` 取裁决：录制时的止损对回放中的持仓可能是放宽；`Apply` 对任何种类都重新校验回答并与存储裁决取交集。`PostureAt` 规则同 `Timeline`（计入所有模式），新姿态过期后不回退到更早的；`Coverage` 给出首条可见到最后到期的区间。
 

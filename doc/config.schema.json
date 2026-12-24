@@ -371,7 +371,7 @@
                 "string",
                 "null"
               ],
-              "description": "Validity of a posture; without a valid one nothing new is opened.",
+              "description": "Validity of a posture, from every up to 24h; without a valid one nothing new is opened.",
               "default": "2h"
             }
           },

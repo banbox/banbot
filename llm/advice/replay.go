@@ -1,7 +1,11 @@
 package advice
 
 import (
+	"bufio"
+	"bytes"
 	"cmp"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -33,8 +37,10 @@ type postureHistory struct {
 	newest  []Record // newest[i] is the latest question among visible[:i+1]
 }
 
-// LoadReplay reads the JSONL export of one account. It rejects a file without its closing trailer and
-// re-validates every ok record, against the bounds in its input, so that no verdict comes from the file alone.
+// LoadReplay reads the JSONL export of one account. It rejects a file whose trailer or digest does not fit, times no
+// engine can have written, and answers that do not support their verdict (every ok record is validated again, against
+// the bounds in its input). That finds a cut, damaged or casually edited file. It proves nothing about a file whose
+// author computed the digest again: a recording is only as trustworthy as where it comes from.
 func LoadReplay(r io.Reader) (*Replay, error) {
 	records, err := readExport(r)
 	if err != nil {
@@ -66,25 +72,36 @@ func LoadReplay(r io.Reader) (*Replay, error) {
 
 func readExport(r io.Reader) ([]Record, error) {
 	var records []Record
-	dec := json.NewDecoder(r)
-	for line := 1; ; line++ {
+	digest := sha256.New()
+	in := bufio.NewReader(r)
+	for n := 1; ; n++ {
+		line, readErr := in.ReadBytes('\n')
+		if readErr != nil && !errors.Is(readErr, io.EOF) {
+			return nil, fmt.Errorf("advice: recording entry %d: %w", n, readErr)
+		}
+		line = bytes.TrimSpace(line)
+		if len(line) == 0 {
+			return nil, errors.New("advice: the recording is cut: no trailer")
+		}
 		var entry struct {
 			Record
 			trailerLine
 		}
-		if err := dec.Decode(&entry); errors.Is(err, io.EOF) {
-			return nil, errors.New("advice: the recording is cut: no trailer")
-		} else if err != nil {
-			return nil, fmt.Errorf("advice: recording entry %d: %w", line, err)
+		if err := json.Unmarshal(line, &entry); err != nil {
+			return nil, fmt.Errorf("advice: recording entry %d: %w", n, err)
 		}
 		if entry.Trailer == nil {
 			records = append(records, entry.Record)
+			digest.Write(append(line, '\n'))
 			continue
 		}
 		if entry.Trailer.Records != len(records) {
 			return nil, fmt.Errorf("advice: the recording holds %d entries, its trailer says %d", len(records), entry.Trailer.Records)
 		}
-		if _, err := dec.Token(); !errors.Is(err, io.EOF) {
+		if entry.Trailer.SHA256 != hex.EncodeToString(digest.Sum(nil)) {
+			return nil, errors.New("advice: the recording was changed after its export: the digest does not match")
+		}
+		if rest, err := io.ReadAll(in); err != nil || len(bytes.TrimSpace(rest)) > 0 {
 			return nil, errors.New("advice: data after the trailer of the recording")
 		}
 		return records, nil
@@ -97,8 +114,11 @@ func verify(rec *Record) error {
 		rec.Verdict, rec.Reason = Verdict{}, ""
 		return nil
 	}
-	if rec.AskedMS <= 0 || rec.VisibleAtMS < rec.AskedMS || rec.ExpiresAtMS <= rec.VisibleAtMS {
+	if rec.AskedMS <= 0 || rec.AnsweredMS < rec.AskedMS || rec.VisibleAtMS < rec.AnsweredMS || rec.ExpiresAtMS <= rec.VisibleAtMS {
 		return errors.New("impossible time range")
+	}
+	if rec.Kind == KindPosture && rec.ExpiresAtMS-rec.VisibleAtMS > MaxPostureTTL.Milliseconds() {
+		return fmt.Errorf("a posture valid for more than %s", MaxPostureTTL)
 	}
 	var bounds Bounds
 	if rec.Kind != KindPosture {

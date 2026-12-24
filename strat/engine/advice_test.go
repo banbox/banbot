@@ -3,8 +3,10 @@ package engine
 import (
 	"math"
 	"reflect"
+	"strings"
 	"testing"
 
+	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/market/rule"
 	"github.com/banbox/banbot/orm/ormo"
@@ -56,25 +58,42 @@ type fixedAdvice struct {
 	view  strat.AdviceView
 	reqs  []*strat.EnterReq
 	at    []strat.AdviceEntry
+	asks  []AdviceAsk
+	panic bool
 	spoil bool // write to the request
 }
 
-func (f *fixedAdvice) GateEntry(_ *strat.StratJob, req *strat.EnterReq, at strat.AdviceEntry) strat.AdviceGate {
-	f.reqs, f.at = append(f.reqs, req), append(f.at, at)
+func (f *fixedAdvice) GateEntry(ask AdviceAsk, req *strat.EnterReq) strat.AdviceGate {
+	if f.panic {
+		panic("port")
+	}
+	f.reqs, f.at, f.asks = append(f.reqs, req), append(f.at, ask.AdviceEntry), append(f.asks, ask)
 	if f.spoil {
 		req.LegalCost, req.StopLoss, req.Leverage, req.Limit = 1e9, 1, 100, 1
 	}
 	return f.gate
 }
 
-func (f *fixedAdvice) View(*strat.StratJob) (strat.AdviceView, bool) { return f.view, true }
+func (f *fixedAdvice) View(AdviceSubject) (strat.AdviceView, bool) {
+	if f.panic {
+		panic("port")
+	}
+	return f.view, true
+}
 
 func advisedJob(t *testing.T, port AdvicePort) (*strat.StratJob, *fakeBridge, *[]*strat.Event) {
 	t.Helper()
 	job, events := sizingJob(t, banexg.MarketLinear)
 	bridge := &fakeBridge{}
 	jobStateOf(job).BindAccountBridge(bridge)
-	jobStateOf(job).SetAdvicePort(port)
+	state := jobStateOf(job)
+	state.Core.SetEnv(core.EnvDryRun)
+	if port != nil {
+		state.Core.SetMode(core.ModeBacktest)
+		if err := state.BindAdvice(config.AdviceReplay, port); err != nil {
+			t.Fatal(err)
+		}
+	}
 	return job, bridge, events
 }
 
@@ -86,7 +105,7 @@ func TestAdviceGateActs(t *testing.T) {
 		size   float64 // factor on the size, 0 = refused
 		reason string
 	}{
-		{"pass", strat.AdviceGate{Act: strat.AdvicePass}, 1, ""},
+		{"pass", strat.AdviceGate{Act: strat.AdvicePass, Ratio: 1}, 1, ""},
 		{"scale 1", strat.AdviceGate{Act: strat.AdviceScale, Ratio: 1}, 1, ""},
 		{"scale half", strat.AdviceGate{Act: strat.AdviceScale, Ratio: 0.5}, 0.5, ""},
 		{"scale zero", strat.AdviceGate{Act: strat.AdviceScale}, 0, strat.RejectAdviceScaleZero},
@@ -95,6 +114,9 @@ func TestAdviceGateActs(t *testing.T) {
 		{"negative", strat.AdviceGate{Act: strat.AdviceScale, Ratio: -0.5}, 0, strat.RejectAdviceInvalid},
 		{"nan", strat.AdviceGate{Act: strat.AdviceScale, Ratio: math.NaN()}, 0, strat.RejectAdviceInvalid},
 		{"no answer", strat.AdviceGate{}, 0, strat.RejectAdviceInvalid},
+		{"pass at a ratio", strat.AdviceGate{Act: strat.AdvicePass, Ratio: 0.3}, 0, strat.RejectAdviceInvalid},
+		{"pass without a ratio", strat.AdviceGate{Act: strat.AdvicePass}, 0, strat.RejectAdviceInvalid},
+		{"pass at nan", strat.AdviceGate{Act: strat.AdvicePass, Ratio: math.NaN()}, 0, strat.RejectAdviceInvalid},
 		{"hold", strat.AdviceGate{Act: strat.AdviceHold}, 0, strat.RejectAdviceInvalid},
 		{"block without a reason", strat.AdviceGate{Act: strat.AdviceBlock}, 0, strat.RejectAdviceInvalid},
 	} {
@@ -151,13 +173,13 @@ func TestAdviceScaleRepeatsTheMinimumCheck(t *testing.T) {
 	}
 	Of(job).Eng().FlushEvents()
 	if len(bridge.probes) != 2 || bridge.probes[1].CostBase != 50 || Of(job).PendingEntryCount() != 0 ||
-		len(*events) != 1 || (*events)[0].Reject.Reason != "below_min_notional" {
+		len(*events) != 1 || (*events)[0].Reject.Reason != "below_min_notional" || jobStateOf(job).AdviceScaledRefusals()["below_min_notional"] != 1 {
 		t.Fatalf("probes %+v, events %+v", bridge.probes, *events)
 	}
 }
 
 func TestAdviceGateSeesTheStopAndCannotWriteTheRequest(t *testing.T) {
-	port := &fixedAdvice{gate: strat.AdviceGate{Act: strat.AdvicePass}, spoil: true}
+	port := &fixedAdvice{gate: strat.AdviceGate{Act: strat.AdvicePass, Ratio: 1}, spoil: true}
 	job, _, _ := advisedJob(t, port)
 	for _, req := range []*strat.EnterReq{{Tag: "stop", LegalCost: 500, StopLoss: 1900}, {Tag: "none", LegalCost: 500}, {Tag: "trail", LegalCost: 500, CallbackPct: 1}} {
 		stop := req.StopLoss
@@ -286,3 +308,124 @@ func TestAdviceView(t *testing.T) {
 }
 
 func jobExec(job *strat.StratJob) *strat.ExecState { return Of(job).Eng().Exec() }
+
+func TestAdvicePanicIsContained(t *testing.T) {
+	port := &fixedAdvice{panic: true}
+	job, _, events := advisedJob(t, port)
+	exits := 0
+	job.Strat.OnBar = func(s *strat.StratJob) {
+		if v, ok := s.Facts().Advice(); !ok || v != (strat.AdviceView{}) {
+			t.Errorf("a panicking port shows %+v %v", v, ok)
+		}
+		if err := s.Enter(strat.Long, strat.Tag("a"), strat.Notional(500)); err != nil {
+			t.Error(err)
+		}
+		_ = s.Exit(strat.Tag("x"))
+		exits++
+	}
+	job.Strat.OnBar(job)
+	Of(job).Eng().FlushEvents()
+	if exits != 1 || Of(job).PendingEntryCount() != 0 || len(*events) != 1 || (*events)[0].Reject.Reason != strat.RejectAdviceInvalid {
+		t.Fatalf("exits %d, queued %d, events %+v", exits, Of(job).PendingEntryCount(), *events)
+	}
+}
+
+func TestAdviceSubjectIsPlainData(t *testing.T) {
+	port := &fixedAdvice{gate: strat.AdviceGate{Act: strat.AdvicePass, Ratio: 1}}
+	job, _, _ := advisedJob(t, port)
+	if err := Of(job).SubmitEnter(&strat.EnterReq{Tag: "t", LegalCost: 500, Short: true, StopLoss: 2100}); err != nil {
+		t.Fatal(err)
+	}
+	ask := port.asks[0]
+	if ask.Policy == "" || !strings.HasSuffix(ask.Instrument, job.Ins.Symbol) || ask.Account != job.Account || ask.TimeFrame != job.TimeFrame ||
+		!ask.Short || !ask.HasStop || ask.BarMS != job.Env.TimeStop || ask.NowMS != job.NowMS() {
+		t.Fatalf("%+v", ask)
+	}
+	for _, typ := range []reflect.Type{reflect.TypeFor[AdviceAsk](), reflect.TypeFor[strat.AdviceView]()} {
+		for _, f := range reflect.VisibleFields(typ) {
+			switch f.Type.Kind() {
+			case reflect.Pointer, reflect.Interface, reflect.Func, reflect.Map, reflect.Slice, reflect.Chan:
+				t.Errorf("%s.%s is a reference", typ, f.Name)
+			}
+		}
+	}
+}
+
+func TestBindAdvice(t *testing.T) {
+	block := &fixedAdvice{gate: strat.AdviceGate{Act: strat.AdviceBlock, Reason: strat.RejectAdviceStale}}
+	bind := func(run core.Mode, env core.EnvKind, mode string, port AdvicePort) (*strat.StratJob, error) {
+		job, _, _ := advisedJob(t, nil)
+		state := jobStateOf(job)
+		state.Core.SetMode(run)
+		state.Core.SetEnv(env)
+		return job, state.BindAdvice(mode, port)
+	}
+	entered := func(job *strat.StratJob) bool {
+		if err := Of(job).SubmitEnter(&strat.EnterReq{Tag: "t", LegalCost: 500}); err != nil {
+			t.Fatal(err)
+		}
+		return Of(job).PendingEntryCount() == 1
+	}
+	for _, tc := range []struct {
+		run    core.Mode
+		env    core.EnvKind
+		mode   string
+		ok     bool
+		passes bool // the port refuses everything
+	}{
+		{core.ModeBacktest, core.EnvDryRun, config.AdviceReplay, true, false},
+		{core.ModeBacktest, core.EnvDryRun, config.AdvicePaper, false, true},
+		{core.ModeLive, core.EnvDryRun, config.AdvicePaper, true, false},
+		{core.ModeLive, core.EnvDryRun, config.AdviceShadow, true, true},
+		{core.ModeLive, core.EnvDryRun, config.AdviceReplay, false, true},
+		{core.ModeLive, core.EnvProd, config.AdvicePaper, false, true},
+		{core.ModeLive, core.EnvProd, config.AdviceShadow, false, true},
+		{core.ModeLive, core.EnvTest, config.AdvicePaper, false, true},
+		{core.ModeLive, core.EnvDryRun, config.AdviceOff, false, true},
+		{core.ModeLive, core.EnvDryRun, "on", false, true},
+	} {
+		job, err := bind(tc.run, tc.env, tc.mode, block)
+		if (err == nil) != tc.ok || entered(job) != tc.passes {
+			t.Errorf("%+v: %v, passes %v", tc, err, !tc.passes)
+		}
+		if tc.ok && jobStateOf(job).BindAdvice(tc.mode, block) == nil {
+			t.Errorf("%+v was bound twice", tc)
+		}
+	}
+	// nothing answers: the run is told, and enters nothing new if it goes on
+	job, err := bind(core.ModeLive, core.EnvDryRun, config.AdvicePaper, nil)
+	if err == nil || entered(job) {
+		t.Fatalf("paper without a port: %v", err)
+	}
+	if v, ok := job.Facts().Advice(); !ok || v.Active {
+		t.Fatalf("%+v %v", v, ok)
+	}
+	if job, err = bind(core.ModeLive, core.EnvDryRun, config.AdviceShadow, &fixedAdvice{panic: true}); err != nil || !entered(job) {
+		t.Fatalf("a shadow port that panics stopped an entry: %v", err)
+	}
+	if _, ok := job.Facts().Advice(); ok {
+		t.Fatal("shadow shows a posture")
+	}
+	// the configuration says paper and nobody called BindAdvice
+	for run, want := range map[core.Mode]bool{core.ModeLive: false, core.ModeBacktest: true} {
+		job, _, _ = advisedJob(t, nil)
+		jobStateOf(job).Core.SetMode(run)
+		jobStateOf(job).ConfigView().AIAdvice = &config.AIAdviceConfig{Mode: config.AdvicePaper}
+		if entered(job) != want {
+			t.Errorf("mode %v unbound: entered %v", run, !want)
+		}
+	}
+}
+
+// A size rounded to zero must not turn into a request without a size, which means one of the default size.
+func TestAdviceScaleUnderflow(t *testing.T) {
+	for _, sized := range []strat.EnterReq{{Tag: "t", Amount: 0.2}, {Tag: "t", LegalCost: 0.2}} {
+		job, _, _ := advisedJob(t, &fixedAdvice{gate: strat.AdviceGate{Act: strat.AdviceScale, Ratio: 5e-324}})
+		if err := Of(job).SubmitEnter(&sized); err != nil {
+			t.Fatal(err)
+		}
+		if Of(job).PendingEntryCount() != 0 {
+			t.Fatalf("queued %+v", sized)
+		}
+	}
+}

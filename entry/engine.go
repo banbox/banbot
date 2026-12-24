@@ -196,6 +196,9 @@ func runBacktestEngines(ctx context.Context, env *BacktestEnv) error {
 	if err := ctx.Err(); err != nil {
 		return errs.New(core.ErrRunTime, err)
 	}
+	if err := env.Spec.View().ValidateAdviceEngines(); err != nil {
+		return errs.New(core.ErrBadConfig, err)
+	}
 	engine, err := engineForSpec(env.Spec)
 	if err != nil {
 		return errs.New(core.ErrBadConfig, err)

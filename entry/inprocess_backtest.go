@@ -134,6 +134,9 @@ func (e *InProcessBacktests) Run(ctx context.Context, task *ormu.Task, progress 
 	defer e.release(group)
 	orderLifecycle := opts.OrderLifecycle
 	if opts.Separate && len(cfg.TimeSeriesPolicies()) > 1 {
+		if adviceErr := cfg.ValidateAdvicePolicies(); adviceErr != nil {
+			return errs.New(core.ErrBadConfig, adviceErr)
+		}
 		logger.Info("run backtest separately for policies", zap.Int("num", len(cfg.TimeSeriesPolicies())))
 		for i, policy := range cfg.TimeSeriesPolicies() {
 			if policy == nil {
@@ -142,6 +145,7 @@ func (e *InProcessBacktests) Run(ctx context.Context, task *ormu.Task, progress 
 			logger.Info("start backtest", zap.Int("id", i+1), zap.String("name", policy.Name))
 			policyCfg := cfg.CloneForRun()
 			policyCfg.Policies = []*config.RunPolicyConfig{policy.Clone()}
+			policyCfg.NarrowAdvice()
 			policySnapshot := config.NewSpecWithDirs(policyCfg, snapshot.DataDir(), snapshot.StrategyDir(), snapshot.Location())
 			policyOut := filepath.Join(outPath, fmt.Sprintf("policy_%d", i+1))
 			if runErr := e.runOne(ctx, group, policySnapshot, policyOut, orderLifecycle, logger, progress); runErr != nil {

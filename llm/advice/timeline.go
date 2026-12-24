@@ -2,10 +2,14 @@ package advice
 
 import (
 	"sync"
+	"time"
 )
 
 // AllInstruments is the instrument of a posture that covers every instrument of its policy.
 const AllInstruments = "*"
+
+// MaxPostureTTL is the longest a posture may stay in force.
+const MaxPostureTTL = 24 * time.Hour
 
 // PostureState says whether a posture is in force. In effective mode anything but PostureActive means that
 // nothing new may be opened.

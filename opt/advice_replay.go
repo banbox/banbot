@@ -2,6 +2,7 @@ package opt
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -32,6 +33,7 @@ type AdviceReport struct {
 	Models      []string      `json:"models"`
 	OnMiss      string        `json:"on_miss"`
 	RecordedMS  [2]int64      `json:"recorded_ms"` // first and last time the postures of the recording cover
+	CoveredMS   [][2]int64    `json:"covered_ms"`  // the times in between with a posture of any policy and instrument
 	Entries     AdviceEntries `json:"entries"`
 	ViewMisses  int           `json:"view_misses"`   // reads of JobFacts.Advice at a time the recording does not cover
 	FirstMissMS int64         `json:"first_miss_ms"` // 0 = none
@@ -41,15 +43,17 @@ type AdviceReport struct {
 	LatencyMS         AdviceLatency `json:"latency_ms"`
 }
 
-// AdviceEntries counts what the gate answered to new entries. An entry it made smaller can still be refused below the
-// minimum order; the report's rejectCounts has those.
+// AdviceEntries counts what the gate answered to new entries.
 type AdviceEntries struct {
-	Hit      int            `json:"hit"`  // the recording covers the time
-	Miss     int            `json:"miss"` // it does not
-	Passed   int            `json:"passed"`
-	Scaled   int            `json:"scaled"`
-	Blocked  int            `json:"blocked"` // misses included
-	ByReason map[string]int `json:"by_reason"`
+	Hit    int `json:"hit"`  // a posture was in force
+	Gap    int `json:"gap"`  // the recording has a hole here, the entry was refused
+	Miss   int `json:"miss"` // the time lies outside the recording
+	Passed int `json:"passed"`
+	Scaled int `json:"scaled"` // made smaller and queued
+	// ScaledRefused is an entry made smaller and then refused below the minimum order; rejectCounts has its reason.
+	ScaledRefused int            `json:"scaled_refused"`
+	Blocked       int            `json:"blocked"` // gaps and misses included
+	ByReason      map[string]int `json:"by_reason"`
 }
 
 // AdviceLatency is the time from asking to a visible answer of the recorded postures. It is not added to any fill.
@@ -62,7 +66,6 @@ type AdviceLatency struct {
 
 // adviceReplay is the engine.AdvicePort of a backtest: it applies the recorded postures on the run's clock.
 type adviceReplay struct {
-	state      *engine.State
 	cfg        *config.AIAdviceConfig
 	recording  *advice.Replay
 	records    []advice.Record
@@ -70,22 +73,16 @@ type adviceReplay struct {
 	fail       func(*errs.Error)
 
 	mu       sync.Mutex
-	coverage map[adviceSubject]adviceSpan
+	coverage map[adviceSubject][]adviceSpan
 	report   AdviceReport
 }
 
 type adviceSubject struct{ policy, instrument string }
 
-// adviceSpan is the recorded time [from, to); empty when nothing was recorded.
-type adviceSpan struct{ from, to int64 }
-
-func (s adviceSpan) covers(ms int64) bool { return ms >= s.from && ms < s.to }
-
-func (s adviceSpan) add(from, to int64) adviceSpan {
-	if s.to <= s.from {
-		return adviceSpan{from, to}
-	}
-	return adviceSpan{min(s.from, from), max(s.to, to)}
+// adviceSpan is a recorded time [from, to): a posture was in force, or its question failed.
+type adviceSpan struct {
+	from, to int64
+	failed   bool
 }
 
 // bindAdvice prepares ai_advice for a backtest. Mode replay binds the recording; shadow and paper leave the run as it
@@ -95,20 +92,24 @@ func (b *BackTestLite) bindAdvice(deps *biz.RuntimeDeps) *errs.Error {
 	if cfg.AdviceMode() != config.AdviceReplay {
 		return nil
 	}
-	if err := cfg.ValidateAdviceReplay(); err != nil {
-		return errs.New(core.ErrBadConfig, err)
+	for _, check := range []func() error{cfg.ValidateAdviceReplay, cfg.ValidateAdviceEngines} {
+		if err := check(); err != nil {
+			return errs.New(core.ErrBadConfig, err)
+		}
 	}
-	port, err := loadAdviceReplay(deps.Config.ParsePath(cfg.AIAdvice.Replay.File), cfg, deps.Strategies)
+	port, err := loadAdviceReplay(deps.Config.ParsePath(cfg.AIAdvice.Replay.File), cfg)
 	if err != nil {
 		return errs.NewMsg(core.ErrBadConfig, "ai_advice.replay.file: %v", err)
 	}
 	port.fail = b.setRunError
-	deps.Strategies.SetAdvicePort(port)
+	if err := deps.Strategies.BindAdvice(config.AdviceReplay, port); err != nil {
+		return errs.New(core.ErrBadConfig, err)
+	}
 	b.advice = port
 	return nil
 }
 
-func loadAdviceReplay(path string, cfg *config.Config, state *engine.State) (*adviceReplay, error) {
+func loadAdviceReplay(path string, cfg *config.Config) (*adviceReplay, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
 		return nil, err
@@ -117,11 +118,10 @@ func loadAdviceReplay(path string, cfg *config.Config, state *engine.State) (*ad
 	if err != nil {
 		return nil, err
 	}
-	a := &adviceReplay{state: state, cfg: cfg.AIAdvice, recording: recording, records: recording.Records(),
-		confidence: map[string]float64{}, coverage: map[adviceSubject]adviceSpan{}}
+	a := &adviceReplay{cfg: cfg.AIAdvice, recording: recording, records: recording.Records(),
+		confidence: map[string]float64{}, coverage: map[adviceSubject][]adviceSpan{}}
 	a.report = AdviceReport{Mode: config.AdviceReplay, File: filepath.Base(path), FileHash: hashBytes(data), Records: len(a.records),
 		Models: []string{}, OnMiss: a.cfg.MissAction(), Entries: AdviceEntries{ByReason: map[string]int{}}}
-	var span adviceSpan
 	var latency []int64
 	for _, rec := range a.records {
 		if rec.Kind != advice.KindPosture {
@@ -129,9 +129,6 @@ func loadAdviceReplay(path string, cfg *config.Config, state *engine.State) (*ad
 		}
 		if rec.Model != "" && !slices.Contains(a.report.Models, rec.Model) {
 			a.report.Models = append(a.report.Models, rec.Model)
-		}
-		if s, ok := recordedSpan(rec); ok {
-			span = span.add(s.from, s.to)
 		}
 		if rec.Status == advice.StatusOK {
 			latency = append(latency, rec.VisibleAtMS-rec.AskedMS)
@@ -142,25 +139,73 @@ func loadAdviceReplay(path string, cfg *config.Config, state *engine.State) (*ad
 			a.confidence[rec.ID] = answer.Confidence
 		}
 	}
-	if span.to <= span.from {
+	spans := postureSpans(a.records, func(advice.Record) bool { return true })
+	if len(spans) == 0 {
 		return nil, fmt.Errorf("%s holds no posture", a.report.File)
 	}
 	slices.Sort(a.report.Models)
-	a.report.RecordedMS = [2]int64{span.from, span.to}
+	a.report.RecordedMS = [2]int64{spans[0].from, spans[len(spans)-1].to}
+	for _, s := range spans {
+		if !s.failed {
+			a.report.CoveredMS = append(a.report.CoveredMS, [2]int64{s.from, s.to})
+		}
+	}
 	a.report.LatencyMS = latencyOf(latency)
 	return a, nil
 }
 
-// recordedSpan is the time a posture record speaks for: an answer from becoming visible until it expires, a failed
-// question the moment it was asked.
-func recordedSpan(rec advice.Record) (adviceSpan, bool) {
-	if rec.Kind != advice.KindPosture {
-		return adviceSpan{}, false
+// maxFailedReach is how long after the last sign of the recorder a failed question still counts as its work when the
+// recording has no posture to tell the pace by.
+const maxFailedReach = advice.MaxPostureTTL
+
+// postureSpans are the times the posture records of a subject speak for, in order. An answer speaks from becoming
+// visible until it expires. A failed question speaks for the moment it was asked, and only when it was asked no
+// later than the longest posture lifetime after the time before it: one far away from everything else says nothing
+// about the time in between, and must not stretch the recording over it.
+func postureSpans(records []advice.Record, of func(advice.Record) bool) []adviceSpan {
+	var spans []adviceSpan
+	reach := int64(0)
+	for _, rec := range records {
+		if rec.Kind != advice.KindPosture || !of(rec) {
+			continue
+		}
+		if rec.Status == advice.StatusOK {
+			spans = append(spans, adviceSpan{from: rec.VisibleAtMS, to: rec.ExpiresAtMS})
+			reach = max(reach, rec.ExpiresAtMS-rec.VisibleAtMS)
+		} else if rec.AskedMS > 0 {
+			spans = append(spans, adviceSpan{from: rec.AskedMS, to: rec.AskedMS + 1, failed: true})
+		}
 	}
-	if rec.Status == advice.StatusOK {
-		return adviceSpan{rec.VisibleAtMS, rec.ExpiresAtMS}, rec.ExpiresAtMS > rec.VisibleAtMS
+	if reach == 0 {
+		reach = maxFailedReach.Milliseconds()
 	}
-	return adviceSpan{rec.AskedMS, rec.AskedMS + 1}, rec.AskedMS > 0
+	slices.SortFunc(spans, func(a, b adviceSpan) int { return cmp.Or(cmp.Compare(a.from, b.from), cmp.Compare(a.to, b.to)) })
+	var out []adviceSpan
+	for _, s := range spans {
+		last := len(out) - 1
+		switch {
+		case last >= 0 && s.failed && s.from < out[last].to: // asked while a posture was in force
+		case last >= 0 && !s.failed && !out[last].failed && s.from <= out[last].to:
+			out[last].to = max(out[last].to, s.to)
+		default:
+			out = append(out, s)
+		}
+	}
+	// from the postures outwards, failures count only while each connects to the one before
+	first := max(0, slices.IndexFunc(out, func(s adviceSpan) bool { return !s.failed }))
+	last := first
+	for i, s := range out {
+		if !s.failed {
+			last = i
+		}
+	}
+	for first > 0 && out[first].from-out[first-1].to <= reach {
+		first--
+	}
+	for last+1 < len(out) && out[last+1].from-out[last].to <= reach {
+		last++
+	}
+	return out[min(first, len(out)):min(last+1, len(out))]
 }
 
 func latencyOf(ms []int64) AdviceLatency {
@@ -172,39 +217,42 @@ func latencyOf(ms []int64) AdviceLatency {
 	return AdviceLatency{Count: len(ms), P50: at(0.5), P90: at(0.9), Max: ms[len(ms)-1]}
 }
 
-// covered is the time between the first and the last posture record of a subject. A time inside it without a posture
-// in force is a gap of the recording run and refuses entries as it did then.
-func (a *adviceReplay) covered(sub adviceSubject) adviceSpan {
-	span, ok := a.coverage[sub]
+// spans are the recorded times of a subject.
+func (a *adviceReplay) spans(sub adviceSubject) []adviceSpan {
+	spans, ok := a.coverage[sub]
 	if !ok {
-		for _, rec := range a.records {
-			if rec.Policy != sub.policy || rec.Instrument != sub.instrument && rec.Instrument != advice.AllInstruments {
-				continue
-			}
-			if s, ok := recordedSpan(rec); ok {
-				span = span.add(s.from, s.to)
-			}
-		}
-		a.coverage[sub] = span
+		spans = postureSpans(a.records, func(rec advice.Record) bool {
+			return rec.Policy == sub.policy && (rec.Instrument == sub.instrument || rec.Instrument == advice.AllInstruments)
+		})
+		a.coverage[sub] = spans
 	}
-	return span
+	return spans
 }
 
-// posture returns what the recording says at nowMS; ok is false at a time it does not cover.
-func (a *adviceReplay) posture(sub adviceSubject, nowMS int64) (v strat.AdviceView, recordID string, ok bool) {
-	span := a.covered(sub)
-	if !span.covers(nowMS) {
+// How a time relates to the recording.
+type adviceMatch uint8
+
+const (
+	adviceMiss adviceMatch = iota // outside the recording
+	adviceGap                     // inside it without a posture in force
+	adviceHit
+)
+
+// posture returns what the recording says at nowMS.
+func (a *adviceReplay) posture(sub adviceSubject, nowMS int64) (v strat.AdviceView, recordID string, match adviceMatch) {
+	spans := a.spans(sub)
+	if len(spans) == 0 || nowMS < spans[0].from || nowMS >= spans[len(spans)-1].to {
 		if a.report.FirstMissMS == 0 {
 			a.report.FirstMissMS = nowMS
 		}
 		if a.cfg.MissAction() == config.AdviceMissError {
-			a.fail(missError(sub, span, nowMS))
+			a.fail(missError(sub, spans, nowMS))
 		}
-		return strat.AdviceView{}, "", false
+		return strat.AdviceView{}, "", adviceMiss
 	}
 	rec, state := a.recording.PostureAt(sub.policy, sub.instrument, nowMS)
 	if state != advice.PostureActive {
-		return strat.AdviceView{}, "", true
+		return strat.AdviceView{}, "", adviceGap
 	}
 	v = strat.AdviceView{Active: true, AllowLong: rec.Verdict.AllowLong, AllowShort: rec.Verdict.AllowShort,
 		Confidence: a.confidence[rec.ID], VisibleMS: rec.VisibleAtMS, ExpiresMS: rec.ExpiresAtMS}
@@ -213,36 +261,38 @@ func (a *adviceReplay) posture(sub adviceSubject, nowMS int64) (v strat.AdviceVi
 			v.Scale = scale
 		}
 	}
-	return v, rec.ID, true
+	return v, rec.ID, adviceHit
 }
 
-func missError(sub adviceSubject, span adviceSpan, nowMS int64) *errs.Error {
+func missError(sub adviceSubject, spans []adviceSpan, nowMS int64) *errs.Error {
 	text := func(ms int64) string { return time.UnixMilli(ms).UTC().Format("2006-01-02 15:04:05Z") }
 	recorded := "nothing is recorded for it"
-	if span.to > span.from {
-		recorded = fmt.Sprintf("the recording covers %s to %s", text(span.from), text(span.to))
+	if len(spans) > 0 {
+		recorded = fmt.Sprintf("the recording covers %s to %s", text(spans[0].from), text(spans[len(spans)-1].to))
 	}
 	return errs.NewMsg(core.ErrBadConfig, "ai_advice replay: policy %s, %s needs a posture at %s, but %s; shorten the time range, export a longer recording or set ai_advice.replay.on_miss: block",
 		sub.policy, sub.instrument, text(nowMS), recorded)
 }
 
 // GateEntry implements engine.AdvicePort.
-func (a *adviceReplay) GateEntry(job *strat.StratJob, req *strat.EnterReq, _ strat.AdviceEntry) strat.AdviceGate {
-	policy, instrument := a.state.AdviceSubject(job)
-	if !a.cfg.AppliesTo(policy) {
-		return strat.AdviceGate{Act: strat.AdvicePass}
+func (a *adviceReplay) GateEntry(ask engine.AdviceAsk, _ *strat.EnterReq) strat.AdviceGate {
+	if !a.cfg.AppliesTo(ask.Policy) {
+		return strat.AdviceGate{Act: strat.AdvicePass, Ratio: 1}
 	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	view, id, ok := a.posture(adviceSubject{policy, instrument}, job.NowMS())
+	view, id, match := a.posture(adviceSubject{ask.Policy, ask.Instrument}, ask.NowMS)
 	count := &a.report.Entries
-	gate := strat.AdviceGate{Act: strat.AdviceBlock, Reason: strat.RejectAdviceMiss}
-	if ok {
+	gate := view.Gate(ask.Short)
+	gate.RecordID = id
+	switch match {
+	case adviceHit:
 		count.Hit++
-		gate = view.Gate(req.Short)
-		gate.RecordID = id
-	} else {
+	case adviceGap:
+		count.Gap++
+	default:
 		count.Miss++
+		gate = strat.AdviceGate{Act: strat.AdviceBlock, Reason: strat.RejectAdviceMiss}
 	}
 	switch gate.Act {
 	case strat.AdvicePass:
@@ -257,15 +307,14 @@ func (a *adviceReplay) GateEntry(job *strat.StratJob, req *strat.EnterReq, _ str
 }
 
 // View implements engine.AdvicePort.
-func (a *adviceReplay) View(job *strat.StratJob) (strat.AdviceView, bool) {
-	policy, instrument := a.state.AdviceSubject(job)
-	if !a.cfg.AppliesTo(policy) {
+func (a *adviceReplay) View(sub engine.AdviceSubject) (strat.AdviceView, bool) {
+	if !a.cfg.AppliesTo(sub.Policy) {
 		return strat.AdviceView{}, false
 	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	view, _, ok := a.posture(adviceSubject{policy, instrument}, job.NowMS())
-	if !ok {
+	view, _, match := a.posture(adviceSubject{sub.Policy, sub.Instrument}, sub.NowMS)
+	if match == adviceMiss {
 		a.report.ViewMisses++
 	}
 	return view, true
@@ -288,7 +337,24 @@ func (b *BackTest) finishAdvice() {
 	b.advice.mu.Lock()
 	rep := b.advice.report
 	b.advice.mu.Unlock()
+	for _, n := range b.reportRuntimeDeps().Strategies.AdviceScaledRefusals() {
+		rep.Entries.ScaledRefused += n
+	}
+	rep.Entries.Scaled -= rep.Entries.ScaledRefused
 	rep.BeforeModelCutoff = beforeCutoff(b.advice.records, cfg, max(b.StartMS, rep.RecordedMS[0]))
+	if rep.BeforeModelCutoff != nil && *rep.BeforeModelCutoff {
+		b.addDistortion(DistortionWarning{Code: DistAdviceBeforeCutoff, Severity: SevHigh,
+			Message:   "the replayed time lies before the knowledge cutoff of a model that answered: it may have known what happened next, so the result says nothing about its judgement",
+			MessageZh: "回放区间早于作答模型的知识截止日期：模型可能已经知道后来的行情，结果不能说明其判断能力",
+			Detail:    map[string]any{"models": rep.Models}})
+	}
+	if e := rep.Entries; e.Gap > 0 {
+		share := float64(e.Gap) / float64(e.Hit+e.Gap+e.Miss)
+		b.addDistortion(DistortionWarning{Code: DistAdviceReplayGaps, Severity: SevHigh,
+			Message:   fmt.Sprintf("%d entries (%.1f%%) fell into holes of the recording and were refused: questions failed, the recorder was off, or records are missing", e.Gap, share*100),
+			MessageZh: fmt.Sprintf("%d 笔开仓（%.1f%%）落在录制的空档中而被拒：提问失败、录制程序未运行，或记录缺失", e.Gap, share*100),
+			Detail:    map[string]any{"entryGaps": e.Gap, "share": share}})
+	}
 	if misses := rep.Entries.Miss + rep.ViewMisses; misses > 0 {
 		b.addDistortion(DistortionWarning{Code: DistAdviceReplayPartial, Severity: SevHigh,
 			Message:   fmt.Sprintf("the replayed recording does not cover the whole run: %d entries were refused only for that and %d reads of the posture found nothing, so this is not a result of the recorded AI", rep.Entries.Miss, rep.ViewMisses),

@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"github.com/banbox/banbot/biz/control"
+	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/strat"
 	"github.com/banbox/banbot/strat/engine"
@@ -11,12 +12,12 @@ import (
 
 type refusingAdvice struct{ asked int }
 
-func (r *refusingAdvice) GateEntry(*strat.StratJob, *strat.EnterReq, strat.AdviceEntry) strat.AdviceGate {
+func (r *refusingAdvice) GateEntry(engine.AdviceAsk, *strat.EnterReq) strat.AdviceGate {
 	r.asked++
 	return strat.AdviceGate{Act: strat.AdviceBlock, Reason: strat.RejectAdviceStale}
 }
 
-func (r *refusingAdvice) View(*strat.StratJob) (strat.AdviceView, bool) {
+func (r *refusingAdvice) View(engine.AdviceSubject) (strat.AdviceView, bool) {
 	return strat.AdviceView{}, true
 }
 
@@ -25,7 +26,11 @@ func (r *refusingAdvice) View(*strat.StratJob) (strat.AdviceView, bool) {
 func TestRemoteEntryIgnoresAdvice(t *testing.T) {
 	service, job, manager, command := remoteOpsFixture(t)
 	port := &refusingAdvice{}
-	engine.Of(job).Eng().Host().(*engine.State).SetAdvicePort(port)
+	state := engine.Of(job).Eng().Host().(*engine.State)
+	state.Core = core.NewStateWith(core.WithMode(core.ModeBacktest))
+	if err := state.BindAdvice(config.AdviceReplay, port); err != nil {
+		t.Fatal(err)
+	}
 	command.Action = control.RemoteActionForceEnter
 	if _, err := service.Run(command); err != nil {
 		t.Fatal(err)

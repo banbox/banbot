@@ -95,13 +95,13 @@ func TestReplayRoundTrip(t *testing.T) {
 	}
 
 	for name, bad := range map[string]string{
-		"garbage":  "{",
-		"accounts": buf.String() + strings.Replace(buf.String(), `"account":"paper"`, `"account":"x"`, 1),
+		"garbage":  "{\n{}",
+		"accounts": strings.Replace(buf.String(), `"account":"paper"`, `"account":"x"`, 1),
 		"version":  strings.Replace(buf.String(), `"schema_version":1`, `"schema_version":2`, 1),
 		"key":      strings.Replace(buf.String(), `"seq":0`, `"seq":5`, 1),
 		"posture":  strings.Replace(buf.String(), `"kind":"entry_review"`, `"kind":"posture"`, 1),
 	} {
-		if _, err := LoadReplay(strings.NewReader(bad)); err == nil {
+		if _, err := LoadReplay(strings.NewReader(seal(bad))); err == nil {
 			t.Errorf("%s accepted", name)
 		}
 	}

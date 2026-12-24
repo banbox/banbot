@@ -116,6 +116,8 @@ func checkOptions(o Options) error {
 		return fmt.Errorf("advice: unknown mode %q", o.Mode)
 	case o.PostureTTL < time.Millisecond:
 		return errors.New("advice: posture TTL must be positive")
+	case o.PostureTTL > MaxPostureTTL:
+		return fmt.Errorf("advice: posture TTL must be at most %s", MaxPostureTTL)
 	case o.Backend != nil && (o.Budget.CallsPerDay <= 0 || o.Budget.TokensPerDay <= 0):
 		return errors.New("advice: daily call and token budgets must be positive")
 	case !(o.Budget.USDPerDay >= 0):

@@ -376,8 +376,12 @@ func requireSameRun(t *testing.T, got, want *offlineRun) {
 	}
 }
 
-// offStrategies are a single-symbol strategy (long and short), a batch strategy and one with a stop loss.
-var offStrategies = []string{"examples:ma_cross", "examples:rank_pick", "examples:session_breakout"}
+// offStrategies are a single-symbol strategy (long and short), a batch strategy, one with a stop loss
+// and one with every other kind of order.
+var offStrategies = []string{"examples:ma_cross", "examples:rank_pick", "examples:session_breakout", offKinds}
+
+// offName is a strategy name without its group.
+func offName(name string) string { return name[strings.IndexByte(name, ':')+1:] }
 
 // TestBacktestUnchangedWithoutAdvice compares the orders and the equity of the example strategies with the results
 // of an engine that has no advice gate. UPDATE_ADVICE_BASELINE=1 records them again; that is only right for an
@@ -386,12 +390,12 @@ var offStrategies = []string{"examples:ma_cross", "examples:rank_pick", "example
 // opt/repro.
 func TestBacktestUnchangedWithoutAdvice(t *testing.T) {
 	for _, name := range offStrategies {
-		t.Run(strings.TrimPrefix(name, "examples:"), func(t *testing.T) {
+		t.Run(offName(name), func(t *testing.T) {
 			run := runOffline(t, name, nil)
 			if len(run.orders) < 20 {
 				t.Fatalf("only %d orders", len(run.orders))
 			}
-			dir := filepath.Join("testdata", "advice_off", strings.TrimPrefix(name, "examples:"))
+			dir := filepath.Join("testdata", "advice_off", offName(name))
 			files := map[string][]byte{"orders.csv": run.file(t, "orders.csv"), "equity.txt": run.equity(t)}
 			for file, got := range files {
 				path := filepath.Join(dir, file+".gz")

@@ -338,6 +338,7 @@ func TestNewEngineRejects(t *testing.T) {
 		"no store":  func(o *Options) { o.Store = nil },
 		"no mode":   func(o *Options) { o.Mode = "" },
 		"no ttl":    func(o *Options) { o.PostureTTL = 0 },
+		"long ttl":  func(o *Options) { o.PostureTTL = MaxPostureTTL + 1 },
 		"no calls":  func(o *Options) { o.Budget.CallsPerDay = 0 },
 		"no tokens": func(o *Options) { o.Budget.TokensPerDay = 0 },
 		"usd price": func(o *Options) { o.Budget.USDPerDay = 1 },

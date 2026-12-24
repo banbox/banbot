@@ -688,6 +688,9 @@ func runTimeSeriesBacktest(ctx context.Context, opts RunOptions, spec *config.Sp
 		}
 	}()
 	if opts.Separate && len(cfg.TimeSeriesPolicies()) > 1 {
+		if adviceErr := cfg.ValidateAdvicePolicies(); adviceErr != nil {
+			return errs.New(core.ErrBadConfig, adviceErr)
+		}
 		session.logger.Info("run backtest separately for policies", zap.Int("num", len(cfg.TimeSeriesPolicies())))
 		// the policies run one after another on forks of one base runtime: markets and venues are synced once
 		// and the bars of the shared pairs are read once
@@ -702,6 +705,7 @@ func runTimeSeriesBacktest(ctx context.Context, opts RunOptions, spec *config.Sp
 			session.logger.Info("start backtest", zap.Int("id", i+1), zap.String("name", policy.Name))
 			policyCfg := cfg.CloneForRun()
 			policyCfg.Policies = []*config.RunPolicyConfig{policy.Clone()}
+			policyCfg.NarrowAdvice()
 			policySnapshot := config.NewSpecWithDirs(policyCfg, snapshot.DataDir(), snapshot.StrategyDir(), snapshot.Location())
 			policyOut := filepath.Join(outPath, fmt.Sprintf("policy_%d", i+1))
 			policyOut, runErr := runForkedBackTest(session, runner, policySnapshot, policyOut, orderLifecycle,

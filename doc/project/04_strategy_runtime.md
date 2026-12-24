@@ -33,7 +33,7 @@
 | `strat/engine/state_ext.go` | `State` 的每实例扩展槽 `Ext/SetExt/LoadOrStoreExt`（脚本宿主存放其中） |
 | `strat/engine/reject.go` | 拒单统一出口：`NotifyOrderRejected/NotifyRequestRejected`、`RejectCounts`/`RejectCountsBySymbol` |
 | `strat/funnel.go` | 入场漏斗计数（只计数的诊断）：`FunnelKind`、`EntryFunnel`、可选 Host 扩展 `FunnelHost`（`State.CountFunnel/EntryFunnel`，`strat/engine/host.go`）；挂点：`DeliverMain`/`DeliverData`、`submitEnter`、`Feeds().Env` 查空；结果写入回测 `detail.json` 的 `entryFunnel`（见 08） |
-| `strat/advice.go`、`strat/engine/advice.go` | 开仓的建议闸门：策略可见的纯值 `AdviceView`、`AdviceGate`、`AdviceEntry`，可选 Host 扩展 `AdviceHost`，`StratJob.Facts().Advice()`；`engine.AdvicePort` 与 `State.SetAdvicePort`，见「建议闸门」 |
+| `strat/advice.go`、`strat/engine/advice.go` | 开仓的建议闸门：策略可见的纯值 `AdviceView`、`AdviceGate`、`AdviceEntry`，可选 Host 扩展 `AdviceHost`，`StratJob.Facts().Advice()`；`engine.AdvicePort` 与 `State.BindAdvice`，见「建议闸门」 |
 | `strat/engine/order_request_observer.go` | `State.SetOrderRequestObserver`：普通时序回测在回放边界绑定。策略 API 直接拒绝的入场/出场请求、无持仓的出场请求以及转为保护单的限价出场从这里导出；正常入队的请求由订单管理器记录；预热不产生记录；实盘不设置 |
 | `strat/engine/account_metrics.go`、`bridge.go`、`bond.go`、`derived.go` | `BindAccountMetrics`/净值峰值 `ObserveAccountEquity`；`BindAccountBridge`（账本视图）；`SetBondLoader`；`ConfigureDerivedJob`（外部绑定的 Job 注册派生流） |
 | `strat/engine/tf_score_report.go` | `TfScoreReport`/`TfScoreMiss`：最近一次加载中低于 `min_tf_score` 的品种及各周期评分 |
@@ -179,11 +179,13 @@
 
 `openOrder` 在止损、止盈与 `finishLimitEntry` 之后、`enqueueEntry` 之前调用一次 `passAdvice`：此时方向、价格、止损、金额与最小下单量都已确定，`Amount` 或 `LegalCost` 必有其一。闸门只能让**新的**开仓请求原样通过、缩小或拒绝，不改价格、止损、杠杆、品种，也不产生订单。没有绑定端口时一切与没有闸门时相同，不增加分配（`TestEntryWithoutAdviceAllocatesNothingMore`、`TestBacktestUnchangedWithoutAdvice`）。
 
-- 端口：组合根在首根 bar 前调用 `State.SetAdvicePort(engine.AdvicePort)`；`strat` 与 `strat/engine` 不导入 `llm`。`GateEntry(job, req, AdviceEntry{Price, StopPrice, HasStop})` 拿到请求的副本，返回 `AdviceGate{Act, Ratio, Reason, RecordID}`；`View(job)` 返回正在生效的姿态。只记录不生效的端口：`GateEntry` 恒返回 `AdvicePass`，`View` 返回 `ok=false`。
-- 动作：`AdvicePass` 原样；`AdviceScale` 把 `Amount` 与 `LegalCost` 乘以 `Ratio`∈[0,1]，再做一次 `probeEntry`，低于最小下单量按原有原因码拒绝；`AdviceBlock` 以 `Reason` 拒绝。零值、`AdviceHold`（未支持）、缺原因的 `AdviceBlock` 与越界或非数的 `Ratio` 一律拒绝（`advice_invalid`）。
+- 绑定：组合根在首根 bar 前调用一次 `State.BindAdvice(mode, engine.AdvicePort) error`，模式与端口一起给出，第二次调用报错；`strat` 与 `strat/engine` 不导入 `llm`。`replay` 只能绑到回测，`shadow`/`paper` 只能绑到 `dry_run` 的交易进程，绑定处自己拒绝 prod/test，不依赖先前的配置校验。`paper`/`replay` 的端口为 nil 时返回错误，且继续运行的话拒绝一切新开仓；配置要求执行建议而没有绑定时同样拒绝。
+- 端口：`GateEntry(AdviceAsk, *EnterReq)` 与 `View(AdviceSubject)` 只拿到值（`AdviceSubject{Policy, Instrument, Account, TimeFrame, BarMS, NowMS}`，加方向与 `AdviceEntry{Price, StopPrice, HasStop}`）和请求的副本，拿不到 `*StratJob`。两者在交易协程上运行，可能持有作业的锁，必须只查内存；交易进程中超过 5ms 时按 2 的幂次告警。panic 在 `State.askAdvice` 内恢复，只记一次日志：开仓以 `advice_invalid` 拒绝，姿态读作 `Active=false`，回调的其余部分（平仓）照常执行。`shadow` 由 `State` 实现：照样询问端口，但一律放行，`Advice()` 返回 `ok=false`。
+- 动作：`AdvicePass` 原样，`Ratio` 必须恰为 1；`AdviceScale` 把 `Amount` 与 `LegalCost` 乘以 `Ratio`∈[0,1]，再做一次 `probeEntry`，低于最小下单量按原有原因码拒绝（另计入 `State.AdviceScaledRefusals`），乘积下溢为 0 时以 `advice_scale_zero` 拒绝；`AdviceBlock` 以 `Reason` 拒绝。零值、`AdviceHold`（未支持）、缺原因的 `AdviceBlock` 与越界或非数的 `Ratio` 一律拒绝（`advice_invalid`）。
 - 拒绝走拒单统一出口（`EvtOrderRejected` 与 `RejectCounts`），原因码：`advice_direction`（姿态不许该方向）、`advice_stale`（没有有效姿态）、`advice_scale_zero`、`advice_miss`（仅回放）、`advice_invalid`；有决策记录时 `Msg` 为 `advice record <ID>`。
-- 不经过闸门：预热期；引擎执行的换月续仓（`biz/rolls` 经 `engine.Job.ContinueRoll/HoldRollEntry` 持有、`TakeRollEntries` 直接入队）；人工或审批开仓（`biz/control` 经 `engine.Job.SubmitManualEnter`）；一切出场、止损止盈、强平与停机。计划任务在 `submitEnter` 已被拒绝。来源由调用路径决定，不看 `Tag` 或 `EnterReq.Rolled`，策略无法自称；策略自己调用 `Orders().RollEntry` 时订单与数量由它给出，故在持有前询问闸门。
-- 决策的归属名统一用 `State.AdviceSubject(job)`：`run_policy` 的 ID（`name`、`name_2`……）与 `<市场标签>@<品种>`。
+- 不经过闸门：预热期；引擎执行的换月续仓（`biz/rolls` 经 `engine.Job.ContinueRoll/HoldRollEntry` 持有、`TakeRollEntries` 直接入队）；人工或审批开仓（`biz/control` 经 `engine.Job.SubmitManualEnter`）；一切出场、止损止盈、强平与停机。计划任务在 `submitEnter` 已被拒绝。来源由调用路径决定，不看 `Tag` 或 `EnterReq.Rolled`，策略无法自称；策略自己调用 `Orders().RollEntry` 时订单与数量由它给出，订单字段可被策略改写，调用时也无法确认旧合约已平，引擎不能证明它只是续仓，故在持有前询问闸门；换月策略 `manual` 下姿态拒绝开仓可使仓位在换月处终止。
+- 缩小后的数量由引擎保存：`EnterReq.AdviceCap()` 只在闸门缩小过时返回 `ok`。`SimBroker` 据此记下上限（`biz/orders/advice_cap.go`），成交入账时数量不超过它，策略经 `Info`、`od.SetInfo` 或 `od.Enter.Amount` 写入的值不能放大；上限只在内存中。没有被缩小的订单不受影响，策略写入的值照旧生效。`TSOrderMgr` 按请求定量，不读这些字段。
+- 决策的归属名由 `AdviceSubject` 给出：`run_policy` 的 ID（`name`、`name_2`……）与 `<市场标签>@<品种>`。
 - `StratJob.Facts().Advice() (AdviceView, bool)` 供策略读取姿态：`ok=false` 表示没有建议在起作用（关闭、只记录、预热），照常交易；`ok=true` 且 `Active=false` 表示新开仓正在被拒绝。
 - 因子与统计套利引擎不经过 `openOrder`，不受闸门约束。
 

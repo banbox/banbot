@@ -49,6 +49,12 @@ func runLive(ctx context.Context, env *LiveEnv) (result error) {
 	if !ok {
 		return fmt.Errorf("engine %s does not support live trading", env.engine.Name())
 	}
+	// every live run passes here; NewRunPlan checks only the ones it plans
+	if env.Spec != nil {
+		if err := env.Spec.View().ValidateAdviceLive(); err != nil {
+			return err
+		}
+	}
 	if err := engine.PrepareLive(env); err != nil {
 		return err
 	}

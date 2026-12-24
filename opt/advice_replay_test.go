@@ -95,7 +95,7 @@ func blockOnMiss(cfg *config.Config) { cfg.AIAdvice.Replay.OnMiss = config.Advic
 
 func (r *offlineRun) adviceReport(t *testing.T) AdviceReport {
 	t.Helper()
-	var rep AdviceReport
+	rep := AdviceReport{}
 	if err := json.Unmarshal(r.file(t, AdviceFile), &rep); err != nil {
 		t.Fatal(err)
 	}
@@ -130,12 +130,12 @@ func offlineError(t *testing.T, strategy string, change func(*config.Config)) *e
 // A recording that lets everything through leaves every order and the equity as they are without advice.
 func TestReplayOfNormalPosturesEqualsOff(t *testing.T) {
 	for _, name := range offStrategies {
-		t.Run(strings.TrimPrefix(name, "examples:"), func(t *testing.T) {
+		t.Run(offName(name), func(t *testing.T) {
 			path := recordAdvice(t, name, offStart-adviceStep.Milliseconds(), offEnd, always(normalJSON))
 			off, on := runOffline(t, name, nil), runOffline(t, name, replaying(path))
 			requireSameRun(t, on, off)
 			rep := on.adviceReport(t)
-			if e := rep.Entries; e.Hit == 0 || e.Passed != e.Hit || e.Miss+e.Scaled+e.Blocked != 0 {
+			if e := rep.Entries; e.Hit == 0 || e.Passed != e.Hit || e.Miss+e.Gap+e.Scaled+e.ScaledRefused+e.Blocked != 0 {
 				t.Fatalf("entries %+v", e)
 			}
 			if !strings.HasPrefix(rep.FileHash, "sha256:") || !slices.Equal(rep.Models, []string{"model-x"}) || rep.OnMiss != config.AdviceMissError ||
@@ -213,7 +213,7 @@ func TestReplayReducesSize(t *testing.T) {
 			t.Fatalf("%s: %v of %v", orderKey(od), got, full)
 		}
 	}
-	if e := half.adviceReport(t).Entries; e.Scaled != e.Hit || e.Hit < len(off.orders) {
+	if e := half.adviceReport(t).Entries; e.Scaled+e.ScaledRefused != e.Hit || e.Scaled < len(off.orders) || e.Hit < len(off.orders) {
 		t.Fatalf("entries %+v", e)
 	}
 	// below the minimum order the entry is refused the way it always is
@@ -224,8 +224,11 @@ func TestReplayReducesSize(t *testing.T) {
 			below += n
 		}
 	}
-	if len(tiny.orders) != 0 || below != tiny.adviceReport(t).Entries.Scaled || below == 0 {
-		t.Fatalf("%d orders, rejects %v", len(tiny.orders), tiny.bt.RejectCounts)
+	if e := tiny.adviceReport(t).Entries; len(tiny.orders) != 0 || below != e.ScaledRefused || below == 0 || e.Scaled != 0 {
+		t.Fatalf("%d orders, rejects %v, entries %+v", len(tiny.orders), tiny.bt.RejectCounts, e)
+	}
+	if tiny.warning(DistRejectHeavy) != nil {
+		t.Fatal("entries that advice made too small counted as refusals of the market")
 	}
 }
 
@@ -266,8 +269,11 @@ func TestReplayGapBlocks(t *testing.T) {
 	}
 	e := run.adviceReport(t).Entries
 	// the last question is up to one step before the end of the run; only later entries are not covered
-	if e.ByReason[strat.RejectAdviceStale] < 20 || e.Miss > 3 {
+	if e.ByReason[strat.RejectAdviceStale] < 20 || e.Gap != e.ByReason[strat.RejectAdviceStale] || e.Miss > 3 {
 		t.Fatalf("entries %+v", e)
+	}
+	if w := run.warning(DistAdviceReplayGaps); w == nil || w.Severity != SevHigh || w.Detail["entryGaps"] != e.Gap {
+		t.Fatalf("warning %+v", w)
 	}
 }
 
@@ -374,6 +380,9 @@ func TestReplayBeforeModelCutoff(t *testing.T) {
 		}))
 		if got := run.adviceReport(t).BeforeModelCutoff; got == nil || *got != want {
 			t.Errorf("cutoff %s: %v", cutoff, got)
+		}
+		if w := run.warning(DistAdviceBeforeCutoff); (w != nil) != want || want && w.Severity != SevHigh {
+			t.Errorf("cutoff %s: warning %+v", cutoff, w)
 		}
 	}
 }

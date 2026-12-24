@@ -32,6 +32,8 @@ const (
 	DistAuxOrderDropped     = "AUX_CALLBACK_ORDER_DROPPED"
 	DistNegStopParam        = engine.WarnNegStopParam
 	DistAdviceReplayPartial = "ADVICE_REPLAY_PARTIAL"
+	DistAdviceReplayGaps    = "ADVICE_REPLAY_GAPS"
+	DistAdviceBeforeCutoff  = "ADVICE_BEFORE_MODEL_CUTOFF"
 	DistAdviceNotApplied    = "ADVICE_NOT_APPLIED"
 )
 
@@ -101,6 +103,7 @@ type DistortionInput struct {
 	SlippageBps   float64
 	Leverage      float64 // configured leverage, 0 = unknown
 	RejectCounts  map[string]int
+	AdviceRefused map[string]int // the part of RejectCounts refused after advice had made the entry smaller
 	ParamWarnings []engine.ParamWarning
 	AuxDropped    int64 // orders queued in auxiliary callbacks without ProcessJobOrders
 }
@@ -259,7 +262,7 @@ func checkRunHealth(in DistortionInput, add func(DistortionWarning)) {
 	rejected := 0
 	for reason, c := range in.RejectCounts {
 		if !strings.HasPrefix(reason, "advice_") { // refused on purpose, not for lack of funds or size
-			rejected += c
+			rejected += c - in.AdviceRefused[reason]
 		}
 	}
 	if n > 0 && float64(rejected) > DistRejectShare*float64(n) {
@@ -390,7 +393,8 @@ func (r *BTResult) collectDistortion(history []*ormo.InOutOrder, conv func(*ormo
 	deps := r.reportDistDeps()
 	in := DistortionInput{HitSlTp: r.HitSlTp, StartMS: r.StartMS, EndMS: r.EndMS, TotalInvest: r.TotalInvest,
 		UpiDaily: r.UpiDaily, UpiIntrabar: r.UpiIntrabar, MaxDDIntraPct: r.MaxDrawDownIntrabarPct, Liquidated: r.Liquidated,
-		LiqReason: r.LiquidatedReason, RejectCounts: r.RejectCounts}
+		LiqReason: r.LiquidatedReason, RejectCounts: r.RejectCounts,
+		AdviceRefused: r.reportRuntimeDeps().Strategies.AdviceScaledRefusals()}
 	for _, od := range history {
 		rate := conv(od)
 		if od.Exit == nil && od.ExitAt == 0 {

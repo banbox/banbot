@@ -48,16 +48,18 @@ func (v AdviceView) Gate(short bool) AdviceGate {
 type AdviceAct uint8
 
 const (
-	AdvicePass  AdviceAct = iota + 1 // queue the entry as it is
+	AdvicePass  AdviceAct = iota + 1 // queue the entry as it is; Ratio must be exactly 1
 	AdviceScale                      // multiply its size by Ratio
 	AdviceBlock                      // refuse it with Reason
-	AdviceHold                       // wait for a review of this entry; not supported, refuses it
+	// AdviceHold is reserved for a review of single orders and refuses the entry. It is not a way to wait for an
+	// answer: a held request has no identity, expiry, cancellation or second check of price and size here.
+	AdviceHold
 )
 
 // AdviceGate is the answer of the gate to one entry.
 type AdviceGate struct {
 	Act      AdviceAct
-	Ratio    float64 // AdviceScale: [0,1]
+	Ratio    float64 // AdvicePass: 1; AdviceScale: [0,1]; anything else refuses the entry
 	Reason   string  // AdviceBlock: stable code
 	RecordID string  // decision record behind the answer, "" when there is none
 }
@@ -76,6 +78,8 @@ type AdviceHost interface {
 	GateEntry(job *StratJob, req *EnterReq, at AdviceEntry) AdviceGate
 	// AdviceView is the posture that is applied to the job; ok is false when none is, which includes shadow mode.
 	AdviceView(job *StratJob) (v AdviceView, ok bool)
+	// NoteScaledRefusal counts an entry that was refused for its size after the gate had shrunk it.
+	NoteScaledRefusal(reason string)
 }
 
 // Advice returns the market posture applied to this job. ok is false when advice is off or only recorded (shadow) and
@@ -98,16 +102,23 @@ func (s *StratJob) passAdvice(req *EnterReq, price float64) bool {
 	gate := h.GateEntry(s, req, AdviceEntry{Price: price, StopPrice: req.StopLoss, HasStop: req.StopLoss > 0})
 	reason, qty := gate.Reason, 0.0
 	switch {
-	case gate.Act == AdvicePass, gate.Act == AdviceScale && gate.Ratio == 1:
+	case gate.Ratio == 1 && (gate.Act == AdvicePass || gate.Act == AdviceScale):
 		return true
 	case gate.Act == AdviceScale && gate.Ratio == 0:
 		reason = RejectAdviceScaleZero
 	case gate.Act == AdviceScale && gate.Ratio > 0 && gate.Ratio < 1:
-		req.Amount *= gate.Ratio
-		req.LegalCost *= gate.Ratio
+		amount, cost := req.Amount*gate.Ratio, req.LegalCost*gate.Ratio
+		if amount == 0 && req.Amount > 0 || cost == 0 && req.LegalCost > 0 || amount == 0 && cost == 0 {
+			// rounded to nothing: a request without a size would be read as one of the default size
+			reason = RejectAdviceScaleZero
+			break
+		}
+		req.Amount, req.LegalCost = amount, cost
+		req.capAmount, req.capCost = amount, cost
 		if reason, qty = s.probeEntry(req, price); reason == "" {
 			return true
 		}
+		h.NoteScaledRefusal(reason)
 	case gate.Act != AdviceBlock || reason == "":
 		reason = RejectAdviceInvalid
 	}
@@ -117,6 +128,12 @@ func (s *StratJob) passAdvice(req *EnterReq, price float64) bool {
 	}
 	s.rejectEntry(req, reason, qty, price, msg)
 	return false
+}
+
+// AdviceCap is the size the gate left to an entry it shrank; ok is false for every other entry. The order manager
+// sizes the order by it, whatever the strategy writes to the order or its info afterwards.
+func (q *EnterReq) AdviceCap() (amount, cost float64, ok bool) {
+	return q.capAmount, q.capCost, q.capAmount > 0 || q.capCost > 0
 }
 
 // passRollAdvice asks the gate about a RollEntry the strategy itself called: which order and what size it continues is

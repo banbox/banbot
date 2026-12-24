@@ -1592,6 +1592,7 @@ strat method DataHub.MaxCache
 strat method DataHub.ResetSid
 strat method DataHub.Set
 strat method DataHub.SetMaxCache
+strat method EnterReq.AdviceCap
 strat method EnterReq.Clone
 strat method EnterReq.GetZapFields
 strat method EventKind.String

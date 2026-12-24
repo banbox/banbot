@@ -3,6 +3,7 @@ package trader
 import (
 	"testing"
 
+	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/strat"
 	"github.com/banbox/banbot/strat/engine"
@@ -10,12 +11,12 @@ import (
 
 type refusingAdvice struct{ asked int }
 
-func (r *refusingAdvice) GateEntry(*strat.StratJob, *strat.EnterReq, strat.AdviceEntry) strat.AdviceGate {
+func (r *refusingAdvice) GateEntry(engine.AdviceAsk, *strat.EnterReq) strat.AdviceGate {
 	r.asked++
 	return strat.AdviceGate{Act: strat.AdviceBlock, Reason: strat.RejectAdviceStale}
 }
 
-func (r *refusingAdvice) View(*strat.StratJob) (strat.AdviceView, bool) {
+func (r *refusingAdvice) View(engine.AdviceSubject) (strat.AdviceView, bool) {
 	return strat.AdviceView{}, true
 }
 
@@ -24,7 +25,9 @@ func (r *refusingAdvice) View(*strat.StratJob) (strat.AdviceView, bool) {
 func TestContractRollIgnoresAdvice(t *testing.T) {
 	env, feed, _, od := rollSetup(t, "")
 	port := &refusingAdvice{}
-	env.deps.Strategies.SetAdvicePort(port)
+	if err := env.deps.Strategies.BindAdvice(config.AdviceReplay, port); err != nil {
+		t.Fatal(err)
+	}
 	feed.feedWith(scnBar{At: "2024-03-06 21:00", C: 5100}, func(e *scnEnv) {
 		if err := engine.Of(rollJob(e)).SubmitEnter(&strat.EnterReq{Tag: "more", Amount: 1}); err != nil {
 			t.Fatal(err)

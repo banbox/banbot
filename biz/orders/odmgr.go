@@ -1040,7 +1040,9 @@ func (o *SimBroker) enterOrder(exs *orm.Instrument, tf string, req *strat.EnterR
 	for k, v := range req.Infos {
 		od.SetInfo(k, v)
 	}
+	o.capEntry(od, req)
 	if o.reservePendingEntry(exs, tf, req, od) {
+		o.dropAdviceCap(od)
 		return nil, nil
 	}
 	err = od.Save(o.ctx())
@@ -1753,6 +1755,9 @@ It will be saved internally to the database during the actual trading.
 实盘时内部会保存到数据库。
 */
 func (o *SimBroker) finishOrder(od *ormo.InOutOrder) *errs.Error {
+	if o != nil {
+		o.dropAdviceCap(od)
+	}
 	od.UpdateProfits(0)
 	err := od.Save(o.ctx())
 	if o != nil {

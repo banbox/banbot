@@ -2,7 +2,9 @@ package advice
 
 import (
 	"context"
+	"crypto/sha256"
 	"database/sql"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -382,9 +384,11 @@ func (s *sqliteStore) list(ctx context.Context, q Query) ([]Record, error) {
 	return out, rows.Err()
 }
 
-// exportTrailer is the last line of an export; a file without it was cut.
+// exportTrailer is the last line of an export; a file without it was cut. SHA256 covers the record lines as written,
+// each with its line break: it finds damage and edits by hand, but anyone can compute it for other content.
 type exportTrailer struct {
-	Records int `json:"records"`
+	Records int    `json:"records"`
+	SHA256  string `json:"sha256"`
 }
 
 type trailerLine struct {
@@ -397,12 +401,13 @@ func (s *sqliteStore) Export(ctx context.Context, w io.Writer, q Query) error {
 	if err != nil {
 		return err
 	}
-	enc := json.NewEncoder(w)
+	digest := sha256.New()
+	enc := json.NewEncoder(io.MultiWriter(w, digest))
 	enc.SetEscapeHTML(false)
 	for _, r := range records {
 		if err := enc.Encode(r); err != nil {
 			return err
 		}
 	}
-	return enc.Encode(trailerLine{&exportTrailer{Records: len(records)}})
+	return enc.Encode(trailerLine{&exportTrailer{Records: len(records), SHA256: hex.EncodeToString(digest.Sum(nil))}})
 }

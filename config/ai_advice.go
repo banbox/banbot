@@ -34,6 +34,7 @@ const (
 	defaultPostureEvery = time.Hour
 	minPostureEvery     = 5 * time.Minute
 	defaultPostureTTL   = 2 * time.Hour
+	maxPostureTTL       = 24 * time.Hour // advice.MaxPostureTTL
 )
 
 // AIAdviceConfig is the experimental ai_advice section: a model judges whether new positions may be opened, code
@@ -52,7 +53,7 @@ type AIAdviceConfig struct {
 type AIAdvicePosture struct {
 	Source string `yaml:"source,omitempty" mapstructure:"source" schema:"default=builtin enum=off|builtin|push" doc:"builtin asks the model on a timer; push accepts postures computed outside; off has none." doc_zh:"builtin 定时询问模型；push 接收外部推送的姿态；off 不使用"`
 	Every  string `yaml:"every,omitempty" mapstructure:"every" schema:"default=1h" doc:"Interval of the builtin posture, at least 5m." doc_zh:"builtin 姿态的询问间隔，最小 5m"`
-	TTL    string `yaml:"ttl,omitempty" mapstructure:"ttl" schema:"default=2h" doc:"Validity of a posture; without a valid one nothing new is opened." doc_zh:"姿态有效期；没有有效姿态时不开新仓"`
+	TTL    string `yaml:"ttl,omitempty" mapstructure:"ttl" schema:"default=2h" doc:"Validity of a posture, from every up to 24h; without a valid one nothing new is opened." doc_zh:"姿态有效期，不短于 every，最长 24h；没有有效姿态时不开新仓"`
 }
 
 type AIAdviceReview struct {
@@ -98,6 +99,12 @@ func (a *AIAdviceConfig) PostureTimes() (every, ttl time.Duration, err error) {
 	}
 	if ttl, err = adviceDuration("posture.ttl", a.Posture.TTL, defaultPostureTTL); err != nil {
 		return 0, 0, err
+	}
+	if ttl > maxPostureTTL {
+		return 0, 0, adviceIssue(CodeInvalidValue, "posture.ttl", "must be at most %s", maxPostureTTL)
+	}
+	if every > ttl {
+		return 0, 0, adviceIssue(CodeInvalidValue, "posture.every", "%s is longer than posture.ttl %s: every posture would expire before the next one", every, ttl)
 	}
 	return every, ttl, nil
 }
@@ -185,11 +192,46 @@ func (c *Config) ValidateAdviceReplay() error {
 	if err := c.validateAdvice(); err != nil {
 		return err
 	}
-	if c.RelaySimUnFinish {
-		// the relayed orders come from a nested run whose entries the report would not count
-		return adviceIssue(CodeInvalidValue, "mode", "replay cannot be combined with relay_sim_unfinish")
+	if err := c.refuseAdviceRelay(); err != nil {
+		return err
 	}
 	return c.ValidateAdvicePolicies()
+}
+
+// refuseAdviceRelay refuses relay_sim_unfinish: it takes over positions of a nested run without asking for advice.
+func (c *Config) refuseAdviceRelay() error {
+	if c.RelaySimUnFinish {
+		return adviceIssue(CodeInvalidValue, "mode", "%s cannot be combined with relay_sim_unfinish, which opens positions around the advice", c.AdviceMode())
+	}
+	return nil
+}
+
+// ValidateAdviceEngines refuses replay in a run that a factor engine takes part in: such a run has no recording bound.
+func (c *Config) ValidateAdviceEngines() error {
+	if c.AdviceMode() == AdviceReplay && slices.ContainsFunc(c.Policies, func(p *RunPolicyConfig) bool { return p != nil && p.EngineKind() != EngineTimeSeries }) {
+		return adviceIssue(CodeInvalidValue, "mode", "replay is not supported in a run with a factor policy, backtest the time_series policies on their own")
+	}
+	return nil
+}
+
+// NarrowAdvice adapts ai_advice to a configuration that was cut down to some of its policies (backtest --separate)
+// after ValidateAdvicePolicies accepted the whole: without a covered policy the section has nothing to do.
+func (c *Config) NarrowAdvice() {
+	if c.AdviceMode() == AdviceOff || len(c.AIAdvice.Policies) == 0 {
+		return
+	}
+	section := *c.AIAdvice
+	section.Policies = nil
+	for _, p := range c.TimeSeriesPolicies() {
+		if c.AIAdvice.AppliesTo(p.ID()) {
+			section.Policies = append(section.Policies, p.ID())
+		}
+	}
+	if len(section.Policies) == 0 {
+		c.AIAdvice = nil
+		return
+	}
+	c.AIAdvice = &section
 }
 
 // ValidateAdviceLive is the start-up check of a trading run. Only a dry_run may use ai_advice, and what it needs
@@ -198,7 +240,7 @@ func (c *Config) ValidateAdviceLive() error {
 	if err := c.validateAdviceLive(); err != nil || c.AdviceMode() == AdviceOff {
 		return err
 	}
-	// Nothing binds an advice port to a trading run (engine.State.SetAdvicePort), so the section would do nothing.
+	// Nothing binds an advice port to a trading run (engine.State.BindAdvice), so the section would do nothing.
 	return adviceIssue(CodeInvalidValue, "mode", "%s is not supported in a trading run yet, use off; a backtest accepts replay", c.AdviceMode())
 }
 
@@ -214,6 +256,9 @@ func (c *Config) validateAdviceLive() error {
 		return adviceIssue(CodeInvalidValue, "mode", "replay is for backtests only")
 	}
 	if err := c.validateAdvice(); err != nil {
+		return err
+	}
+	if err := c.refuseAdviceRelay(); err != nil {
 		return err
 	}
 	if err := c.ValidateAdvicePolicies(); err != nil {

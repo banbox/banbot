@@ -154,6 +154,8 @@ func (q *EnterReq) Clone() *EnterReq {
 		ClientID:        q.ClientID,
 		Log:             q.Log,
 		DecisionTF:      q.DecisionTF,
+		capAmount:       q.capAmount,
+		capCost:         q.capCost,
 	}
 	if q.TakeProfits != nil {
 		res.TakeProfits = make([]TakeProfitTarget, len(q.TakeProfits))

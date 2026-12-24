@@ -64,6 +64,8 @@ type SimBroker struct {
 	paths           pathTracker // fills against their bars: path assumptions and participation (PathStats)
 	decisionStamps  atomic.Int64
 	liqMarks        map[*accountpkg.LedgerInst]float64
+	adviceMu        sync.Mutex
+	adviceCaps      map[*ormo.InOutOrder]adviceCap // unfinished orders whose entry the advice gate shrank
 	seenSeriesMu    sync.RWMutex
 	seenSeriesEndMS map[observedSeriesKey]int64
 	signalLog       *BacktestSignalLog

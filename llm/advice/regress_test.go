@@ -3,7 +3,9 @@ package advice
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
+	"fmt"
 	"math"
 	"path/filepath"
 	"strconv"
@@ -136,6 +138,13 @@ func export(t *testing.T, s Store) string {
 	return buf.String()
 }
 
+// seal gives an edited export a trailer that fits, as someone who knows the format would.
+func seal(text string) string {
+	lines := strings.SplitAfter(strings.TrimSpace(text)+"\n", "\n")
+	body := lines[:len(lines)-2]
+	return strings.Join(body, "") + fmt.Sprintf(`{"export_trailer":{"records":%d,"sha256":"%x"}}`, len(body), sha256.Sum256([]byte(strings.Join(body, "")))) + "\n"
+}
+
 func load(t *testing.T, text string) *Replay {
 	t.Helper()
 	rp, err := LoadReplay(strings.NewReader(text))
@@ -188,15 +197,20 @@ func TestExportIsVerified(t *testing.T) {
 	text := export(t, s)
 	lines := strings.SplitAfter(strings.TrimSpace(text), "\n")
 	load(t, text)
-	load(t, lines[1]+lines[0]+lines[2]) // line order does not matter
+	load(t, seal(lines[1]+lines[0]+lines[2])) // line order does not matter
 	for name, bad := range map[string]string{
 		"cut at a line":  lines[0] + lines[1],
 		"cut with count": lines[0] + lines[2],
-		"duplicate id":   lines[0] + lines[0] + lines[2],
+		"duplicate id":   seal(lines[0] + lines[0] + lines[2]),
+		"other order":    lines[1] + lines[0] + lines[2],
+		"spaces":         strings.Replace(text, `"seq":`, `"seq": `, 1),
+		"no digest":      strings.Replace(text, `,"sha256":`, `,"x":`, 1),
 		"after trailer":  text + lines[0],
-		"forged verdict": strings.Replace(text, `"verdict_json":{"kind":"entry_review","allow":true`, `"verdict_json":{"kind":"posture","allow":true`, 1),
-		"forged answer":  strings.Replace(text, `\"ratio\":0.5`, `\"ratio\":5`, 1),
-		"no window":      strings.Replace(text, `"expires_at_ms":`, `"expires_at_ms":1,"x":`, 1),
+		"forged verdict": seal(strings.Replace(text, `"verdict_json":{"kind":"entry_review","allow":true`, `"verdict_json":{"kind":"posture","allow":true`, 1)),
+		"forged answer":  seal(strings.Replace(text, `\"ratio\":0.5`, `\"ratio\":5`, 1)),
+		"no window":      seal(strings.Replace(text, `"expires_at_ms":`, `"expires_at_ms":1,"x":`, 1)),
+		"asked later":    seal(strings.Replace(text, `"asked_ms":`, `"asked_ms":9999999999999,"x":`, 1)),
+		"answered later": seal(strings.Replace(text, `"answered_ms":`, `"answered_ms":9999999999999,"x":`, 1)),
 	} {
 		if bad == text {
 			t.Fatal(name, "fixture did not change")
@@ -205,7 +219,7 @@ func TestExportIsVerified(t *testing.T) {
 			t.Errorf("%s accepted", name)
 		}
 	}
-	widened := load(t, strings.ReplaceAll(text, `"ratio":0.5`, `"ratio":1`))
+	widened := load(t, seal(strings.ReplaceAll(text, `"ratio":0.5`, `"ratio":1`)))
 	for _, rec := range widened.Records() {
 		if rec.Verdict.Ratio != 0.5 {
 			t.Fatal("the stored verdict was trusted:", rec.Verdict)
@@ -215,18 +229,22 @@ func TestExportIsVerified(t *testing.T) {
 
 func TestForgedPosture(t *testing.T) {
 	forged := Record{ID: "f", SchemaVersion: 1, Point: Point{Kind: KindPosture, Policy: "p", Instrument: "a"}, Status: StatusOK,
-		AskedMS: 1, VisibleAtMS: 10, ExpiresAtMS: 5, ResponseText: postureText("no_new", false, false, 0),
+		AskedMS: 1, AnsweredMS: 2, VisibleAtMS: 10, ExpiresAtMS: 5, ResponseText: postureText("no_new", false, false, 0),
 		Verdict: Verdict{Kind: KindPosture, Allow: true, Ratio: 5, AllowLong: true, AllowShort: true}}
 	forged.Key = forged.Point.Key()
 	file := func() string {
 		data, _ := json.Marshal(forged)
-		return string(data) + "\n" + `{"export_trailer":{"records":1}}`
+		return seal(string(data) + "\n{}")
 	}
 	if _, err := LoadReplay(strings.NewReader(file())); err == nil {
 		t.Fatal("impossible time range loaded")
 	}
 	if _, v, err := forged.Apply(Bounds{}); err != nil || v.Allow || v.AllowLong || v.Ratio != 0 {
 		t.Fatal("stored verdict returned as is:", v, err)
+	}
+	forged.ExpiresAtMS = 11 + MaxPostureTTL.Milliseconds()
+	if _, err := LoadReplay(strings.NewReader(file())); err == nil {
+		t.Fatal("a posture valid for longer than any engine allows loaded")
 	}
 	forged.ExpiresAtMS = 100
 	rp := load(t, file())

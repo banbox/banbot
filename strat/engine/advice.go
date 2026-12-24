@@ -1,64 +1,205 @@
 package engine
 
 import (
+	"fmt"
+	"maps"
+	"sync"
+	"sync/atomic"
+	"time"
+
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/orm/ormo"
 	"github.com/banbox/banbot/strat"
 	"github.com/banbox/banexg/errs"
+	"go.uber.org/zap"
 )
 
-// AdvicePort decides on new entries of a run. The composition root binds it; strat knows only the answers.
-type AdvicePort interface {
-	// GateEntry is asked once per new entry of a strategy (see strat.AdviceHost). req is a copy.
-	GateEntry(job *strat.StratJob, req *strat.EnterReq, at strat.AdviceEntry) strat.AdviceGate
-	// View is the posture applied to a job; ok is false when none is, which includes shadow mode.
-	View(job *strat.StratJob) (v strat.AdviceView, ok bool)
+// AdviceSubject says which job at what time a decision is about. Policy is the run_policy ID and Instrument is
+// <market>@<symbol>, the names decisions are recorded under.
+type AdviceSubject struct {
+	Policy, Instrument, Account, TimeFrame string
+	BarMS                                  int64 // end of the newest bar of the job, 0 before the first
+	NowMS                                  int64 // time of the run
 }
 
-type advicePortKey struct{}
+// AdviceAsk is a new entry the port decides on.
+type AdviceAsk struct {
+	AdviceSubject
+	Short bool
+	strat.AdviceEntry
+}
 
-type advicePortBox struct{ port AdvicePort }
+// AdvicePort decides on new entries of a run. It gets values only: neither a job nor anything else it could place or
+// close orders with.
+//
+// Both methods run on the trading goroutine, and an entry may hold a lock of its job meanwhile. An implementation must
+// answer from memory: no input or output, no model call, no waiting for another goroutine that does either. A trading
+// run warns when an answer takes longer than adviceSlow. A panic refuses the entry.
+type AdvicePort interface {
+	// GateEntry is asked once per new entry of a strategy. req is a copy.
+	GateEntry(ask AdviceAsk, req *strat.EnterReq) strat.AdviceGate
+	// View is the posture for a job; ok is false when advice does not cover it.
+	View(sub AdviceSubject) (v strat.AdviceView, ok bool)
+}
+
+const adviceSlow = 5 * time.Millisecond
+
+type adviceKey struct{}
+
+// adviceBinding is the advice of a run: the mode and who answers.
+type adviceBinding struct {
+	mode    string
+	port    AdvicePort
+	panics  atomic.Int64
+	slow    atomic.Int64
+	mu      sync.Mutex
+	refused map[string]int // entries refused for their size after they were shrunk, by reason
+}
 
 var _ strat.AdviceHost = (*State)(nil)
 
-// SetAdvicePort binds the advice of the run, once and before the first bar; nil means that there is none.
-func (s *State) SetAdvicePort(p AdvicePort) { s.SetExt(advicePortKey{}, advicePortBox{p}) }
-
-func (s *State) advicePort() AdvicePort {
-	box, _ := s.Ext(advicePortKey{}).(advicePortBox)
-	return box.port
-}
-
-// AdviceSubject names what a decision about a job is recorded under: the run_policy ID and <market>@<symbol>.
-func (s *State) AdviceSubject(job *strat.StratJob) (policy, instrument string) {
-	if job.Strat.Policy != nil {
-		policy = job.Strat.Policy.ID()
-	} else {
-		policy = job.Strat.Name
+// BindAdvice sets the advice of the run: once, before the first bar, mode and port together. It refuses a second
+// call, a mode that does not belong to the run (replay needs a backtest; shadow and paper need a dry_run) and a real
+// or testnet environment, whatever the configuration was checked for before. In mode shadow the port is asked and its
+// answers change nothing. Paper and replay without a port refuse every new entry and return an error.
+func (s *State) BindAdvice(mode string, port AdvicePort) error {
+	if s == nil || s.Core == nil {
+		return fmt.Errorf("ai_advice: the run has no state to bind to")
 	}
-	instrument = job.Ins.Symbol
-	if market := s.SymbolCatalog().MarketFor(job.Ins); market != nil {
-		instrument = market.Label + config.PairLabelSep + instrument
+	switch mode {
+	case config.AdviceReplay:
+		if !s.Core.IsBacktest() {
+			return fmt.Errorf("ai_advice: mode replay belongs to a backtest")
+		}
+	case config.AdviceShadow, config.AdvicePaper:
+		if !s.Core.IsLive() || s.Core.IsReal() {
+			return fmt.Errorf("ai_advice: mode %s needs a trading run with env dry_run", mode)
+		}
+	default:
+		return fmt.Errorf("ai_advice: mode %q cannot be bound", mode)
 	}
-	return policy, instrument
-}
-
-// GateEntry implements strat.AdviceHost: every entry passes when no port is bound.
-func (s *State) GateEntry(job *strat.StratJob, req *strat.EnterReq, at strat.AdviceEntry) strat.AdviceGate {
-	port := s.advicePort()
+	b := &adviceBinding{mode: mode, port: port, refused: map[string]int{}}
+	if s.LoadOrStoreExt(adviceKey{}, b) != any(b) {
+		return fmt.Errorf("ai_advice: the run has its advice already")
+	}
 	if port == nil {
-		return strat.AdviceGate{Act: strat.AdvicePass}
+		return fmt.Errorf("ai_advice: mode %s has nothing that answers", mode)
 	}
-	return port.GateEntry(job, req.Clone(), at)
+	return nil
+}
+
+func (s *State) advice() *adviceBinding {
+	b, _ := s.Ext(adviceKey{}).(*adviceBinding)
+	return b
+}
+
+// adviceMissing reports a run whose configuration applies advice while nothing was bound.
+func (s *State) adviceMissing() bool {
+	cfg := s.ConfigView()
+	if cfg == nil || cfg.AIAdvice == nil {
+		return false
+	}
+	mode := cfg.AdviceMode()
+	return mode == config.AdviceReplay || mode == config.AdvicePaper && !s.Core.IsBacktest()
+}
+
+// adviceSubject names a job in the terms of AdviceSubject.
+func (s *State) adviceSubject(job *strat.StratJob) AdviceSubject {
+	sub := AdviceSubject{Policy: job.Strat.Name, Instrument: job.Ins.Symbol, Account: job.Account, TimeFrame: job.TimeFrame, NowMS: job.NowMS()}
+	if job.Strat.Policy != nil {
+		sub.Policy = job.Strat.Policy.ID()
+	}
+	if market := s.SymbolCatalog().MarketFor(job.Ins); market != nil {
+		sub.Instrument = market.Label + config.PairLabelSep + sub.Instrument
+	}
+	if job.Env != nil {
+		sub.BarMS = job.Env.TimeStop
+	}
+	return sub
+}
+
+// GateEntry implements strat.AdviceHost.
+func (s *State) GateEntry(job *strat.StratJob, req *strat.EnterReq, at strat.AdviceEntry) strat.AdviceGate {
+	pass := strat.AdviceGate{Act: strat.AdvicePass, Ratio: 1}
+	b := s.advice()
+	if b == nil {
+		if s.adviceMissing() {
+			return strat.AdviceGate{Act: strat.AdviceBlock, Reason: strat.RejectAdviceStale}
+		}
+		return pass
+	}
+	gate := strat.AdviceGate{Act: strat.AdviceBlock, Reason: strat.RejectAdviceStale}
+	if b.port != nil {
+		gate = strat.AdviceGate{Act: strat.AdviceBlock, Reason: strat.RejectAdviceInvalid}
+		s.askAdvice(b, func() {
+			gate = b.port.GateEntry(AdviceAsk{AdviceSubject: s.adviceSubject(job), Short: req.Short, AdviceEntry: at}, req.Clone())
+		})
+	}
+	if b.mode == config.AdviceShadow {
+		return pass
+	}
+	return gate
 }
 
 // AdviceView implements strat.AdviceHost.
-func (s *State) AdviceView(job *strat.StratJob) (strat.AdviceView, bool) {
-	port := s.advicePort()
-	if port == nil {
+func (s *State) AdviceView(job *strat.StratJob) (v strat.AdviceView, ok bool) {
+	b := s.advice()
+	if b == nil {
+		return strat.AdviceView{}, s.adviceMissing()
+	}
+	if b.mode == config.AdviceShadow {
 		return strat.AdviceView{}, false
 	}
-	return port.View(job)
+	ok = true
+	if b.port != nil {
+		s.askAdvice(b, func() {
+			answer, covered := b.port.View(s.adviceSubject(job))
+			v, ok = answer, covered
+		})
+	}
+	return v, ok
+}
+
+// askAdvice runs one question to the port. A panic stays here, so that the rest of the strategy callback (its exits)
+// runs; the caller's answer is then the refusing one it started with.
+func (s *State) askAdvice(b *adviceBinding, ask func()) {
+	start := time.Now()
+	defer func() {
+		if cause := recover(); cause != nil {
+			if b.panics.Add(1) == 1 {
+				s.Core.Log().Error("ai_advice: the advice port panicked, new entries are refused while it does", zap.Any("cause", cause), zap.Stack("stack"))
+			}
+			return
+		}
+		// powers of two keep a port that is always slow from filling the log
+		if took := time.Since(start); took > adviceSlow && b.mode != config.AdviceReplay {
+			if n := b.slow.Add(1); n&(n-1) == 0 {
+				s.Core.Log().Warn("ai_advice: the advice port holds up trading, it must answer from memory", zap.Duration("took", took), zap.Int64("times", n))
+			}
+		}
+	}()
+	ask()
+}
+
+// NoteScaledRefusal implements strat.AdviceHost.
+func (s *State) NoteScaledRefusal(reason string) {
+	if b := s.advice(); b != nil {
+		b.mu.Lock()
+		b.refused[reason]++
+		b.mu.Unlock()
+	}
+}
+
+// AdviceScaledRefusals counts, by reason, the entries that were refused for their size after the gate had shrunk them.
+// They are part of RejectCounts.
+func (s *State) AdviceScaledRefusals() map[string]int {
+	b := s.advice()
+	if b == nil {
+		return nil
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return maps.Clone(b.refused)
 }
 
 // SubmitManualEnter submits an entry a person placed or approved: SubmitEnter without the advice gate.
