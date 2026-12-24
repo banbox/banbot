@@ -58,9 +58,11 @@ When one robot runs several accounts (live; in paper mode a policy must name `ru
 | --- | --- |
 | `schema_version` | 1 |
 | `cpuPct`, `ramPct` | Machine CPU and memory usage in percent (sampled for about 1 second) |
-| `lastProcess` | Timestamp (ms) of the last processed market data |
+| `lastProcess` | Timestamp (ms) of the last processed market data; 0 until any arrives |
 | `env` | Run environment |
 | `allowTradeAt` | Millisecond timestamp until which the account may not open positions; 0 when not paused |
+
+`GET /api/bot/exec_status` also reports `feed`, the age of the account's market data, so a bot whose feed stalled while its API still answers can be told apart: `now_ms`, `start_ms`, `last_bar_ms` / `last_bar_age_ms` (the newest closed bar of the finest period), `expected_bar_ms` (open of the next bar the calendar expects), `heartbeat_ms` / `heartbeat_age_ms` (last data received) and `min_timeframe_ms` (smallest job timeframe). Unknown values are omitted. The Dashboard warns that data is stale when `now_ms - expected_bar_ms` (without any bar yet, `now_ms - start_ms`) exceeds 3 times `min_timeframe_ms`; closed market time does not count.
 
 ## Balance
 

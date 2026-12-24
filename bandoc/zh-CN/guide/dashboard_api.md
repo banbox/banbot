@@ -58,9 +58,11 @@ title: "Dashboard 与统计 API 载荷"
 | --- | --- |
 | `schema_version` | 1 |
 | `cpuPct`、`ramPct` | 机器 CPU 与内存占用百分比（采样约 1 秒） |
-| `lastProcess` | 最近一次处理行情的时间戳（毫秒） |
+| `lastProcess` | 最近一次处理行情的时间戳（毫秒）；尚未收到任何行情时为 0 |
 | `env` | 运行环境 |
 | `allowTradeAt` | 账户暂停开仓至该毫秒时间戳，0 为未暂停 |
+
+`GET /api/bot/exec_status` 还返回 `feed`，即该账户行情数据的新鲜度，用于识别“接口正常但数据源已停滞”的机器人：`now_ms`、`start_ms`、`last_bar_ms` / `last_bar_age_ms`（最细周期最新已收盘 K 线）、`expected_bar_ms`（日历预计的下一根开盘）、`heartbeat_ms` / `heartbeat_age_ms`（最近一次收数）、`min_timeframe_ms`（任务最小周期）。未知项省略。当 `now_ms - expected_bar_ms`（尚无 K 线时为 `now_ms - start_ms`）超过 `min_timeframe_ms` 的 3 倍时，DashBoard 提示行情可能停滞；休市时间不计。
 
 ## 余额
 

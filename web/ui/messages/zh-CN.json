@@ -3911,5 +3911,7 @@
 	"ux23_exit_roll": "移仓换月",
 	"ux23_exit_expiry_guard": "到期前平仓",
 	"ux23_exit_expiry": "到期结算",
-  "ux24_unit_contract": "张"
+  "ux24_unit_contract": "张",
+  "ux24_stale_data": "行情可能已停滞：{minutes} 分钟没有新的收盘 K 线（最小周期 {tf} 分钟）。机器人接口仍可访问，请检查它的数据源。",
+  "ux24_no_bar": "启动 {minutes} 分钟仍未收到任何收盘 K 线（最小周期 {tf} 分钟）。机器人接口仍可访问，请检查它的数据源。"
 }

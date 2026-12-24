@@ -3911,5 +3911,7 @@
 	"ux23_exit_roll": "Contract roll",
 	"ux23_exit_expiry_guard": "Closed before expiry",
 	"ux23_exit_expiry": "Expiry settlement",
-  "ux24_unit_contract": "contracts"
+  "ux24_unit_contract": "contracts",
+  "ux24_stale_data": "Market data looks stale: no new closed bar for {minutes} min (smallest timeframe {tf} min). The bot still answers, so check its data feed.",
+  "ux24_no_bar": "No closed bar has arrived in the {minutes} min since the bot started (smallest timeframe {tf} min). The bot still answers, so check its data feed."
 }

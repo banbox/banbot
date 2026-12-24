@@ -552,6 +552,12 @@ func (h *Portfolio) readBotInfo(ctx context.Context, account string) (*botInfo, 
 	if err != nil {
 		return nil, err
 	}
-	return &botInfo{SchemaVersion: common.SchemaBotInfo, CPUPct: percent[0], RAMPct: v.UsedPercent, LastProcess: h.LastProcessMS(), Env: h.RunEnv(),
+	// an execution-backed robot keeps its feed progress away from Market.PairCopied: the account's dashboard
+	// feed tracker knows when its last row arrived
+	lastProcess := h.LastProcessMS()
+	if market := common.MarketFrom(ctx); market != nil {
+		lastProcess = max(lastProcess, market.LastMS.Load())
+	}
+	return &botInfo{SchemaVersion: common.SchemaBotInfo, CPUPct: percent[0], RAMPct: v.UsedPercent, LastProcess: lastProcess, Env: h.RunEnv(),
 		AllowTradeAt: h.NoEnterUntil(account)}, nil
 }

@@ -2,6 +2,7 @@ package common
 
 import (
 	"context"
+	"github.com/banbox/banbot/orm"
 	"math"
 	"sync"
 	"sync/atomic"
@@ -21,7 +22,10 @@ type DashboardLedger = biz.DashboardLedger
 type DashboardMarket struct {
 	LastMS  atomic.Int64
 	Periods sync.Map // sid -> *atomic.Int64, latest positive period in milliseconds
-	NowMS   func() int64
+	// BarMS is the end of the newest closed bar of the finest period seen, ExpectedMS the open of the next bar its
+	// calendar expects (BarMS around the clock, the next open across a break or a close).
+	BarMS, ExpectedMS, finestMS atomic.Int64
+	NowMS                       func() int64
 }
 
 func (m *DashboardMarket) Observe(msg *dataspider.SeriesMsg) {
@@ -43,6 +47,7 @@ func (m *DashboardMarket) Observe(msg *dataspider.SeriesMsg) {
 				value, _ = m.Periods.LoadOrStore(msg.Sid, initial)
 			}
 			value.(*atomic.Int64).Store(period)
+			m.noteBar(row, period)
 		}
 		for last := m.LastMS.Load(); now > last; last = m.LastMS.Load() {
 			if m.LastMS.CompareAndSwap(last, now) {
@@ -50,6 +55,34 @@ func (m *DashboardMarket) Observe(msg *dataspider.SeriesMsg) {
 			}
 		}
 		return
+	}
+}
+
+// noteBar records a closed bar of the finest period observed so far.
+func (m *DashboardMarket) noteBar(row *orm.DataSeries, period int64) {
+	if !row.Closed || row.EndMS <= 0 {
+		return
+	}
+	for finest := m.finestMS.Load(); finest == 0 || period < finest; finest = m.finestMS.Load() {
+		if m.finestMS.CompareAndSwap(finest, period) {
+			break
+		}
+	}
+	if period > m.finestMS.Load() {
+		return
+	}
+	expected := row.EndMS
+	if row.Ins != nil {
+		if cal := row.Ins.Calendar(); !cal.Full() {
+			expected = cal.Bind(period).Next(row.TimeMS)
+		}
+	}
+	storeMax(&m.BarMS, row.EndMS)
+	storeMax(&m.ExpectedMS, expected)
+}
+
+func storeMax(dst *atomic.Int64, value int64) {
+	for last := dst.Load(); value > last && !dst.CompareAndSwap(last, value); last = dst.Load() {
 	}
 }
 

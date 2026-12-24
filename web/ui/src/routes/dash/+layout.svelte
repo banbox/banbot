@@ -14,6 +14,8 @@
 	import { onMount, setContext } from 'svelte';
 	import { AppShell, EmptyState, Skeleton, ThemeSwitch, type NavGroup } from '$lib/ui';
 	import { factorMenuEnabled } from '$lib/results/live-api';
+	import { feedStale } from '$lib/dash/feed';
+	import { getAccApi } from '$lib/netio';
 	import AgentPanel from '$lib/agent/AgentPanel.svelte';
 	import { agentAsk } from '$lib/agent/ask';
 	import Palette from '../../lib/palette/Palette.svelte';
@@ -204,6 +206,25 @@
 		};
 	});
 
+	// the API can answer while the data feed is silent: the status carries feed ages, judged by feedStale
+	let stale = $state<ReturnType<typeof feedStale>>(null);
+	$effect(() => {
+		stale = null;
+		const account = $acc;
+		if (!apiReady || !account.url || !account.token) return;
+		let stopped = false;
+		const check = async () => {
+			const rsp = await getAccApi('/exec_status').catch(() => undefined);
+			if (!stopped && account === $acc) stale = rsp?.code === 200 ? feedStale(rsp.feed) : null;
+		};
+		void check();
+		const timer = window.setInterval(check, 30_000);
+		return () => {
+			stopped = true;
+			window.clearInterval(timer);
+		};
+	});
+
 	const pageTitle = $derived(
 		navGroups
 			.flatMap((group) => group.items)
@@ -386,6 +407,14 @@
 					<div class="alert alert-error alert-soft rounded-none py-2 text-[0.8125rem]" role="alert">
 						{m.ux23_unreachable({
 							time: fmtTime(unreachableSince, $displayTimezone)
+						})}
+					</div>
+				{/if}
+				{#if stale && !unreachableSince}
+					<div class="alert alert-warning alert-soft rounded-none py-2 text-[0.8125rem]" role="alert">
+						{(stale.noBar ? m.ux24_no_bar : m.ux24_stale_data)({
+							minutes: Math.floor(stale.ageMs / 60_000),
+							tf: +(stale.tfMs / 60_000).toFixed(2)
 						})}
 					</div>
 				{/if}

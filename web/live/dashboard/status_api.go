@@ -2,6 +2,7 @@ package dashboard
 
 import (
 	"context"
+	"github.com/banbox/banexg/utils"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -93,6 +94,48 @@ type ExecutionStatus struct {
 	ExitAlerts []account.ExitAlert `json:"exit_alerts,omitempty"`
 	// RollFailures lists the contract rolls whose old leg could not be closed.
 	RollFailures []rollpkg.RollFailure `json:"roll_failures,omitempty"`
+	// Feed is the age of the account's market data, so that a page can say the data is stale while the API
+	// still answers. Only ages and times are reported: the page applies the staleness rule.
+	Feed *feedStatus `json:"feed,omitempty"`
+}
+
+// feedStatus is measured on the runtime clock (now_ms). A field is omitted while the fact is unknown.
+type feedStatus struct {
+	NowMS   int64 `json:"now_ms"`
+	StartMS int64 `json:"start_ms,omitempty"`
+	// LastBarMS is the close of the newest bar of the finest period fed to the strategies; ExpectedBarMS is the
+	// open of the next bar its calendar expects (LastBarMS around the clock).
+	LastBarMS      int64  `json:"last_bar_ms,omitempty"`
+	LastBarAgeMS   *int64 `json:"last_bar_age_ms,omitempty"`
+	ExpectedBarMS  int64  `json:"expected_bar_ms,omitempty"`
+	HeartbeatMS    int64  `json:"heartbeat_ms,omitempty"`
+	HeartbeatAgeMS *int64 `json:"heartbeat_age_ms,omitempty"`
+	// MinTimeframeMS is the smallest timeframe of the account's strategy jobs.
+	MinTimeframeMS int64 `json:"min_timeframe_ms,omitempty"`
+}
+
+func (h *Dashboard) feedStatus(now int64, market *common.DashboardMarket, jobs []common.StrategyJobStatus) *feedStatus {
+	if market == nil {
+		return nil
+	}
+	feed := &feedStatus{NowMS: now, StartMS: h.StartAt(), LastBarMS: market.BarMS.Load(),
+		ExpectedBarMS: market.ExpectedMS.Load(), HeartbeatMS: market.LastMS.Load()}
+	age := func(at int64) *int64 {
+		if at <= 0 {
+			return nil
+		}
+		v := max(0, now-at)
+		return &v
+	}
+	feed.LastBarAgeMS, feed.HeartbeatAgeMS = age(feed.LastBarMS), age(feed.HeartbeatMS)
+	for _, job := range jobs {
+		if secs, err := utils.TFToSecSafe(job.TF); err == nil && secs > 0 {
+			if ms := int64(secs) * 1000; feed.MinTimeframeMS == 0 || ms < feed.MinTimeframeMS {
+				feed.MinTimeframeMS = ms
+			}
+		}
+	}
+	return feed
 }
 
 type settlementStatus struct {
@@ -200,6 +243,7 @@ func (h *Dashboard) readExecutionStatusWithContext(ctx context.Context, account 
 	now := h.NowMS()
 	result := ExecutionStatus{Health: h.DashboardRuntimeHealth(now, market), Mode: "legacy", Environment: h.RunEnv()}
 	result.StrategyJobs = h.ReadStrategyStatus(account, now)
+	result.Feed = h.feedStatus(now, market, result.StrategyJobs)
 	if cfg := h.Deps.AccountConfigs()[account]; cfg != nil {
 		result.NoTrade = cfg.NoTrade
 	}
