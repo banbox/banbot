@@ -2,6 +2,7 @@ package report
 
 import (
 	_ "embed"
+	"encoding/json"
 	"math"
 	"os"
 	"strings"
@@ -85,6 +86,25 @@ type Chart struct {
 	Datasets  []*ChartDs `json:"datasets"`
 	// Banner lines are shown on top of the page (possible backtest distortion), most severe first.
 	Banner []BannerLine `json:"banner,omitempty"`
+	// Texts are the fixed strings of the page; an empty one keeps the template's own (English button, no axis title).
+	Texts *ChartTexts `json:"texts,omitempty"`
+	// LabelNames maps a dataset label to the name the legend shows. Datasets keep their own label in the embedded
+	// data, which other readers parse.
+	LabelNames LabelNames `json:"labelNames,omitempty"`
+}
+
+// LabelNames is written with sorted keys, so a report does not differ from run to run.
+type LabelNames map[string]string
+
+// MarshalJSON implements json.Marshaler.
+func (n LabelNames) MarshalJSON() ([]byte, error) { return json.Marshal(map[string]string(n)) }
+
+// ChartTexts are the localisable strings of a chart page.
+type ChartTexts struct {
+	ToggleAll string `json:"toggleAll,omitempty"`
+	XAxis     string `json:"xAxis,omitempty"`
+	YAxis     string `json:"yAxis,omitempty"`
+	YRight    string `json:"yRight,omitempty"`
 }
 
 // BannerLine is one warning line of a chart page; Severity is high, medium or low.

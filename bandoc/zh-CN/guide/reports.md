@@ -206,7 +206,7 @@ pairs: [BTC/USDT, AAPL.US, 600519.SH]
 | `card.json` | 权益曲线预览（任务列表用），见 [card.json](#card_schema) |
 | `orders.csv` | 逐单明细，列为 `sid, symbol, timeframe, direction, leverage, entAt, entTag, entPrice, entAmount, entCost, entFee, exitAt, exitTag, exitPrice, exitAmount, exitGot, exitFee, maxPftRate, maxDrawDown, profitRate, profit, strategy, funding`，金额为订单结算货币 |
 | `orders.gob` | 订单的二进制转储 |
-| `assets.html`、`enters.html` | 资产曲线与入场分布图 |
+| `assets.html`、`enters.html` | 资产曲线与入场分布图；语言随 `show_lang_code`（`zh*` 为中文，其余英文），`report_tag_names` 指定图例中入场标签的显示名 |
 | `config.yml` | 本次回测使用的脱敏配置 |
 | `out.log` | 运行日志与文本报告 |
 

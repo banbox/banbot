@@ -835,6 +835,7 @@ accounts:
 | `relay_sim_unfinish` | bool |  |  | 交易新品种时是否从开始时间未平仓订单接力开始交易 |
 | `ntp_lang_code` | string | none |  | ntp 真实时间同步，默认 none 不启用 |
 | `show_lang_code` | string | zh-CN | `zh-CN` / `en-US` | 显示语言代码：zh-CN 或 en-US |
+| `report_tag_names` | map |  |  | 回测入场标签图表显示的名称：入场标签或 策略:标签 对应显示名；未列出的标签原样显示 |
 | `display_timezone` | string |  |  | 展示时区；省略使用服务端本地时区 |
 | `order_bar_max` | integer | 500 | >= 0 | 查找开始时间未平仓订单向前模拟的最大 bar 数量 |
 | `max_open_orders` | integer |  | >= 0 | 全局最大未平仓订单数，0 不限制 |

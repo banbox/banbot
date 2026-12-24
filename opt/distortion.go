@@ -467,10 +467,14 @@ func hasRefine(cfg *config.Config) bool {
 }
 
 // distortionBanner turns the warnings into the lines shown on top of the report pages.
-func distortionBanner(ws []DistortionWarning) []report.BannerLine {
+func distortionBanner(ws []DistortionWarning, lang string) []report.BannerLine {
 	lines := make([]report.BannerLine, 0, len(ws))
 	for _, w := range ws {
-		lines = append(lines, report.BannerLine{Severity: w.Severity, Text: fmt.Sprintf("[%s] %s | %s", w.Code, w.Message, w.MessageZh)})
+		message := w.Message
+		if lang == reportLangZh && w.MessageZh != "" {
+			message = w.MessageZh
+		}
+		lines = append(lines, report.BannerLine{Severity: w.Severity, Text: fmt.Sprintf("[%s] %s", w.Code, message)})
 	}
 	return lines
 }

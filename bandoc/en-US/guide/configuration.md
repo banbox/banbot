@@ -839,6 +839,7 @@ The tables below are generated from the configuration struct tags (`config/types
 | `relay_sim_unfinish` | bool |  |  | When trading a new symbol, relay the orders still open at the start time. |
 | `ntp_lang_code` | string | none |  | NTP real-time sync: none (default) or zh-CN, zh-HK, zh-TW, ja-JP, ko-KR, zh-SG, global. |
 | `show_lang_code` | string | zh-CN | `zh-CN` / `en-US` | Display language: zh-CN or en-US. |
+| `report_tag_names` | map |  |  | Names the backtest entry-tag chart shows: entry tag, or strategy:tag, to display name; unlisted tags show as they are. |
 | `display_timezone` | string |  |  | Timezone name used to display and parse calendar times; empty = the host timezone. |
 | `order_bar_max` | integer | 500 | >= 0 | Maximum number of bars simulated backward when looking for orders open at the start time. |
 | `max_open_orders` | integer |  | >= 0 | Global maximum number of open orders; 0 = unlimited. |

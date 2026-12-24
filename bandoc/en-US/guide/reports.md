@@ -206,7 +206,7 @@ The result directory of a time-series backtest contains:
 | `card.json` | Equity curve preview for task lists, see [card.json](#card_schema) |
 | `orders.csv` | One row per order with the columns `sid, symbol, timeframe, direction, leverage, entAt, entTag, entPrice, entAmount, entCost, entFee, exitAt, exitTag, exitPrice, exitAmount, exitGot, exitFee, maxPftRate, maxDrawDown, profitRate, profit, strategy, funding`; amounts are in the order's settlement currency |
 | `orders.gob` | Binary dump of the orders |
-| `assets.html`, `enters.html` | Asset curve and entry distribution charts |
+| `assets.html`, `enters.html` | Asset curve and entry distribution charts, in the language of `show_lang_code` (Chinese for `zh*`, else English); `report_tag_names` names the entry tags in the legend |
 | `config.yml` | Desensitized configuration of the run |
 | `out.log` | Run log and text report |
 

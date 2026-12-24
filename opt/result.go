@@ -132,9 +132,13 @@ type BTResult struct {
 	// DistortionWarnings lists the suspected distortions of the result (DetectDistortions): each has code, severity
 	// (high / medium / low), message, messageZh, detail and optionally suggest. [] when none; a file written before it
 	// existed has no such key.
-	DistortionWarnings []DistortionWarning  `json:"distortionWarnings"`
-	warnedCalendars    map[string]bool      // unresolved calendars already reported by setAnnualDays
-	obsCals            []*calendar.Calendar // calendars of the traded instruments: the Ulcer observation days
+	DistortionWarnings []DistortionWarning `json:"distortionWarnings"`
+	warnedCalendars    map[string]bool     // unresolved calendars already reported by setAnnualDays
+	// ReportLang is the language of the chart pages ("zh-CN" or "en-US"); "" follows the runtime's show_lang_code.
+	ReportLang string `json:"-"`
+	// TagNames maps an entry tag, or "strategy:tag", to the name the chart legends show; nil follows report_tag_names.
+	TagNames map[string]string    `json:"-"`
+	obsCals  []*calendar.Calendar // calendars of the traded instruments: the Ulcer observation days
 	// DailyUlcer holds DailyEquity (052: [UTC day end ms, equity], every day, never decimated) and the Ulcer state.
 	metrics.DailyUlcer
 	intrabar metrics.IntrabarEquity

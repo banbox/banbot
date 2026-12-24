@@ -131,3 +131,23 @@ func TestReportOutputsAreByteStable(t *testing.T) {
 		compareGolden(t, name, bytes.ReplaceAll(data, []byte(r.OutDir), []byte("<out>")))
 	}
 }
+
+// The chart pages follow the run's language, and the caller's names for entry tags reach only the legend: the
+// embedded dataset labels stay the raw ones other readers parse.
+func TestReportChartsAreLocalised(t *testing.T) {
+	r := goldenResult(t)
+	r.ReportLang = "zh-CN"
+	r.TagNames = map[string]string{"ma_up": "均线上穿", "demo:brk": "突破入场"}
+	r.DumpCharts()
+	for _, name := range []string{"assets", "enters"} {
+		data, err := os.ReadFile(filepath.Join(r.OutDir, name+".html"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		compareGolden(t, name+"_zh.html", data)
+	}
+	names := tagLabelNames([]*report.ChartDs{{Label: "a:b:ma_up"}, {Label: "demo:other"}}, r.TagNames)
+	if len(names) != 1 || names["a:b:ma_up"] != "a:b:均线上穿" {
+		t.Fatalf("names %v", names)
+	}
+}

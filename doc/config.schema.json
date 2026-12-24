@@ -2757,6 +2757,19 @@
       ],
       "description": "When trading a new symbol, relay the orders still open at the start time."
     },
+    "report_tag_names": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "description": "Names the backtest entry-tag chart shows: entry tag, or strategy:tag, to display name; unlisted tags show as they are.",
+      "additionalProperties": {
+        "type": [
+          "string",
+          "null"
+        ]
+      }
+    },
     "rpc_channels": {
       "type": [
         "object",

@@ -1,0 +1,170 @@
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <style>
+        html, body{
+            margin: 0;
+            padding: 0;
+            width: 100%;
+            height: 100%;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+        }
+        #toggleLines{
+            position: absolute;
+            top: 10px;
+            left: 10px;
+        }
+        /* a page that embeds the report may override these with its own html/body and button rules */
+        @media (prefers-color-scheme: dark) {
+            :root{--bg: #16181d; --fg: #d7dae0; --btn: #23262d; --line: #3a3f4b; color-scheme: dark;}
+            html, body{background: var(--bg); color: var(--fg);}
+            button{background: var(--btn); color: var(--fg); border: 1px solid var(--line); border-radius: 4px;}
+        }
+    </style>
+</head>
+<div id="distortionBanner" style="display:none;position:absolute;top:0;left:90px;right:10px;font:13px/1.5 sans-serif;z-index:9"></div>
+<button id="toggleLines">Toggle All</button>
+<canvas id="banct"></canvas>
+<script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+<script type="text/javascript">
+    (function () {
+        const ctx = document.getElementById("banct");
+
+        // title, labels, datasets[]{label, data, color, borderColor, backgroundColor, yAxisID}
+        var chartData = {"title":"实时资产/可用余额/浮动盈亏/提现/持仓订单数","labels":["2023-11-14 22:13","2023-11-15 02:13","2023-11-15 06:13","2023-11-15 10:13"],"datasets":[{"label":"Real","data":[1000,1012.5,1008.3,1021.1],"hidden":false},{"label":"Available","data":[1000,990,985.5,1021.1],"hidden":false},{"label":"Profit","data":[0,12.5,8.25,21.125],"hidden":true},{"label":"UnPOL","data":[0,1.5,-2.25,0],"hidden":true},{"label":"Withdraw","data":[0,0,0,0],"hidden":true},{"label":"OrderNum","data":[0,1,2,1],"yAxisID":"yRight","hidden":true},{"label":"JobNum","data":[3,3,3,3],"yAxisID":"yRight","hidden":true}],"texts":{"toggleAll":"全部显示/隐藏","xAxis":"时间","yAxis":"金额","yRight":"订单数/任务数"},"labelNames":{"Available":"可用余额","JobNum":"任务数","OrderNum":"持仓订单数","Profit":"已实现利润","Real":"总资产","UnPOL":"浮动盈亏","Withdraw":"提现"}}
+        var chart;
+        var texts = chartData['texts'] || {};
+        var names = chartData['labelNames'] || {};
+        if (texts.toggleAll) {
+            document.getElementById('toggleLines').textContent = texts.toggleAll;
+        }
+        if (window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches) {
+            Chart.defaults.color = '#a9b0bc';
+            Chart.defaults.borderColor = '#3a3f4b';
+        }
+        function axisTitle(text) {
+            return {display: !!text, text: text || ''};
+        }
+        (function () {
+            var lines = chartData['banner'];
+            var box = document.getElementById('distortionBanner');
+            if (!box || !lines || !lines.length) {
+                return;
+            }
+            var bg = {high: '#c62828', medium: '#e6a700', low: '#607d8b'};
+            lines.forEach(function (ln) {
+                var row = document.createElement('div');
+                row.style.cssText = 'padding:2px 8px;margin-bottom:2px;color:#fff;border-radius:3px;background:' + (bg[ln.severity] || bg.low);
+                row.textContent = ln.text;
+                box.appendChild(row);
+            });
+            box.style.display = 'block';
+        })();
+
+        var colors = ['rgb(54 162 235)', 'rgb(255 99 132)', 'rgb(75 192 192)', 'rgb(255 159 64)', 'rgb(153 102 255)',
+            'rgb(255 212 86)', 'rgb(147 147 148)', 'rgb(190 35 201)', 'rgb(33 176 9)', 'rgb(175 96 25)']
+
+        chartData['datasets'].forEach(function (item, i) {
+            var color = colors[i % colors.length];
+            if (Object.prototype.hasOwnProperty.call(names, item.label)) {
+                item.label = names[item.label];
+            }
+            if (!item.borderColor) {
+                item.borderColor = color;
+            }
+            if (!item.backgroundColor) {
+                item.backgroundColor = color;
+            }
+            if (!item.yAxisID) {
+                item.yAxisID = 'yAsset'
+            }
+            if (!item.borderWidth){
+                item.borderWidth = 1.5
+            }
+        })
+
+        function initChart() {
+            chart = new Chart(ctx, {
+                type: 'line',
+                data: chartData,
+                options: {
+                    responsive: true,
+                    maintainAspectRatio: false,
+                    interaction: {
+                        mode: 'index',
+                        intersect: false,
+                    },
+                    stacked: false,
+                    plugins: {
+                        title: {
+                            display: true,
+                            text: chartData['title']
+                        }
+                    },
+                    elements: {
+                        point: {radius: 0}
+                    },
+                    layout: {
+                        padding: {
+                            top: 25,
+                            right: 35,
+                            bottom: 30
+                        }
+                    },
+                    scales: {
+                        x: {
+                            title: axisTitle(texts.xAxis),
+                            ticks: {
+                                display: true,
+                                autoSkip: true,
+                                maxTicksLimit: 15,
+                                callback: function (val) {
+                                    let text = this.getLabelForValue(val);
+                                    let cut = text.length;
+                                    if (ctx.width < 2000) {
+                                        cut = 11;
+                                    } else if (ctx.width < 3000) {
+                                        cut = 16
+                                    } else {
+                                        return text;
+                                    }
+                                    return text.substring(0, cut);
+                                }
+                            }
+                        },
+                        yAsset: {
+                            type: 'linear',
+                            display: true,
+                            position: 'left',
+                            title: axisTitle(texts.yAxis),
+                        },
+                        yRight: {
+                            type: 'linear',
+                            display: 'auto', // only while a series on this axis is shown
+                            position: 'right',
+                            title: axisTitle(texts.yRight),
+                            //suggestedMax: profitTop,
+                            grid: {
+                                drawOnChartArea: false, // only want the grid lines for one axis to show up
+                            },
+                        },
+                    }
+                },
+            })
+        }
+
+        initChart();
+
+        let allHidden = false; // 记录当前状态
+
+        document.getElementById('toggleLines').addEventListener('click', function () {
+            allHidden = !allHidden; // 切换状态
+            chart.data.datasets.forEach(dataset => {
+                dataset.hidden = allHidden; // 隐藏或显示所有数据集
+            });
+            chart.update();
+        });
+    })();
+</script>

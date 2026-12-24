@@ -16,6 +16,12 @@
             top: 10px;
             left: 10px;
         }
+        /* a page that embeds the report may override these with its own html/body and button rules */
+        @media (prefers-color-scheme: dark) {
+            :root{--bg: #16181d; --fg: #d7dae0; --btn: #23262d; --line: #3a3f4b; color-scheme: dark;}
+            html, body{background: var(--bg); color: var(--fg);}
+            button{background: var(--btn); color: var(--fg); border: 1px solid var(--line); border-radius: 4px;}
+        }
     </style>
 </head>
 <div id="distortionBanner" style="display:none;position:absolute;top:0;left:90px;right:10px;font:13px/1.5 sans-serif;z-index:9"></div>
@@ -27,8 +33,20 @@
         const ctx = document.getElementById("banct");
 
         // title, labels, datasets[]{label, data, color, borderColor, backgroundColor, yAxisID}
-        var chartData = {"title":"Strategy Enter Tag Cum Profits","labels":["d1","d2","d3"],"datasets":[{"label":"demo:ma_up","data":[0,12.5,20.25],"hidden":false},{"label":"demo:brk","data":[0,-6,-5.5],"hidden":false}]}
+        var chartData = {"title":"Strategy Enter Tag Cum Profits","labels":["d1","d2","d3"],"datasets":[{"label":"demo:ma_up","data":[0,12.5,20.25],"hidden":false},{"label":"demo:brk","data":[0,-6,-5.5],"hidden":false}],"texts":{"toggleAll":"Toggle All","xAxis":"Time","yAxis":"Cumulative profit"}}
         var chart;
+        var texts = chartData['texts'] || {};
+        var names = chartData['labelNames'] || {};
+        if (texts.toggleAll) {
+            document.getElementById('toggleLines').textContent = texts.toggleAll;
+        }
+        if (window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches) {
+            Chart.defaults.color = '#a9b0bc';
+            Chart.defaults.borderColor = '#3a3f4b';
+        }
+        function axisTitle(text) {
+            return {display: !!text, text: text || ''};
+        }
         (function () {
             var lines = chartData['banner'];
             var box = document.getElementById('distortionBanner');
@@ -50,6 +68,9 @@
 
         chartData['datasets'].forEach(function (item, i) {
             var color = colors[i % colors.length];
+            if (Object.prototype.hasOwnProperty.call(names, item.label)) {
+                item.label = names[item.label];
+            }
             if (!item.borderColor) {
                 item.borderColor = color;
             }
@@ -94,6 +115,7 @@
                     },
                     scales: {
                         x: {
+                            title: axisTitle(texts.xAxis),
                             ticks: {
                                 display: true,
                                 autoSkip: true,
@@ -116,11 +138,13 @@
                             type: 'linear',
                             display: true,
                             position: 'left',
+                            title: axisTitle(texts.yAxis),
                         },
                         yRight: {
                             type: 'linear',
-                            display: true,
+                            display: 'auto', // only while a series on this axis is shown
                             position: 'right',
+                            title: axisTitle(texts.yRight),
                             //suggestedMax: profitTop,
                             grid: {
                                 drawOnChartArea: false, // only want the grid lines for one axis to show up

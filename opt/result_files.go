@@ -194,7 +194,8 @@ func (r *BTResult) DumpCharts() {
 		jobNum = append(jobNum, float64(v))
 	}
 	outPath := fmt.Sprintf("%s/assets.html", r.OutDir)
-	title := "Real-time Assets/Balances/Unrealized P&L/Withdrawals/Concurrent Orders"
+	lang := r.reportLang()
+	text := chartTextsOf(lang)
 	tplPath := filepath.Join(r.dataDir(), "lines.html")
 	tplData, _ := os.ReadFile(tplPath)
 	dataList := []*report.ChartDs{
@@ -209,7 +210,9 @@ func (r *BTResult) DumpCharts() {
 	if len(r.Plots.More) > 0 {
 		dataList = append(dataList, r.Plots.More...)
 	}
-	err := report.DumpChart(outPath, title, r.Plots.Labels, 5, tplData, dataList, distortionBanner(r.DistortionWarnings)...)
+	page := &report.Chart{TplData: tplData, Title: text.assetsTitle, Labels: r.Plots.Labels, Precision: 5, Datasets: dataList,
+		Banner: distortionBanner(r.DistortionWarnings, lang), Texts: &text.assets, LabelNames: text.series}
+	err := page.DumpFile(outPath)
 	if err != nil {
 		r.logger().Error("save assets.html fail", zap.Error(err))
 	} else if cerr := report.WriteCard(r.OutDir, report.NewCard(dataList[0].Data, dataList[1].Data)); cerr != nil {
@@ -219,8 +222,9 @@ func (r *BTResult) DumpCharts() {
 	// 为入场标签分别绘制累计利润曲线
 	if len(r.EntLabels) > 0 {
 		outPath = fmt.Sprintf("%s/enters.html", r.OutDir)
-		title = "Strategy Enter Tag Cum Profits"
-		err = report.DumpChart(outPath, title, r.EntLabels, 5, nil, r.EntDatasets)
+		page = &report.Chart{Title: text.entersTitle, Labels: r.EntLabels, Precision: 5, Datasets: r.EntDatasets,
+			Texts: &text.enters, LabelNames: tagLabelNames(r.EntDatasets, r.tagNames())}
+		err = page.DumpFile(outPath)
 		if err != nil {
 			r.logger().Error("Dump EnterTag CumProfits fail", zap.Error(err))
 		}
