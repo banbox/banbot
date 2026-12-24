@@ -5,10 +5,10 @@ title: "AI Advice (experimental)"
 `ai_advice` lets a large language model say whether this is a time to open new positions, while code decides what is done with it. It is **experimental**: it is meant for replay in backtests and for paper accounts only, and cannot be used with a real account or an exchange testnet. It does not imply better returns, and there is no evidence that it gives any.
 
 :::caution
-Start with `shadow`, which records and leaves trading alone. `paper` **stops opening positions when it fails**: when the model is unavailable, the budget is used up or there is no recent market data, the bot opens nothing new once the last posture has expired, until there is another one.
+Start with `shadow`, which records and leaves trading alone. `paper` **refuses new entries when no posture can be had**: when the model is unavailable, the budget is used up or there is no recent market data, the entries that pass the gate are refused once the last posture has expired, until there is another one. Some entries do not pass it, see [What the Model Can Do](#gate).
 :::
 
-## What the Model Can Do
+## What the Model Can Do {#gate}
 
 The model gives a **market posture**: whether long and short positions may be opened, and at what fraction (0 to 1) of their size, with a time until which it is valid. A posture has one of three effects on a new entry:
 
@@ -22,7 +22,7 @@ It cannot enlarge a position, change a price, a stop, the leverage or the instru
 
 - stop-loss, take-profit and trailing stops of existing orders, and exits made by the strategy;
 - liquidation and account halts;
-- the position the engine re-opens at a continuous contract roll, and entries placed or approved by a person;
+- the position the engine re-opens at a continuous contract roll, and manual entries (`force_enter` from the dashboard or an AI client, also when a pre-authorization rule carries it out without anybody approving);
 - a limit or stop entry that was accepted earlier: it stays and **can still fill after the posture turned to `no_new`**. Cancel it in the strategy if you do not want that.
 
 With roll policy `manual`, what the strategy opens on the new contract is a new entry to the gate, `Orders().RollEntry` included. A posture that refuses entries can therefore end a position at the roll: the old contract is closed and the new one is not opened.
@@ -50,11 +50,11 @@ Only time-series strategies (`time_series`) are covered. A backtest with `replay
 | `off` (default) | no part | no part | no part |
 | `replay` | applies the recording | refuses to start | refuses to start |
 | `shadow` | same as `off`; the report says that no AI took part | records what would have happened to each entry; orders are those of `off`, also when the advice cannot start (see `failed` in the status) | refuses to start |
-| `paper` | same as `off`; the report says that no AI took part | limits new entries; opens nothing new without a valid posture | refuses to start |
+| `paper` | same as `off`; the report says that no AI took part | limits new entries; refuses those that pass the gate while no posture is valid | refuses to start |
 
 The refusals at start hold for every trading run, also one that mixes `time_series` with `factor` policies.
 
-Without the `ai_advice` section, or with `off`, orders and equity are exactly what they are without this feature.
+Without the `ai_advice` section, or with `off`, the gate is not bound, and orders and equity are those of a run without this feature.
 
 ## Use with a Paper Account {#paper}
 
@@ -106,7 +106,7 @@ export ADVISOR_API_KEY='...' ADVISOR_BASE_URL='https://your-provider/v1'
 ./bot trade --datadir "$PWD/data" --no-default --config advice.yml
 ```
 
-The bot collects the closed bars of its instruments into the database itself, there is nothing to download first. The model is shown only what was collected: up to 48 bars of an instrument, so **the first questions see fewer**, and with less than 5 recent bars nothing is asked (`no_data`). Bars you downloaded earlier for the same instrument and timeframe count too, as long as they reach up to now.
+The bot collects the closed bars of its instruments into the database itself, there is nothing to download first. The model is shown only what was collected: up to 48 bars of an instrument, so **the first questions see fewer**. An instrument with fewer than 5 closed bars, or whose newest bar is late, is left out, and when none is left nothing is asked (`no_data`). Bars you downloaded earlier for the same instrument and timeframe count too, as long as they reach up to now.
 
 Log in and look at the state; `X-Account` is the account name:
 
@@ -143,9 +143,9 @@ Keep `ttl` at least twice `every`; with less, the start writes a warning. When a
 
 **When a question fails**, the log and `last_error` in the status say why, as `<code>: <text>`: `unauthorized` (the key of the named `llm_models` entry was rejected), `forbidden`, `payment_required`, `model_not_found`, `not_found` (check `base_url`), `bad_request`, `rate_limited`, `unreachable`, `timeout`, `provider_error`, `bad_response`, `invalid_answer` (the model answered something else than a posture), `refused`, `no_data`. Neither shows keys or URLs.
 
-**What the model sees**: instrument symbols and timeframes; returns, volatility, position in the range and the relative change of the other numeric columns over the last 48 closed bars; the share of rising instruments; side, exposure relative to equity and profit ratio of open positions; equity relative to its peak; the sides the strategy may open. **Amounts are not sent by default**; `share_account_data: true` adds equity, available funds and position cost. Keys, account names, strategy names, strategy source and news are not sent, and neither are the reasons the model gave earlier. The data goes to the model provider you configure.
+**What the model sees**: instrument symbols and timeframes; returns, volatility, position in the range and the relative change of the other numeric columns over the last 48 closed bars; the share of rising instruments; side, exposure relative to equity and profit ratio of open positions, and the gross and net exposure; equity relative to its peak; the sides the strategy may open, `every` and `ttl`. **Amounts are not sent by default**; `share_account_data: true` adds equity, available funds, currency and each position's cost and profit. Keys, account names, strategy names, strategy source and news are not sent, and neither are the reasons the model gave earlier. The data goes to the model provider you configure.
 
-**Cost**: 24 hours / `every` calls a day **for each strategy and each account** it trades on, plus the early retries after failures. `budget` limits calls, tokens and (with prices) dollars per UTC day; once it is used up, nothing is asked for the rest of the day, and **`paper` then refuses entries until midnight UTC**. The defaults are 200 calls and 300,000 tokens and are not enough for everything:
+**Cost**: 24 hours / `every` calls a day **for each strategy and each account** it trades on, plus the early retries after failures. `budget` limits calls, tokens and (with prices) dollars per UTC day; once it is used up, nothing is asked for the rest of the day, and **`paper` refuses entries from the expiry of the last posture until a question is answered again after midnight UTC**. The defaults are 200 calls and 300,000 tokens and are not enough for everything:
 
 - `every: 5m` takes 288 calls a day for one strategy and account. `calls_per_day` must leave room for failures and restarts: a quarter more than the calls of a day, plus 3 for each strategy and account (33 instead of 24 with `every: 1h`). With less, `paper` refuses to start and `shadow` writes a warning. Each bot checks this for itself only: when several share a data directory, add up what they need.
 - A question about 20 instruments reserves about 17,000 tokens, of which only the actual use is charged. When the provider does not report the use, the whole reservation is, so that 300,000 tokens last for about 17 questions. A failed question is **free** when the provider cannot have processed it: no connection was made, or it was turned down (HTTP 4xx without reported use). After a timeout, a broken connection or an HTTP 5xx it may have been, so the reservation stays charged. Its cost is then unknown for the single decision, and the dollars of the day contain it as an estimate. A warning in the log tells when a day of such questions would exceed `tokens_per_day`.
@@ -163,7 +163,7 @@ Keep `ttl` at least twice `every`; with less, the start writes a warning. When a
 `ai_advice.review` asks the model what it **would** do with single orders of a paper account. **It changes nothing**: no order, size, stop or exit is touched, in `shadow` and in `paper` alike. Every answer is stored as hypothetical and scored.
 
 - `entries: true`: after a new entry has become an order, would it keep, shrink or refuse it, or tighten its stop?
-- `exits_every`: at this interval after the entry of each open position, and once more when the position moves against it (half way to its stop, or three bars of volatility without a stop), would it hold, tighten the stop, reduce or close?
+- `exits_every`: at this interval after the entry of each open position, and once more when the position moves against it (half way to its stop, or three times its volatility per bar without a stop), would it hold, tighten the stop, reduce or close?
 
 ```yaml
 name: my-bot                 # required by review
@@ -181,11 +181,11 @@ ai_advice:
       usd_per_day: 4         # default (needs price_in and price_out); 0 = no limit
 ```
 
-Not every order is asked about: none on bars shorter than 5 minutes or of a job with a decision timeframe of its own, none that `paper` refuses, at most one entry per strategy, instrument and side per bar (at least 15 minutes apart), and at most 12 questions a day about one position. What is left out is counted by kind and reason in `review.skipped` of the status. A question that finds no time, budget or data is dropped, never queued for later. In `shadow` the orders are real, so those a shadow posture would refuse are reviewed too, and the model is told the size the order really has.
+Not every order is asked about: none on bars shorter than 5 minutes or made in the callback of an auxiliary series, none that `paper` refuses, at most one entry per strategy, instrument and side per bar (at least 15 minutes apart), and at most 12 questions a day about one position. What is left out is counted by kind and reason in `review.skipped` of the status. A question that finds no time, budget or data is dropped, never queued for later. In `shadow` the orders are real, so those a shadow posture would refuse are reviewed too, and the model is told the size the order really has.
 
-**Postures come first, but the provider's quota is shared.** By default reviews use the model entry of the postures: the same key, rate limit and quota. A posture that cannot be had makes `paper` stop opening positions. Reviews therefore stand down, and calls under way are cancelled, while a failed posture question has not been made up for, while a strategy has no posture in force, while a round of postures is running, and for 15 minutes after the provider refused either kind of call for its rate or quota. **What reviews have already used of a quota cannot be given back.** To separate them fully, set `review.model` to an `llm_models` entry with a key of its own; `paper` warns at start when both use one entry.
+**Postures come first, but the provider's quota is shared.** By default reviews use the model entry of the postures: the same key, rate limit and quota. A posture that cannot be had makes `paper` stop opening positions. Reviews therefore stand down, and calls under way are cancelled, for 15 minutes after the provider refused either kind of call for its rate or quota, and with `posture.source: builtin` also while a failed posture question has not been made up for, while a strategy has no posture in force and while a round of postures is running. **What reviews have already used of a quota cannot be given back.** To separate them fully, set `review.model` to an `llm_models` entry with a key of its own; `paper` warns at start when both use one entry.
 
-**Cost.** Reviews have a budget and a breaker of their own: using them up does not stop posture questions, and the other way round. The budget opens over the UTC day (15% at midnight), and positions may use at most 60% of it. A day costs at most the limits: by default 150 calls, 400,000 tokens and 4 USD, which is what 400,000 tokens cost at 2.5 / 10 USD per million input / output tokens if every one were an output token. The USD limit needs `price_in` and `price_out` of the model entry; without them the cost is unknown and only calls and tokens limit it. `usd_per_day: 0` means no limit. A provider that reports no usage is charged the whole reservation, about 10,000 tokens a call, so the tokens then last for about 40 calls.
+**Cost.** Reviews have a budget and a breaker of their own: using them up does not stop posture questions, and the other way round. The budget opens over the UTC day (15% at midnight), and positions may use at most 60% of it. Before each call the limits are checked against what it may use at most; a day is meant to stay within them: by default 150 calls, 400,000 tokens and 4 USD, which is what 400,000 tokens cost at 2.5 / 10 USD per million input / output tokens if every one were an output token. The USD figures are computed from `price_in` and `price_out` of the model entry, not from the provider's bill; without them the cost is unknown and only calls and tokens limit it (a positive `usd_per_day` written without them is refused at start). `usd_per_day: 0` means no limit. A provider that reports no usage is charged the whole reservation, about 10,000 tokens a call, so the tokens then last for about 40 calls.
 
 **What the model sees**: features of closed bars, the parameters of the order or position as ratios, and the account as ratios (amounts only with `share_account_data: true`). The order tag, strategy and account names and earlier reasons are not sent.
 
@@ -201,7 +201,7 @@ Backtests neither ask nor replay reviews; reviews in a recording are only counte
 
 A backtest never calls a model. What a model would have answered at a past time cannot be reproduced, and it may already "know" what the market did next, so a backtest can only replay decisions that were **recorded at the time**:
 
-1. Put the recording (JSONL, downloaded from `/advice/export` of a paper account) in the data directory. Its last line holds the number of records and their digest. A file that is cut, damaged or edited by hand, impossible times, and an answer that does not support its decision stop the backtest. This is no protection against forgery: whoever computes the digest again can write any content, so only use recordings whose origin you know.
+1. Put the recording (JSONL, downloaded from `/advice/export` of a paper account) in the data directory. Its last line holds the number of records and their digest. A file that is cut or damaged, an edit that leaves the digest as it was, impossible times, and an answer that does not support its decision stop the backtest. This is no protection against forgery: whoever computes the digest again can write any content, so only use recordings whose origin you know.
 2. The policy names in the recording must match the `run_policy` names (`name`, `name_2` ... when a name repeats); instruments are written `market label@symbol`, or `*` for all.
 3. Configure and run the backtest with a time range inside the recording:
 
@@ -221,7 +221,7 @@ The recording of a strategy and instrument reaches from its first posture taking
 - **A gap inside it** refuses new entries. A question may have failed or a posture expired, but the recorder may also have been off or records may be missing; the file cannot tell which. The report counts these entries as `gap` and the reads of a strategy that looks at the posture itself as `view_gaps`; the warning `ADVICE_REPLAY_GAPS` shows the share of both.
 - **Outside it** nothing is known. `on_miss: error` fails the backtest and names the recorded time and the first missing moment; `block` skips those entries, and the report states their number in the warning `ADVICE_REPLAY_PARTIAL`.
 
-Postures recorded in `shadow` mode take effect in a replay too, so you can record first and see later what they would have done. `replay` cannot be combined with `relay_sim_unfinish`.
+Postures recorded in `shadow` mode take effect in a replay too, so you can record first and see later what they would have done. `replay` cannot be combined with `relay_sim_unfinish`. With `backtest --separate` every policy is run on its own: it replays the recording if `policies` covers it and runs without advice otherwise.
 
 ## Replay Report {#replay_report}
 
@@ -229,6 +229,7 @@ The result directory has one more file, `advice.json`:
 
 | Field | Meaning |
 | --- | --- |
+| `mode`, `on_miss` | `replay` and the `on_miss` in force |
 | `file`, `file_hash`, `records`, `models` | name and hash of the recording, number of records, models that answered |
 | `recorded_ms`, `covered_ms` | start and end of the recorded time; the periods in it with a posture of any strategy or instrument |
 | `entries` | `hit` (a posture was valid), `gap` (hole in the recording), `miss` (outside it); `passed`, `scaled`, `scaled_refused` (shrunk, then refused below the minimum order), `blocked` (gaps and misses included) and `by_reason` |
@@ -249,6 +250,6 @@ if v, ok := s.Facts().Advice(); ok && !v.Active {
 }
 ```
 
-`ok` is `false` when no AI is acting (off, or during warm-up): trade as usual. Reading the posture is optional, as the gate always applies.
+`ok` is `false` when no AI is acting on this strategy (off, `shadow`, a strategy that `policies` leaves out, or warm-up): trade as usual. Reading the posture is optional: the gate applies whether or not the strategy reads it.
 
 All keys are listed in [Configuration](./configuration.md) and `doc/config.yml`. [Review of single orders](#review) is set under `review`.

@@ -179,24 +179,24 @@ title: "Dashboard 与统计 API 载荷"
 
 | 路由（`/api/bot` 下） | MCP 工具 | 内容 |
 | --- | --- | --- |
-| `GET /advice/status` | `get_advice_status` | `enabled`、`mode`、`posture_source`、`share_account_data`、`postures`（`policy`、`instrument`、`state`、`allow_long`、`allow_short`、`scale`、`confidence`、`reason`、`expires_at_ms`，影子姿态带 `hypothetical`）、当日 `usage`（本机器人与账户）、`shared_usage`（数据目录内全部机器人与账户）与针对后者的 `limits`、`breaker_reason`、`skipped_ticks`、`failures`、`last_error`、`failed`（影子建议未能启动的原因）、`clock_lead_ms`（已存记录超前时钟的量）；开启[复核](ai_advice.md#review)时另有 `review`（自己的 `usage`、`limits`、熔断、计数与 `skipped`，恒为 `hypothetical`）；另有 `acts_today`（当前 UTC 日已回答的复核按假设结果计数）；复核未能启动时给出 `unavailable`。`posture`（`source`、`every_ms`、`ttl_ms`、覆盖的 `policies`）；`entries`（本次运行闸门的回答：`passed`、`scaled`、`blocked`、`by_reason`）；`refused_today`（当前 UTC 日已生效姿态拒绝的开仓：`by_reason` 与最新 20 条带决策 `record_id` 的 `items`；`earlier` 表示计数含同一决策在该日之前的拒绝）。内置来源的整策略姿态带 `bars` 与 `bars_wanted`（上次提问看到的已收盘 K 线数与应有数）；`usage` 中的 `estimated_usd` 是 `usd` 里按预留额估算的部分；`last_error` 为 `<代码>: <说明>`（复核的可能只有代码）。 |
+| `GET /advice/status` | `get_advice_status` | `enabled`、`mode`、`posture_source`、`share_account_data`、`postures`（`policy`、`instrument`、`state`、`allow_long`、`allow_short`、`scale`、`confidence`、`reason`、`model`、`record_id`、`visible_at_ms`、`expires_at_ms`，影子姿态带 `hypothetical`）、当日 `usage`（本机器人与账户）、`shared_usage`（数据目录内全部机器人与账户）与针对后者的 `limits`、`breaker_reason`、`skipped_ticks`、`failures`、`last_error`、`failed`（影子建议未能启动的原因）、`clock_lead_ms`（已存记录超前时钟的量）；开启[复核](ai_advice.md#review)时另有 `review`（自己的 `usage`、`limits`、熔断、计数与 `skipped`，恒为 `hypothetical`）；另有 `acts_today`（当前 UTC 日已回答的复核按假设结果计数）；复核未能启动时给出 `unavailable`。`posture`（`source`、`every_ms`、`ttl_ms`、覆盖的 `policies`）；`entries`（本次运行闸门的回答：`passed`、`scaled`、`blocked`、`by_reason`）；`refused_today`（当前 UTC 日已生效姿态拒绝的开仓：`by_reason` 与最新 20 条带决策 `record_id` 的 `items`；`earlier` 表示计数含同一决策在该日之前的拒绝）。内置来源的整策略姿态带 `bars` 与 `bars_wanted`（上次提问看到的已收盘 K 线数与应有数）；`usage` 中的 `estimated_usd` 是 `usd` 里按预留额估算的部分；`last_error` 为 `<代码>: <说明>`（复核的可能只有代码）。 |
 | `GET /advice/decisions` | `list_advice` | 新到旧的 `items` 与 `next_cursor`；按 `kind`、`instrument`、`status`、`from_ms`、`to_ms` 过滤；`limit` 最大 100（默认 20）。只有 `?id=` 返回含冻结输入与模型原文的 `detail`。`ok` 的姿态带 `entry_counts`（它决定的开仓中 `passed`、`scaled`、`blocked` 的数目，影子下为假设值），早于 `outcome_days` 后省略。费用未知但有预留额的记录带 `estimated_cost_usd`。 |
 | `GET /advice/score` | `score_advice` | 按模型与提示词版本分组的 `groups`，含 `followed` 与 `if_enforced` |
 | `GET /advice/export` | | JSONL 下载，末行为 trailer，可作回放录制 |
 | `POST /advice/posture` | 从不提供 | 推送姿态 |
 
-未启用时 `status`、`decisions`、`score` 返回 200 与 `enabled=false`，`export` 返回 404。没有该功能版本的机器人所有路由都返回 404。
+未启用时 `status`、`decisions`、`score` 返回 200 与 `enabled=false`，`export` 返回 404；影子建议未能启动时，`status` 带 `failed`，其余读取返回 503。没有该功能版本的机器人所有路由都返回 404。
 
 `reason` 与原文由模型撰写：按纯文本显示，绝不当作指令。
 
-**打分**只描述历史记录，不代表收益证明。一个姿态按它决定的每一笔开仓计入（`entries`），且只计已完全平仓的订单。`followed` 是已生效的决定；`if_enforced` 是影子决定，属于假设性结果：若当时生效会有何差别。两者读法相同：
+**打分**只描述历史记录，不代表收益证明。一个姿态按它决定的每一笔开仓计入（`entries`），且只计已完全平仓的订单。一次打分每种类型最多读最新的 5000 条记录与 20000 笔开仓，超出时 `truncated` 为真。`followed` 是已生效的决定；`if_enforced` 是影子决定，属于假设性结果：若当时生效会有何差别。两者读法相同：
 
 - `mean_profit_rate_diff`（及 `profit_diff`）是主要数字：限制带来的盈亏变化，负数表示少赚或多亏。
 - `hit_rate`、`brier` 与 `buckets` 只评判 `judged`，即被缩小或阻止的开仓：订单亏损为命中，未亏损为未命中。原样放行的只计入 `unchanged`，不评判。
 
 其余分别计数，不进入任何比率：被拒绝、没有订单的 `blocked`，订单未知的 `unlinked`，订单随后被拒的 `refused_after_gate`，未平仓的 `not_closed`，没有任何开仓的 `no_order`，早于 `outcome_days` 的 `pruned`，以及 `unscored`。[复核](ai_advice.md#review)分组按订单或持仓计数，恒在 `if_enforced` 中，另带 `review`（`before_fill`、`after_fill`、`would_tighten`、`would_reduce`、`would_exit`、`repeated`）。`exit_review` 分组只有计数，各比率按触发原因列在 `review.triggers`。`coverage` 按复核种类给出 `asked`、`answered`、`timeout`、`failed` 与 `skipped`。同一姿态下的开仓彼此不独立。样本少于 30 只有计数；盈亏金额需要 `ai_advice.share_account_data`。
 
-**推送**请求体：`{"policy", "instrument", "answer", "ttl_ms", "model", "usage", "source_ref"}`，`answer` 与姿态回答同形。需要账户管理员的登录会话（MCP 密钥不行）、`dry_run` 机器人且 `posture.source: push`；`ttl_ms` 超过 `posture.ttl` 被拒绝，每 10 秒一次，被拒绝的尝试也算。请求体不得压缩。
+**推送**请求体：`{"policy", "instrument", "answer", "ttl_ms", "model", "usage", "source_ref"}`，`answer` 与姿态回答同形。需要账户管理员的登录会话（MCP 密钥不行）、`dry_run` 机器人且 `posture.source: push`；`ttl_ms` 超过 `posture.ttl` 被拒绝，每 10 秒一次，被拒绝的尝试也算。压缩的请求体以 415 拒绝。
 
 同一策略与品种的最新推送**取代上一条推送，也可以比它更宽**。不同来源之间、`*` 与具体品种之间取更严者。任何姿态都不能放大策略的仓位或增加开仓。每次推送在远程审计中记为 `advice_posture`，`advice` 字段含 `decision_id`、`policy`、`instrument`、`verdict`、被取代的 `replaced_id`，以及比被取代者更宽时的 `looser`。
 
