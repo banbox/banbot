@@ -373,6 +373,12 @@ func (s *StratJob) openOrder(req *EnterReq) *errs.Error {
 	} else {
 		curPrice = s.currentPrice(odSide)
 	}
+	// stops and targets are checked and derived against the current price: without one a relative level would be
+	// dropped or nonsense, and the position unprotected
+	if !(curPrice > 0) && s.wantsProtection(req) {
+		return errs.NewMsgNoStack(errs.CodeParamInvalid,
+			"%s: no current price, so the entry's stop-loss/take-profit cannot be computed; the entry is not sent", s.Ins.Symbol)
+	}
 	enterPrice := s.resolveEnterPrice(req, curPrice, dirFlag)
 	curSLPrice := s.resolveStopLossPrice(req, enterPrice, dirFlag)
 	if req.Amount == 0 && req.LegalCost == 0 {
@@ -402,6 +408,14 @@ func (s *StratJob) openOrder(req *EnterReq) *errs.Error {
 		}
 	}
 	return nil
+}
+
+// wantsProtection reports an entry that asks for a stop-loss, take-profit or trailing stop, itself or through
+// its strategy.
+func (s *StratJob) wantsProtection(req *EnterReq) bool {
+	return req.StopLoss != 0 || req.StopLossVal != 0 || req.StopLossLimit != 0 || req.CallbackPct != 0 ||
+		req.ActivationPrice != 0 || req.TakeProfit != 0 || req.TakeProfitVal != 0 || req.TakeProfitLimit != 0 ||
+		len(req.TakeProfits) > 0 || s.Strat != nil && (s.Strat.StopLoss != 0 || s.Strat.TakeProfit != 0)
 }
 
 // gateEntryDirection applies the rule-set and open-switch gates; done reports that openOrder must return err.

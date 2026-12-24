@@ -12,6 +12,7 @@ import (
 	"github.com/banbox/banexg/errs"
 	ta "github.com/banbox/banta"
 	"github.com/banbox/banta/tav"
+	"go.uber.org/zap"
 )
 
 const (
@@ -130,8 +131,12 @@ func RebalanceBatchWeights(jobs []*StratJob, targetWeights map[int32]float64, op
 	if len(jobs) == 0 {
 		return rb.res
 	}
-	equity, warm := rebalanceEquity(jobs)
+	equity, warm, stale := rebalanceEquity(jobs)
 	if warm {
+		return rb.res
+	}
+	if stale != nil {
+		rb.closeOnStaleEquity(stale, jobs, targetWeights)
 		return rb.res
 	}
 	rb.res.Equity = equity
@@ -191,21 +196,58 @@ func rebalanceRawGross(targetWeights map[int32]float64) float64 {
 	return rawGross
 }
 
-// rebalanceEquity returns the equity of the first valid job; warm reports a warm-up job that stops the rebalance.
-func rebalanceEquity(jobs []*StratJob) (equity float64, warm bool) {
+// rebalanceEquity returns the equity of the first valid job; warm reports a warm-up job that stops the rebalance,
+// stale the job whose account cannot be valued from current prices.
+func rebalanceEquity(jobs []*StratJob) (equity float64, warm bool, stale *StratJob) {
 	for _, job := range jobs {
 		if job != nil && job.Ins != nil && job.Ins.Symbol != "" {
 			if job.IsWarmUp() {
-				return 0, true
+				return 0, true, nil
 			}
 			if job.Wallet().valueStale() {
 				// a dust equity would read every holding as overweight and close it
-				return 0, false
+				return 0, false, job
 			}
-			return job.Wallet().Equity(), false
+			return job.Wallet().Equity(), false, nil
 		}
 	}
-	return 0, false
+	return 0, false, nil
+}
+
+// closeOnStaleEquity runs the exits that need position quantities only: flat targets and legs opposite to the
+// target. Reductions to a weight, scale-ins and new entries need the equity and wait for current prices.
+func (rb *rebalancer) closeOnStaleEquity(job *StratJob, jobs []*StratJob, targetWeights map[int32]float64) {
+	skipped := 0
+	seen := make(map[int32]struct{}, len(jobs))
+	for _, j := range jobs {
+		if j == nil || j.Ins == nil || j.Ins.Symbol == "" || j.IsWarmUp() {
+			continue
+		}
+		if _, dup := seen[j.Ins.ID]; dup {
+			continue
+		}
+		seen[j.Ins.ID] = struct{}{}
+		targetW := rb.targetWeight(targetWeights, j.Ins.ID)
+		hasLong := len(j.Orders().List(core.OdDirtLong)) > 0
+		hasShort := len(j.Orders().List(core.OdDirtShort)) > 0
+		if targetW == 0 {
+			if hasLong || hasShort {
+				rb.closeAll(j, !hasLong, 0)
+			}
+			continue
+		}
+		wantShort := targetW < 0
+		hasSame, hasOpp, side := hasLong, hasShort, 1.0
+		if wantShort {
+			hasSame, hasOpp, side = hasShort, hasLong, -1.0
+		}
+		if hasOpp {
+			rb.closeOpposite(j, wantShort, side, 0, targetW, !hasSame)
+		}
+		skipped++
+	}
+	job.rtCore().Log().Warn("rebalance: the account cannot be valued from current prices; only closes were run, "+
+		"sizing to target weights is skipped", zap.Int("skippedTargets", skipped), zap.Int("closes", rb.res.ClosedCount))
 }
 
 // targetWeight is the scaled target weight of one instrument, 0 when absent, non-finite or negligible.
