@@ -79,6 +79,7 @@ var biz/orders.errInvalidFeeCorrection internal
 var biz/orders.errMissingFeeCorrection internal
 var biz/orders.errTSEntryRejected internal
 var cli/mcp.errNoToken internal
+var entry.ErrNewLedgerOpen internal
 var entry.ErrNewLedgerRunning internal
 var entry.ErrNoDecision internal
 var entry.ErrNoFactorPolicy internal

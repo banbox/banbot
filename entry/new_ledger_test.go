@@ -2,11 +2,14 @@ package entry
 
 import (
 	"context"
+	"database/sql"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
 	"testing"
 
+	"github.com/banbox/banbot/execution/dnum"
 	"github.com/banbox/banbot/execution/ledger"
 	"github.com/banbox/banbot/execution/store"
 )
@@ -49,7 +52,7 @@ func TestStartNewLedger(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := StartNewLedger(ctx, data, "bot1", false); !errors.Is(err, ErrNewLedgerRunning) {
+	if _, err := StartNewLedger(ctx, data, "bot1", false, false); !errors.Is(err, ErrNewLedgerRunning) {
 		t.Fatalf("running robot: %v", err)
 	}
 	if !exists("execution/aa/ledger.db") || !exists("orders_bot1.db") {
@@ -58,7 +61,7 @@ func TestStartNewLedger(t *testing.T) {
 	if err := release(); err != nil {
 		t.Fatal(err)
 	}
-	report, err := StartNewLedger(ctx, data, "bot1", false)
+	report, err := StartNewLedger(ctx, data, "bot1", false, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -74,5 +77,56 @@ func TestStartNewLedger(t *testing.T) {
 		if !exists(rel) {
 			t.Errorf("another robot's %s moved", rel)
 		}
+	}
+}
+
+// A ledger with an open position or a working order is not set aside without force; a dry run lists them.
+func TestStartNewLedgerRefusesOpenHoldings(t *testing.T) {
+	data := t.TempDir()
+	ctx := context.Background()
+	dir := filepath.Join(data, "execution", "aa")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	key := ledger.AccountKey{VenueSessionIdentity: "binance/linear/dry_run", Account: "bot1", SettlementDomain: "USDT"}
+	s, err := store.OpenStore(filepath.Join(dir, "ledger.db"), key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	seedHolding(t, filepath.Join(dir, "ledger.db"))
+	report, err := StartNewLedger(ctx, data, "bot1", true, false)
+	if err != nil || len(report.Unmanaged) == 0 {
+		t.Fatalf("dry run: %v %+v", err, report)
+	}
+	report, err = StartNewLedger(ctx, data, "bot1", false, false)
+	if !errors.Is(err, ErrNewLedgerOpen) || len(report.Unmanaged) == 0 {
+		t.Fatalf("open ledger moved: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "ledger.db")); err != nil {
+		t.Fatal(err)
+	}
+	if report, err = StartNewLedger(ctx, data, "bot1", false, true); err != nil || report.Archive == "" || len(report.Unmanaged) == 0 {
+		t.Fatalf("forced: %v %+v", err, report)
+	}
+}
+
+// seedHolding writes one open lot row into the ledger file at path.
+func seedHolding(t *testing.T, path string) {
+	t.Helper()
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	one := dnum.NewFromInt(1)
+	body, err := json.Marshal(ledger.VirtualLot{Strategy: "trend", ID: "l1", SignedSteps: -3, Instrument: ledger.Instrument{ID: "BTC", QuantityStep: one, ContractSize: one}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec("INSERT INTO exec_lot(account,strategy,id,quantity,payload) VALUES('k','trend','l1',-3,?)", string(body)); err != nil {
+		t.Fatal(err)
 	}
 }

@@ -12,6 +12,8 @@ import (
 	"time"
 
 	"github.com/banbox/banbot/btime"
+	"github.com/banbox/banbot/execution/dnum"
+	"github.com/banbox/banbot/execution/ledger"
 	"github.com/banbox/banbot/execution/store"
 )
 
@@ -21,7 +23,32 @@ type NewLedgerReport struct {
 	Archive string   `json:"archive,omitempty"`
 	Moved   []string `json:"moved"` // paths relative to the data directory
 	DryRun  bool     `json:"dry_run,omitempty"`
+	// Unmanaged is what the archived ledgers still hold at the venue: nobody manages it after the move.
+	Unmanaged []UnmanagedHolding `json:"unmanaged,omitempty"`
 }
+
+// UnmanagedHolding is an open lot ("position") or an order that may still be on the venue ("order").
+type UnmanagedHolding struct {
+	Kind       string `json:"kind"`
+	Account    string `json:"account"`
+	Instrument string `json:"instrument"`
+	Strategy   string `json:"strategy,omitempty"`
+	Side       string `json:"side"` // position: long, short; order: buy, sell
+	Quantity   string `json:"quantity"`
+	OrderID    string `json:"order_id,omitempty"`
+	ExchangeID string `json:"exchange_id,omitempty"`
+	State      string `json:"state,omitempty"`
+}
+
+func (h UnmanagedHolding) String() string {
+	if h.Kind == "order" {
+		return fmt.Sprintf("%s: %s order %s of %s %s (exchange id %s, %s)", h.Account, h.Side, h.OrderID, h.Quantity, h.Instrument, h.ExchangeID, h.State)
+	}
+	return fmt.Sprintf("%s: %s position of %s %s (strategy %s)", h.Account, h.Side, h.Quantity, h.Instrument, h.Strategy)
+}
+
+// ErrNewLedgerOpen means the ledgers hold open positions or working orders and force was not given.
+var ErrNewLedgerOpen = errors.New("the ledger holds open positions or working orders that would become unmanaged")
 
 // ErrNewLedgerRunning means a process still uses the robot's ledger or state.
 var ErrNewLedgerRunning = errors.New("the robot is running: stop it first")
@@ -31,7 +58,10 @@ var ErrNewLedgerRunning = errors.New("the robot is running: stop it first")
 // journals of those accounts (execution/robots/ts-*.json) and its order database (orders_<name>.db). A ledger alone
 // cannot be replaced: the journal's cursor would outlive it. Nothing is deleted: the files move together into
 // <dataDir>/execution-archive/<name>-<time>/. It refuses while a process holds any of their locks.
-func StartNewLedger(ctx context.Context, dataDir, name string, dryRun bool) (*NewLedgerReport, error) {
+//
+// A ledger with open lots or orders on the venue is refused with ErrNewLedgerOpen (the report lists them) unless
+// force is set; a dry run lists them.
+func StartNewLedger(ctx context.Context, dataDir, name string, dryRun, force bool) (*NewLedgerReport, error) {
 	if name == "" || strings.ContainsAny(name, `/\`) {
 		return nil, errors.New("a robot name is required")
 	}
@@ -39,7 +69,6 @@ func StartNewLedger(ctx context.Context, dataDir, name string, dryRun bool) (*Ne
 	if err != nil {
 		return nil, err
 	}
-	owns := func(account string) bool { return account == name || strings.HasPrefix(account, name+"_") }
 	report := &NewLedgerReport{Name: name, Moved: []string{}, DryRun: dryRun}
 	var releases []func() error
 	defer func() {
@@ -64,37 +93,9 @@ func StartNewLedger(ctx context.Context, dataDir, name string, dryRun bool) (*Ne
 		return nil, err
 	}
 	for _, file := range files {
-		key, err := readLedgerKey(ctx, file)
-		if err != nil {
-			return nil, fmt.Errorf("cannot tell whose ledger %s is: %w", file, err)
-		}
-		if !owns(key.Account) {
-			continue
-		}
-		dir := filepath.Dir(file)
-		locks, err := filepath.Glob(filepath.Join(dir, "*.lock"))
-		if err != nil {
+		if err := holdLedger(ctx, dataDir, name, file, hold, &releases, report); err != nil {
 			return nil, err
 		}
-		for _, lock := range locks {
-			if err := hold(dir, strings.TrimSuffix(filepath.Base(lock), ".lock")); err != nil {
-				return nil, err
-			}
-		}
-		for _, leases := range []string{filepath.Join(dataDir, DefaultSenderLeaseDirName), filepath.Join(os.TempDir(), "banbot", "execution-owner")} {
-			if _, err := os.Stat(leases); err != nil {
-				continue
-			}
-			release, err := store.AcquireSenderLeases(key, []string{key.SettlementDomain}, leases)
-			if errors.Is(err, store.ErrLeaseHeld) {
-				return nil, fmt.Errorf("%w (account lease of %s)", ErrNewLedgerRunning, key.Account)
-			}
-			if err != nil {
-				return nil, err
-			}
-			releases = append(releases, release)
-		}
-		report.Moved = append(report.Moved, dir)
 	}
 	journals, err := filepath.Glob(filepath.Join(dataDir, "execution", "robots", "*.json"))
 	if err != nil {
@@ -108,7 +109,8 @@ func StartNewLedger(ctx context.Context, dataDir, name string, dryRun bool) (*Ne
 		if err != nil {
 			return nil, err
 		}
-		if json.Unmarshal(body, &journal) != nil || !owns(journal.Account.Account) {
+		if json.Unmarshal(body, &journal) != nil || !ownsAccount(name, journal.Account.Account) ||
+			journal.Account.Account != name && fileExists(filepath.Join(dataDir, "orders_"+journal.Account.Account+".db")) {
 			continue
 		}
 		if err := hold(filepath.Dir(path), filepath.Base(path)); err != nil {
@@ -132,6 +134,10 @@ func StartNewLedger(ctx context.Context, dataDir, name string, dryRun bool) (*Ne
 	if dryRun || len(sources) == 0 {
 		return report, nil
 	}
+	if len(report.Unmanaged) > 0 && !force {
+		report.Moved = []string{}
+		return report, ErrNewLedgerOpen
+	}
 	root := filepath.Join(dataDir, "execution-archive")
 	if err := os.MkdirAll(root, 0o700); err != nil {
 		return nil, err
@@ -154,4 +160,76 @@ func StartNewLedger(ctx context.Context, dataDir, name string, dryRun bool) (*Ne
 		}
 	}
 	return report, nil
+}
+
+func fileExists(path string) bool {
+	_, err := os.Stat(path)
+	return err == nil
+}
+
+func holdings(account string, lots []ledger.VirtualLot, orders []ledger.StoredOrder) (out []UnmanagedHolding) {
+	quantity := func(steps int64, instrument ledger.Instrument) string {
+		return dnum.NewFromInt(ledger.AbsSteps(steps)).Mul(instrument.QuantityStep).Mul(instrument.ContractSize).String()
+	}
+	for _, lot := range lots {
+		side := "long"
+		if lot.SignedSteps < 0 {
+			side = "short"
+		}
+		out = append(out, UnmanagedHolding{Kind: "position", Account: account, Instrument: lot.Instrument.ID, Strategy: string(lot.Strategy),
+			Side: side, Quantity: quantity(lot.SignedSteps, lot.Instrument)})
+	}
+	for _, order := range orders {
+		out = append(out, UnmanagedHolding{Kind: "order", Account: account, Instrument: order.Intent.Instrument.ID,
+			Side: strings.ToLower(string(order.Intent.Side)), Quantity: quantity(order.Intent.Steps-order.FilledSteps, order.Intent.Instrument),
+			OrderID: order.Intent.ID, ExchangeID: order.ExchangeID, State: string(order.State)})
+	}
+	return out
+}
+
+// ownsAccount reports an account of the robot name: its own or a sub-account of it.
+func ownsAccount(name, account string) bool {
+	return account == name || strings.HasPrefix(account, name+"_")
+}
+
+// holdLedger takes the locks of the ledger at file when it is the robot's, lists what it holds and plans its move.
+func holdLedger(ctx context.Context, dataDir, name, file string, hold func(dir, id string) error, releases *[]func() error, report *NewLedgerReport) error {
+	key, err := readLedgerKey(ctx, file)
+	if err != nil {
+		return fmt.Errorf("cannot tell whose ledger %s is: %w", file, err)
+	}
+	// another robot named <name>_x has its own order database
+	if !ownsAccount(name, key.Account) || key.Account != name && fileExists(filepath.Join(dataDir, "orders_"+key.Account+".db")) {
+		return nil
+	}
+	dir := filepath.Dir(file)
+	locks, err := filepath.Glob(filepath.Join(dir, "*.lock"))
+	if err != nil {
+		return err
+	}
+	for _, lock := range locks {
+		if err := hold(dir, strings.TrimSuffix(filepath.Base(lock), ".lock")); err != nil {
+			return err
+		}
+	}
+	for _, leases := range []string{filepath.Join(dataDir, DefaultSenderLeaseDirName), filepath.Join(os.TempDir(), "banbot", "execution-owner")} {
+		if _, err := os.Stat(leases); err != nil {
+			continue
+		}
+		release, err := store.AcquireSenderLeases(key, []string{key.SettlementDomain}, leases)
+		if errors.Is(err, store.ErrLeaseHeld) {
+			return fmt.Errorf("%w (account lease of %s)", ErrNewLedgerRunning, key.Account)
+		}
+		if err != nil {
+			return err
+		}
+		*releases = append(*releases, release)
+	}
+	report.Moved = append(report.Moved, dir)
+	lots, orders, err := store.ReadHoldings(ctx, file)
+	if err != nil {
+		return fmt.Errorf("cannot tell what %s holds: %w", file, err)
+	}
+	report.Unmanaged = append(report.Unmanaged, holdings(key.Account, lots, orders)...)
+	return nil
 }

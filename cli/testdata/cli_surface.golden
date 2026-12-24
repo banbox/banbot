@@ -1277,6 +1277,7 @@ args=no,ok,ok,ok
 use="new-ledger <data dir> --name <robot name>" short="archive a stopped robot's ledger, journal and order database so that it starts a new ledger" aliases=[] hidden=false runnable=true
 args=no,ok,no,no
   --dry-run short="" type=bool default="false" hidden=false noopt="true" usage="only list what would be moved"
+  --force-with-open-positions short="" type=bool default="false" hidden=false noopt="true" usage="archive even when the ledger holds open positions or working orders; nobody manages them afterwards"
   --json short="" type=bool default="false" hidden=false noopt="true" usage="emit a versioned JSON result on stdout"
   --name short="" type=string default="" hidden=false noopt="" usage="the robot's name in its configuration (its accounts are <name> and <name>_*)"
 ## banbot tool position-mode
