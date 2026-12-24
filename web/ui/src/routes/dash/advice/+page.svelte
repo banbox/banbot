@@ -7,6 +7,7 @@
 	import StatusStrip from '$lib/advice/StatusStrip.svelte';
 	import Stream from '$lib/advice/Stream.svelte';
 	import Scores from '$lib/advice/Scores.svelte';
+	import Refused from '$lib/advice/Refused.svelte';
 	import PushForm from '$lib/advice/PushForm.svelte';
 	import { downloadExport, getStatus } from '$lib/advice/api';
 	import { ENABLE_SNIPPET, type AdviceStatus } from '$lib/advice/logic';
@@ -22,6 +23,7 @@
 	let exporting = $state(false);
 	let exportError = $state('');
 	let request = 0;
+	let focus = $state.raw<{ id: string }>();
 
 	async function loadStatus() {
 		const current = ++request;
@@ -96,8 +98,9 @@
 		{#if exportError}<p role="alert" class="text-error text-sm">{exportError}</p>{/if}
 		<StatusStrip {status} {now} />
 		{#if !status.failed}
-			<Stream {refreshKey} />
-			<Scores {refreshKey} />
+			<Refused {status} show={(id) => (focus = { id })} />
+			<Stream {refreshKey} {focus} />
+			<Scores {refreshKey} {status} />
 			{#if canPush}<PushForm {status} pushed={refresh} />{/if}
 			<ReasonCodes />
 			<p class="bb-muted text-xs">{m.advice_export_note()}</p>

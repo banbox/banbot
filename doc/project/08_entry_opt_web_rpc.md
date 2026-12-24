@@ -1035,7 +1035,7 @@ binance,BTC/USDT:USDT,2022-01-01,5,0.001,0.0004
 
 - `GET /api/bot/ops`（`get_job_controls`）提供账户写权限、入场暂停截止时间和任务参数定义。四个 POST 路由 `force_enter`、`set_job_params`、`set_job_enabled`、`set_entry_pause`（`remoteControlOps()`，`web/live/orders/ops_remote.go`，仅 REST 的 `op.Operation`）要求账户角色为 `admin`（`adminOnly`，解码前检查），经 `RemoteCommandService` 校验、限频和审计。HTTP 调用可传 `Idempotency-Key` 或 JSON `idempotency_key`，两者同时出现且不一致时 400。手动开仓确认展示账户、任务、方向及金额。
 - `POST /api/bot/exit_order` 的请求体为 `{"order_id":"<ID|all>","idempotency_key"?}`，部分失败回包保留 `closeNum`、`failNum` 和 `errMsg`。同一命令使用相同 `Idempotency-Key`（头或 `idempotency_key` 字段）重试时回传原始计数并标记 `idempotent`，单笔省略键时由订单 ID 派生。计数反映订单管理器的返回结果，成交以订单查询为准。
-- `GET /api/bot/remote_audit`（`query_audit`）和 `/dash/audit` 查询当前账户的最近操作，支持 `source`、`actor`、`action` 筛选和 `cursor`/`limit` 翻页；`limit` 缺省 50、上限 200，游标只能落在最新 200 条匹配记录内，页面请求 100 条（关联跳转时 200 条）。`actor` 筛选与返回的 `actor` 字段仅对交互式登录（JWT）开放。响应的 `dropped` 字段和页面展示本次运行中该节点所有账户因队列满而丢弃的审计记录总数。页面另有“最近 1 小时 / 24 小时”时间筛选（在浏览器内过滤已读取的最新 200 条，读满时提示可能不全），展开行显示错误码、平仓成败数、脚本名与 AI 姿态。只记录写操作，不含只读工具调用和拒绝理由文字。
+- `GET /api/bot/remote_audit`（`query_audit`）和 `/dash/audit` 查询当前账户的最近操作，支持 `source`、`actor`、`action`、`from_ms`/`to_ms`（记录时间 `[from_ms, to_ms)`）筛选和 `cursor`/`limit` 翻页；`limit` 缺省 50、上限 200。不带时间范围时游标只能落在最新 200 条匹配记录内；带时间范围时可翻完整个范围（游标上限 10000 条）。页面请求 100 条（关联跳转或限定时间时 200 条）。`actor` 筛选与返回的 `actor` 字段仅对交互式登录（JWT）开放。响应的 `dropped` 字段和页面展示本次运行中该节点所有账户因队列满而丢弃的审计记录总数。页面的“最近 1 小时 / 24 小时”筛选经 `from_ms`/`to_ms` 由服务端过滤，超过一页时“加载更早记录”继续翻页；展开行显示错误码、平仓成败数、脚本名与 AI 姿态。只记录写操作，不含只读工具调用和拒绝理由文字（实盘端没有 MCP 调用日志），页面注明这一点。
 
 **事件推送与刷新**
 
@@ -1059,8 +1059,8 @@ binance,BTC/USDT:USDT,2022-01-01,5,0.001,0.0004
 
 | 路由（`/api/bot`） | MCP 工具 | 内容 |
 | --- | --- | --- |
-| `GET /advice/status` | `get_advice_status` | 模式、姿态来源、各策略姿态（`state` 为 `none`/`active`/`expired`/`not_yet_visible`，影子姿态 `hypothetical`）、当日用量与上限、熔断原因、跳拍与连续失败数、末次错误码。`usage` 只计本机器人与账户，`shared_usage` 计数据目录内全部，`limits` 对后者而言；`clock_lead_ms` 为已存记录超前时钟的量。开启逐单复核时另有 `review`（`hypothetical: true`，自己的用量、上限、熔断、计数与跳过原因） |
-| `GET /advice/decisions` | `list_advice` | 新到旧分页（默认 20，上限 100，游标为记录 ID），按 `kind`/`instrument`/`status`/`from_ms`/`to_ms` 过滤；仅带 `id` 时返回 `detail`（冻结输入，超 64 KiB 截断；模型原文） |
+| `GET /advice/status` | `get_advice_status` | 模式、姿态来源、各策略姿态（`state` 为 `none`/`active`/`expired`/`not_yet_visible`，影子姿态 `hypothetical`）、当日用量与上限、熔断原因、跳拍与连续失败数、末次错误码。`usage` 只计本机器人与账户，`shared_usage` 计数据目录内全部，`limits` 对后者而言；`clock_lead_ms` 为已存记录超前时钟的量。开启逐单复核时另有 `review`（`hypothetical: true`，自己的用量、上限、熔断、计数与跳过原因；`acts_today` 为当日已记录复核按假设结果 `passed`/`reduced`/`blocked`/`exited`/`stop_moved` 的数目）。`posture`（`source`、`every_ms`、`ttl_ms`、覆盖的时间序列策略名 `policies`）；`entries` 为本次运行闸门对新开仓的回答 `passed`/`scaled`/`blocked`/`by_reason`（影子模式 `hypothetical`）；`refused_today` 为当前 UTC 日已生效姿态拒绝的开仓：`since_ms`、`by_reason`、最新 20 条 `items`（`reason`、`record_id`、`instrument`、`side`、`count`、首末时间）、`more`、`earlier`（同一决策的拒绝合并为一行，跨日时计数含此前部分）；存储不可读时省略 `refused_today` 与 `acts_today` |
+| `GET /advice/decisions` | `list_advice` | 新到旧分页（默认 20，上限 100，游标为记录 ID），按 `kind`/`instrument`/`status`/`from_ms`/`to_ms` 过滤；仅带 `id` 时返回 `detail`（冻结输入，超 64 KiB 截断；模型原文）。`ok` 的姿态记录带 `entry_counts`（它决定的开仓中 `passed`/`scaled`/`blocked` 的数目，影子记录即假设值；每页一次查询；可能已按 `outcome_days` 清理的记录省略） |
 | `GET /advice/score` | `score_advice` | 见下；每种 `kind` 各读最新 5000 条 `ok` 记录与 20000 行 `outcomes`（超出置 `truncated`） |
 | `GET /advice/export` | — | 调用者账户的 JSONL 导出（带 trailer，可直接回放）；同时只允许一个导出，内容在内存中生成后发送，不占用存储连接 |
 | `POST /advice/posture` | 从不注册 | `{policy, instrument, answer, ttl_ms, model?, usage?: {in_tokens, out_tokens, cost_usd?}, source_ref?}`，返回 `{id, status, mode, verdict, expires_at_ms}` |
@@ -1071,7 +1071,7 @@ binance,BTC/USDT:USDT,2022-01-01,5,0.001,0.0004
 - **复核打分**（`entry_review`、`exit_review`）：只经 `outcomes` 的 `history_key` 关联订单，全部进 `if_enforced`，规则同上，分组另带 `review`（`hypothetical`、`before_fill`/`after_fill`、`would_tighten`、`would_reduce`、`would_exit`、`repeated`）。开仓的否决与缩小用订单已实现结果推算。持仓按订单只计一次（最早的非 `hold`，否则最早的 `hold`，其余计 `repeated`）；减仓/平仓的收益率差为 `比例×方向×(回答时价格−实际平均平仓价)/平均开仓价`，不含手续费、不给金额；回答前已部分平仓、无报价或订单已先行平掉的计 `unscored`；收紧止损只计数，不模拟价格路径。
 - **推送门禁**（依次）：交互登录（JWT）且为该账户 `admin`（MCP API Key 在 REST 上即 401，委托嵌入调用无角色被拒）→ 运行环境为实盘流程的 `dry_run`（`prod`/`testnet` 拒绝，处理函数与服务各查一次）→ 已启用且 `posture.source: push` → `ttl_ms` 不超过 `posture.ttl`（超出即拒绝，不截断）。每账户 10 秒只受理 1 次，通过角色与格式检查的尝试即占用，被拒绝的也算。请求体上限 16 KiB（`Meta.MaxBody`，在角色检查之后）、`answer` 4 KiB、`source_ref` 256、`model` 200 字节的单行纯文本（不含不可见与方向控制字符），未知字段拒绝；答案由引擎 `advice.Validate` 校验，服务返回任何错误都视为拒绝。同一来源内最新的推送取代上一条，也可以更宽；与其他来源的姿态、`*` 与具体品种之间取更严者；任何姿态都不会放大策略的仓位或增加开仓。通过角色与格式检查的尝试写远程审计 `advice_posture`：`recorded`、`refused`，限频的每个间隔只记一条 `rate_limited`；`advice` 字段为 `{decision_id, policy, instrument, verdict: {allow_long, allow_short, ratio}, replaced_id, looser}`，`looser` 表示比被取代的那条更宽，`verdict` 仅 `recorded` 有。
 - **请求体**：实盘服务在全部路由之前拒绝带 `Content-Encoding` 的请求体（415，`op.PlainBody`），`op.Fiber` 的路由自身也按原始字节读取并拒绝压缩：解压没有上限，压缩后的大小说明不了内存占用。
-- **看板页面** `/dash/advice`（`web/ui/src/routes/dash/advice/`、`web/ui/src/lib/advice/`）：状态条（30 秒刷新）、决策流（游标分页、过滤、展开取单条详情）、打分（只显示接口给出的比率，实际生效与“若生效”分开）、JSONL 导出；姿态推送表单仅在账户 `admin` 且 `mode` 为 `shadow`/`paper`、`posture.source: push` 时出现，提交前确认（确认框内容转义）。`enabled=false` 显示启用片段，`status` 404 显示版本不支持，两者都链到使用文档；页尾折叠区列出闸门原因代码及含义。模型与调用方写的文本只经 `Untrusted.svelte` 以纯文本显示（`bdi` 隔离、控制与方向字符显示为码点、超长折叠）。账户金额只显示接口返回值。导航、命令面板与助手显示路由（`advice`）均指向此页；推送不向助手开放。
+- **看板页面** `/dash/advice`（`web/ui/src/routes/dash/advice/`、`web/ui/src/lib/advice/`）：状态条（30 秒刷新，含最长有效期与内置来源的提问间隔）、`paper` 模式下的“今日被拒开仓”（原因中文说明、可跳到对应决策）、决策流（游标分页、过滤、展开取单条详情，姿态行显示 `entry_counts`）、打分（只显示接口给出的比率，实际生效与“若生效”分开）、逐单复核区（仅记录：开关、用量与上限、熔断、计数、跳过原因、当日结果与复核打分）、JSONL 导出；推送表单的策略候选取 `posture.policies`，有效期按 `posture.ttl_ms` 预校验（服务端仍是裁决方）。姿态推送表单仅在账户 `admin` 且 `mode` 为 `shadow`/`paper`、`posture.source: push` 时出现，提交前确认（确认框内容转义）。`enabled=false` 显示启用片段，`status` 404 显示版本不支持，两者都链到使用文档；页尾折叠区列出闸门原因代码及含义。模型与调用方写的文本只经 `Untrusted.svelte` 以纯文本显示（`bdi` 隔离、控制与方向字符显示为码点、超长折叠）。账户金额只显示接口返回值。导航、命令面板与助手显示路由（`advice`）均指向此页；推送不向助手开放。
 - **回测 AI 参与块**：`web/workspace/report/advice.go:LoadAdviceReport`（仅常规文件、≤1 MiB、有 `mode`）使 `Service.Detail` 带 `advice` 字段；回测详情总览用 `web/ui/src/lib/results/AdviceBlock.svelte` 展示录制、覆盖、计数与 `ADVICE_*` 失真警告（`shadow`/`paper` 配置只有警告）。
 
 #### 只读定时巡检
@@ -1362,6 +1362,7 @@ binance,BTC/USDT:USDT,2022-01-01,5,0.001,0.0004
 - 文案完整性：`scripts/messages.test.mjs` 要求 `project.inlang/settings.json` 里每个语言都有基准语言的全部键、占位符一致、无空文案。
 - 审批页 `/dash/approvals` 在待审批详情显示剩余时间；手动开仓另以字段列出方向、金额、限价、止损，原始参数 JSON 保留。`requested` 通知只给动作、编号、申请人、品种与名义金额，并提示到审批页查看完整内容。
 - 连接页 `/dash/ai` 按实盘语义说明各级别；选择 `operate`/`trade` 时提示：连接码代表创建它的管理员登录，审批规则只接受无 `admin`/`operate`/`trade` 角色的申请人，因此这类连接提出的交易申请会被拒绝。
+- 看板 AI 页面中带状态与撤销列的表格（接入列表、限额规则、脚本授权）在窄于 640px 时按行堆叠（`style.css` 的 `.bb-cards`，单元格以 `data-label` 标列名）。
 - AI 安全面板 `/dash/ai/safety` 经 `kill_switch`、`approvals`、`script_approvals`、`script_preauth*` 操作；状态由 `src/lib/dash/ai-safety.ts` 每 20 秒轮询（页面不可见时暂停）。
 - 命令面板的动态结果来自开发端 `GET /api/dev/palette` 与实盘 `GET /api/bot/palette`；切换节点、账户或令牌会清除仪表盘面板状态。
 

@@ -5,7 +5,7 @@
 	import { fmtTime } from '$lib/dateutil';
 	import { displayTimezone } from '$lib/stores/timezone';
 	import Text from './Text.svelte';
-	import { postureState, timeLeft, type AdviceStatus } from './logic';
+	import { duration, postureState, timeLeft, type AdviceStatus } from './logic';
 	import { stateLabel } from './labels';
 
 	let { status, now }: { status: AdviceStatus; now: number } = $props();
@@ -46,6 +46,20 @@
 				<dt class="bb-subtle text-xs">{m.advice_source()}</dt>
 				<dd class="font-semibold">{status.posture_source ?? '-'}</dd>
 			</div>
+			{#if status.posture}
+				{#if status.posture.source === 'builtin' && status.posture.every_ms}
+					<div>
+						<dt class="bb-subtle text-xs">{m.ux8_advice_every()}</dt>
+						<dd class="tabular-nums">{duration(status.posture.every_ms)}</dd>
+					</div>
+				{/if}
+				{#if status.posture.ttl_ms}
+					<div>
+						<dt class="bb-subtle text-xs">{m.ux8_advice_ttl_max()}</dt>
+						<dd class="tabular-nums">{duration(status.posture.ttl_ms)}</dd>
+					</div>
+				{/if}
+			{/if}
 			<div>
 				<dt class="bb-subtle text-xs">
 					{m.advice_skipped()}<Tip text={m.ux7_advice_skipped_hint()} />

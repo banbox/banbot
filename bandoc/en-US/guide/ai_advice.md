@@ -86,8 +86,10 @@ ai_advice:
 **AI decisions** in the live dashboard (`/dash/advice`) shows the same data for the selected account.
 
 - **Status**: mode, posture source, the posture of each strategy and instrument with the time it has left, today's calls, tokens and cost (the limits are shared by every bot that uses the data directory), the reason the model is not asked, skipped ticks, failures and clock lead. In `shadow` mode a label says that nothing is enforced. When advice is not enabled, the page shows the configuration to start with.
-- **Decisions**: newest first, with what each did (shadow ones are "not enforced"), latency and cost; filter by kind, instrument or status and open one for its frozen input, raw answer and validation result. The effect is the strongest recorded on any entry; per-entry counts are in the scoring.
+- **Decisions**: newest first, with what each did (shadow ones are "not enforced"), latency and cost; filter by kind, instrument or status and open one for its frozen input, raw answer and validation result. The effect is the strongest recorded on any entry; a posture row also shows how many of the entries it decided passed, were made smaller or were refused.
+- **Entries refused today**: in `paper` mode, the entries AI advice refused in the current UTC day by reason, each linked to the decision that caused it.
 - **Scoring**: per model and prompt version, the profit difference made by the restrictions first, then hit rate and Brier score, only from 30 judged samples. Enforced decisions are shown apart from "if enforced" ones, which are hypothetical. It describes past paper decisions and is no evidence of future benefit.
+- **Review (records only)**: whether it is on, its own usage and limits, breaker, counts, what was left out (including queue drops), today’s results and scores, all hypothetical.
 - **Reason codes**: the foot of the page lists the `advice_*` codes that name a refused entry in the log and in order events, with their meaning.
 - **Push a posture**: only for account administrators, on a `shadow` or `paper` bot with `posture.source: push`. A newer push replaces the previous one, also when it allows more.
 - **Export JSONL**: the recording a backtest replays.

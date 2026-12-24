@@ -72,6 +72,11 @@ export function timeLeft(expiresMs: number | undefined, nowMs: number): string {
 	return h ? `${h}h ${min}m` : `${min}m`;
 }
 
+/** A configured length of time, such as 1h 30m. */
+export function duration(ms: number): string {
+	return timeLeft(ms, 0);
+}
+
 /** A posture's state as of now: an active one past its expiry is shown as expired. */
 export function postureState(p: Posture, nowMs: number): string {
 	return p.state === 'active' && (p.expires_at_ms ?? 0) <= nowMs ? 'expired' : p.state;
@@ -134,8 +139,13 @@ const plain = (s: string, limit: number) =>
 	bytes(s) <= limit && !new RegExp(INVISIBLE.source + '|[\\n\\t]', 'u').test(s);
 const unit = (s: string) => s.trim() !== '' && Number(s) >= 0 && Number(s) <= 1;
 
+/** The longest validity the form accepts: the robot's posture.ttl when its status reports it. */
+export function maxTtlMinutes(ttlMs: number | undefined): number {
+	return ttlMs ? Math.min(ttlMs / 60_000, MAX_TTL_MINUTES) : MAX_TTL_MINUTES;
+}
+
 /** Mirrors the server's bounds; the server decides, also about the robot's own posture.ttl. */
-export function validatePush(f: PushForm): PushErrors {
+export function validatePush(f: PushForm, ttlMs?: number): PushErrors {
 	const errors: PushErrors = {};
 	for (const [key, limit] of [
 		['policy', 128],
@@ -152,7 +162,7 @@ export function validatePush(f: PushForm): PushErrors {
 	if (!unit(f.ratio)) errors.ratio = 'range';
 	if (!unit(f.confidence)) errors.confidence = 'range';
 	const ttl = Number(f.ttlMinutes);
-	if (!(ttl > 0 && ttl <= MAX_TTL_MINUTES)) errors.ttlMinutes = 'ttl';
+	if (!(ttl > 0 && ttl <= maxTtlMinutes(ttlMs))) errors.ttlMinutes = 'ttl';
 	return errors;
 }
 
