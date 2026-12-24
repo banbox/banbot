@@ -185,7 +185,7 @@ func (m *MarketFilter) venues() []string {
 }
 
 // InstrumentQuery filters and pages the instrument search. Empty fields do not filter; the lists match any of
-// their values. Results are ordered by sid and paged with Cursor.
+// their values. Results are ordered by sid, or by relevance when Rank is set, and paged with Cursor.
 type InstrumentQuery struct {
 	// Scopes match Instrument.Scope: the listing exchange (MIC) of a listed instrument, the venue id of a crypto
 	// or OTC one.
@@ -198,8 +198,11 @@ type InstrumentQuery struct {
 	Kinds   []string
 	Market  *MarketFilter
 	Keyword string // case-insensitive substring of symbol, base, product, raw alias id or a display name (any language or source)
-	Cursor  string // Next of the previous page
-	Limit   int    // 1..MaxLimit, 0 = DefaultLimit
+	// Rank orders the matches by relevance instead of by sid (see rankInstruments), for searches a person reads.
+	// A ranked cursor belongs to ranked searches only.
+	Rank   bool
+	Cursor string // Next of the previous page
+	Limit  int    // 1..MaxLimit, 0 = DefaultLimit
 }
 
 // Paging bounds of the search.
@@ -232,7 +235,14 @@ func parseCursor(cursor string) (int32, error) {
 
 // SearchInstruments lists the current version of the live instruments that match q.
 func (r *Reader) SearchInstruments(ctx context.Context, q InstrumentQuery) (*InstrumentPage, error) {
-	after, err := parseCursor(q.Cursor)
+	var after int32
+	offset := 0
+	var err error
+	if q.Rank {
+		offset, err = parseRankCursor(q.Cursor)
+	} else {
+		after, err = parseCursor(q.Cursor)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -270,11 +280,16 @@ func (r *Reader) SearchInstruments(ctx context.Context, q InstrumentQuery) (*Ins
 		}
 	}
 	page := &InstrumentPage{Items: []Instrument{}}
+	var ranked []*orm.Instrument
 	for _, ins := range rows {
 		if !matchInstrument(ins, q, keyword, listed, onVenues, raw, names) {
 			continue
 		}
 		page.Total++
+		if q.Rank {
+			ranked = append(ranked, ins)
+			continue
+		}
 		switch {
 		case ins.ID <= after:
 		case len(page.Items) < limit:
@@ -282,6 +297,15 @@ func (r *Reader) SearchInstruments(ctx context.Context, q InstrumentQuery) (*Ins
 		case page.Next == "":
 			// a further match proves another page exists
 			page.Next = cursorPrefix + strconv.Itoa(int(page.Items[limit-1].Sid))
+		}
+	}
+	if q.Rank {
+		rankInstruments(ranked, rows, keyword, raw, names, r.now())
+		for i := offset; i < len(ranked) && i-offset < limit; i++ {
+			page.Items = append(page.Items, newInstrument(ranked[i]))
+		}
+		if offset+limit < len(ranked) {
+			page.Next = rankCursorPrefix + strconv.Itoa(offset+limit)
 		}
 	}
 	if len(page.Items) > 0 {

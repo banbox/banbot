@@ -9,7 +9,8 @@
 //   - Every JSON field documented on a type of this package keeps its name, type and meaning. New fields are only
 //     ever added, so a reader must ignore fields it does not know. A removal or a change of meaning bumps
 //     SchemaVersion, which is the `schema_version` field of every command payload.
-//   - Ordering is part of the contract: instruments by sid, coverage by (sid, table, timeframe), calendar days
+//   - Ordering is part of the contract: instruments by sid (a search that asks for
+//     relevance ranking excepted), coverage by (sid, table, timeframe), calendar days
 //     by date, SID mappings by (scope, symbol).
 //   - The column lists of Tables are the logical columns a reader can rely on in the physical tables of both
 //     backends (TimescaleDB and QuestDB); columns may be added, never renamed or retyped within a SchemaVersion.
