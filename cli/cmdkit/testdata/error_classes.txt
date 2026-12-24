@@ -82,7 +82,6 @@ var entry/preflight.ErrUnknownAccount internal
 var entry/preflight.ErrUnknownMarketType internal
 var execution/account.ErrAccountQuoteNotVisible internal
 var execution/account.ErrCapitalExceedsBalance low_funds
-var execution/account.ErrPaperNotFlat internal
 var execution/account.ErrHubOperationFailed internal
 var execution/account.ErrHubRequestFailed internal
 var execution/account.ErrOrderLifecycleLimit internal
@@ -90,6 +89,7 @@ var execution/account.ErrOrderLifecycleUnavailable internal
 var execution/account.ErrOrderRateHalted internal
 var execution/account.ErrOwnerStopped internal
 var execution/account.ErrOwnerToken internal
+var execution/account.ErrPaperNotFlat internal
 var execution/account.ErrPolicyEvidenceChanged internal
 var execution/account.ErrPositionModeBusy internal
 var execution/account.ErrPositionModeUnsupported internal
@@ -165,6 +165,8 @@ var pkg/stats.errNegativeValueOutOfRange internal
 var pkg/stats.errZeroValue internal
 var script.ErrNoPrevious internal
 var script.ErrNotFound internal
+var script/sandbox.ErrMemory internal
+var script/sandbox.ErrTimeout internal
 var script/signal.ErrActivationOwned internal
 var script/signal.ErrDataNotReady internal
 var script/signal.ErrNotSupported internal
