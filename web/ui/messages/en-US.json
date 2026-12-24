@@ -684,7 +684,7 @@
 	"cfg_acc_lvg": "Futures leverage, takes priority over the default",
 	"cfg_acc_test": "API key and secret for test network, required when env is set to test",
 	"cfg_exg_options": "Parameters for initializing the exchange via banexg, keys will be automatically converted from snake_case to camelCase.",
-	"cfg_db_auto_create": "Whether to automatically create the database if it does not exist",
+	"cfg_db_auto_create": "Create missing tables automatically (the database itself must already exist)",
 	"cfg_spider": "Port and address monitored by the spider process",
 	"cfg_rpc_channels": "RPC channels for sending message notifications",
 	"cfg_rpc_name": "Name of the RPC channel",

@@ -74,14 +74,14 @@ func newDevRuntimeServer(root *Root, args *dev.CmdArgs, allowSetup bool, parse B
 	process.root() // one Root for every stage of the server (a nil root gets a private one)
 	fallback := config.NewSpecWithDirs(nil, process.Load.DataDir, os.Getenv("BanStratDir"))
 	process.Load.Configs = configPathsForSnapshot(fallback, args.Configs)
-	setup := func(snapshot *config.Spec, session *explicitEntrySession) (*dev.DevServer, func(), error) {
+	setup := func(snapshot *config.Spec, session *explicitEntrySession, reason string) (*dev.DevServer, func(), error) {
 		if allowSetup {
-			return newSetupDevWebServer(process, snapshot, session)
+			return newSetupDevWebServer(process, snapshot, session, reason)
 		}
 		if session != nil {
 			session.close()
 		}
-		return nil, nil, errors.New("MCP research runtime is unavailable")
+		return nil, nil, errors.New("MCP research runtime is unavailable: " + reason)
 	}
 	spec, err := process.loadSpec()
 	if err == nil {
@@ -90,7 +90,7 @@ func newDevRuntimeServer(root *Root, args *dev.CmdArgs, allowSetup bool, parse B
 	if err != nil {
 		warnSetupOnly("configuration is invalid", err)
 		if !allowSetup {
-			return nil, nil, errors.New("MCP research configuration is invalid")
+			return nil, nil, errors.New("MCP research configuration is invalid: " + setupReason(err))
 		}
 		if len(process.Load.Configs) == 0 && process.Load.ConfigData == "" {
 			_, baseErr := os.Stat(filepath.Join(fallback.DataDir(), "config.yml"))
@@ -99,7 +99,7 @@ func newDevRuntimeServer(root *Root, args *dev.CmdArgs, allowSetup bool, parse B
 				fallback = config.NewSpecWithDirs(&config.Config{}, fallback.DataDir(), fallback.StrategyDir())
 			}
 		}
-		return newSetupDevWebServer(process, fallback, nil)
+		return newSetupDevWebServer(process, fallback, nil, setupReason(err))
 	}
 	session, snapshot, err := openExplicitEntrySessionFromSpec(process, spec)
 	if err != nil {
@@ -108,7 +108,7 @@ func newDevRuntimeServer(root *Root, args *dev.CmdArgs, allowSetup bool, parse B
 		if snapshotErr != nil {
 			snapshot = config.NewSpecWithDirs(spec.View(), fallback.DataDir(), fallback.StrategyDir(), spec.Location())
 		}
-		return setup(snapshot, nil)
+		return setup(snapshot, nil, setupReason(err))
 	}
 	if args.StrategyDir != "" {
 		snapshot = config.NewSpecWithDirs(snapshot.View(), snapshot.DataDir(), args.StrategyDir, snapshot.Location())
@@ -134,7 +134,7 @@ func newDevRuntimeServer(root *Root, args *dev.CmdArgs, allowSetup bool, parse B
 	}
 	if err != nil {
 		warnSetupOnly("runtime could not start", err)
-		return setup(snapshot, session)
+		return setup(snapshot, session, setupReason(err))
 	}
 	// the instrument master of the venues is loaded by the runtime's start-up sync (newRuntime)
 	exchangeFor := dataspider.SpiderExchangeFactory(func(name, market string) (banexg.Venue, *errs.Error) {
@@ -178,7 +178,7 @@ func warnSetupOnly(reason string, err error) {
 	fmt.Fprintf(os.Stderr, "WARN web: %s, starting in setup-only mode (only the setup pages work, other /api/dev routes return 404): %s\n", reason, cause)
 }
 
-func newSetupDevWebServer(process Process, snapshot *config.Spec, session *explicitEntrySession) (*dev.DevServer, func(), error) {
+func newSetupDevWebServer(process Process, snapshot *config.Spec, session *explicitEntrySession, reason string) (*dev.DevServer, func(), error) {
 	env := &rtenv.Env{Config: snapshot}
 	var cleanup func()
 	if session != nil {
@@ -192,7 +192,7 @@ func newSetupDevWebServer(process Process, snapshot *config.Spec, session *expli
 		}
 		return nil, nil, err
 	}
-	server, err := dev.NewDevServer(dev.DevDeps{Data: deps, ConfigPaths: process.Load.Configs, SetupOnly: true, SetupArgs: &process.Load, Scripts: process.Root.Scripts(), RequestEnv: process.RequestEnv})
+	server, err := dev.NewDevServer(dev.DevDeps{Data: deps, ConfigPaths: process.Load.Configs, SetupOnly: true, SetupReason: reason, SetupArgs: &process.Load, Scripts: process.Root.Scripts(), RequestEnv: process.RequestEnv})
 	if err != nil {
 		if cleanup != nil {
 			cleanup()

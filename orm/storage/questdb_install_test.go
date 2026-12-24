@@ -177,13 +177,13 @@ func TestInspectBackend(t *testing.T) {
 	}
 	t.Run("explicit questdb not installed", func(t *testing.T) {
 		r := InspectBackend(&config.DatabaseConfig{Url: url("127.0.0.1", port), DbType: "questdb"}, dataDir)
-		if r.Backend != "questdb" || r.Source != BackendSourceExplicit || !r.Local || !r.NeedsInstall || !codes(r)[IssueStorageBackendMissing] || codes(r)[IssueDbTypeUnset] {
+		if r.Backend != "questdb" || r.Source != BackendSourceExplicit || !r.Local || !r.NeedsInstall || !codes(r)[IssueStorageBackendMissing] || codes(r)["db_type_unset"] {
 			t.Fatalf("report = %+v", r)
 		}
 	})
 	t.Run("unset db_type on 8812 resolves to questdb by port", func(t *testing.T) {
 		r := InspectBackend(&config.DatabaseConfig{Url: url("127.0.0.1", 8812)}, dataDir)
-		if r.Backend != "questdb" || r.Source != BackendSourcePort || !codes(r)[IssueDbTypeUnset] {
+		if r.Backend != "questdb" || r.Source != BackendSourcePort || codes(r)["db_type_unset"] {
 			t.Fatalf("report = %+v", r)
 		}
 	})

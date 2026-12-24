@@ -19,7 +19,7 @@ const mcpDiffLines = 300
 
 // SetupService is the workspace configuration service over this server's data directory and runtime.
 func (s *Handlers) SetupService() *setup.Service {
-	deps := setup.Deps{DataDir: s.DataDir, ConfigPaths: s.ConfigPaths, Args: s.SetupArgs, SetupOnly: s.SetupOnly,
+	deps := setup.Deps{DataDir: s.DataDir, ConfigPaths: s.ConfigPaths, Args: s.SetupArgs, SetupOnly: s.SetupOnly, SetupReason: s.SetupReason,
 		PubDBPath: s.PubDBPath, SQLite: s.SqliteRegistry}
 	deps.UseRuntime(s.Data)
 	return setup.New(deps)
@@ -38,7 +38,7 @@ func (s *Handlers) SetupOps() []op.Op {
 			}),
 		devapi.WsBind(svc, routeMeta("get_setup_mode", "/setup/mode", "Report whether the server runs in setup-only mode", op.Read, true),
 			func(_ context.Context, svc *setup.Service, _ struct{}) (setup.ModeOut, error) {
-				return setup.ModeOut{SetupOnly: svc.Mode()}, nil
+				return setup.ModeOut{SetupOnly: svc.Mode(), SetupReason: svc.SetupReason}, nil
 			}),
 		devapi.WsBind(svc, routeMeta("get_setup_config", "/setup/config", "Read the structured workspace settings (database, markets, account, backtest defaults) with secrets masked and where each value comes from. Use it before proposing configuration changes", op.Read, false),
 			func(_ context.Context, svc *setup.Service, in setup.ConfigIn) (*setup.ConfigOut, error) {

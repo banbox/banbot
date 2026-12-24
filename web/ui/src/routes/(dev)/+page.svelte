@@ -130,7 +130,11 @@
 
 	{#if status?.setupOnly}
 		<p class="alert alert-info alert-soft text-sm" role="status">
-			<Icon name="info" class="size-4" />{m.onboarding_setup_only()}
+			<Icon name="info" class="size-4" />
+			<span>
+				{m.onboarding_setup_only()}
+				{#if status.setupReason}<span class="block break-words font-medium">{status.setupReason}</span>{/if}
+			</span>
 		</p>
 	{/if}
 

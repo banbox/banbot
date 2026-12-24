@@ -5,6 +5,7 @@ type Task = { kind: TaskKind; id: string };
 type Status = Record<(typeof checkNames)[number], CheckState> & {
 	workspace: string;
 	setupOnly: boolean;
+	setupReason?: string;
 	latestBacktest?: Task;
 };
 type Request = (path: string, query?: Record<string, string>) => Promise<unknown>;
@@ -49,6 +50,7 @@ export function readOnboardingStatus(response: unknown): Status | undefined {
 	return {
 		workspace: data.workspace_id,
 		setupOnly: data.setup_only === true,
+		setupReason: typeof data.setup_reason === 'string' ? data.setup_reason : undefined,
 		data_dir: data.data_dir as CheckState,
 		database: data.database as CheckState,
 		market_data: data.market_data as CheckState,

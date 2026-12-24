@@ -31,7 +31,6 @@ const (
 
 // Issue codes of InspectBackend.
 const (
-	IssueDbTypeUnset           = "db_type_unset"
 	IssueStorageBackendMissing = "storage_backend_missing"
 	IssueStorageBackendAssumed = "db_type_ambiguous"
 	IssueStorageURLInvalid     = "database_url_invalid"
@@ -130,9 +129,8 @@ func inspectURL(dbCfg *config.DatabaseConfig, dataDir string) *BackendReport {
 	case strings.TrimSpace(dbCfg.DbType) != "":
 		rep.Source = BackendSourceExplicit
 	case known:
+		// a default port names its backend: nothing to warn about
 		rep.Source = BackendSourcePort
-		rep.Problems = append(rep.Problems, BackendProblem{IssueDbTypeUnset, "database.db_type",
-			fmt.Sprintf("database.db_type is not set: the backend is taken from port %d (%s); set db_type explicitly", port, rep.Backend)})
 	default:
 		rep.Source = BackendSourceAssumed
 		rep.Problems = append(rep.Problems, BackendProblem{IssueStorageBackendAssumed, "database.db_type",

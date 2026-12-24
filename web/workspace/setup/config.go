@@ -399,7 +399,7 @@ func (s *Service) response(draft *Draft, account, market string) *ConfigOut {
 		}
 		field.Running = runningValue(running, field.Key, account, market)
 	}
-	return &ConfigOut{Fields: fields, Digest: draft.digest, SetupOnly: s.SetupOnly}
+	return &ConfigOut{Fields: fields, Digest: draft.digest, SetupOnly: s.SetupOnly, SetupReason: s.SetupReason}
 }
 
 func runningValue(cfg *config.Config, key, account, market string) any {
@@ -603,6 +603,8 @@ type Deps struct {
 	Args *config.LoadOptions
 	// SetupOnly marks a server started without a usable configuration.
 	SetupOnly bool
+	// SetupReason says why it could not start fully (setup-only servers).
+	SetupReason string
 	// Storage is the running database; nil when none is open (setup-only servers).
 	Storage *storage.Storage
 	// PubDBPath is the path of the shared task database.
@@ -624,6 +626,8 @@ type ConfigOut struct {
 	Fields    []Field `json:"fields"`
 	Digest    string  `json:"digest"`
 	SetupOnly bool    `json:"setup_only"`
+	// SetupReason says why a setup-only server could not start fully.
+	SetupReason string `json:"setup_reason,omitempty"`
 }
 
 // Mode reports whether the server runs in setup-only mode.

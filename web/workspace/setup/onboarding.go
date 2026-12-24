@@ -38,6 +38,8 @@ type OnboardingStatus struct {
 	Strategy    OnboardingState `json:"strategy"`
 	Backtest    OnboardingState `json:"backtest"`
 	SetupOnly   bool            `json:"setup_only,omitempty"`
+	// SetupReason says why a setup-only server could not start fully.
+	SetupReason string `json:"setup_reason,omitempty"`
 	// Markets are the configured markets (label, profile, data venue, trading venue, venue market type).
 	Markets          []core.MarketRef `json:"markets,omitempty"`
 	LatestBacktestID int64            `json:"latest_backtest_id,omitempty"`
@@ -65,7 +67,7 @@ func (s *Service) Onboarding(ctx context.Context) OnboardingStatus {
 	dir := s.DataDir()
 	workspace := sha256.Sum256([]byte(filepath.Clean(dir)))
 	status := OnboardingStatus{
-		Code: 200, WorkspaceID: hex.EncodeToString(workspace[:]), SetupOnly: s.SetupOnly,
+		Code: 200, WorkspaceID: hex.EncodeToString(workspace[:]), SetupOnly: s.SetupOnly, SetupReason: s.SetupReason,
 		DataDir: OnboardingMissing, Database: OnboardingError, MarketData: OnboardingBlocked,
 		Strategy: OnboardingMissing, Backtest: OnboardingBlocked,
 	}
