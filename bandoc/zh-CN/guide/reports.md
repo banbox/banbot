@@ -209,7 +209,7 @@ pairs: [BTC/USDT, AAPL.US, 600519.SH]
 | `run_card.json` | 本次运行用了什么、假设了什么、结果有多敏感，见[运行卡](#run_card) |
 | `advice.json` | 仅 `ai_advice.mode: replay`：录制的来源与覆盖、放行/缩小/拒绝计数，见 [AI 建议](./ai_advice.md#replay_report) |
 | `assets.html`、`enters.html` | 资产曲线与入场分布图 |
-| `config.yml` | 本次回测的配置，不含凭据与 `llm_models` 的 `base_url` |
+| `config.yml` | 本次回测的配置，已删除凭据字段与 `llm_models` 的 `base_url` |
 | `out.log` | 运行日志与文本报告 |
 
 时区：`assets.html` 与 `detail.json` 的 `plots.labels` 是 UTC；`orders.csv`、按日期的分组和 `enters.html` 使用本次运行的 `display_timezone`（未配置时为服务器时区）。Web 回测详情与对比页把图表时间换算到浏览器时区偏好（不改动文件），日期分组仍按运行时区，两者不同时页面会注明。
@@ -238,12 +238,12 @@ pairs: [BTC/USDT, AAPL.US, 600519.SH]
 
 ## 运行卡 {#run_card}
 
-时序回测在写完结果文件后生成 `run_card.json`（`schema_version` 为 1）。回测详情页展示它，报告详情接口和 MCP 工具 `get_backtest_summary` 以 `run_card` 返回。其中不含时钟时间、路径和耗时，相同输入的两次运行字节一致。生成运行卡只读取运行结果，订单和指标不受影响。因子与混合回测、以及没有运行卡功能时生成的报告，没有运行卡。
+时序回测在写完结果文件后生成 `run_card.json`（`schema_version` 为 1）。回测详情页展示它，报告详情接口和 MCP 工具 `get_backtest_summary` 以 `run_card` 返回。其中不含时钟时间、路径和耗时，两次运行的运行卡可以逐字节比较；K 线发生变化或策略本身不确定时会不同。生成运行卡只读取运行结果，订单和指标不受影响。因子与混合回测、以及没有该文件的报告，没有运行卡。
 
 | 字段 | 内容 |
 | --- | --- |
 | `engine` | banbot 版本与回测能力级别 |
-| `strategy_source` | 随报告保存的策略源码副本（`strat_*`）中 `.go` 文件的 SHA-256；没有快照（未配置 `BanStratDir`）时给出 `reason` |
+| `strategy_source` | 随报告保存的策略源码副本（`strat_*`）中 `.go` 文件的 SHA-256；快照缺失（如未配置 `BanStratDir`）或不完整时给出 `reason` |
 | `config_hash` | 脱敏 `config.yml` 的 SHA-256 |
 | `data` | 运行区间，以及运行结束时分配给策略或有订单的品种集合哈希。**不对 K 线数值做哈希** |
 | `assumptions` | 杠杆、已记手续费及其占成交额比例、滑点、退市惩罚、下单延迟、资金费（记账方式、APR、净支出）、K 线内规则、`bt_compat` |
@@ -253,7 +253,7 @@ pairs: [BTC/USDT, AAPL.US, 600519.SH]
 | `no_data` | 仅当没有处理任何 K 线时出现：处理条数 0、区间、配置的品种与周期、说明与下一步；此时 `metrics` 不代表结果 |
 | `robustness` | 见下 |
 
-金额为基础货币。给不出的数字会省略并附 `reason`，不会写成 0。
+金额为基础货币。稳健性中给不出的项目会省略并附 `reason`，而不是写成 0。
 
 | 项目 | 定义 | 省略条件 |
 | --- | --- | --- |

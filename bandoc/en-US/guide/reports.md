@@ -209,7 +209,7 @@ The result directory of a time-series backtest contains:
 | `run_card.json` | What the run used, what it assumed and how sensitive the result is, see [run card](#run_card) |
 | `advice.json` | Only with `ai_advice.mode: replay`: source and coverage of the recording, entries passed, shrunk and refused, see [AI advice](./ai_advice.md#replay_report) |
 | `assets.html`, `enters.html` | Asset curve and entry distribution charts |
-| `config.yml` | Configuration of the run without credentials and without the `base_url` of `llm_models` |
+| `config.yml` | Configuration of the run, with credential fields and the `base_url` of `llm_models` removed |
 | `out.log` | Run log and text report |
 
 Timezones: `assets.html` and `plots.labels` of `detail.json` are UTC; `orders.csv`, date groups and `enters.html` use the run's `display_timezone` (the server timezone when unset). The backtest detail and comparison pages convert chart times to your browser timezone preference without changing the files; date groups stay in the run timezone, which the page names when the two differ.
@@ -238,12 +238,12 @@ Factor and mixed backtests use their own NAV and ledger artifacts, see the [fact
 
 ## Run card {#run_card}
 
-A time-series backtest writes `run_card.json` (`schema_version` 1) after its result files. The backtest detail page shows it, and the report detail API and the MCP tool `get_backtest_summary` return it as `run_card`. It contains no clock time, path or duration, so two runs of the same inputs give identical bytes. It only reads the run: orders and metrics are the same with or without it. Factor and mixed backtests, and reports made before the card existed, have none.
+A time-series backtest writes `run_card.json` (`schema_version` 1) after its result files. The backtest detail page shows it, and the report detail API and the MCP tool `get_backtest_summary` return it as `run_card`. It contains no clock time, path or duration, so the cards of two runs can be compared byte for byte; changed bars or a non-deterministic strategy make them differ. It only reads the run: orders and metrics are the same with or without it. Factor and mixed backtests, and reports without the file, have none.
 
 | Field | Content |
 | --- | --- |
 | `engine` | banbot version and backtest capability level |
-| `strategy_source` | SHA-256 over the `.go` files of the strategy source copies (`strat_*`) saved with the report, or `reason` when there is no snapshot (`BanStratDir` unset) |
+| `strategy_source` | SHA-256 over the `.go` files of the strategy source copies (`strat_*`) saved with the report, or `reason` when the snapshot is missing (for example `BanStratDir` unset) or incomplete |
 | `config_hash` | SHA-256 of the desensitized `config.yml` |
 | `data` | Run window and a hash of the symbols assigned to strategies at the end of the run or having orders. **Bar values are not hashed** |
 | `assumptions` | Leverage, booked fees and their rate on traded value, slippage, delist penalty, order latency, funding (how it was booked, APR, net paid), intrabar rule, `bt_compat` |
@@ -253,7 +253,7 @@ A time-series backtest writes `run_card.json` (`schema_version` 1) after its res
 | `no_data` | Present only when no candle was processed: the count (0), the period, the configured pairs and timeframes, an explanation and the next step; `metrics` are then not a result |
 | `robustness` | Below |
 
-Amounts are in the base currency. A figure that cannot be given is omitted and carries a `reason`; it is never written as 0.
+Amounts are in the base currency. A robustness figure that cannot be given is left out and carries a `reason` instead of a 0.
 
 | Figure | Definition | Omitted when |
 | --- | --- | --- |
