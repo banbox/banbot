@@ -1,4 +1,5 @@
-package model
+// Package llm builds chat models and runs structured (JSON Schema) calls from llm_models entries.
+package llm
 
 import (
 	"context"
@@ -20,7 +21,10 @@ type ModelNamesProvider interface {
 }
 
 func createChatModelFromConfig(cfg *config.LLMModelConfig) (model.ToolCallingChatModel, error) {
-	if cfg.APIType == "glm-plan" {
+	if cfg.APIType == apiAnthropic {
+		return nil, fmt.Errorf("api_type %q does not support chat models (assistant, inspect summary) yet; use an openai or glm-plan entry for them", apiAnthropic)
+	}
+	if cfg.APIType == apiGLMPlan {
 		glm := NewGLMChatModel(cfg.APIKey, cfg.BaseURL, cfg.Name)
 		if len(cfg.Payload) > 0 {
 			glm.payload = cfg.Payload

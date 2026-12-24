@@ -20,4 +20,20 @@ bot tool data-server --config strategy.yml
 
 配置位于 `llm_models`，支持配置继承、环境变量替换、超时与并发限制，完整字段见[配置](../guide/configuration.md)。模型由 Web 浏览器助手（`web/agent`）和 `inspect` 命令使用，按配置键排序取第一项有效配置。
 
+`api_type` 可选 `openai`（默认，任意 OpenAI 兼容端点）、`glm-plan`，或 `anthropic`（Claude 原生 API）：
+
+```yaml
+llm_models:
+  claude:
+    api_type: anthropic
+    name: your-claude-model-id
+    api_key: ${ANTHROPIC_API_KEY}
+    price_in: 2          # 每百万 token 的美元单价，可选
+    price_out: 10
+    price_cache_read: 0.1
+    knowledge_cutoff: "2026-01-31"
+```
+
+`anthropic` 条目只用于一次性的结构化（JSON Schema）调用，浏览器助手和 `inspect` 不能使用它，因此助手所用条目的键应排在 Claude 条目之前。`price_in` 与 `price_out` 都设置后才能估算调用费用。
+
 普通回测和实盘入口不会自动调用 LLM；仅添加配置不会让策略自动获得预测或交易信号。外部请求存在耗时和失败，应由调用方决定超时、重试及如何将结果传回策略；不要假定回测重跑会从外部模型得到相同结果。

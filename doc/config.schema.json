@@ -2007,7 +2007,7 @@
               "string",
               "null"
             ],
-            "description": "openai (default, any OpenAI-compatible endpoint) or glm-plan (GLM coding plan client)."
+            "description": "openai (default, any OpenAI-compatible endpoint), glm-plan (GLM coding plan client) or anthropic (native Claude Messages API; structured calls only, not the Web assistant)."
           },
           "base_url": {
             "type": [
@@ -2026,6 +2026,13 @@
           "extend": {
             "description": "Entry name or list of entry names to inherit from; non-zero fields of this entry override the parents, payload maps are merged."
           },
+          "knowledge_cutoff": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Training data cutoff of the model, YYYY-MM-DD."
+          },
           "name": {
             "type": [
               "string",
@@ -2040,6 +2047,27 @@
             ],
             "description": "Extra fields merged into every request body (OpenAI extra fields, or the GLM payload)."
           },
+          "price_cache_read": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "description": "USD per million cached input tokens; unset = price_in."
+          },
+          "price_in": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "description": "USD per million input tokens; used to estimate call cost. Cost is unknown unless price_in and price_out are both set."
+          },
+          "price_out": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "description": "USD per million output tokens."
+          },
           "temperature": {
             "type": [
               "number",
@@ -2052,7 +2080,7 @@
               "integer",
               "null"
             ],
-            "description": "Web assistant request timeout in seconds; it can only shorten the built-in 90 s, 0 keeps 90 s."
+            "description": "Request timeout in seconds. The Web assistant can only shorten its built-in 90 s; structured calls use the value as is, 0 = 90 s."
           }
         },
         "additionalProperties": false

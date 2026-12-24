@@ -1,6 +1,6 @@
 # 08 应用编排与接口模块：entry / opt / web / notify/channel
 
-> 本文描述 entry/opt/web/notify/channel（含 `web/agent/model`）的当前实现。
+> 本文描述 entry/opt/web/notify/channel（含模型访问包 `llm`）的当前实现。
 
 ## 1. 定位与职责
 
@@ -9,10 +9,10 @@
 | `cli` | 命令行前端。`cli.App`（`NewApp`）拥有命令注册表（`AddGroup`/`AddCommand`/`AddCommandFactory`）与进程根 `entry.Root`；包级 `RunCmd`/`Execute`/`ExecuteContext`/`NewRootCommand` 各用一个新 App，没有包级注册表或默认 Process。每个命令组一个子包（`cli/data`、`cli/kline`、`cli/series`、`cli/tick`、`cli/instrument`、`cli/tool`、`cli/live`、`cli/opt`、`cli/research`、`cli/mcp`），命令各自定义 `Options` 结构（`Bind(*pflag.FlagSet)`、`Validate()`），公共 flag 组与 JSON/错误输出在 `cli/cmdkit`。`cli` 位于 `entry` 之上：`cli` 导入 `entry`，`entry` 与 `web` 不得导入 `cli`（`internal/archtest` 的 `sidewaysForbidden`，由 `TestLayerRules` 检查）。`main.go` 只调用 `cli.RunCmd()`。 |
 | `entry` | 组合根：显式会话装配（`explicitEntrySession` 持有 Process/Runtime/存储/交易所）、按 `run_policy.engine` 把请求分派到时序或因子路径、Hub 守护进程、因子与混合策略的回测/实盘装配。对外接收类型化的 `Process`/`RunOptions` 与各工具的请求结构；不读 flag，也没有全局参数结构。 |
 | `opt` | 回测引擎 `BackTest` / `BackTestLite`、超参优化（bayes / goptuna 系列 / grid）、滚动优化（bt-opt）、回测报告 `BTResult`、工具（订单对比、bt-factor、由订单重建报告、回放）；子包 `opt/search`（采样器与选择器注册表）、`opt/metrics`（纯指标）、`opt/report`（输出写入器）、`opt/tools`（资产曲线合并、结果压缩）、`opt/repro`（确定性结果比对）。 |
-| `web` | `web/base` 共享 API（K 线、CSV、指标、WebSocket、HTTP 守卫）；`web/wshub` 泛型 WebSocket Hub；`web/op` 操作层与 OpenAPI；`web/mcp` MCP 注册表与传输；`web/dev/{common,data,editor,backtest,research,tasks,deploy}` 开发 Web UI（领域包共享 `common.Core`）；`web/live/{common,access,safeguard,portfolio,orders,dashboard,gwlink}` 实盘 API（JWT、账户/订单/收益/配置接口）；`web/workspace/*` 与传输无关的工作区业务包；`web/approval` 实盘审批；`web/agent`（含 `model`）浏览器助手；`web/scriptmcp` 脚本 MCP 工具；`web/inspect` 巡检；`web/connect` 开发端与实盘端共用的配对与 API 密钥服务；`web/credential` 凭据生成；`web/opgen` 由操作层生成前端 TypeScript 类型的命令；`web/ui` 前端静态资源下载与服务。 |
+| `web` | `web/base` 共享 API（K 线、CSV、指标、WebSocket、HTTP 守卫）；`web/wshub` 泛型 WebSocket Hub；`web/op` 操作层与 OpenAPI；`web/mcp` MCP 注册表与传输；`web/dev/{common,data,editor,backtest,research,tasks,deploy}` 开发 Web UI（领域包共享 `common.Core`）；`web/live/{common,access,safeguard,portfolio,orders,dashboard,gwlink}` 实盘 API（JWT、账户/订单/收益/配置接口）；`web/workspace/*` 与传输无关的工作区业务包；`web/approval` 实盘审批；`web/agent` 浏览器助手（模型经 `llm`）；`web/scriptmcp` 脚本 MCP 工具；`web/inspect` 巡检；`web/connect` 开发端与实盘端共用的配对与 API 密钥服务；`web/credential` 凭据生成；`web/opgen` 由操作层生成前端 TypeScript 类型的命令；`web/ui` 前端静态资源下载与服务。 |
 | `notify/channel` | 通知会话（包名 `channel`；`Session` 实现 `notify.Notifier`）、渠道注册表、Webhook 渠道（企业微信、通用 Webhook）、Email（发件实现 `notify/mail` 见 [01](01_foundation.md)）、Telegram（通知 + 远程命令）、异常日志通知。 |
 | `notify` | 叶子端口包：`Notifier`、`Message`、消息类型常量与 bot 命令端口（订单、钱包、脚本）、`SignalOrderMsg`；biz 只依赖它，不导入 `notify/channel`。 |
-| `web/agent/model` | OpenAI 兼容与 GLM 聊天模型客户端（`model.ToolCallingChatModel`）。模型配置类型与继承、环境变量替换位于 `config/llm_models.go`，`web/agent/model` 依赖 `config`，`config` 不依赖它。 |
+| `llm` | 模型访问：聊天模型（`model.ToolCallingChatModel`，OpenAI 兼容与 GLM）与结构化调用（Claude、OpenAI 兼容、GLM）。模型配置类型与继承、环境变量替换位于 `config/llm_models.go`，`llm` 依赖 `config`，`config` 不依赖它。 |
 
 前端 `web/ui` 使用 SvelteKit 3、Vite 8、TypeScript 6、Svelte 5、Tailwind 4、DaisyUI 5 和 klinecharts，构建要求 Node.js 22.17 或更高版本。`vite.config.ts` 配置 SvelteKit、`$lib` 别名和静态适配器，`npm run build` 将中英文页面预渲染到 `dist/`。设计约定见 `web/ui/README.md`。
 
@@ -241,7 +241,7 @@ banbot tool compare-backtests /path/to/left-run /path/to/right-run
 | `live/ops_read.go`、`live/gwlink/mounts.go`、`live/dashboard/ops_read.go` | `OpMounts`（供 opgen）；`gwlink.Link.ApiMounts` 汇总 `/api/bot` 全部操作并构建 OpenAPI 文档；`get_bot_version`、`get_risk_summary` 等在 `dashboard/ops_read.go`，`get_agent_order` 在 `orders/agent_api.go`；`common.Core.RequestPrincipal`/`AccountPrincipal` 把请求解析为 `op.Principal`。 |
 | `ui/run.go` | `ServeStaticAt(app, dataDir, lang, Options)`：检查 `uidist/version.txt` 与 `core.UIVersion` 是否一致；仅 `Options.Download`（`bot web` 且未 `--net-off`）时下载 `dist.zip`（GitHub，简体中文环境用 Gitee）并解压；`InstallAt` 是 `tool install-ui` 的显式安装。 |
 
-`web/*` 子包在本章的归属：`base`、`wshub`、`op`、`connect`、`credential`、`opgen`、`ui`、`main.go` 见上表；`dev/*` 与 `live/*` 的包布局见「开发 Web 包布局」「实盘 API 包布局」；`approval` 见「实盘审批包」；`mcp`、`mcp/pairing`、`mcp/gateway`、`scriptmcp` 见开发端 MCP 与「独立只读 MCP 网关」；`agent` 与 `agent/model` 见「浏览器助手」与 2.5；`inspect` 见 4.7「只读定时巡检」；`workspace/*` 见 4.7 的工作区包说明。
+`web/*` 子包在本章的归属：`base`、`wshub`、`op`、`connect`、`credential`、`opgen`、`ui`、`main.go` 见上表；`dev/*` 与 `live/*` 的包布局见「开发 Web 包布局」「实盘 API 包布局」；`approval` 见「实盘审批包」；`mcp`、`mcp/pairing`、`mcp/gateway`、`scriptmcp` 见开发端 MCP 与「独立只读 MCP 网关」；`agent` 见「浏览器助手」（模型访问包 `llm` 见 2.5）；`inspect` 见 4.7「只读定时巡检」；`workspace/*` 见 4.7 的工作区包说明。
 
 **守卫测试与体积上限**。`internal/archtest/web_size_test.go` 的 `TestWebAdapterPackagesStaySmall` 限定 `web/dev` 全树非测试代码不超过 5000 行、其中每个包不超过 1000 行，`web/live` 每个包（含根包）不超过 3000 行。开发端守卫由 `web/dev/route_audit_test.go` 的 `TestDevRoutesRequireAuthenticationAndSameOriginWrites`、`TestDevRoutesRefuseNonLoopbackAuthorityWithoutPassword` 与 `web/dev/csrf_test.go` 的 `TestDevHTTPRejectsCrossOriginWrites`、`TestDevHTTPPasswordModeSendsNoWildcardCORS` 覆盖。
 
@@ -350,13 +350,27 @@ banbot tool compare-backtests /path/to/left-run /path/to/right-run
 
 端口接口与消息类型在 `notify/`（`notify.go`、`ports.go`、`signal.go`）；SMTP 发件人在 `notify/mail`（01 章）。
 
-### 2.5 web/agent/model
+### 2.5 llm
+
+模型访问包（L1，只依赖 `config` 与 `internal/goroutine`）：聊天模型与一次性结构化调用。
 
 | 文件 | 作用 |
 | --- | --- |
-| `model.go` | `ModelConfigProvider`/`ModelNamesProvider` 接口、`createChatModelFromConfig`（`api_type` 为 `glm-plan` 时用 GLM 实现，否则用 OpenAI 兼容实现）。无进程级缓存，调用方自行持有模型实例。 |
-| `glm.go` | 智谱 GLM 的 `model.ToolCallingChatModel` 实现，流式接口传递工具调用增量及工具消息。 |
-| `tool_model.go` | `NewToolCallingChatModel`：`web/agent` 与 `cli/tool/inspect.go` 通过此入口创建 GLM 或 OpenAI 兼容模型。测试 `model_dependency_test.go` 的 `TestChatModelDependencyCompatibility` 用本地 HTTP 服务校验两种实现的请求契约。 |
+| `model.go`、`tool_model.go` | `ModelConfigProvider`/`ModelNamesProvider` 接口与 `NewToolCallingChatModel`（`web/agent`、`cli/tool/inspect.go` 使用）：`api_type` 为 `glm-plan` 时用 GLM 实现，`anthropic` 返回不支持错误，其它值用 OpenAI 兼容实现。无进程级缓存，调用方自行持有模型实例。 |
+| `glm.go` | 智谱 GLM 的 `model.ToolCallingChatModel` 实现，流式与非流式接口都传递工具调用及工具消息。 |
+| `structured.go` | `StructuredRequest`/`StructuredReply`/`StructuredCaller`、`NewStructuredCaller` 与共用的 JSON HTTP 客户端。 |
+| `anthropic.go`、`openai.go` | 结构化调用的 Claude Messages API 适配与 chat/completions 适配（OpenAI 兼容、GLM）。 |
+| `cost.go` | `CostUSD`：按条目单价估算一次回复的费用。 |
+
+**结构化调用**：一次非流式请求，不重试、不带工具、不发采样参数（条目的 `temperature` 只作用于聊天模型）。`Schema` 须为对象根且 `additionalProperties: false`；OpenAI strict 模式还要求全部属性列入 `required`。`Text` 是模型原文，解码与校验由调用方完成。条目的 `payload` 并入请求体；`glm-plan` 与 OpenAI 兼容端点下除模型、消息、输出格式、工具与输出上限外的键原样透传。
+
+| `api_type` | 端点与输出约束 | 输出上限字段 |
+| --- | --- | --- |
+| `anthropic` | `POST {base_url 或 https://api.anthropic.com}/v1/messages`，`anthropic-version: 2026-10-21`，`output_config.format` 为 `json_schema`。发送前从 schema 删去接口拒绝的数值界限与数组长度约束。`payload` 不能覆盖核心字段、工具与采样参数，`payload.output_config` 的其它键（如 `effort`）与 `format` 合并。 | `max_tokens`（未给时 4096） |
+| `glm-plan` | GLM chat/completions，`response_format: json_object`，schema 写入系统提示。 | `max_tokens` |
+| 其它 | `{base_url 或 https://api.openai.com/v1}/chat/completions`，`response_format: json_schema`、`strict: true`。 | `max_completion_tokens`（`payload` 含 `max_tokens` 时改用该键） |
+
+`StopReason` 归一为 `stop`、`length`（含上下文窗口耗尽）、`refusal`（含内容过滤），其它提供方取值原样返回；拒答与 `schema_enforcement_failed` 时 `Text` 为空。`InTokens` 是全部输入 token（含缓存部分 `CacheReadTokens`）；提供方未给用量时 `UsageKnown=false`。`CostUSD` 在缺少 `price_in`/`price_out` 或用量未知时返回 `known=false`，缓存输入按 `price_cache_read`（缺省同 `price_in`）计。超时取条目 `timeout`（缺省 90 秒），响应体上限 1 MiB，不跟随重定向；错误文本含状态码与截断、脱敏后的提供方信息，不含密钥、请求 URL 与请求体。
 
 ## 3. 核心类型与接口
 
@@ -1568,7 +1582,7 @@ binance,BTC/USDT:USDT,2022-01-01,5,0.001,0.0004
 
 - `web/agent.NewServer` 按 `llm_models` 配置键排序使用第一项有效配置，并发配额取 4 与该项 `concurrency` 的较小者，请求超时取 90 秒与该项 `timeout`（秒）的较小者。
 - `extend` 继承按非零值合并；`agent_share_trading_data` 不继承，须在实际选用的模型项上显式设置。
-- `api_type: glm-plan` 走 GLM 适配器（`web/agent/model/glm.go`，流式工具调用；密钥与地址缺省时读 `ZAI_API_KEY`/`ZAI_CODING_API_KEY`/`GLM_API_KEY`、`ZAI_API_BASE_URL`）；其它值走 eino-ext 的 OpenAI 兼容适配器（`temperature`、`payload` 作为额外字段透传）。`web/agent/model/model_dependency_test.go` 守护 eino 依赖的兼容性。
+- `api_type: glm-plan` 走 GLM 适配器（`llm/glm.go`，流式工具调用；密钥与地址缺省时读 `ZAI_API_KEY`/`ZAI_CODING_API_KEY`/`GLM_API_KEY`、`ZAI_API_BASE_URL`）；`anthropic` 只支持结构化调用（§2.5），作为助手模型时调用失败；其它值走 eino-ext 的 OpenAI 兼容适配器（`temperature`、`payload` 作为额外字段透传）。`llm/model_dependency_test.go` 守护 eino 依赖的兼容性。
 - 无模型配置时，状态接口返回 `model_unconfigured` 配置引导。
 
 **对话循环**（`web/agent/agent.go`）。聊天请求体至多 128 KiB，`messages` 至多 24 条、每条至多 16 KiB 且最后一条为用户消息；`Server.run` 经 Eino 流式接口与 `web/mcp.Registry` 循环交互：把当前权限可见的 MCP 工具、页面 UI 工具和 `agent_result_page` 作为工具交给模型，单次回复至多 2048 个 token、64 KiB。单请求最多 8 轮模型调用、12 次工具调用，超出返回 `step_limit`；总超时返回 `timeout`；并发配额用尽返回 `busy`；其它失败为 `chat_failed`。SSE 事件为 `text`、`tool_call`、`tool_result`、`ui_cmd`、`status`、`error` 与 `done`。请求带 `share_trading_data` 且与服务端设定不一致时返回 409 `sharing_policy_changed`。
@@ -1716,7 +1730,7 @@ binance,BTC/USDT:USDT,2022-01-01,5,0.001,0.0004
 | `BANBOT_BACKTEST_EXECUTOR` | `entry/inprocess_backtest.go`（`BacktestExecutorEnv`） | 值为 `inprocess` 或 `in-process` 时工作区回测在开发服务进程内执行；默认子进程，见 §4.6。 |
 | `BANBOT_INSPECT_RESULTS_DIR` | `web/live/dashboard/inspect_api.go`（`InspectResultsEnv`） | 只读定时巡检的结果目录，见 §4.7「只读定时巡检」。 |
 | `BANBOT_MCP_HOME`、`BANBOT_CONNECT_URL`、`CODEX_HOME` | `cli/mcp/mcp_connect.go`、`mcp_install.go`、`mcp_skills.go` | `mcp connect` 的本地状态目录、配对服务地址默认值（`--from`），以及 Codex 客户端配置/技能目录的位置。 |
-| `ZAI_API_BASE_URL` | `web/agent/model/glm.go` | `glm-plan` 模型未配置 `base_url` 时的接口地址。 |
+| `ZAI_API_BASE_URL` | `llm/glm.go` | `glm-plan` 模型未配置 `base_url` 时的接口地址。 |
 | `GOPROXY` | `web/workspace/editor/build.go` | 未设置且连不上 `google.com:443` 时，开发端构建改用 `https://goproxy.cn,direct`。 |
 | `DISPLAY`、`WAYLAND_DISPLAY` | `web/base/httpguard.go` | 判断是否有桌面会话（`web --open`）。 |
 | 配置指名的变量 | `api_server.turnstile.secret_env`、巡检与网关配置的 `token_env`、配置文本中的 `${VAR}` | 变量名由配置给出；`${VAR}` 的展开策略见 [01 §1.1](01_foundation.md)。 |
@@ -1739,7 +1753,7 @@ binance,BTC/USDT:USDT,2022-01-01,5,0.001,0.0004
 - `web/dev`：不直接导入 `entry`、`opt`、`orm/ormu`。研究逻辑在 `web/workspace/*`，任务表与报告经 `web/workspace/task`、`web/workspace/report`、`web/workspace/task/sched`（后者导入 `opt`、`orm/ormu`）访问；回测默认以子进程方式运行，可选的进程内执行器由 `entry` 经 `DevDeps.BacktestExecutor` 注入。`data`（`RuntimeDeps`）、`config`、`script`、`research` 由 `web/dev` 直接导入。
 - `web/live`：入口包导入 `biz`、`config`、`data/spider`、`web/approval`、`web/base`、`web/mcp`、`web/op`、`web/wshub` 和五个领域子包；领域子包按需导入 `biz.RuntimeDeps`、`strat`、`strat/engine`、`orm/ormo`、`execution/account`、`exg/market`/`exg/venue`（下载交易记录与交易所读取）和 `web/base`（K 线与 WebSocket 复用）。
 - `notify/channel`：`config`、`notify`、`pkg/banio`（仪表盘 ClientIO）、`btime` 等；不依赖 `biz`，订单/钱包/脚本经 `notify` 端口由 `runtime` 装配注入。
-- `web/agent/model`：只依赖 `config`（`config.LLMModelConfig`）与 `internal/goroutine`；仅 `web/agent` 与 `cli/tool/inspect.go` 导入，`config` 不依赖它。
+- `llm`：只依赖 `config`（`config.LLMModelConfig`）与 `internal/goroutine`；由 `web/agent` 与 `cli/tool/inspect.go` 导入，`config` 不依赖它。
 - 进程级状态与静态注册表均基于 `internal/registry`（重复注册报错，`MustRegister` 用于 init，需要时 `Unregister`；`TestGlobals` 把它视为唯一合规的扩展点状态）：`notify/channel` 的渠道注册表（`RegisterChannel`）与 webhook 客户端、企业微信凭据缓存（`GetOrCreate`）、`opt` 的 `RegisterPairPicker`/`RegisterFactor` 注册表、`opt/search` 的采样器（`RegisterSampler`）与选择器（`Pickers`）、`entry` 的引擎注册表（`RegisterEngine`）与 `factorLiveBindings`。命令组与命令属于 `cli.App`（`AddGroup`/`AddCommand`/`AddCommandFactory`）；熔断开关、进程登记、脚本注册表（`script.SharedSet`，同一 `Root` 内按数据目录共享）属于 `entry.Root`；`entry` 的脚本主机状态（运行时依赖 `deps`、`allow_real_account`、预授权守卫及其锁）归 `scriptShared`，由 `Root` 持有。
 - 边界规范：`AGENTS.md` 要求交易所差异全部在 banexg 内处理，本模块不含交易所分支。
 
@@ -1982,7 +1996,8 @@ MCP 申请人用 `list_operations` 分页读取同一节点与账户内自己的
 - 前端 API 请求集中在 `src/lib/netio.ts`；页面路由与行为约定见 [web/ui/README.md](../../web/ui/README.md)。
 
 ### 7.9 新增 LLM 提供方
-- 在 `createChatModelFromConfig`（`web/agent/model/model.go`）按 `api_type` 分支；非 OpenAI 兼容协议参考 `glm.go` 实现 `model.ToolCallingChatModel`。
+- 聊天模型在 `createChatModelFromConfig`（`llm/model.go`）按 `api_type` 分支；非 OpenAI 兼容协议参考 `glm.go` 实现 `model.ToolCallingChatModel`。
+- 结构化调用在 `NewStructuredCaller`（`llm/structured.go`）增加分支，参考 `anthropic.go` 用 `jsonClient` 实现 `StructuredCaller`。
 
 ### 7.10 易踩坑
 - 发布版本使用 `git tag`，先修改 `core/data.go` 的 `Version`；改过 `web/ui` 时同时更新 `UIVersion`（见 §7.8）。

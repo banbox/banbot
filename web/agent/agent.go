@@ -11,7 +11,7 @@ import (
 	"slices"
 	"strings"
 
-	agentmodel "github.com/banbox/banbot/web/agent/model"
+	agentmodel "github.com/banbox/banbot/llm"
 	"github.com/banbox/banbot/web/mcp"
 	"github.com/cloudwego/eino/components/model"
 	"github.com/cloudwego/eino/schema"
