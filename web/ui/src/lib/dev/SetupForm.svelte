@@ -433,7 +433,9 @@
 		<Icon name="alert" class="size-4" />
 		<span>
 			{m.setup_only_mode()}
-			{#if config.setup_reason}<span class="block break-words font-medium">{config.setup_reason}</span>{/if}
+			{#if config.setup_reason}<span class="block break-words font-medium"
+					>{config.setup_reason}</span
+				>{/if}
 		</span>
 	</p>
 {/if}
