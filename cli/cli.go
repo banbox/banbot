@@ -108,7 +108,15 @@ func writeCommandError(w io.Writer, err error) {
 	if w == nil || err == nil {
 		return
 	}
-	_, _ = fmt.Fprintln(w, "Error:", err)
+	text := err.Error()
+	// A failure with a stable code is the operator's to fix: the call stack only hides the message.
+	// Internal errors keep theirs for bug reports.
+	if failure, _ := cmdkit.ClassifyError(err); failure.Code != "internal_error" {
+		if i := strings.Index(text, "\n  at "); i >= 0 {
+			text = text[:i]
+		}
+	}
+	_, _ = fmt.Fprintln(w, "Error:", text)
 }
 
 // Execute runs banbot with an explicit argument list. It is separated from

@@ -140,6 +140,9 @@ func Retry(mode, stage string) *RetrySuggestion {
 			tool = "submit_data_download"
 		}
 		reason := "Review the failure before submitting a replacement with a new idempotency key."
+		if mode == ModeBacktest {
+			reason = "Read the reason with search_backtest_logs (query Error), fix it, then submit with a new idempotency key."
+		}
 		switch stage {
 		case "cancelled":
 			reason = "Submit with a new idempotency key to start a replacement."

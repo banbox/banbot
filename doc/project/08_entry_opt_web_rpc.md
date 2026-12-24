@@ -49,7 +49,7 @@
 | `cli/live` | `live.go` | `trade`、`hub`（别名 `spider`）、`tool cmp-orders`、`live down-order`/`close-order`。 |
 | `cli/opt` | `opt.go` | `optimize`、`bt-opt`、`tool collect-opt/sim-bt/test-pickers/bt-result/bt-factor`；flag 组装配成 `opt.Options`。 |
 | `cli/research` | `research.go`、`expression.go`、`workflow.go`、`session_commands.go` | `factor-values`/`screen`（`session_commands.go`，`AddFactorSessionCommands` 注册；错误码 `bounds_exceeded`/`no_decision`（`error.details`：`reason`（含 `from_after_asof`，`QueryScreen` 在回放前判定 `--from` 晚于 as-of）、`from_ms`、`earliest_from_ms`、`earliest_from`、`decision_interval_ms`）/`no_screen`/`no_factor_policy`/`invalid_arguments`/`invalid_expression`，`screen` 无 `--json` 时输出文本表）、`backtest`（`ParseBacktestTask` 供 Web 工作台进程内执行器解析持久化的任务参数）、`research`（含研究工作流子命令）、`validate`/`explain`。 |
-| `cli/tool` | `runtime.go`、`version.go`、`inspect.go`、`internal.go` | 根命令 `init`、`version`、`inspect`、隐藏的 `internal inspect-data-plan`；`tool data-server/calc-perfs/corr/merge-assets`。 |
+| `cli/tool` | `runtime.go`、`version.go`、`inspect.go`、`internal.go` | 根命令 `init`（`entry.RunInit` 结束时打印下一步命令）、`version`、`inspect`、隐藏的 `internal inspect-data-plan`；`tool data-server/calc-perfs/corr/merge-assets`。 |
 | | `catalog_commands.go`、`symbols.go`、`venues.go`、`market_snapshot.go`、`instrument_names.go`、`capabilities.go` | 目录与场所查询：`tool markets/calendar/ranges/sid`（`sid export`/`verify`）、`symbols`、`venues`、`market-snapshot`、`instrument-names import`、`capabilities`。 |
 | | `market_block.go`、`suggest_values.go` | `tool market-block`（`config.MarketBlockYAML`，离线）与 `tool suggest-values`（`readmodel.SuggestValues`，只读已存数据）。 |
 | | `bars_commands.go`、`fx_commands.go`、`reference_rows.go`、`expr_catalog.go` | 存储数据的只读查询：`tool bars`、`fx-rates`、`fin-rows`/`constituents`/`yield-curve`、`expr-catalog`。 |
@@ -465,7 +465,7 @@ banbot tool compare-backtests /path/to/left-run /path/to/right-run
 
    | 情形 | 文本模式（默认） | JSON 错误模式 |
    | --- | --- | --- |
-   | 命令返回普通错误（含策略构造参数约束违反透传的 `core.ErrBadConfig`） | `writeCommandError` 输出 `Error: <err>`（参数约束错误即 `Error: [BadConfig] <msg>`），退出码 1 | 一行 `FatalError`，退出码按 `cmdkit.FatalCodes` |
+   | 命令返回普通错误（含策略构造参数约束违反透传的 `core.ErrBadConfig`） | `writeCommandError` 输出 `Error: <err>`（参数约束错误即 `Error: [BadConfig] <msg>`），`ClassifyError` 不是 `internal_error` 时省略调用栈，退出码 1 | 一行 `FatalError`，退出码按 `cmdkit.FatalCodes` |
    | 未捕获的 `*config.BadParamError` panic | 同上（`BanError()`），退出码 1 | 同上 |
    | `cmdkit.QueryExit{Code}`（`--json` 查询已写出信封） | 不再输出，退出码为 `Code` | 同左 |
    | `cmdkit.ExitError{Code, Message}` | `Message` 非空时输出 `Error: <Message>`，退出码为 `Code` | `Message` 非空时输出码为 `command_failed` 的 `FatalError` 行，退出码为 `Code` |
@@ -1399,6 +1399,7 @@ binance,BTC/USDT:USDT,2022-01-01,5,0.001,0.0004
 - **API 令牌**：研究端经 `Registry.LocalHTTPWithTokens` 验证，`operate` 令牌映射为 `run`，其余令牌为 `read`；令牌级别只会收窄路由级别，非回环仍受只读规则。
 - **只读集合**：`Registry.ReadOnly()` 由注册表声明派生（等级为 `read` 且对本地传输暴露），新增 read 工具无需维护名单。`WithAllowedTools`/`ReadOnly` 得到的受限注册表保留服务名、服务端说明、资源与提示。`mcp --read-only` 用该集合：不启动研究调度器（仅恢复任务记录），并移除提交、下载、取消、源码写入和构建工具。守护测试：`cli/mcp/mcp_coverage_test.go` 的 `TestReadOnlyToolsFollowDeclaredLevels`、`TestResearchProfileFollowsDeclaredLevels`。
 - **服务端说明**：`initialize` 响应的 `instructions`（`web/mcp/instructions.go`）按服务名取默认值：研究端、单机器人实盘端与舰队网关各一份英文说明（先调用的只读工具、写操作的批准方式、数字须引用工具结果），每份含受限提示不超过 1500 字符。`Registry.SetInstructions` 覆盖默认值；受限注册表在末尾注明工具集受限，说明与提示中提到的工具可能不在其中。其它服务名不发送说明。
+- **回测工具的内联配置**：`backtest_preflight`、`submit_backtest` 的 `configs` 不与工作区文件合并，按 `paths`（缺省按文件名排序）依次覆盖，须含完整的 `database.url`；`get_setup_yaml` 的掩码值不可提交。预检失败与提交失败一样经 `McpResearchTaskError` 返回原因与 `next`。失败回测任务的重试建议指向 `search_backtest_logs`。
 - **工具声明**：每个工具在 `tools/list` 里带 `annotations.readOnlyHint`（等于其级别是否为 `read`）与 `idempotentHint`。`read` 工具另带 `destructiveHint: false`；`registry.go` 的 `destructiveTools` 列出删除、平仓、停用或暂停、取消、启停部署的写工具，注册时声明 `destructiveHint: true`；其余写工具与全部 `openWorldHint` 不声明（按协议默认解释）。`Registry.Annotate` 为已注册工具设置这两个标注，须在构建传输之前调用。两端工具描述以 `[research]` 或 `[live]` 开头（`Registry.LabelDescriptions`，在注册完成后调用，可重复调用），便于同时挂载两个服务的 Agent 区分。
 
 源码写入要求读取时返回的摘要。源码和显式构建目标解析符号链接后仍须位于策略项目根目录内，默认构建输出沿用当前可执行文件路径。时序查询透传 `DataSeries.Values`，K 线扩展列通过 `fields` 选择，自定义序列默认返回全部注册字段。
@@ -1482,7 +1483,7 @@ binance,BTC/USDT:USDT,2022-01-01,5,0.001,0.0004
 - **TTL 策略**（`pairing.DefaultPolicy`）：`read` 默认 7 天、上限 30 天，`operate` 默认 24 小时、上限 24 小时，`trade` 默认 8 小时、上限 24 小时。
 - **命名与受众**：条目命名 `banbot-research`、`banbot-live-<name>`、`banbot-fleet`；受众 `research`、`live`、`fleet`。
 - **创建约束**：创建令牌或配对码要求 `Creator.Human`（仅由已认证的人的路径设置）且级别不超过 `Creator.MaxLevel`，否则返回 `ErrNotHuman`/`ErrLevelExceeded`；研究端不接受 `trade`。令牌只是通道，不绕过实盘审批与真实账户限制。
-- **提示词**：`BuildPrompt` 生成一句话提示词（只含配对码，中英文）。它让 Agent 用 `bot mcp connect <code> --client X --apply --skills` 一次性完成兑换、写配置、装 skills 与自检，再运行 `bot mcp doctor`，中途不向用户确认。VS Code 的提示词带 `--token-env BANBOT_MCP_TOKEN` 并要求设置该环境变量；`generic` 同样带该参数、不装 skills，并让 Agent 自行加入打印出的片段。结尾示例与写操作规则按研究端、单机器人、多机器人分别措辞。
+- **提示词**：`BuildPrompt` 生成一句话提示词（只含配对码，中英文）。它让 Agent 用 `bot mcp connect <code> --client X --apply --skills` 一次性完成兑换、写配置、装 skills（仅 Claude Code 与 Codex 有已验证的 skills 目录）与自检，再运行 `bot mcp doctor`，中途不向用户确认。VS Code 的提示词带 `--token-env BANBOT_MCP_TOKEN` 并要求设置该环境变量；`generic` 同样带该参数，只保存令牌并打印片段，让 Agent 自行加入。结尾示例与写操作规则按研究端、单机器人、多机器人分别措辞。
 - **守护测试**：`web/mcp/pairing/pairing_test.go`（`TestTokenStoresOnlyHash`、`TestTTLCaps`、`TestPrivilegeEscalationRefused`、`TestCodeSingleUseExpiryReplay`、`TestCodeConcurrentRedeemOnce`、`TestExchangeRateLimit`、`TestGlobalRateLimit`、`TestPromptSnapshotHasNoLongLivedToken`）。
 
 **HTTP 接口**

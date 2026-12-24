@@ -48,21 +48,24 @@ func (in *mcpBacktestSubmitIn) Validate() error {
 	return btops.ArtifactErr(artifact.ValidateConfigs(in.Configs, in.Paths))
 }
 
+// mcpConfigsHelp says what the inline configs of a backtest must contain.
+const mcpConfigsHelp = " configs maps a file name to YAML and is not merged with the workspace files: it must be complete, including database.url (masked values such as •••••••• are not accepted; ask the user for the URL). Files apply in paths order, later over earlier (default: by name)"
+
 func (s *Handlers) backtestToolOps() []op.Op {
 	return []op.Op{
-		devapi.Pure(devapi.McpMeta("backtest_preflight", "Validate editor YAML and inspect local K-line coverage", op.Read),
+		devapi.Pure(devapi.McpMeta("backtest_preflight", "Check inline backtest YAML and local K-line coverage before submit_backtest."+mcpConfigsHelp, op.Read),
 			func(ctx context.Context, in mcpPreflightIn) (*common.BacktestInspection, error) {
 				inspection, err := s.BacktestPreflightInspection(ctx, &in.PreflightArgs)
 				if err != nil {
 					if param, ok := config.AsBadParamError(err); ok {
 						return nil, devapi.McpError("preflight", "run_policy.params", param.Error())
 					}
-					return nil, devapi.McpError("preflight", "configs", fail.Bounded(err.Error()))
+					return nil, devapi.McpResearchTaskError(err, "preflight", "configs")
 				}
 				inspection.EffectiveConfig = ""
 				return inspection, nil
 			}),
-		devapi.Pure(devapi.McpMeta("submit_backtest", "Queue a backtest from inline YAML and return its persistent task ID", op.Run),
+		devapi.Pure(devapi.McpMeta("submit_backtest", "Queue a backtest from inline YAML and return its persistent task ID; then poll get_task and read get_backtest_report_snapshot."+mcpConfigsHelp, op.Run),
 			func(ctx context.Context, in mcpBacktestSubmitIn) (map[string]any, error) {
 				if len(in.Paths) == 0 {
 					in.Paths = artifact.DefaultPaths(in.Configs)
@@ -79,7 +82,7 @@ func (s *Handlers) backtestToolOps() []op.Op {
 				devapi.SetMCPTaskSource(op.SourceFrom(ctx), task)
 				return s.Report.View(ctx, task)
 			}),
-		devapi.Pure(devapi.McpMeta("get_task", "Read a persistent task status, optionally waiting for progress notifications", op.Read),
+		devapi.Pure(devapi.McpMeta("get_task", "Poll one research task (backtest, optimization or download) until terminal, optionally waiting for progress notifications", op.Read),
 			func(ctx context.Context, in McpTaskStatusArgs) (map[string]any, error) {
 				view, err := s.McpGetTask(ctx, in, op.SourceFrom(ctx))
 				out, _ := view.(map[string]any)

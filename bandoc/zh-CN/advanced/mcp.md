@@ -181,7 +181,7 @@ api_server:
 
 1. 用 `get_kb` 和 `list_strategies` 了解引擎和可用策略。用 `get_config_schema` 查询配置字段类型。
 2. 用 `get_data_coverage` 检查数据。用 `query_series` 读取原始时序值，并将响应中的 `source.next_cursor` 作为下一页的 `after_ms`。查询时间使用 Unix 毫秒。K 线自定义列填在 `fields` 中。
-3. 将 YAML 以内联 `configs` 传给 `backtest_preflight`。用 `submit_backtest` 提交，随后按任务 ID 调 `get_task`。下载用 `submit_data_download`。重试同一次提交时保留同一个 `idempotency_key` 和原参数。
+3. 将 YAML 以内联 `configs` 传给 `backtest_preflight`。用 `submit_backtest` 提交，随后按任务 ID 调 `get_task`。下载用 `submit_data_download`。重试同一次提交时保留同一个 `idempotency_key` 和原参数。`configs` 不会与工作区文件合并，每次提交都必须是完整配置（可从 `get_setup_yaml` 的 `local` 和 `base` 开始）；`database.url` 必须是真实地址，显示为 `••••••••` 的掩码值会导致任务失败。文件按 `paths` 顺序生效、后者覆盖前者（默认按文件名排序，因此同时传 `config.yml` 和 `config.local.yml` 时请指定 `paths`）。
 4. 用 `compare_backtests` 比较 2 至 8 个回测。用 `submit_optimize` 提交优化并通过 `get_optimize_trials` 查看试验和滚动窗口。读取下一页时，将 `source.next_cursor` 作为 `cursor` 传回工具。用 `cancel_task` 取消排队或本实例运行的回测和优化。 `list_backtests`、`list_tasks`、`search_backtest_logs` 等列表工具把结果中的 `source.next_cursor` 作为 `cursor` 传回即可翻页。
 
 使用 stdio 提交任务时，在任务结束前保持客户端的 Banbot 进程开启。`banbot web` 默认允许回环客户端编辑策略源码和触发构建（`--mcp-write` 默认开启，传 `--mcp-write=false` 改为只读/运行）；stdio 命令 `bot mcp` 默认不开启，需要时显式加 `--mcp-write`。保存源码时传 `get_strategy_source` 返回的 `digest`。旧版本策略可先用只读的 `migrate_strategy_source` 预览自动迁移到当前 API（返回迁移后的 `source`、原文件 `digest` 和 `applied`/`skipped`/`review` 清单，不写盘），确认后用该 `digest` 调 `save_strategy_source`；流程见 `banbot-migrate-strategy` skill。
