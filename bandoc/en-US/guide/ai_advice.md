@@ -82,6 +82,8 @@ The model is asked once at start and then every `every`, once per strategy, wait
 
 **Cost**: about 24 hours / `every` calls per strategy and day. `budget` limits calls, tokens and (with prices) dollars per UTC day; once it is used up, nothing is asked for the rest of the day. Accounts that use the same data directory share this budget, while the usage in the status is that of one account. Do not let two bots with the same account name use one data directory: their records would be mixed.
 
+**Retention**: decisions are never deleted. What a posture did to each entry is kept for `outcome_days` (default 180); older entries no longer count in the score.
+
 **Pushed postures**: with `posture.source: push` no model is called and none is needed. Your program sends postures to `POST /advice/posture`, valid for at most `ttl`.
 
 ## Replay in a Backtest

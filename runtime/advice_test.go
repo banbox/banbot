@@ -527,6 +527,41 @@ func TestAdviceOutcomesLeadToTheHistory(t *testing.T) {
 	}
 }
 
+// A strategy that asks again at every bar adds to one row; rows past ai_advice.outcome_days go when the service starts.
+func TestAdviceOutcomesAreBounded(t *testing.T) {
+	x := newAdviceRun(t, config.AdvicePaper, func(a *config.AIAdviceConfig) { a.OutcomeDays = 2 })
+	store, err := advice.OpenStore(t.Context(), filepath.Join(x.dir, "advice", "advice.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	const day = 24 * 3600_000
+	err = store.Begin(t.Context(), advice.Record{ID: "old", Point: advice.Point{Kind: advice.KindPosture, Account: "default"}, AskedMS: adviceT0 - 9*day, Status: advice.StatusOK})
+	if err == nil {
+		err = store.AddOutcomes(t.Context(), []advice.Outcome{{ID: "gone", RecordID: "old", AtMS: adviceT0 - 3*day, Act: advice.EffectPassed}, {ID: "kept", RecordID: "old", AtMS: adviceT0 - day, Act: advice.EffectPassed}}, nil)
+	}
+	if err = errors.Join(err, store.Close()); err != nil {
+		t.Fatal(err)
+	}
+	x.bind(t)
+	waitFor(t, "the old outcome to be deleted", 5*time.Second, func() bool {
+		rows, err := x.s.Store().Outcomes(context.Background(), advice.Query{}, 0)
+		return err == nil && len(rows) == 1 && rows[0].ID == "kept"
+	})
+	x.model.set(says(answerNoNew))
+	x.tick(t)
+	first := x.now + 1000
+	for range 5 {
+		x.at(t, x.now+1000, 100)
+		if size, reason := x.try(t, "again", false); size != 0 || reason != strat.RejectAdviceDirection {
+			t.Fatalf("size %v, %q", size, reason)
+		}
+	}
+	waitFor(t, "the refusals to be counted", 5*time.Second, func() bool { return x.outcomes(t, 2)[0].Count == 5 })
+	if row := x.outcomes(t, 2)[0]; row.AtMS != first || row.LastMS != x.now {
+		t.Fatalf("%+v, first %d last %d", row, first, x.now)
+	}
+}
+
 // Notes that cannot be kept are counted; what is queued when the run stops is still stored.
 func TestAdviceNotesAreKeptOrCounted(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "advice.sqlite")
@@ -544,7 +579,7 @@ func TestAdviceNotesAreKeptOrCounted(t *testing.T) {
 	stopped, stop := context.WithCancel(t.Context())
 	stop()
 	g.work(stopped, store)
-	want := advice.Outcome{ID: id, RecordID: "r", AtMS: 5, Instrument: adviceLabel, Side: advice.SideShort, Act: advice.EffectReduced, Ratio: 0.5, OrderRef: advice.OrderRef{ID: "42", HistoryKey: "key"}}
+	want := advice.Outcome{ID: id, RecordID: "r", AtMS: 5, LastMS: 5, Count: 1, Instrument: adviceLabel, Side: advice.SideShort, Act: advice.EffectReduced, Ratio: 0.5, OrderRef: advice.OrderRef{ID: "42", HistoryKey: "key"}}
 	if got, err := store.Outcomes(t.Context(), advice.Query{}, 0); err != nil || len(got) != 1 || got[0] != want || len(id) > 24 {
 		t.Fatalf("outcomes %+v, %v", got, err)
 	}
@@ -604,7 +639,7 @@ func TestAdviceHangingModel(t *testing.T) {
 	x := newAdviceRun(t, config.AdvicePaper, nil)
 	base := adviceGoroutines()
 	x.bind(t)
-	waitFor(t, "the running service to be counted", 5*time.Second, func() bool { return adviceGoroutines() >= base+3 }) // the worker and two databases
+	waitFor(t, "the running service to be counted", 5*time.Second, func() bool { return adviceGoroutines() >= base+4 }) // two workers and two databases
 	x.tick(t)
 	x.entry(t, &strat.EnterReq{Tag: "open", Amount: 1, StopLoss: 90})
 	hanging := make(chan struct{})

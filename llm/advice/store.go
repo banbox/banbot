@@ -39,6 +39,7 @@ type Store interface {
 	// AddOutcomes stores what postures did to new entries and the orders that came of them, see Outcome.
 	AddOutcomes(ctx context.Context, rows []Outcome, orders map[string]OrderRef) error
 	Outcomes(ctx context.Context, q Query, limit int) ([]Outcome, error)
+	PruneOutcomes(ctx context.Context, account string, beforeMS int64) (int64, error)
 	List(ctx context.Context, q Query) ([]Record, error)
 	Export(ctx context.Context, w io.Writer, q Query) error // JSONL, closed by a trailer
 	Close() error
@@ -149,6 +150,9 @@ func OpenStore(ctx context.Context, path string) (Store, error) {
 			}
 			if version > SchemaVersion {
 				return fmt.Errorf("schema version %d is newer than %d", version, SchemaVersion)
+			}
+			if err := upgradeOutcomes(tx); err != nil {
+				return err
 			}
 			_, err := tx.Exec(storeSchema + outcomeSchema + fmt.Sprintf("PRAGMA user_version=%d;", SchemaVersion))
 			return err

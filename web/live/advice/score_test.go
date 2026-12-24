@@ -173,3 +173,14 @@ func TestScoreHistoryKeyFindsTheRightPosture(t *testing.T) {
 		t.Fatalf("%+v", groups)
 	}
 }
+
+func TestScoreCountsSharedRefusals(t *testing.T) {
+	f := &fixture{closed: map[string]*ormo.InOutOrder{}}
+	f.add(llm.ModePaper, "a", 1, 0.8, 2)
+	refused := outcome("shared", "r1", false, 0, "")
+	refused.Count = 40
+	groups := scoreRecords(f.records, append(f.outcomes, refused), f.closed, true)
+	if len(groups) != 1 || groups[0].Entries != 41 || groups[0].Blocked != 40 || groups[0].Followed.Samples != 1 {
+		t.Fatalf("%+v", groups)
+	}
+}

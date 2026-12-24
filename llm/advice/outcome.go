@@ -2,7 +2,10 @@ package advice
 
 import (
 	"context"
+	"crypto/sha256"
 	"database/sql"
+	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"slices"
 	"strings"
@@ -10,10 +13,16 @@ import (
 
 // Outcome is what an ok posture did to one new entry, or in mode shadow would have done. A posture decides many
 // entries, so the link between a decision and its orders is kept here and not in the record.
+//
+// An entry has a row of its own, except that the entries an applied posture refused for one instrument, side and
+// reason share one: no order can follow from them, and a strategy may ask again at every bar. What mode shadow would
+// have refused still becomes an order, so it keeps its row.
 type Outcome struct {
-	ID           string  `json:"id"` // of the entry, given by the gate
+	ID           string  `json:"id"` // of the entry, given by the gate; made by the store for a shared row
 	RecordID     string  `json:"record_id"`
-	AtMS         int64   `json:"at_ms"`
+	AtMS         int64   `json:"at_ms"`      // of the first entry
+	LastMS       int64   `json:"last_ms"`    // of the last entry; AddOutcomes takes AtMS for 0
+	Count        int64   `json:"count"`      // entries of the row; AddOutcomes takes 1 for 0
 	Instrument   string  `json:"instrument"` // <market>@<symbol>
 	Side         string  `json:"side"`       // long | short
 	Act          Effect  `json:"act"`        // passed | reduced | blocked
@@ -32,14 +41,17 @@ type OrderRef struct {
 
 const outcomeSchema = `
 CREATE TABLE IF NOT EXISTS outcomes (
- id TEXT PRIMARY KEY, record_id TEXT NOT NULL, at_ms INTEGER NOT NULL, instrument TEXT NOT NULL, side TEXT NOT NULL,
+ id TEXT PRIMARY KEY, record_id TEXT NOT NULL, at_ms INTEGER NOT NULL, last_ms INTEGER NOT NULL,
+ count INTEGER NOT NULL, instrument TEXT NOT NULL, side TEXT NOT NULL,
  act TEXT NOT NULL, ratio REAL NOT NULL, reason TEXT NOT NULL, hypothetical INTEGER NOT NULL, order_id TEXT NOT NULL,
  history_key TEXT NOT NULL
 );
-CREATE INDEX IF NOT EXISTS outcomes_record ON outcomes(record_id, at_ms);`
+CREATE INDEX IF NOT EXISTS outcomes_record ON outcomes(record_id, at_ms);
+CREATE INDEX IF NOT EXISTS outcomes_last ON outcomes(last_ms);`
 
 func outcomeColumns(o *Outcome) []column {
-	return []column{{"id", &o.ID}, {"record_id", &o.RecordID}, {"at_ms", &o.AtMS}, {"instrument", &o.Instrument},
+	return []column{{"id", &o.ID}, {"record_id", &o.RecordID}, {"at_ms", &o.AtMS}, {"last_ms", &o.LastMS},
+		{"count", &o.Count}, {"instrument", &o.Instrument},
 		{"side", &o.Side}, {"act", &o.Act}, {"ratio", &o.Ratio}, {"reason", &o.Reason},
 		{"hypothetical", &o.Hypothetical}, {"order_id", &o.OrderRef.ID}, {"history_key", &o.HistoryKey}}
 }
@@ -52,8 +64,22 @@ func splitColumns(cols []column) (names []string, values []any) {
 	return names, values
 }
 
-// AddOutcomes stores the rows and then the orders, keyed by the ID of the entry, in one transaction. A
-// row keeps the first content and the first order it gets; an order of an unknown entry is ignored.
+// complete fills in what a caller may leave out and gives the refusals that share a row one ID.
+func (o Outcome) complete() Outcome {
+	o.LastMS, o.Count = max(o.LastMS, o.AtMS), max(o.Count, 1)
+	if o.shared() {
+		key, _ := json.Marshal([]string{o.RecordID, o.Instrument, o.Side, o.Reason}) // strings always marshal
+		sum := sha256.Sum256(key)
+		o.ID = "blocked-" + hex.EncodeToString(sum[:16])
+	}
+	return o
+}
+
+func (o Outcome) shared() bool { return o.Act == EffectBlocked && !o.Hypothetical }
+
+// AddOutcomes stores the rows and then the orders, keyed by the ID of the entry, in one transaction. The row of an
+// entry keeps the first content and the first order it gets, a shared row counts on; an order of an unknown entry is
+// ignored.
 func (s *sqliteStore) AddOutcomes(ctx context.Context, rows []Outcome, orders map[string]OrderRef) error {
 	for _, o := range rows {
 		if o.ID == "" || o.RecordID == "" || !slices.Contains([]Effect{EffectPassed, EffectReduced, EffectBlocked}, o.Act) {
@@ -62,9 +88,14 @@ func (s *sqliteStore) AddOutcomes(ctx context.Context, rows []Outcome, orders ma
 	}
 	return s.write(ctx, func(tx *sql.Tx) error {
 		for _, o := range rows {
+			o = o.complete()
+			again := " ON CONFLICT(id) DO NOTHING"
+			if o.shared() {
+				again = " ON CONFLICT(id) DO UPDATE SET count=count+excluded.count, at_ms=min(at_ms,excluded.at_ms), last_ms=max(last_ms,excluded.last_ms)"
+			}
 			names, values := splitColumns(outcomeColumns(&o))
-			if _, err := tx.Exec("INSERT OR IGNORE INTO outcomes ("+strings.Join(names, ",")+") VALUES (?"+
-				strings.Repeat(",?", len(names)-1)+")", values...); err != nil {
+			if _, err := tx.Exec("INSERT INTO outcomes ("+strings.Join(names, ",")+") VALUES (?"+
+				strings.Repeat(",?", len(names)-1)+")"+again, values...); err != nil {
 				return err
 			}
 		}
@@ -75,6 +106,46 @@ func (s *sqliteStore) AddOutcomes(ctx context.Context, rows []Outcome, orders ma
 		}
 		return nil
 	})
+}
+
+// upgradeOutcomes adds the columns that a table made before refusals were counted lacks.
+func upgradeOutcomes(tx *sql.Tx) error {
+	var columns, counted int
+	err := tx.QueryRow("SELECT count(*), count(CASE WHEN name='count' THEN 1 END) FROM pragma_table_info('outcomes')").Scan(&columns, &counted)
+	if err != nil || columns == 0 || counted > 0 {
+		return err
+	}
+	_, err = tx.Exec(`ALTER TABLE outcomes ADD COLUMN last_ms INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE outcomes ADD COLUMN count INTEGER NOT NULL DEFAULT 1;
+UPDATE outcomes SET last_ms=at_ms;`)
+	return err
+}
+
+// outcomePrune is how many rows one transaction of PruneOutcomes deletes, which bounds how long others wait.
+const outcomePrune = 2000
+
+// PruneOutcomes deletes the rows of an account whose last entry was before beforeMS and returns how many. The
+// decisions stay.
+func (s *sqliteStore) PruneOutcomes(ctx context.Context, account string, beforeMS int64) (int64, error) {
+	var total int64
+	for {
+		var n int64
+		err := s.write(ctx, func(tx *sql.Tx) error {
+			res, err := tx.Exec(`DELETE FROM outcomes WHERE id IN (SELECT o.id FROM outcomes o JOIN decisions d ON d.id=o.record_id
+ WHERE o.last_ms<? AND d.account=? LIMIT ?)`, beforeMS, account, outcomePrune)
+			if err != nil {
+				return err
+			}
+			n, err = res.RowsAffected()
+			return err
+		})
+		if err != nil {
+			return total, err
+		}
+		if total += n; n < outcomePrune {
+			return total, nil
+		}
+	}
 }
 
 // Outcomes returns the newest outcomes of the decisions q selects, at most limit of them (0 = all), newest first.

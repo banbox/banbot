@@ -455,6 +455,7 @@ llm_models:  # 浏览器助手使用的模型，按键排序选用首个；仅�
 #     calls_per_day: 200
 #     tokens_per_day: 300000
 #     usd_per_day: 0  # 0 为不限；需要模型条目的 price_in 与 price_out
+#   outcome_days: 180  # 姿态对每笔开仓的处理结果（打分依据）保留天数；决策记录不删除
 #   share_account_data: false  # true 时把账户金额发给模型；默认只发送比例
 #   replay:
 #     file: $advice/recording.jsonl  # 录制文件（JSONL），$ 或 @ 表示数据目录

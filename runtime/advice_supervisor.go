@@ -149,7 +149,7 @@ type adviceSetup struct {
 // panics included, never stops the run: without a new posture the last one runs out and new entries are refused.
 type adviceSupervisor struct {
 	account, mode, source, model string
-	every, ttl                   time.Duration
+	every, ttl, keep             time.Duration // keep is how long outcomes are
 	budget                       advice.Budget
 	policies                     []string
 	clock                        func() int64
@@ -211,7 +211,7 @@ func newAdviceSupervisor(rt *Runtime, cfg *config.Config, setup adviceSetup) (*a
 	if err != nil {
 		return nil, err
 	}
-	s := &adviceSupervisor{account: rt.defaultAccount, mode: cfg.AdviceMode(), source: a.PostureSource(), every: every, ttl: ttl,
+	s := &adviceSupervisor{account: rt.defaultAccount, mode: cfg.AdviceMode(), source: a.PostureSource(), every: every, ttl: ttl, keep: a.OutcomeKeep(),
 		budget: advice.Budget{CallsPerDay: cmp.Or(a.Budget.CallsPerDay, adviceDayCalls), TokensPerDay: cmp.Or(a.Budget.TokensPerDay, adviceDayTokens), USDPerDay: a.Budget.USDPerDay},
 		clock:  setup.clock, gate: newAdviceGate(a, cfg.AdviceMode() == config.AdviceShadow)}
 	if s.clock == nil {
@@ -247,6 +247,7 @@ func newAdviceSupervisor(rt *Runtime, cfg *config.Config, setup adviceSetup) (*a
 		return nil, fmt.Errorf("ai_advice: read the current postures: %w", err)
 	}
 	s.spawn("runtime.advice notes", func() { s.gate.work(s.ctx, s.store) })
+	s.spawn("runtime.advice prune", s.keepBounded)
 	return s, nil
 }
 
@@ -362,6 +363,29 @@ func (s *adviceSupervisor) join() {
 	s.wg.Wait()
 	if err := s.store.Close(); err != nil {
 		log.Warn("ai_advice: close the store", zap.Error(err))
+	}
+}
+
+// prune deletes the outcomes of the account that are older than configured.
+func (s *adviceSupervisor) prune() {
+	ctx, cancel := context.WithTimeout(s.ctx, adviceSetupWait)
+	defer cancel()
+	if _, err := s.store.PruneOutcomes(ctx, s.account, s.clock()-s.keep.Milliseconds()); err != nil && s.ctx.Err() == nil {
+		log.Warn("ai_advice: cannot delete old outcomes, trying again tomorrow", zap.Error(err))
+	}
+}
+
+// keepBounded prunes at the start and then once a day.
+func (s *adviceSupervisor) keepBounded() {
+	day := time.NewTicker(24 * time.Hour)
+	defer day.Stop()
+	for {
+		s.prune()
+		select {
+		case <-s.ctx.Done():
+			return
+		case <-day.C:
+		}
 	}
 }
 

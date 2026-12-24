@@ -205,13 +205,14 @@ func (s *scoring) order(r llm.Record, orderID string, shadow bool, scaleOf func(
 // historyRef is the key closedOrders files an order under.
 func historyRef(o llm.OrderRef) string { return cmp.Or(o.HistoryKey, o.ID) }
 
-// entry counts one entry a posture decided and judges it by its order.
+// entry counts the entries of an outcome and judges one that became an order by it.
 func (s *scoring) entry(r llm.Record, o llm.Outcome) {
 	_, g := s.group(r)
-	g.Entries++
+	n := int(max(o.Count, 1))
+	g.Entries += n
 	switch {
 	case !o.Hypothetical && o.Act == llm.EffectBlocked:
-		g.Blocked++
+		g.Blocked += n
 	case o.OrderRef == (llm.OrderRef{}):
 		g.Unlinked++
 	default:

@@ -4831,6 +4831,15 @@
         "AccountBridge",
         "AccountMetrics",
         "AddStratGroup",
+        "AdviceAct",
+        "AdviceBlock",
+        "AdviceEntry",
+        "AdviceGate",
+        "AdviceHold",
+        "AdviceHost",
+        "AdvicePass",
+        "AdviceScale",
+        "AdviceView",
         "Amount",
         "ApiCaller",
         "BarHistory",
@@ -4963,6 +4972,11 @@
         "RefineSplit",
         "RefineTo",
         "RegisterStrategy",
+        "RejectAdviceDirection",
+        "RejectAdviceInvalid",
+        "RejectAdviceMiss",
+        "RejectAdviceScaleZero",
+        "RejectAdviceStale",
         "RejectFXUnavailable",
         "RejectInsufficientFunds",
         "RejectRoundsToZero",
@@ -5012,6 +5026,22 @@
         "WsTrade"
       ],
       "symbols": [
+        {
+          "kind": "const",
+          "name": "AdviceBlock"
+        },
+        {
+          "kind": "const",
+          "name": "AdviceHold"
+        },
+        {
+          "kind": "const",
+          "name": "AdvicePass"
+        },
+        {
+          "kind": "const",
+          "name": "AdviceScale"
+        },
         {
           "kind": "const",
           "name": "Both"
@@ -5139,6 +5169,26 @@
         {
           "kind": "const",
           "name": "RebalanceActionScaleIn"
+        },
+        {
+          "kind": "const",
+          "name": "RejectAdviceDirection"
+        },
+        {
+          "kind": "const",
+          "name": "RejectAdviceInvalid"
+        },
+        {
+          "kind": "const",
+          "name": "RejectAdviceMiss"
+        },
+        {
+          "kind": "const",
+          "name": "RejectAdviceScaleZero"
+        },
+        {
+          "kind": "const",
+          "name": "RejectAdviceStale"
         },
         {
           "kind": "const",
@@ -5430,6 +5480,10 @@
         },
         {
           "kind": "method",
+          "name": "AdviceView.Gate"
+        },
+        {
+          "kind": "method",
           "name": "BarHistory.CountLocked"
         },
         {
@@ -5571,6 +5625,14 @@
         {
           "kind": "method",
           "name": "DataHub.SetMaxCache"
+        },
+        {
+          "kind": "method",
+          "name": "EnterReq.AdviceCap"
+        },
+        {
+          "kind": "method",
+          "name": "EnterReq.AdviceEntryID"
         },
         {
           "kind": "method",
@@ -5739,6 +5801,10 @@
         {
           "kind": "method",
           "name": "InlineDerivedCache.Subscription"
+        },
+        {
+          "kind": "method",
+          "name": "JobFacts.Advice"
         },
         {
           "kind": "method",
@@ -6031,6 +6097,26 @@
         {
           "kind": "type",
           "name": "AccountMetrics"
+        },
+        {
+          "kind": "type",
+          "name": "AdviceAct"
+        },
+        {
+          "kind": "type",
+          "name": "AdviceEntry"
+        },
+        {
+          "kind": "type",
+          "name": "AdviceGate"
+        },
+        {
+          "kind": "type",
+          "name": "AdviceHost"
+        },
+        {
+          "kind": "type",
+          "name": "AdviceView"
         },
         {
           "kind": "type",

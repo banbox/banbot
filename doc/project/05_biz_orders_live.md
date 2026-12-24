@@ -528,7 +528,7 @@ owner 在准入时拒绝不是价格 tick 整数倍的订单价（`limit_off_tic
 
 - **一轮**（`trigger`→`round`→`ask`）：`startAdvice` 注册 `@every <posture.every>` 并立即问一轮，除非上次运行留下的姿态足以撑过下一轮。每策略一问，最多 4 个并发，每问最长 2 分钟；上一轮未结束则跳过并计数。成功的姿态从落库起生效；失败、超时、panic 或没有近期已收盘 bar（`no_data`）都不改旧姿态，由它到期，之后新开仓以 `advice_stale` 拒绝。预算用尽时熔断到下一个 UTC 日，原因在 `Status().Breaker`。
 - **重启**：`restore` 取回本账户仍有效的姿态，只限与当前 `posture.source`、影子与否相同，且有效期不长于当前 `ttl` 的。
-- **闸门**（`adviceGate`）：交易协程上只查内存中的时间轴。`paper` 用 `Timeline`；`shadow` 用 `ShadowTimeline`，算出本会如何、计数，然后一律放行。每笔在姿态下的开仓得到 `EntryID`，结果与订单 ID 经容量 1024 的队列由一个 goroutine 批量写入 `outcomes` 表（影子标 `hypothetical`）；队列满或写入失败即丢弃并计入 `dropped_notes`，不影响交易。
+- **闸门**（`adviceGate`）：交易协程上只查内存中的时间轴。`paper` 用 `Timeline`；`shadow` 用 `ShadowTimeline`，算出本会如何、计数，然后一律放行。每笔在姿态下的开仓得到 `EntryID`，结果与订单 ID 经容量 1024 的队列由一个 goroutine 批量写入 `outcomes` 表（影子标 `hypothetical`）；启动时与此后每天删除本账户早于 `outcome_days`（默认 180 天）的行。队列满或写入失败即丢弃并计入 `dropped_notes`，不影响交易。
 - **快照**（`adviceSnapshots`）：只读库中在提问时刻已收盘的 bar（前复权，经 `DataSeries.Values` 通用读取全部数值列），不碰策略正在使用的序列。行情：每品种周期最近 48 根的 1/5/20/全程收益、每根波动、区间位置、距高点、其余列相对均值的偏离，以及整体涨跌比例与收益中位数；逐一描述至多 20 个、读取至多 60 个，有持仓的在前；最新 bar 迟于 max(3 根, 15 分钟) 视为无数据。账户：权益相对峰值、持仓方向、敞口与盈亏比例；金额只在 `share_account_data` 时给出。另有可开方向、提问间隔与有效期。不含新闻、策略名、账户名或密钥，也不含以往回答的 `reason`。
 - **推送**（`posture.source: push`）：不建模型后端、不提问；`PushPosture` 核对账户、策略与品种，其余由决策核心校验。
 - **关停**：`OnClose` 取消进行中的提问，`OnCloseWait` 等待全部 goroutine、写完排队的记录后关闭存储。

@@ -96,6 +96,7 @@ func TestValidateAdviceLive(t *testing.T) {
 		{"ttl shorter than every", "posture.every", func(c *Config) { c.AIAdvice.Posture.Every, c.AIAdvice.Posture.TTL = "2h", "1h" }},
 		{"relay", "relay_sim_unfinish", func(c *Config) { c.RelaySimUnFinish = true }},
 		{"shadow relay", "relay_sim_unfinish", func(c *Config) { c.RelaySimUnFinish, c.AIAdvice.Mode = true, AdviceShadow }},
+		{"negative retention", "ai_advice.outcome_days", func(c *Config) { c.AIAdvice.OutcomeDays = -1 }},
 		{"review", "not supported yet", func(c *Config) { c.AIAdvice.Review.ExitsEvery = "4h" }},
 	} {
 		c := adviceConfig(tc.change)

@@ -326,6 +326,15 @@
           ],
           "description": "Entry name of llm_models that answers; not used by replay or by pushed postures."
         },
+        "outcome_days": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Days for which it is kept what the postures did to each entry, which their score is taken from; 0 = 180. The decisions themselves are never deleted.",
+          "default": 180,
+          "minimum": 0
+        },
         "policies": {
           "type": [
             "array",

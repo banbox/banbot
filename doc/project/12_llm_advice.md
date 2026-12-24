@@ -56,7 +56,7 @@
 
 `OpenStore(ctx, path)`（约定 `<datadir>/advice/advice.sqlite`）使用 WAL：一个写连接，读（`List`、`Export`、`Usage`）走独立连接，不阻塞写；忙等待随 ctx 结束。表 `decisions`（列名同 JSONL 字段，`charge_*` 对应 `charge`）与按哈希去重的 `prompts`。`Usage` 合计全部账户（预算以它为准），`AccountUsage` 只计一个账户。`Mark` 只改 `ok` 记录，`effect` 限定枚举，`order_id` 只能配 `passed/reduced/exited/stop_moved` 且不会被空值覆盖；`Engine` 只写 `effect=none`。`Push` 把外部算好的姿态按同一校验落库（`mode=push`，影子引擎记 `shadow`），TTL 不得超过 `PostureTTL`（本身 ≤ `MaxPostureTTL`），不占预算。
 
-一条姿态决定许多开仓，所以它与订单的关联不在记录中，而在表 `outcomes`：每笔开仓一行 `{id, record_id, at_ms, instrument, side, act, ratio, reason, hypothetical, order_id, history_key}`，`act` 为 `passed`/`reduced`/`blocked`。`AddOutcomes` 在一个事务内写入多行并补上订单（`OrderRef`：策略所见的订单 ID，与历史库中该订单的 `archive_key`）；已有的行与订单不会被改写。`Outcomes(query, limit)` 取所选记录的行，新的在前。它不进入导出，也不参与回放。
+一条姿态决定许多开仓，所以它与订单的关联不在记录中，而在表 `outcomes`：每笔开仓一行 `{id, record_id, at_ms, last_ms, count, instrument, side, act, ratio, reason, hypothetical, order_id, history_key}`，`act` 为 `passed`/`reduced`/`blocked`。`AddOutcomes` 在一个事务内写入多行并补上订单（`OrderRef`：策略所见的订单 ID，与历史库中该订单的 `archive_key`）；已有的行与订单不会被改写。`Outcomes(query, limit)` 取所选记录的行，新的在前。已生效的拒绝不会有订单，故同一记录、品种、方向与原因的拒绝合为一行（`count` 与首末时间）；影子的“本会拒绝”仍会成为订单，每笔一行。`PruneOutcomes(account, before)` 分批删除该账户末次时间过早的行。它不进入导出，也不参与回放。
 
 ## 姿态时间轴与回放
 
@@ -80,4 +80,4 @@
 - 同一决策点不去重；调用方用 `Seq` 区分同键的多次提问。
 - 忽略 ctx 的后端在超时后其 goroutine 继续运行，直到自行返回。
 - 提交本身跨过截止、且随后的置 `expired` 写入也失败时，库中会留下调用方未采用的 `ok` 记录（写错误日志）；记录内的时间都早于截止，回放无法识别它。
-- `Export` 与 `Limit=0` 的 `List` 把匹配记录全部读入内存；记录与 `outcomes` 都不自动清理；每根 bar 都重复发出的开仓请求各占一行。
+- `Export` 与 `Limit=0` 的 `List` 把匹配记录全部读入内存；决策记录不自动清理；`outcomes` 按 `ai_advice.outcome_days` 清理，更早的姿态在打分中计为 `no_order`。

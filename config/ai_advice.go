@@ -34,6 +34,8 @@ const (
 	defaultPostureEvery = time.Hour
 	minPostureEvery     = 5 * time.Minute
 	defaultPostureTTL   = 2 * time.Hour
+	defaultOutcomeDays  = 180
+	maxOutcomeDays      = 100_000        // fits a time.Duration
 	maxPostureTTL       = 24 * time.Hour // advice.MaxPostureTTL
 )
 
@@ -47,6 +49,7 @@ type AIAdviceConfig struct {
 	Review           AIAdviceReview  `yaml:"review,omitempty" mapstructure:"review" doc:"Per-order review. Not supported yet: any value is refused." doc_zh:"逐单复核。尚不支持，设置任何值都会报错"`
 	Budget           AIAdviceBudget  `yaml:"budget,omitempty" mapstructure:"budget" doc:"Limits of one UTC day; nothing is asked once one is reached." doc_zh:"每个 UTC 日的用量上限，任一项用完后不再提问"`
 	ShareAccountData bool            `yaml:"share_account_data,omitempty" mapstructure:"share_account_data" doc:"true sends account amounts to the model; false (default) only ratios." doc_zh:"true 时把账户金额发给模型；默认 false，只发送比例"`
+	OutcomeDays      int             `yaml:"outcome_days,omitempty" mapstructure:"outcome_days" schema:"default=180 min=0" doc:"Days for which it is kept what the postures did to each entry, which their score is taken from; 0 = 180. The decisions themselves are never deleted." doc_zh:"姿态对每笔开仓的处理结果（打分依据）保留的天数，0 为 180；决策记录本身从不删除"`
 	Replay           AIAdviceReplay  `yaml:"replay,omitempty" mapstructure:"replay" doc:"Recording applied by mode replay." doc_zh:"replay 模式使用的录制"`
 }
 
@@ -109,6 +112,15 @@ func (a *AIAdviceConfig) PostureTimes() (every, ttl time.Duration, err error) {
 	return every, ttl, nil
 }
 
+// OutcomeKeep is outcome_days with its default.
+func (a *AIAdviceConfig) OutcomeKeep() time.Duration {
+	days := a.OutcomeDays
+	if days <= 0 {
+		days = defaultOutcomeDays
+	}
+	return time.Duration(min(days, maxOutcomeDays)) * 24 * time.Hour
+}
+
 // MissAction is replay.on_miss with its default.
 func (a *AIAdviceConfig) MissAction() string {
 	if a.Replay.OnMiss == "" {
@@ -158,6 +170,9 @@ func (c *Config) validateAdvice() error {
 			return adviceIssue(CodeRequired, "replay.file", "mode replay needs the exported recording")
 		}
 		return nil
+	}
+	if a.OutcomeDays < 0 {
+		return adviceIssue(CodeBelowMin, "outcome_days", "must not be negative")
 	}
 	_, _, err := a.PostureTimes()
 	return err
