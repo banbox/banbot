@@ -1362,6 +1362,7 @@ binance,BTC/USDT:USDT,2022-01-01,5,0.001,0.0004
 - 文案完整性：`scripts/messages.test.mjs` 要求 `project.inlang/settings.json` 里每个语言都有基准语言的全部键、占位符一致、无空文案。
 - 审批页 `/dash/approvals` 在待审批详情显示剩余时间；手动开仓另以字段列出方向、金额、限价、止损，原始参数 JSON 保留。`requested` 通知只给动作、编号、申请人、品种与名义金额，并提示到审批页查看完整内容。
 - 连接页 `/dash/ai` 按实盘语义说明各级别；选择 `operate`/`trade` 时提示：连接码代表创建它的管理员登录，审批规则只接受无 `admin`/`operate`/`trade` 角色的申请人，因此这类连接提出的交易申请会被拒绝。
+- 看板 AI 页面中带状态与撤销列的表格（接入列表、限额规则、脚本授权）在窄于 640px 时按行堆叠（`style.css` 的 `.bb-cards`，单元格以 `data-label` 标列名）。
 - AI 安全面板 `/dash/ai/safety` 经 `kill_switch`、`approvals`、`script_approvals`、`script_preauth*` 操作；状态由 `src/lib/dash/ai-safety.ts` 每 20 秒轮询（页面不可见时暂停）。
 - 命令面板的动态结果来自开发端 `GET /api/dev/palette` 与实盘 `GET /api/bot/palette`；切换节点、账户或令牌会清除仪表盘面板状态。
 
