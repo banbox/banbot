@@ -374,7 +374,7 @@ data/feaserver gRPC 特征服务（FeaFeeder）       只依赖根包；监听�
 | live_revision.go | kline 修正（revision）账本与准入判定 |
 | live_subscription.go | Live kline 订阅安装（`SetKlineSubscriptions`） |
 | live_generation.go | Live Provider 代际创建、deps 隔离、Prepare 与 StartSubscriptionLoop |
-| subscription_install.go | `SubscriptionInstallation` 状态机（Planned→Warming→Verified→Active→Closed，每个转移一个函数）、源分组、emit/pending/activate、Stop/Join；可选数据源失败后自动重新订阅（`subscription_retry.go`，5s 起翻倍、上限 5 分钟，期间置 `source_down` 状态，缺失行不补发）；预热读取失败的可选源保持关闭到重启 |
+| subscription_install.go | `SubscriptionInstallation` 状态机（Planned→Warming→Verified→Active→Closed，每个转移一个函数）、源分组、emit/pending/activate、Stop/Join；可选数据源失败后自动重新订阅（`subscription_retry.go`，5s 起翻倍、上限 5 分钟，期间置 `source_down` 状态，缺失行不补发）；预热历史读取失败的可选源按同一退避先重读历史（截至当时）、写入消费者后再订阅（`subscription_warmup.go:rewarm`）；历史写到一半失败的源保持关闭到重启，避免重放 |
 | install_plan.go | `InstallLivePlan`/`PrepareLivePlan`/`prepareLivePlan`：在数据源目录上安装计划（函数，不是目录方法） |
 | subscription_warmup.go | 安装的预热阶段：`warmupLive`（读闭合历史）、`verifiedLiveWarmup`（边界与连续性）、`warmupReady` |
 | live_deps.go | 实盘 feeder 的准入检查 |

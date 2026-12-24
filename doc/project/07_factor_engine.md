@@ -584,4 +584,4 @@ lifecycle policy 下的 PIT：被剔标的若已有标记/持仓/policy 状态�
 
 ## 实盘轮次的瞬时失败
 
-实盘/模拟盘中，某一轮观测、决策或派生序列刷新遇到场所/Hub 瞬时错误（`account.DegradedError`）或决策轮超时（`ErrRoundExpired`）时只告警、由下一轮重做（`runtime/tolerate.go:Runtime.tolerates`）；其他错误仍结束运行。
+实盘/模拟盘中，某一轮观测、决策或派生序列刷新遇到场所/Hub 瞬时错误（`account.DegradedError`）或决策轮超时（`ErrRoundExpired`）时只告警、由下一轮重做（`runtime/tolerate.go:Runtime.tolerates`）；其他错误仍结束运行。跳过的决策轮不重放：下一轮按当前数据与持仓决策，重放会按已过去时刻的价格和目标下单；运行状态文件记 `round_skipped`，之后有一轮成功即解除。

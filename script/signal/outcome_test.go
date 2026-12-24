@@ -60,6 +60,27 @@ func TestCloseCausedByARuleIsRecorded(t *testing.T) {
 		time.Sleep(50 * time.Millisecond)
 		e.waitClosed(1)
 	})
+	t.Run("a stop change that could not be applied", func(t *testing.T) {
+		e := newEnv(t)
+		e.book.set(position(5, 0, 45000, 0))
+		e.one("trail", setStop, positions)
+		e.step(1000, 1)
+		e.h.OnStopEditFailed("main", 5, "the order owner refused it")
+		e.h.OnStopEditFailed("main", 6, "not an order of any rule")
+		find := func() (out []signal.Event) {
+			for _, ev := range e.events() {
+				if ev.Kind == signal.EventStopEditFailed {
+					out = append(out, ev)
+				}
+			}
+			return
+		}
+		wait(t, "stop_edit_failed", func() bool { return len(find()) > 0 })
+		if got := find(); len(got) != 1 || got[0].Rule != "trail" || got[0].OrderID != 5 || got[0].Symbol != btc ||
+			got[0].Level != "error" || got[0].Detail["reason"] != "the order owner refused it" {
+			t.Fatalf("%+v", got)
+		}
+	})
 	t.Run("the stop outlives its rule and a restart", func(t *testing.T) {
 		e := newEnv(t)
 		e.book.set(position(5, 0, 45000, 0))

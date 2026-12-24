@@ -78,6 +78,7 @@ type State struct {
 	wsSubJobs   map[string]map[int32]map[*strat.StratJob]bool
 
 	AccOdSubs      map[string][]strat.FnOdChange
+	stopFailSubs   map[string][]func(string, int64, string)
 	AccFailOpens   map[string]map[string]int
 	WsSubUnWatch   func(map[string][]int32)
 	cacheStrats    map[string]*strat.TradeStrat
@@ -694,6 +695,7 @@ func (s *State) Reset() {
 
 	s.orderSubLock.Lock()
 	s.AccOdSubs = make(map[string][]strat.FnOdChange)
+	s.stopFailSubs = nil
 	s.orderSubLock.Unlock()
 	s.failOpenLock.Lock()
 	s.AccFailOpens = make(map[string]map[string]int)
@@ -823,6 +825,19 @@ func (s *State) AddOdSub(acc string, cb strat.FnOdChange) {
 		s.AccOdSubs = make(map[string][]strat.FnOdChange)
 	}
 	s.AccOdSubs[acc] = append(s.AccOdSubs[acc], cb)
+	s.orderSubLock.Unlock()
+}
+
+// AddStopEditFailSub adds a callback for the stop or take-profit changes that were finally not applied.
+func (s *State) AddStopEditFailSub(acc string, cb func(acc string, orderID int64, reason string)) {
+	if s == nil {
+		return
+	}
+	s.orderSubLock.Lock()
+	if s.stopFailSubs == nil {
+		s.stopFailSubs = make(map[string][]func(string, int64, string))
+	}
+	s.stopFailSubs[acc] = append(s.stopFailSubs[acc], cb)
 	s.orderSubLock.Unlock()
 }
 

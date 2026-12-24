@@ -74,6 +74,9 @@ const (
 	// EventProtectionLost says a trading rule stopped doing what it did: detail.reason is auto_disabled, removed,
 	// version_rejected or starved (the host is too busy to evaluate it); detail.exits_only says the previous version still closes and protects.
 	EventProtectionLost = "protection_lost"
+	// EventStopEditFailed says a stop or take-profit change of an order a rule owns was finally not applied: the
+	// protection held before stays in force. detail.reason is why.
+	EventStopEditFailed = "stop_edit_failed"
 )
 
 // Event is one firing, intent result or state change of a rule.

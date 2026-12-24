@@ -7,10 +7,13 @@ import (
 	"time"
 
 	"github.com/banbox/banbot/biz"
+	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/execution/account"
 	"github.com/banbox/banbot/execution/ledger"
 	"github.com/banbox/banbot/internal/botstatus"
 	"github.com/banbox/banbot/orm/ormo"
+	"github.com/banbox/banbot/rtenv"
+	"github.com/banbox/banbot/strat/engine"
 )
 
 type unreadablePending struct {
@@ -41,10 +44,13 @@ func TestUnreadableStopEditIsRetriedThenReported(t *testing.T) {
 	defer func() { hubEditRetryDelays = old }()
 	botstatus.Clear(botstatus.StopEditFailed, "7")
 
+	var reported atomic.Int64 // the rule journal hears it through this subscription
 	run := func(fail int32) (*unreadablePending, *TSOrderMgr) {
 		client := &unreadablePending{fail: fail}
 		m := &TSOrderMgr{Ctx: context.Background(), Config: biz.HubOrderBridgeConfig{Client: client, Bridge: biz.SharedOrderBridgeConfig{
 			Strategies: map[string]biz.SharedStrategyBinding{"s": {ID: "s"}}}}}
+		m.Deps = &biz.RuntimeDeps{Env: &rtenv.Env{Core: &core.State{}}, Strategies: engine.NewState(), DefaultAccount: "main"}
+		m.Deps.Strategies.AddStopEditFailSub("main", func(_ string, id int64, _ string) { reported.Store(id) })
 		m.Journal.Lots = map[string]*HubProjectedLot{hubLotKey("s", "lot"): {}}
 		od := &ormo.InOutOrder{IOrder: &ormo.IOrder{ID: 7, Strategy: "s"}, Info: map[string]any{"shared_lot": "lot",
 			ormo.OdInfoStopLoss: &ormo.TriggerState{ExitTrigger: &ormo.ExitTrigger{Price: 90}}}}
@@ -62,6 +68,7 @@ func TestUnreadableStopEditIsRetriedThenReported(t *testing.T) {
 
 	client, _ := run(100)
 	wait("the edit was never reported as failed", stopEditFailed)
+	wait("the failure was not offered to the order's rules", func() bool { return reported.Load() == 7 })
 	if got := client.reads.Load(); got != 3 {
 		t.Fatalf("%d reads", got)
 	}

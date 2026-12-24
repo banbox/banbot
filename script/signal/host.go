@@ -375,6 +375,11 @@ func (h *RuleHost) Kill(by string) (RulesState, error) {
 // OnOrder offers an order change of the account to its rules.
 func (h *RuleHost) OnOrder(ev OrderEvent) { h.runner.OnOrder(ev) }
 
+// OnStopEditFailed offers the final failure of a stop or take-profit change of an order to its rules.
+func (h *RuleHost) OnStopEditFailed(account string, orderID int64, reason string) {
+	h.runner.OnStopEditFailed(account, orderID, reason)
+}
+
 // Status returns the runner's per-rule counters.
 func (h *RuleHost) Status() []Status { return h.runner.Status() }
 

@@ -112,4 +112,35 @@ func (r *Runner) noteClosed(ev OrderEvent) {
 		Symbol: od.Symbol, Level: "warn", Text: text, TimeMS: r.opt.Clock()})
 }
 
+// OnStopEditFailed records a stop or take-profit change that was not applied in the journal of every rule that
+// owns the order. It never blocks: the order manager reports it while holding its own lock.
+func (r *Runner) OnStopEditFailed(account string, orderID int64, reason string) {
+	if !r.opt.Managed || orderID == 0 {
+		return
+	}
+	r.spawn(func() {
+		var symbol, lot string
+		var owners []guardSpec
+		r.editOutcomes(func(list []*ruleOrder) []*ruleOrder {
+			if i := slices.IndexFunc(list, func(o *ruleOrder) bool { return o.OrderID == orderID }); i >= 0 {
+				symbol, lot = list[i].Symbol, list[i].Lot
+				for _, by := range list[i].By {
+					if by.Act.Account == account && !slices.ContainsFunc(owners, func(g guardSpec) bool { return g.ID == by.ID }) {
+						owners = append(owners, by)
+					}
+				}
+			}
+			return list
+		})
+		for _, by := range owners {
+			spec := &Spec{ID: by.ID, Hash: by.Hash, Meta: script.Meta{Name: by.ID, Version: by.Version}, Act: by.Act}
+			text := fmt.Sprintf("%s #%d: a stop/take-profit change was not applied; the previous protection stays", symbol, orderID)
+			r.record(spec, Event{Kind: EventStopEditFailed, Level: "error", Symbol: symbol, OrderID: orderID, SharedLot: lot,
+				Message: text, Detail: map[string]any{"reason": reason}})
+			r.deliver(Message{Account: spec.Act.Account, Script: spec.ID, Hash: spec.Hash, Version: spec.Meta.Version,
+				Symbol: symbol, Level: "error", Text: text, TimeMS: r.opt.Clock()})
+		}
+	})
+}
+
 func formatPrice(v float64) string { return strconv.FormatFloat(v, 'g', 10, 64) }

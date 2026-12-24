@@ -53,6 +53,7 @@ func (s *ScriptSignal) startRules(dir string, base scriptsignal.Options, p scrip
 	r := &ruleRunner{RuleHost: host, account: s.account, parts: p}
 	if s.deps.Strategies != nil {
 		s.deps.Strategies.AddOdSub(s.account, r.onOrder)
+		s.deps.Strategies.AddStopEditFailSub(s.account, r.OnStopEditFailed)
 	}
 	r.unbind = control.BindRuleController(s.deps.Trading, r)
 	s.rules = r

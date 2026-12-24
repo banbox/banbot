@@ -176,6 +176,20 @@ func (state *State) FireOdChange(acc string, od *ormo.InOutOrder, evt int) {
 	fireOdChange(subs, subs2, acc, od, evt)
 }
 
+// FireStopEditFailed tells one runtime's subscribers that a stop or take-profit change of an order was finally
+// not applied. Subscribers must not block: the order manager may hold its lock.
+func (state *State) FireStopEditFailed(acc string, orderID int64, reason string) {
+	if state == nil {
+		return
+	}
+	state.orderSubLock.Lock()
+	subs := state.stopFailSubs[acc]
+	state.orderSubLock.Unlock()
+	for _, cb := range subs {
+		cb(acc, orderID, reason)
+	}
+}
+
 func fireOdChange(subs, wildcard []strat.FnOdChange, acc string, od *ormo.InOutOrder, evt int) {
 	if od == nil {
 		return

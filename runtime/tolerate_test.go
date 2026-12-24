@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	fcore "github.com/banbox/banbot/factor/core"
+	"github.com/banbox/banbot/internal/botstatus"
 	"github.com/banbox/banexg/errs"
 )
 
@@ -20,6 +21,13 @@ func TestRuntimeToleratesTransientRoundFailures(t *testing.T) {
 			t.Errorf("%s ends the run", name)
 		}
 	}
+	// a skipped round is not replayed: it is recorded until a later round succeeds
+	if !roundSkipped() {
+		t.Error("the skipped round is not on the status board")
+	}
+	if err := (&factorLiveSourceSink{runtime: rt}).roundDone(); err != nil || roundSkipped() {
+		t.Error("a successful round does not resolve it")
+	}
 	for name, err := range map[string]error{
 		"none": nil, "rejected key": errs.NewMsg(errs.CodeUnauthorized, "401"), "stale round": fcore.ErrRoundStale,
 	} {
@@ -27,4 +35,13 @@ func TestRuntimeToleratesTransientRoundFailures(t *testing.T) {
 			t.Errorf("%s is tolerated", name)
 		}
 	}
+}
+
+func roundSkipped() bool {
+	for _, c := range botstatus.Conditions() {
+		if c.Code == botstatus.RoundSkipped && c.ResolvedMS == 0 {
+			return true
+		}
+	}
+	return false
 }

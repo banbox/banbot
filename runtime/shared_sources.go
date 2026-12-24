@@ -74,7 +74,13 @@ func (s *factorLiveSourceSink) observeAt(sub *series.DataSub, rows []*orm.DataSe
 }
 func (s *factorLiveSourceSink) flushAt(grids []int64, received int64) error {
 	for _, grid := range grids {
-		if err := s.engine.FlushAt(s.runtime.Context(), grid, received); err != nil && !s.runtime.tolerates(err, "decision") {
+		err := s.engine.FlushAt(s.runtime.Context(), grid, received)
+		if err == nil {
+			err = s.roundDone()
+		} else if s.runtime.tolerates(err, "decision") {
+			continue
+		}
+		if err != nil {
 			s.fail(err)
 			return err
 		}

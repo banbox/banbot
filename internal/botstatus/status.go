@@ -29,6 +29,8 @@ const (
 	HubDegraded        = "hub_degraded"        // the order owner or the venue keeps failing
 	SourceDown         = "source_down"         // an optional data source is down and being retried
 	StopEditFailed     = "stop_edit_failed"    // a stop or protection change was not applied
+	StopsUnwatched     = "stops_unwatched"     // a stop was crossed while no data arrived: it did not fire
+	RoundSkipped       = "round_skipped"       // a factor decision round was skipped and will not be replayed
 )
 
 // resolvedKept is how long a resolved condition stays in the file, so that a reader which was cut off still sees it.

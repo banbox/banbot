@@ -5,6 +5,7 @@ import (
 
 	exacct "github.com/banbox/banbot/execution/account"
 	fcore "github.com/banbox/banbot/factor/core"
+	"github.com/banbox/banbot/internal/botstatus"
 	"go.uber.org/zap"
 )
 
@@ -17,5 +18,16 @@ func (r *Runtime) tolerates(err error, stage string) bool {
 		return false
 	}
 	r.Core.Log().Warn("live round failed transiently; the run continues", zap.String("stage", stage), zap.Error(err))
+	// Not replayed: the next round decides from current data and positions, while a replay would trade on the
+	// prices and targets of a moment that has passed. The skip is recorded instead.
+	if stage == "observe" || stage == "decision" {
+		botstatus.Set(botstatus.RoundSkipped, "", "a decision round was skipped and is not replayed ("+stage+"): "+err.Error())
+	}
 	return true
+}
+
+// roundDone resolves the record of a skipped round once a later one went through.
+func (s *factorLiveSourceSink) roundDone() error {
+	botstatus.Clear(botstatus.RoundSkipped, "")
+	return nil
 }

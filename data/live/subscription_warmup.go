@@ -1,9 +1,11 @@
 package live
 
 import (
+	"context"
 	"fmt"
 	"slices"
 	"sort"
+	"time"
 
 	"github.com/banbox/banbot/data/source"
 	"github.com/banbox/banbot/orm"
@@ -72,53 +74,23 @@ func warmupLive(p *source.SubscriptionPlan, installation *SubscriptionInstallati
 		if disabled {
 			continue
 		}
-		// Live clocks need not be on a bar boundary. Fetch the full closed
-		// observations preceding that boundary, not a partial first interval.
-		historyEnd := p.Options().AnchorMS
-		if sub.Frequency == orm.FrequencyBar {
-			seconds, tfErr := utils.TFToSecSafe(sub.TimeFrame)
-			step := int64(seconds) * 1000
-			if tfErr != nil || step <= 0 {
-				return fmt.Errorf("invalid warmup timeframe %q for %s", sub.TimeFrame, sub.Source)
-			}
-			stream.WarmupStartMS = p.Options().AnchorMS/step*step - int64(sub.WarmupNum)*step
-			historyEnd = p.Options().AnchorMS / step * step
+		rows, readErr, err := readWarmup(group.ctx, p, stream, p.Options().AnchorMS)
+		if err != nil {
+			return err
 		}
-		var rows []*orm.DataRecord
-		readCtx := orm.WithSeriesReadByteLimit(group.ctx, p.Options().PageBytes)
-		err := source.ReadSourceHistory(readCtx, p.Catalog().GetDataSource(sub.Source), &sub, stream.WarmupStartMS, historyEnd, p.Options().PageRows, func(page []*orm.DataRecord) error {
-			page = slices.Clone(page)
-			for _, row := range page {
-				if row == nil || row.Sid != sub.Ins.ID || row.TimeMS < stream.WarmupStartMS || row.TimeMS >= historyEnd || row.EndMS > p.Options().AnchorMS || !row.Closed {
-					return fmt.Errorf("unavailable, foreign or unclosed historical observation")
-				}
-			}
-			sort.SliceStable(page, func(i, j int) bool { return page[i].TimeMS < page[j].TimeMS })
-			if len(page) >= sub.WarmupNum {
-				rows = cloneStartupRows(page[len(page)-sub.WarmupNum:])
-			} else {
-				rows = append(rows, cloneStartupRows(page)...)
-				if len(rows) > sub.WarmupNum {
-					rows = slices.Clone(rows[len(rows)-sub.WarmupNum:])
-				}
-			}
-			return nil
-		})
+		err = readErr
 		if err == nil {
-			rows, err = verifiedLiveWarmup(stream, rows, p.Options().AnchorMS)
-		}
-		if err == nil {
-			warmer, ok := installation.sink.(LiveWarmupSink)
-			if !ok {
-				err = fmt.Errorf("source %s requires a historical warmup sink", sub.Source)
-			} else {
-				err = warmer.Warmup(&sub, cloneStartupRows(rows))
+			err = installation.deliverWarmup(stream, rows)
+			if err != nil {
+				// rows may be half applied: warming again would replay them
+				group.restart = nil
 			}
 		}
 		if err != nil {
 			err = fmt.Errorf("source %s warmup: %w", sub.Source, err)
-			// a subscription made later would run without the history it warms from
-			group.restart = nil
+			if readErr != nil && group.restart != nil {
+				group.restart.warm = installation.rewarm(p, sub.Source)
+			}
 			installation.reportGroup(group, err)
 			if group.required {
 				return err
@@ -127,6 +99,86 @@ func warmupLive(p *source.SubscriptionPlan, installation *SubscriptionInstallati
 		}
 	}
 	return installation.ctx.Err()
+}
+
+// readWarmup reads and verifies the history one stream warms from, up to anchorMS. readErr is a failed or
+// incomplete read, which may succeed later; err is a subscription no read can serve.
+func readWarmup(ctx context.Context, p *source.SubscriptionPlan, stream source.PlannedStream, anchorMS int64) (rows []*orm.DataRecord, readErr, err error) {
+	sub := stream.Subscription
+	// Live clocks need not be on a bar boundary. Fetch the full closed
+	// observations preceding that boundary, not a partial first interval.
+	historyEnd := anchorMS
+	if sub.Frequency == orm.FrequencyBar {
+		seconds, tfErr := utils.TFToSecSafe(sub.TimeFrame)
+		step := int64(seconds) * 1000
+		if tfErr != nil || step <= 0 {
+			return nil, nil, fmt.Errorf("invalid warmup timeframe %q for %s", sub.TimeFrame, sub.Source)
+		}
+		stream.WarmupStartMS = anchorMS/step*step - int64(sub.WarmupNum)*step
+		historyEnd = anchorMS / step * step
+	}
+	readCtx := orm.WithSeriesReadByteLimit(ctx, p.Options().PageBytes)
+	readErr = source.ReadSourceHistory(readCtx, p.Catalog().GetDataSource(sub.Source), &sub, stream.WarmupStartMS, historyEnd, p.Options().PageRows, func(page []*orm.DataRecord) error {
+		page = slices.Clone(page)
+		for _, row := range page {
+			if row == nil || row.Sid != sub.Ins.ID || row.TimeMS < stream.WarmupStartMS || row.TimeMS >= historyEnd || row.EndMS > anchorMS || !row.Closed {
+				return fmt.Errorf("unavailable, foreign or unclosed historical observation")
+			}
+		}
+		sort.SliceStable(page, func(i, j int) bool { return page[i].TimeMS < page[j].TimeMS })
+		if len(page) >= sub.WarmupNum {
+			rows = cloneStartupRows(page[len(page)-sub.WarmupNum:])
+		} else {
+			rows = append(rows, cloneStartupRows(page)...)
+			if len(rows) > sub.WarmupNum {
+				rows = slices.Clone(rows[len(rows)-sub.WarmupNum:])
+			}
+		}
+		return nil
+	})
+	if readErr == nil {
+		rows, readErr = verifiedLiveWarmup(stream, rows, anchorMS)
+	}
+	return rows, readErr, nil
+}
+
+func (s *SubscriptionInstallation) deliverWarmup(stream source.PlannedStream, rows []*orm.DataRecord) error {
+	sub := stream.Subscription
+	warmer, ok := s.sink.(LiveWarmupSink)
+	if !ok {
+		return fmt.Errorf("source %s requires a historical warmup sink", sub.Source)
+	}
+	return warmer.Warmup(&sub, cloneStartupRows(rows))
+}
+
+// rewarm warms every stream of one source up to the present, for a subscription made after the start-up warm-up
+// read failed. Nothing is delivered unless every read succeeded; final says the failure must not be tried again.
+func (s *SubscriptionInstallation) rewarm(p *source.SubscriptionPlan, name string) func(context.Context) (final bool, err error) {
+	planned := time.Now()
+	return func(ctx context.Context) (bool, error) {
+		anchor := p.Options().AnchorMS + time.Since(planned).Milliseconds()
+		var streams []source.PlannedStream
+		var history [][]*orm.DataRecord
+		for _, stream := range p.Streams() {
+			if stream.Subscription.Source != name || stream.Subscription.WarmupNum == 0 {
+				continue
+			}
+			rows, readErr, err := readWarmup(ctx, p, stream, anchor)
+			if err != nil {
+				return true, err
+			}
+			if readErr != nil {
+				return false, fmt.Errorf("source %s warmup: %w", name, readErr)
+			}
+			streams, history = append(streams, stream), append(history, rows)
+		}
+		for i, stream := range streams {
+			if err := s.deliverWarmup(stream, history[i]); err != nil {
+				return true, fmt.Errorf("source %s warmup: %w", name, err)
+			}
+		}
+		return false, nil
+	}
 }
 
 func verifiedLiveWarmup(stream source.PlannedStream, rows []*orm.DataRecord, anchor int64) ([]*orm.DataRecord, error) {

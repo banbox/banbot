@@ -124,4 +124,7 @@ func (m *TSOrderMgr) editFailed(orderID int64, action string, cause error) {
 		zap.String("action", action), zap.Error(cause))
 	botstatus.Set(botstatus.StopEditFailed, strconv.FormatInt(orderID, 10),
 		fmt.Sprintf("order %d: a stop/take-profit change was not applied; the previous protection stays", orderID))
+	if m.Deps != nil {
+		m.Deps.Strategies.FireStopEditFailed(m.Deps.DefaultAccount, orderID, cause.Error())
+	}
 }

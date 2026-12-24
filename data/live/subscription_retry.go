@@ -28,6 +28,9 @@ type sourceRestart struct {
 	subs    []*orm.Subscription
 	version string
 	schema  string
+	// warm reads and delivers the history the source warms from before it is subscribed again; nil once it has
+	// been delivered, or when the start-up warm-up succeeded.
+	warm func(context.Context) (final bool, err error)
 }
 
 // retryGroupLocked schedules the replacement of a failed optional group (s.mu held).
@@ -88,6 +91,19 @@ func (s *SubscriptionInstallation) restartGroup(failed *liveSourceGroup, delay t
 	if err != nil {
 		s.reportGroup(group, err)
 		return
+	}
+	if restart.warm != nil {
+		final, err := restart.warm(group.ctx)
+		if err != nil {
+			if final {
+				s.mu.Lock()
+				group.restart = nil
+				s.mu.Unlock()
+			}
+			s.reportGroup(group, err)
+			return
+		}
+		restart.warm = nil
 	}
 	if managed, ok := current.(ManagedLiveSource); ok {
 		handle, err := managed.SubscribeManaged(group.ctx, restart.subs, group)
