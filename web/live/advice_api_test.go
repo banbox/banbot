@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -65,6 +66,8 @@ func newFakeAdvice(t *testing.T) *fakeAdvice {
 // ask records a builtin posture of an account.
 func (f *fakeAdvice) ask(t *testing.T, account, answer string) llm.Record {
 	t.Helper()
+	// decisions of one millisecond are ordered by the random part of their IDs; the tests expect ask order
+	time.Sleep(2 * time.Millisecond)
 	f.backend.text = answer
 	prompt, _ := llm.PromptFor(llm.KindPosture)
 	point := llm.Point{Kind: llm.KindPosture, Policy: "trend", Account: account, Instrument: "*", BarEndMS: time.Now().UnixMilli()}
@@ -237,6 +240,45 @@ func TestAdviceReadsAreScopedAndBounded(t *testing.T) {
 		if code, _ = adviceCall(t, app, http.MethodGet, "/api/bot/advice/decisions", user, "acc", ""); code != 401 && code != 403 {
 			t.Fatalf("%q read = %d", user, code)
 		}
+	}
+}
+
+// Decisions asked in the same millisecond are ordered by ID, and pages still show each exactly once.
+func TestAdvicePagingWithEqualTimes(t *testing.T) {
+	fake := newFakeAdvice(t)
+	now := time.Now().UnixMilli()
+	want := map[string]bool{}
+	for i := range 7 {
+		rec := llm.Record{ID: "r" + strconv.Itoa(i), Point: llm.Point{Kind: llm.KindPosture, Account: "acc"}, Identity: fake.Identity(),
+			Status: llm.StatusPending, AskedMS: now}
+		if err := fake.store.Begin(t.Context(), rec); err != nil {
+			t.Fatal(err)
+		}
+		want[rec.ID] = true
+	}
+	app, _ := adviceApp(t, fake, nil)
+	seen, cursor := map[string]bool{}, ""
+	for range len(want) {
+		_, body := adviceCall(t, app, http.MethodGet, "/api/bot/advice/decisions?limit=2&cursor="+cursor, "reader", "acc", "")
+		var page struct {
+			Items      []struct{ ID string }
+			NextCursor string `json:"next_cursor"`
+		}
+		if err := json.Unmarshal([]byte(body), &page); err != nil {
+			t.Fatal(body)
+		}
+		for _, item := range page.Items {
+			if seen[item.ID] {
+				t.Fatalf("%s listed twice", item.ID)
+			}
+			seen[item.ID] = true
+		}
+		if cursor = page.NextCursor; cursor == "" {
+			break
+		}
+	}
+	if !maps.Equal(seen, want) {
+		t.Fatalf("listed %v, want %v", seen, want)
 	}
 }
 
