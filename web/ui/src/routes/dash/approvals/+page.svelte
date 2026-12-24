@@ -92,6 +92,17 @@
 		rule?: string;
 	}>();
 	let detailRequest = 0;
+	let now = $state(Date.now());
+	$effect(() => {
+		const timer = window.setInterval(() => (now = Date.now()), 1000);
+		return () => window.clearInterval(timer);
+	});
+	const leftText = (ms: number) => {
+		const secs = Math.ceil((ms - now) / 1000);
+		if (secs <= 0) return m.ux7_ap_timeout();
+		const left = secs < 60 ? `${secs}s` : `${Math.floor(secs / 60)}m ${secs % 60}s`;
+		return m.ux7_ap_left({ left });
+	};
 
 	const busy = $derived(pendingDecision?.session === session);
 	const refreshing = $derived(pendingRefresh?.session === session);
@@ -506,6 +517,10 @@
 					{:else if currentDetail}
 						{@const item = currentDetail}
 						{@const daily = approvalDailyUsage(item.daily_used, item.daily_limit)}
+						{@const entry = item.preview.parameters.entry as
+							{ side: string; cost: number; limit: number; stop_loss: number } | null | undefined}
+						{@const job = item.preview.parameters.job as
+							{ pair: string; strategy: string; tf: string } | null | undefined}
 						<div class="space-y-3 p-4">
 							<div class="flex flex-wrap items-center gap-2">
 								<span class="wrap-anywhere text-sm font-semibold"
@@ -516,6 +531,11 @@
 										class="badge badge-warning badge-sm whitespace-nowrap"
 										>{m.ais_needs_verify()}</span
 									>{/if}
+								{#if item.status === 'pending'}<span
+										class="text-xs tabular-nums {item.expires_at_ms - now < 30_000
+											? 'text-error'
+											: 'bb-muted'}">{leftText(item.expires_at_ms)}</span
+									>{/if}
 								{#if list?.real_account}<span
 										class="badge badge-soft badge-sm whitespace-nowrap"
 										title={m.ais_real_usage()}>{m.ais_real_tag()}</span
@@ -524,6 +544,33 @@
 						</div>
 						<div class="border-t border-base-300 p-4 text-[0.8125rem]">
 							<h3 class="text-sm font-semibold">{m.approvals_preview()}</h3>
+							{#if item.action === 'force_enter' && entry}
+								<h4 class="mt-3 mb-1 text-xs bb-subtle">{m.ux7_ap_entry()}</h4>
+								<dl class="bb-dl">
+									{#if job}
+										<dt>{m.pair()}</dt>
+										<dd class="wrap-anywhere">{job.pair} · {job.tf} · {job.strategy}</dd>
+									{/if}
+									<dt>{m.ux7_ap_side()}</dt>
+									<dd class="font-semibold">
+										{entry.side === 'long'
+											? m.ux7_ap_long()
+											: entry.side === 'short'
+												? m.ux7_ap_short()
+												: entry.side}
+									</dd>
+									<dt>{m.ux7_ap_cost()}</dt>
+									<dd class="tabular-nums">{fmtAmount(entry.cost, 8, 0, String(entry.cost))}</dd>
+									<dt>{m.ux7_ap_limit()}</dt>
+									<dd class="tabular-nums">
+										{entry.limit > 0 ? String(entry.limit) : m.ux7_ap_market()}
+									</dd>
+									<dt>{m.ux7_ap_stop()}</dt>
+									<dd class="tabular-nums">
+										{entry.stop_loss > 0 ? String(entry.stop_loss) : m.ux7_ap_no_stop()}
+									</dd>
+								</dl>
+							{/if}
 							<h4 class="mt-3 mb-1 text-xs bb-subtle">{m.approvals_parameters()}</h4>
 							<pre class="bb-json">{JSON.stringify(item.preview.parameters, null, 2)}</pre>
 							<h4 class="mt-3 mb-1 text-xs bb-subtle">{m.approvals_notional()}</h4>
@@ -791,6 +838,9 @@
 										<span class="loading loading-spinner loading-xs" aria-hidden="true"
 										></span>{m.approvals_verifying()}
 									</p>
+								{/if}
+								{#if canReject && !password && !busy}
+									<p class="mb-2 text-xs bb-muted">{m.ux7_ap_password_hint()}</p>
 								{/if}
 								{#if canReject || canVerify}
 									<form

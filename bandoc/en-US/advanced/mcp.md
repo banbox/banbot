@@ -83,6 +83,7 @@ A non-technical user opens "Agent settings" in the research Web UI or the live d
 
 - Fixed entry names keep several servers apart in one Agent: `banbot-research`, `banbot-live-<name>` for one live robot, `banbot-fleet` for the gateway.
 - A pairing code must be created by a signed-in person: the research Web UI (`banbot web`, MCP is on by default), or on the live side a dashboard user with the `admin` role on the account who re-enters the password. The level cannot exceed the creator's (live: the lower of `api_server.mcp.level` and the user's `mcp_level`), so an Agent cannot escalate. Research tokens top out at `operate`. A token is only a channel: live `trade` is still subject to approvals and real-account restrictions.
+- A code created on the Connect AI page acts as its creator's (an administrator's) login. Write approvals only accept applicants without an `admin`, `operate` or `trade` role on any account (see [Dry-run approvals](#dry-run-approvals)), so trading requests made through such a connection are refused; to file requests, connect with the JWT of a separate read-only login.
 - Default lifetimes: `read` 7 days, `operate` 24 hours, `trade` 8 hours; `operate`/`trade` are capped at 24 hours. Only SHA-256 digests are stored in `mcp/tokens.json` under the data directory (0600). The UI lists tokens redacted and revokes them immediately. Live tokens also honor the user's `allow_ips`.
 
 Commands the Agent runs:

@@ -68,12 +68,22 @@
 	<form class="grid gap-3 text-[0.8125rem] sm:grid-cols-2" onsubmit={submit} novalidate>
 		<label class="flex min-w-0 flex-col gap-1">
 			<span>{m.advice_policy()}</span>
-			<input class="input input-sm w-full" list="advice-policies" bind:value={form.policy} />
+			<input
+				class="input input-sm w-full"
+				list="advice-policies"
+				bind:value={form.policy}
+				aria-invalid={!!errors.policy}
+			/>
 			{@render err('policy')}
 		</label>
 		<label class="flex min-w-0 flex-col gap-1">
 			<span>{m.advice_instrument()}</span>
-			<input class="input input-sm w-full" list="advice-instruments" bind:value={form.instrument} />
+			<input
+				class="input input-sm w-full"
+				list="advice-instruments"
+				bind:value={form.instrument}
+				aria-invalid={!!errors.instrument}
+			/>
 			{@render err('instrument')}
 		</label>
 		<datalist id="advice-policies"
@@ -90,32 +100,57 @@
 		</label>
 		<label class="flex min-w-0 flex-col gap-1">
 			<span>{m.advice_ratio()}</span>
-			<input class="input input-sm w-full" inputmode="decimal" bind:value={form.ratio} />
+			<input
+				class="input input-sm w-full"
+				inputmode="decimal"
+				bind:value={form.ratio}
+				aria-invalid={!!errors.ratio}
+			/>
+			<span class="text-xs bb-muted">{m.ux7_advice_ratio_hint()}</span>
 			{@render err('ratio')}
 		</label>
 		<label class="flex min-w-0 flex-col gap-1">
 			<span>{m.advice_confidence()} (0–1)</span>
-			<input class="input input-sm w-full" inputmode="decimal" bind:value={form.confidence} />
+			<input
+				class="input input-sm w-full"
+				inputmode="decimal"
+				bind:value={form.confidence}
+				aria-invalid={!!errors.confidence}
+			/>
 			{@render err('confidence')}
 		</label>
 		<label class="flex min-w-0 flex-col gap-1">
 			<span>{m.advice_ttl()}</span>
-			<input class="input input-sm w-full" inputmode="numeric" bind:value={form.ttlMinutes} />
+			<input
+				class="input input-sm w-full"
+				inputmode="numeric"
+				bind:value={form.ttlMinutes}
+				aria-invalid={!!errors.ttlMinutes}
+			/>
 			{@render err('ttlMinutes')}
 		</label>
 		<label class="flex min-w-0 flex-col gap-1 sm:col-span-2">
 			<span>{m.advice_reason()}</span>
-			<input class="input input-sm w-full" maxlength="300" bind:value={form.reason} />
+			<input
+				class="input input-sm w-full"
+				maxlength="300"
+				bind:value={form.reason}
+				aria-invalid={!!errors.reason}
+			/>
 			{@render err('reason')}
 		</label>
 		<label class="flex min-w-0 flex-col gap-1">
 			<span>{m.advice_model_opt()}</span>
-			<input class="input input-sm w-full" bind:value={form.model} />
+			<input class="input input-sm w-full" bind:value={form.model} aria-invalid={!!errors.model} />
 			{@render err('model')}
 		</label>
 		<label class="flex min-w-0 flex-col gap-1">
 			<span>{m.advice_source_ref_opt()}</span>
-			<input class="input input-sm w-full" bind:value={form.sourceRef} />
+			<input
+				class="input input-sm w-full"
+				bind:value={form.sourceRef}
+				aria-invalid={!!errors.sourceRef}
+			/>
 			{@render err('sourceRef')}
 		</label>
 		<div class="flex flex-col gap-2 sm:col-span-2">

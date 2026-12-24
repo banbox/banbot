@@ -1,6 +1,6 @@
 <script lang="ts">
 	import * as m from '$lib/paraglide/messages.js';
-	import { Notice, Panel } from '$lib/ui';
+	import { Notice, Panel, Tip } from '$lib/ui';
 	import { fmtNum, fmtPct } from '$lib/format';
 	import { fmtTime } from '$lib/dateutil';
 	import { displayTimezone } from '$lib/stores/timezone';
@@ -47,7 +47,9 @@
 				<dd class="font-semibold">{status.posture_source ?? '-'}</dd>
 			</div>
 			<div>
-				<dt class="bb-subtle text-xs">{m.advice_skipped()}</dt>
+				<dt class="bb-subtle text-xs">
+					{m.advice_skipped()}<Tip text={m.ux7_advice_skipped_hint()} />
+				</dt>
 				<dd class="tabular-nums">{status.skipped_ticks}</dd>
 			</div>
 			<div>
