@@ -116,7 +116,7 @@ func authenticatedHTTP(handler http.Handler, password string, verify ...TokenVer
 	mux := http.NewServeMux()
 	expected := sha256.Sum256([]byte(password))
 	mux.Handle(HTTPPath, http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
-		if secret, ok := apiKeyBearer(req); ok && verifier != nil {
+		if secret, ok := apiKeyBearer(req.Header); ok && verifier != nil {
 			capLevel, valid := verifier(secret)
 			if !valid {
 				w.Header().Set("WWW-Authenticate", `Bearer realm="BanBot MCP"`)
@@ -146,8 +146,8 @@ func authenticatedHTTP(handler http.Handler, password string, verify ...TokenVer
 }
 
 // apiKeyBearer extracts a Banbot API key from a single Authorization header.
-func apiKeyBearer(req *http.Request) (string, bool) {
-	values := req.Header.Values("Authorization")
+func apiKeyBearer(header http.Header) (string, bool) {
+	values := header.Values("Authorization")
 	if len(values) != 1 {
 		return "", false
 	}

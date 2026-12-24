@@ -166,7 +166,7 @@ func TestConnectApplyDoctorRevokeUninstall(t *testing.T) {
 
 func TestConnectRejectsBadCodeAndForeignHost(t *testing.T) {
 	e := newConnectEnv(t)
-	_, _, err := runMCPCommand(t, "connect", "AAAA-BBBB-CCCC-DDDD", "--client", "generic", "--from", e.srv.URL, "--apply")
+	_, _, err := runMCPCommand(t, "connect", "AAAA-BBBB-CCCC-DDDD", "--client", "claude-code", "--from", e.srv.URL, "--apply")
 	if err == nil || !strings.Contains(err.Error(), "invalid, expired or already used") {
 		t.Fatalf("bad code: %v", err)
 	}

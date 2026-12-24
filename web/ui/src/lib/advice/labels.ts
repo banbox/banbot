@@ -58,3 +58,17 @@ export const stateLabel = (v: string) => pick(states, v);
 export const actionLabel = (v: string) => pick(actions, v);
 export const effectLabel = (v: Effect) => effects[v]();
 export const pushErrorLabel = (v: PushError) => errors[v]();
+
+const skips = {
+	posture_blocked: m.ux8_review_skip_posture_blocked,
+	ineligible_tf: m.ux8_review_skip_ineligible_tf,
+	aux_tf: m.ux8_review_skip_aux_tf,
+	rate: m.ux8_review_skip_rate,
+	queue_full: m.ux8_review_skip_queue_full,
+	budget: m.ux8_review_skip_budget,
+	breaker: m.ux8_review_skip_breaker,
+	deadline: m.ux8_review_skip_deadline,
+	no_data: m.ux8_review_skip_no_data,
+	store: m.ux8_review_skip_store
+};
+export const skipLabel = (v: string) => pick(skips, v);

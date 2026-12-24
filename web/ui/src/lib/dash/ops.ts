@@ -66,6 +66,9 @@ export function remoteAudit(filters: {
 	actor: string;
 	action: string;
 	limit?: number;
+	from_ms?: number;
+	to_ms?: number;
+	cursor?: string;
 }) {
 	return getAccApi('/remote_audit', filters);
 }

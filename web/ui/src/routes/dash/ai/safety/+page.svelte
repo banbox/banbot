@@ -1024,7 +1024,7 @@
 				</div>
 			{:else}
 				<div class="bb-scroll-x border-t border-base-300">
-					<table class="table table-sm">
+					<table class="table table-sm bb-cards">
 						<thead>
 							<tr>
 								<th class="w-8 pl-4"></th>
@@ -1064,14 +1064,18 @@
 											>{rule.account}{#if rule.reduce_only}{DOT_SEP}{m.ais_reduce_tag()}{/if}</span
 										>
 									</td>
-									<td class="max-w-56" title={actionList(rule.actions)}>
+									<td
+										data-label={m.ais_rcol_actions()}
+										class="max-w-56"
+										title={actionList(rule.actions)}
+									>
 										<span class="flex flex-wrap gap-1">
 											{#each rule.actions as act (act)}<span class="badge badge-ghost badge-sm"
 													>{orderActions[act]?.() ?? act}</span
 												>{:else}{m.ais_rd_none()}{/each}
 										</span>
 									</td>
-									<td class="num">
+									<td data-label={m.ais_col_today_amount()} class="num">
 										{#if amounts.length}
 											<div class="flex flex-col items-end gap-2">
 												{#each amounts as use (use.currency)}{@render useBar(
@@ -1081,11 +1085,13 @@
 											</div>
 										{:else}-{/if}
 									</td>
-									<td class="num"
+									<td data-label={m.ais_col_today_count()} class="num"
 										>{#if calls}{@render callsBar(calls, m.ais_col_today_count())}{:else}-{/if}</td
 									>
-									<td class="num whitespace-nowrap">{validityText(rule)}</td>
-									<td class="pr-4">
+									<td data-label={m.ais_rcol_valid()} class="num whitespace-nowrap"
+										>{validityText(rule)}</td
+									>
+									<td data-label={m.status()} class="pr-4">
 										<span
 											class="badge badge-sm whitespace-nowrap {st === 'active'
 												? 'badge-soft badge-success'
@@ -1462,7 +1468,7 @@
 						{revokeError}
 					</p>{/if}
 				<div class="bb-scroll-x border-t border-base-300">
-					<table class="table table-sm">
+					<table class="table table-sm bb-cards">
 						<thead>
 							<tr>
 								<th class="pl-4">{m.ais_f_script()}</th><th>{m.ais_f_symbols()}</th>
@@ -1487,7 +1493,11 @@
 											)}{#if rule.reduce_only}{DOT_SEP}{m.ais_reduce_tag()}{/if}</span
 										>
 									</td>
-									<td class="min-w-36 max-w-56 text-[0.8125rem]" title={rule.symbols.join(', ')}>
+									<td
+										data-label={m.ais_f_symbols()}
+										class="min-w-36 max-w-56 text-[0.8125rem]"
+										title={rule.symbols.join(', ')}
+									>
 										{#each rule.symbols.slice(0, 3) as sym, i (i)}<span class="whitespace-nowrap"
 												>{sym}{i < Math.min(rule.symbols.length, 3) - 1 ? ',' : ''}</span
 											>{SPACE}{/each}{#if rule.symbols.length > 3}<span
@@ -1495,28 +1505,28 @@
 												>{m.ais_more_n({ n: rule.symbols.length - 3 })}</span
 											>{/if}
 									</td>
-									<td class="num whitespace-nowrap"
+									<td data-label={m.ais_col_per_order()} class="num whitespace-nowrap"
 										>{rule.reduce_only ? '-' : amount(rule.max_cost)}</td
 									>
-									<td class="num"
+									<td data-label={m.ais_col_today_amount()} class="num"
 										>{#if rule.reduce_only}-{:else}{@render meter(
 												rule.used_notional_today,
 												rule.daily_max_notional,
 												m.ais_col_today_amount()
 											)}{/if}</td
 									>
-									<td class="num"
+									<td data-label={m.ais_col_today_count()} class="num"
 										>{#if rule.reduce_only}-{:else}{@render meter(
 												rule.used_count_today,
 												rule.daily_max_count,
 												m.ais_col_today_count()
 											)}{/if}</td
 									>
-									<td class="num whitespace-nowrap">
+									<td data-label={m.ais_col_left()} class="num whitespace-nowrap">
 										{#if st === 'active'}{duration(remainingMs(rule.valid_until_ms, now)) ||
 												'-'}{:else}-{/if}
 									</td>
-									<td>
+									<td data-label={m.status()}>
 										<span
 											class="badge badge-sm whitespace-nowrap {st === 'active'
 												? 'badge-soft badge-success'

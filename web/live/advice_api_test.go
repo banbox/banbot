@@ -45,6 +45,7 @@ type fakeAdvice struct {
 	pushErr  error
 	account  string
 	failed   string
+	review   *advice.Review
 }
 
 func newFakeAdvice(t *testing.T) *fakeAdvice {
@@ -87,7 +88,8 @@ func (f *fakeAdvice) Status() advice.Status {
 		p.State, p.RecordID, p.Ratio, p.Reason = "active", rec.ID, rec.Verdict.Ratio, rec.Reason
 		p.AllowLong, p.AllowShort = rec.Verdict.AllowLong, rec.Verdict.AllowShort
 	}
-	return advice.Status{Mode: "paper", Source: "push", Account: f.account, Failed: f.failed, ClockLeadMS: 5, SharedUsage: llm.Usage{Calls: 9}, Postures: []advice.Posture{p},
+	return advice.Status{Mode: "paper", Source: "push", EveryMS: 3600_000, TTLMS: 7200_000, Review: f.review,
+		Entries: advice.EntryCounts{Passed: 4, Scaled: 1, Blocked: 2, ByReason: map[string]int64{"advice_direction": 2}}, Account: f.account, Failed: f.failed, ClockLeadMS: 5, SharedUsage: llm.Usage{Calls: 9}, Postures: []advice.Posture{p},
 		Usage: llm.Usage{Calls: 3, Tokens: 30}, Limits: llm.Budget{CallsPerDay: 100},
 		Breaker: "failed at https://u:pw@host/v1 with key sk-abcdefghijklmnopqrstuvwxyz012345", LastError: "timeout"}
 }

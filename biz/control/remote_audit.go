@@ -85,7 +85,14 @@ type RemoteAuditFilter struct {
 	Actor   string
 	Action  string
 	Limit   int
+	// FromMS and ToMS bound the record time to [FromMS, ToMS); 0 is no bound.
+	FromMS, ToMS int64
+	// Offset skips the newest matches, to page through a time range; at most RemoteAuditMaxOffset.
+	Offset int
 }
+
+// RemoteAuditMaxOffset bounds how far back one query pages.
+const RemoteAuditMaxOffset = 10_000
 
 const (
 	RemoteAuditQueueSize     = 1024
@@ -511,7 +518,7 @@ func (s *RemoteCommandService) MCPApprovalAudit(account string, ids []string) (m
 	return records, nil
 }
 
-// RemoteAudit returns the latest account-scoped records, newest first.
+// RemoteAudit returns the latest matching account-scoped records after Offset, newest first.
 func (s *RemoteCommandService) RemoteAudit(filter RemoteAuditFilter) ([]RemoteAuditRecord, error) {
 	if filter.Account == "" {
 		return nil, errors.New("audit account is required")
@@ -520,7 +527,9 @@ func (s *RemoteCommandService) RemoteAudit(filter RemoteAuditFilter) ([]RemoteAu
 	if limit <= 0 {
 		limit = 100
 	}
-	limit = min(limit, 200)
+	limit = min(limit, 201) // a page of 200 and the row that tells whether more follow
+	offset := min(max(filter.Offset, 0), RemoteAuditMaxOffset)
+	keep := offset + limit
 	records := make([]RemoteAuditRecord, 0, limit)
 	writer := s.remoteAuditWriter()
 	if writer == nil {
@@ -551,21 +560,22 @@ func (s *RemoteCommandService) RemoteAudit(filter RemoteAuditFilter) ([]RemoteAu
 		if json.Unmarshal(scanner.Bytes(), &item) != nil || item.Account != filter.Account ||
 			filter.Source != "" && item.Source != filter.Source ||
 			filter.Action != "" && item.Action != filter.Action ||
-			filter.Actor != "" && !strings.EqualFold(item.Actor, filter.Actor) {
+			filter.Actor != "" && !strings.EqualFold(item.Actor, filter.Actor) ||
+			filter.FromMS > 0 && item.TimeMS < filter.FromMS || filter.ToMS > 0 && item.TimeMS >= filter.ToMS {
 			continue
 		}
-		if len(records) < limit {
+		if len(records) < keep {
 			records = append(records, item)
 		} else {
 			records[next] = item
-			next = (next + 1) % limit
+			next = (next + 1) % keep
 		}
 	}
 	if err := scanner.Err(); err != nil {
 		return nil, err
 	}
 	result := make([]RemoteAuditRecord, 0, len(records))
-	for i := len(records) - 1; i >= 0; i-- {
+	for i := len(records) - 1 - offset; i >= 0; i-- {
 		result = append(result, records[(next+i)%len(records)])
 	}
 	return result, nil

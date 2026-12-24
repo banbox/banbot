@@ -192,6 +192,21 @@ func (s *Service) TokenVerifier(audience pairing.Audience) mcp.TokenVerifier {
 	}
 }
 
+// TokenLabels names the API keys of audience by the label given when they were issued.
+func (s *Service) TokenLabels(audience pairing.Audience) func(secret string) (string, bool) {
+	return func(secret string) (string, bool) {
+		store, err := s.Store()
+		if err != nil {
+			return "", false
+		}
+		tok, err := store.Verify(secret)
+		if err != nil || tok.Audience != audience {
+			return "", false
+		}
+		return tok.Label, true
+	}
+}
+
 // WithExchange mounts POST /api/connect/exchange next to next. The exchange is unauthenticated by design:
 // the pairing code is the credential, single use, fifteen minutes, rate limited per source.
 func (s *Service) WithExchange(next http.Handler) http.Handler {

@@ -95,7 +95,7 @@ bot mcp doctor --name banbot-research [--client codex]               # 再次检
 bot mcp skills install --client claude-code                          # 安装 skills（codex 同理，其它客户端用 --dir）
 ```
 
-`--client` 取 `claude-code`、`codex`、`cursor`、`claude-desktop`、`vscode`、`gemini`、`windsurf`、`generic`（只输出配置片段）或 `auto`（探测本机已装客户端）。令牌默认以明文写入客户端用户级配置（文件权限 0600，并保存到 `~/.banbot/mcp/<名称>.token`）；加 `--token-env VAR` 则配置里只写环境变量引用。项目级配置可能被提交到 git，因此 `--scope project` 写明文令牌须显式加 `--force`。VS Code 例外：它的默认位置就是项目内的 `.vscode/mcp.json`，不会拦截，请用 `--token-env VAR` 或避免把该文件提交到 git。`--skills` 只支持 `claude-code` 和 `codex`。非本机的 http 地址须加 `--allow-insecure-http`，建议使用 https。
+`--client` 取 `claude-code`、`codex`、`cursor`、`claude-desktop`、`vscode`、`gemini`、`windsurf`、`generic`（只输出配置片段；加 `--apply` 时必须带 `--token-env VAR`，否则拒绝且不消耗配对码）或 `auto`（探测本机已装客户端）。令牌默认以明文写入客户端用户级配置（文件权限 0600，并保存到 `~/.banbot/mcp/<名称>.token`）；加 `--token-env VAR` 则配置里只写环境变量引用。项目级配置可能被提交到 git，因此向项目级配置写明文令牌须显式加 `--force`。VS Code 也一样（它的默认位置就是项目内的 `.vscode/mcp.json`）：加 `--token-env VAR`（文件里只写 `${env:VAR}`，并在启动 VS Code 的环境中设置该变量），或加 `--force` 并避免把该文件提交到 git。`--client auto` 时只跳过 VS Code，其他客户端照常配置。`--skills` 只支持 `claude-code` 和 `codex`。非本机的 http 地址须加 `--allow-insecure-http`，建议使用 https。
 
 没有配对码时可手动安装：`bot mcp install --client vscode --role live --name main --url https://host --token-env BANBOT_TOKEN [--account main] --apply`（`--yes` 等同 `--apply`，`--uninstall --apply` 卸载）。`bot mcp config --url ...` 只打印片段。研究端本机令牌：`bot mcp token create|list|revoke --datadir ...`，提升到 `operate` 需要交互式终端。安装器只修改自己创建的 `banbot-*` HTTP 条目，手写的同名条目保留并报错。
 
@@ -157,6 +157,7 @@ api_server:
 连接时，研究端、实盘机器人和网关各自返回一段服务端说明（MCP `instructions`）：先调用哪些只读工具、写操作如何批准、数字须引用工具结果。只开放部分工具时（如 `--read-only`），说明末尾会注明，资源与提示仍可使用。
 
 工具失败时，`error.next` 给出建议的下一步（权限不足、限流、状态冲突、执行中、未找到等情况）。删除数据、平仓、停用或暂停、取消任务、启停部署的工具带 `destructiveHint` 标注，客户端可据此在调用前向你确认。标注只是提示，权限级别和审批仍由服务端执行。
+研究任务类工具（回测、优化、比较、数据任务）遇到参数或配置不合格时会返回具体原因（如 `run_policy is required`），其中的服务器目录已去除。内部故障只返回错误 ID，可在服务端日志中按 ID 查找。
 
 ## AI 决策工具
 
@@ -166,8 +167,8 @@ api_server:
 
 `apply_setup_config`、`delete_bt_reports`、`manage_strategy_file`（删除）、`run_data_maintenance`（全部动作）、`start_deploy`、`stop_deploy` 不会凭 MCP 客户端一句话执行：
 
-1. 不带 `confirm` 调用。返回 `confirmation_required`、`confirm_id`、`confirm_url`（`bot web` 地址上的 `/ai#confirm=<id>`）、`expires_at_ms` 和按目标当前状态生成的 `preview`，不做任何改动。
-2. 用户打开链接批准或拒绝。只有 Web 界面能作决定，任何工具、API 令牌或 MCP 连接都不能。
+1. 不带 `confirm` 调用。返回 `confirmation_required`、`confirm_id`、`confirm_url`（`bot web` 监听地址上的 `/ai#confirm=<id>` 页面；监听 `0.0.0.0` 时链接写 `127.0.0.1`，从其他机器打开请换成实际主机）、`expires_at_ms` 和按目标当前状态生成的 `preview`，不做任何改动。
+2. 用户打开链接批准或拒绝。只有 Web 界面能作决定，任何工具、API 令牌或 MCP 连接都不能。卡片会写明发起请求的客户端（访问密钥的标签，或客户端自报的名称），导航项上显示等待处理的数量。
 3. 原样重复同一调用（含 `idempotency_key`），加上 `confirm_id`。
 
 确认 5 分钟过期、只能用一次，绑定工具、参数和目标状态：目标变化返回 `conflict`。传 `confirm: true` 一律拒绝。stdio（`bot mcp`）下没有可批准的 Web 界面，这些工具返回 `forbidden`，请改用 `bot web`，或直接用 Web 界面和命令行。确认只存内存，每个进程最多 50 个。

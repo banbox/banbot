@@ -16,11 +16,16 @@
 	import { clickCompile } from '$lib/dev/common';
 	import { onMount, setContext, tick, untrack } from 'svelte';
 	import AgentPanel from '$lib/agent/AgentPanel.svelte';
+	import { countPending, pendingConfirms } from '$lib/ai/pending';
+	import { pollWhileVisible } from '$lib/visible-poll';
+	import type { DevListConfirmsOutput } from '$lib/api.gen';
 	import { agentAsk } from '$lib/agent/ask';
+	import { unreadTracker } from '$lib/agent/unread';
 	import { AppShell, CopyButton, ThemeSwitch, type NavGroup } from '$lib/ui';
 	import Palette from '../../lib/palette/Palette.svelte';
 	import {
 		agentContext,
+		listSessions,
 		pageContext,
 		type PageContext,
 		type SetAgentContext
@@ -64,7 +69,7 @@
 		if ($agentAsk) showAgent = true;
 	});
 
-	const navGroups: NavGroup[] = [
+	const navGroups: NavGroup[] = $derived([
 		{
 			label: m.nav_start(),
 			items: [{ href: localizeHref('/'), label: m.nav_overview(), icon: 'home' }]
@@ -101,7 +106,12 @@
 			items: [
 				{ href: localizeHref('/setting'), label: m.setting(), icon: 'setting' },
 				{ href: localizeHref('/agent'), label: m.agent_settings_title(), icon: 'academic' },
-				{ href: localizeHref('/ai'), label: m.ai_title(), icon: 'link' },
+				{
+					href: localizeHref('/ai'),
+					label: m.ai_title(),
+					icon: 'link',
+					badge: $pendingConfirms
+				},
 				{
 					href: `https://docs.banbot.site/${getLocale()}/`,
 					label: m.document(),
@@ -110,7 +120,7 @@
 				}
 			]
 		}
-	];
+	]);
 
 	site.update((s) => {
 		if (dev) {
@@ -133,6 +143,37 @@
 		return () => {
 			active = false;
 		};
+	});
+
+	// Approvals waiting for the person; the overview of a server in setup has none.
+	$effect(() => {
+		if (setup !== 'done') return;
+		return pollWhileVisible(async () => {
+			const res = await getApi('/dev/confirms');
+			if (res.code === 200) {
+				pendingConfirms.set(countPending((res as unknown as DevListConfirmsOutput).items));
+			}
+		}, 10000);
+	});
+
+	// A follow-up can finish while the drawer is closed: mark the assistant button until it is opened.
+	let unread = $state(false);
+	const tracker = unreadTracker({
+		get: () => browserTaskStorage.getItem(`banbot.agent.seen/${$site.apiHost}`),
+		set: (value) => browserTaskStorage.setItem(`banbot.agent.seen/${$site.apiHost}`, value)
+	});
+	$effect(() => {
+		if (setup !== 'done') return;
+		const open = showAgent;
+		if (open) unread = false;
+		return pollWhileVisible(async () => {
+			try {
+				const { sessions } = await listSessions(false);
+				if (open === showAgent) unread = tracker(sessions, open);
+			} catch {
+				// The next poll tries again.
+			}
+		}, 10000);
 	});
 
 	let showLogs = $state(false);
@@ -210,14 +251,17 @@
 		<ThemeSwitch />
 		<button
 			type="button"
-			class="btn btn-sm btn-square {showAgent ? 'btn-primary' : 'btn-ghost'}"
-			title={m.agent_title()}
-			aria-label={m.agent_title()}
+			class="btn btn-sm btn-square relative {showAgent ? 'btn-primary' : 'btn-ghost'}"
+			title={unread ? m.ux5_agent_unread() : m.agent_title()}
+			aria-label={unread ? m.ux5_agent_unread() : m.agent_title()}
 			aria-expanded={showAgent}
 			aria-controls={showAgent ? 'agent-panel' : undefined}
 			bind:this={agentButton}
 			onclick={() => (showAgent = !showAgent)}
-			><Icon name="academic" class="size-[1.125rem]" /></button
+			><Icon name="academic" class="size-[1.125rem]" />{#if unread}<span
+					class="status status-primary absolute top-1 right-1"
+					aria-hidden="true"
+				></span>{/if}</button
 		>
 	{/snippet}
 	{#snippet topProgress()}

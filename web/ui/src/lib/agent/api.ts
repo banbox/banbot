@@ -86,6 +86,8 @@ export type SessionInfo = {
 	updated_ms: number;
 	last_seq: number;
 	pending_tasks: number;
+	/** Tasks the conversation still waits for; follow: reported although follow_tasks is off. */
+	tasks?: { task_id: number; follow: boolean }[];
 	running: boolean;
 };
 
@@ -141,7 +143,7 @@ async function sessionPost(live: boolean, name: string, body: Record<string, unk
 export const updateSession = (
 	live: boolean,
 	id: string,
-	change: { follow_tasks?: boolean; daily_check?: boolean }
+	change: { follow_tasks?: boolean; daily_check?: boolean; follow_task_id?: number }
 ) => sessionPost(live, 'sessions/update', { session_id: id, ...change });
 export const deleteSession = (live: boolean, id: string) =>
 	sessionPost(live, 'sessions/delete', { session_id: id });

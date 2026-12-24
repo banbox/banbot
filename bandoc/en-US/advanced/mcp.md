@@ -95,7 +95,7 @@ bot mcp doctor --name banbot-research [--client codex]               # handshake
 bot mcp skills install --client claude-code                          # install skills (codex too; other clients need --dir)
 ```
 
-`--client` is `claude-code`, `codex`, `cursor`, `claude-desktop`, `vscode`, `gemini`, `windsurf`, `generic` (prints a snippet) or `auto` (detect installed clients). By default the token is written in plain text to the client's user-level config (mode 0600) and to `~/.banbot/mcp/<name>.token`; `--token-env VAR` writes only an environment-variable reference. Project-level configs may be committed, so `--scope project` refuses a plain token without `--force`. VS Code is different: its default location is already the project's `.vscode/mcp.json` and is not refused, so pass `--token-env VAR` or keep that file out of git. `--skills` installs for `claude-code` and `codex` only. Plain http to a non-local host needs `--allow-insecure-http`; prefer https.
+`--client` is `claude-code`, `codex`, `cursor`, `claude-desktop`, `vscode`, `gemini`, `windsurf`, `generic` (prints a snippet; with `--apply` it needs `--token-env VAR`, otherwise it refuses and leaves the code unused) or `auto` (detect installed clients). By default the token is written in plain text to the client's user-level config (mode 0600) and to `~/.banbot/mcp/<name>.token`; `--token-env VAR` writes only an environment-variable reference. Project-level configs may be committed, so a project-level write of a plain token is refused without `--force`. This includes VS Code, whose default location is the project's `.vscode/mcp.json`: pass `--token-env VAR` (the file then holds only `${env:VAR}`; set the variable in the environment VS Code starts from), or `--force` and keep that file out of git. With `--client auto`, only VS Code is skipped and the other clients are configured. `--skills` installs for `claude-code` and `codex` only. Plain http to a non-local host needs `--allow-insecure-http`; prefer https.
 
 Without a code you can install by hand: `bot mcp install --client vscode --role live --name main --url https://host --token-env BANBOT_TOKEN [--account main] --apply` (`--yes` equals `--apply`, `--uninstall --apply` removes it). `bot mcp config --url ...` only prints a snippet. Local research tokens: `bot mcp token create|list|revoke --datadir ...`; raising to `operate` needs an interactive terminal. The installer only edits `banbot-*` HTTP entries it created and keeps (and refuses to overwrite) hand-written entries with the same name.
 
@@ -157,6 +157,7 @@ With `pairing_file`, `public_url` and `admin_token_file` configured, an operator
 On connect, the research server, a live robot and the gateway each send server instructions (MCP `instructions`): which read-only tools to call first, how writes are approved, and that figures must come from tool results. When only some tools are exposed (for example `--read-only`), the instructions say so; resources and prompts stay available.
 
 When a tool fails, `error.next` suggests what to do next (missing permission, rate limit, state conflict, operation in progress, not found). Tools that delete data, close positions, stop or pause something, cancel tasks or start and stop deployments carry the `destructiveHint` annotation, so a client can ask you before calling them. Annotations are hints only; the server still enforces permission levels and approvals.
+Research task tools (backtests, optimization, comparisons, data tasks) return the reason of a rejected argument or configuration (for example `run_policy is required`), with server folders removed. An internal failure returns only an error ID; search the server log for it.
 
 ## AI advice tools
 
@@ -166,8 +167,8 @@ A live robot offers `get_advice_status`, `list_advice` (pass `id` for one decisi
 
 `apply_setup_config`, `delete_bt_reports`, `manage_strategy_file` (delete), `run_data_maintenance` (all actions), `start_deploy` and `stop_deploy` do not run on an MCP client's word:
 
-1. Call the tool without `confirm`. The reply carries `confirmation_required`, `confirm_id`, `confirm_url` (`/ai#confirm=<id>` on the `bot web` address), `expires_at_ms` and a `preview` built from the current target. Nothing changes.
-2. The user opens the link and approves or rejects. Only the Web UI can decide; no tool, API token or MCP connection can.
+1. Call the tool without `confirm`. The reply carries `confirmation_required`, `confirm_id`, `confirm_url` (the `/ai#confirm=<id>` page at the address `bot web` listens on; with `0.0.0.0` it names `127.0.0.1`, so replace the host when you open it from another machine), `expires_at_ms` and a `preview` built from the current target. Nothing changes.
+2. The user opens the link and approves or rejects. The card names the client that asked (its access key label, or the name the client reports about itself), and the navigation entry shows how many requests are waiting. Only the Web UI can decide; no tool, API token or MCP connection can.
 3. Repeat the identical call, including `idempotency_key`, adding `confirm_id`.
 
 A confirmation expires after 5 minutes, works once, and is bound to the tool, its arguments and the state of the target: a changed target returns `conflict`. `confirm: true` is rejected. Under stdio (`bot mcp`) these tools return `forbidden` because no Web UI serves the approval; use `bot web`, or the Web UI and CLI directly. The process holds at most 50 confirmations, in memory.

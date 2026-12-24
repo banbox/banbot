@@ -5,9 +5,10 @@
 	import { fmtNum, fmtPct } from '$lib/format';
 	import Text from './Text.svelte';
 	import { getScore } from './api';
-	import { hasRates, type ScoreReply } from './logic';
+	import { hasRates, type AdviceStatus, type ScoreReply } from './logic';
+	import ReviewPanel from './ReviewPanel.svelte';
 
-	let { refreshKey = 0 }: { refreshKey?: number } = $props();
+	let { refreshKey = 0, status }: { refreshKey?: number; status: AdviceStatus } = $props();
 	let reply = $state.raw<ScoreReply>();
 	let loading = $state(true);
 	let error = $state('');
@@ -31,7 +32,8 @@
 		}
 	});
 	onMount(() => void load());
-	const groups = $derived(reply?.groups ?? []);
+	const groups = $derived((reply?.groups ?? []).filter((g) => !g.review));
+	const reviewed = $derived((reply?.groups ?? []).filter((g) => g.review));
 </script>
 
 {#snippet diff(amount: number | null | undefined, rate: number | null | undefined)}
@@ -145,3 +147,5 @@
 		{/if}
 	</div>
 </Panel>
+
+<ReviewPanel {status} groups={reviewed} min={reply?.min_samples ?? 30} />

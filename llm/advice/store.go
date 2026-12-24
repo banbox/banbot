@@ -45,6 +45,9 @@ type Store interface {
 	AddOutcomes(ctx context.Context, rows []Outcome, orders map[string]OrderRef) error
 	Outcomes(ctx context.Context, q Query, limit int) ([]Outcome, error)
 	PruneOutcomes(ctx context.Context, identity, account string, beforeMS int64) (int64, error)
+	// EffectCounts and CountsSince are counts of outcomes for a dashboard, see counts.go.
+	EffectCounts(ctx context.Context, identity, account string, ids []string) ([]EffectCount, error)
+	CountsSince(ctx context.Context, identity, account string, sinceMS int64, limit int) (DayCounts, error)
 	List(ctx context.Context, q Query) ([]Record, error)
 	Export(ctx context.Context, w io.Writer, q Query) error // JSONL, closed by a trailer
 	Close() error

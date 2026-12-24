@@ -4,9 +4,11 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"maps"
 	"regexp"
 	"slices"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	llm "github.com/banbox/banbot/llm/advice"
@@ -77,6 +79,54 @@ type statusOut struct {
 	Failures         int              `json:"failures" jsonschema:"questions without a posture since the last one that brought one"`
 	LastError        string           `json:"last_error,omitempty" jsonschema:"code of the last failed question; untrusted text"`
 	Review           *reviewPayload   `json:"review,omitempty" jsonschema:"reviews of single orders, absent when off; they are only recorded and never applied"`
+	Posture          *postureSettings `json:"posture,omitempty" jsonschema:"the posture settings in force"`
+	Entries          *entryTotals     `json:"entries,omitempty" jsonschema:"answers of the gate to new entries since the start of the run"`
+	RefusedToday     *refusedToday    `json:"refused_today,omitempty" jsonschema:"entries applied postures refused in the current UTC day; absent when they cannot be read"`
+}
+
+// refusedMax is how many refusals of the day a status lists.
+const refusedMax = 20
+
+type postureSettings struct {
+	Source   string   `json:"source" jsonschema:"builtin or push"`
+	EveryMS  int64    `json:"every_ms"`
+	TTLMS    int64    `json:"ttl_ms" jsonschema:"the longest validity of a posture, also of a pushed one"`
+	Policies []string `json:"policies" jsonschema:"the time-series policies the postures cover"`
+}
+
+type entryTotals struct {
+	Hypothetical bool             `json:"hypothetical" jsonschema:"true in mode shadow: what would have happened"`
+	Passed       int64            `json:"passed"`
+	Scaled       int64            `json:"scaled"`
+	Blocked      int64            `json:"blocked"`
+	ByReason     map[string]int64 `json:"by_reason" jsonschema:"refused entries by rejection code"`
+}
+
+type refusedToday struct {
+	SinceMS  int64            `json:"since_ms" jsonschema:"start of the UTC day"`
+	ByReason map[string]int64 `json:"by_reason" jsonschema:"refused entries by rejection code"`
+	Items    []refusal        `json:"items" jsonschema:"newest first"`
+	More     bool             `json:"more" jsonschema:"items is not all of them"`
+	Earlier  bool             `json:"earlier" jsonschema:"some counts include refusals of the same decision from before since_ms"`
+}
+
+type refusal struct {
+	Reason     string `json:"reason" jsonschema:"rejection code"`
+	RecordID   string `json:"record_id" jsonschema:"the decision that refused"`
+	Instrument string `json:"instrument"`
+	Side       string `json:"side"`
+	Count      int64  `json:"count"`
+	FirstMS    int64  `json:"first_ms"`
+	LastMS     int64  `json:"last_ms"`
+}
+
+// actCounts counts answered reviews by what they would have done.
+type actCounts struct {
+	Passed    int64 `json:"passed"`
+	Reduced   int64 `json:"reduced"`
+	Blocked   int64 `json:"blocked"`
+	Exited    int64 `json:"exited"`
+	StopMoved int64 `json:"stop_moved"`
 }
 
 type reviewPayload struct {
@@ -94,6 +144,7 @@ type reviewPayload struct {
 	Failed         int64            `json:"failed"`
 	Skipped        map[string]int64 `json:"skipped" jsonschema:"not reviewed, by reason"`
 	LastError      string           `json:"last_error,omitempty" jsonschema:"code of the last failed review question"`
+	ActsToday      *actCounts       `json:"acts_today,omitempty" jsonschema:"recorded reviews of the current UTC day by what they would have done; absent when they cannot be read"`
 }
 
 type usagePayload struct {
@@ -121,7 +172,7 @@ func safeText(s string) string {
 	return s
 }
 
-func (a *API) status(_ context.Context, account string, _ struct{}) (statusOut, error) {
+func (a *API) status(ctx context.Context, account string, _ struct{}) (statusOut, error) {
 	out := statusOut{Postures: []posturePayload{}, ShareAccountData: a.shareAccountData()}
 	svc := a.service()
 	if svc == nil {
@@ -146,7 +197,16 @@ func (a *API) status(_ context.Context, account string, _ struct{}) (statusOut, 
 			BreakerReason: safeText(r.Breaker), BreakerUntilMS: r.BreakerUntilMS, Eligible: r.Eligible, Asked: r.Asked, Reviewed: r.OK,
 			Failed: r.Failed, Skipped: r.Skipped, LastError: safeText(r.LastError)}
 	}
+	out.Posture = &postureSettings{Source: st.Source, EveryMS: st.EveryMS, TTLMS: st.TTLMS, Policies: []string{}}
+	out.Entries = &entryTotals{Hypothetical: st.Mode == string(llm.ModeShadow), Passed: st.Entries.Passed, Scaled: st.Entries.Scaled,
+		Blocked: st.Entries.Blocked, ByReason: map[string]int64{}}
+	maps.Copy(out.Entries.ByReason, st.Entries.ByReason)
+	a.countToday(ctx, svc, account, &out)
 	for _, p := range st.Postures {
+		// every covered policy has a posture of all instruments, in state none when nothing was said yet
+		if !slices.Contains(out.Posture.Policies, p.Policy) {
+			out.Posture.Policies = append(out.Posture.Policies, p.Policy)
+		}
 		item := posturePayload{Policy: p.Policy, Instrument: p.Instrument, State: p.State}
 		if p.State == "active" {
 			item.AllowLong, item.AllowShort = p.AllowLong, p.AllowShort
@@ -160,6 +220,29 @@ func (a *API) status(_ context.Context, account string, _ struct{}) (statusOut, 
 		out.Postures = append(out.Postures, item)
 	}
 	return out, nil
+}
+
+// countToday adds what the store recorded in the current UTC day. A store that cannot be read leaves it out and does
+// not fail the status.
+func (a *API) countToday(ctx context.Context, svc Service, account string, out *statusOut) {
+	store := svc.Store()
+	if store == nil {
+		return
+	}
+	since := a.now().UTC().Truncate(24 * time.Hour).UnixMilli()
+	day, err := store.CountsSince(ctx, svc.Identity(), account, since, refusedMax)
+	if err != nil {
+		return
+	}
+	refused := &refusedToday{SinceMS: since, ByReason: day.ByReason, Items: []refusal{}, More: day.More, Earlier: day.Earlier}
+	for _, r := range day.Refused {
+		refused.Items = append(refused.Items, refusal{r.Reason, r.RecordID, r.Instrument, r.Side, r.Count, r.FirstMS, r.LastMS})
+	}
+	out.RefusedToday = refused
+	if out.Review != nil {
+		out.Review.ActsToday = &actCounts{day.Reviews[llm.EffectPassed], day.Reviews[llm.EffectReduced], day.Reviews[llm.EffectBlocked],
+			day.Reviews[llm.EffectExited], day.Reviews[llm.EffectStopMoved]}
+	}
 }
 
 // records reads decisions of the run and account. The store holds every bot and account of the data directory, so both
@@ -228,8 +311,53 @@ type decision struct {
 	OutTokens     *int        `json:"out_tokens,omitempty"`
 	CostUSD       *float64    `json:"cost_usd,omitempty" jsonschema:"model cost, absent when unknown"`
 	SourceRef     string      `json:"source_ref,omitempty"`
+	// EntryCounts is absent for other kinds, for a decision without a posture and once the rows may have been pruned.
+	EntryCounts *entryCounts `json:"entry_counts,omitempty" jsonschema:"new entries this posture decided; in a shadow decision what it would have done"`
 	// Detail is present only when one record is read by id.
 	Detail *decisionDetail `json:"detail,omitempty"`
+}
+
+type entryCounts struct {
+	Passed  int64 `json:"passed"`
+	Scaled  int64 `json:"scaled"`
+	Blocked int64 `json:"blocked"`
+}
+
+// countEntries adds to the postures of one page what they did to entries, with one query.
+func (a *API) countEntries(ctx context.Context, svc Service, account string, found []llm.Record, items []decision) error {
+	keptSince := a.outcomesSince()
+	counts := map[string]*entryCounts{}
+	var ids []string
+	for i, r := range found {
+		if r.Kind == llm.KindPosture && r.Status == llm.StatusOK && r.VisibleAtMS >= keptSince {
+			items[i].EntryCounts = &entryCounts{}
+			counts[r.ID], ids = items[i].EntryCounts, append(ids, r.ID)
+		}
+	}
+	if len(ids) == 0 {
+		return nil
+	}
+	store, err := storeOf(svc)
+	if err != nil {
+		return err
+	}
+	rows, err := store.EffectCounts(ctx, svc.Identity(), account, ids)
+	if err != nil {
+		return unavailable("the decision store cannot be read")
+	}
+	for _, row := range rows {
+		c := counts[row.RecordID]
+		switch {
+		case c == nil:
+		case row.Act == llm.EffectPassed:
+			c.Passed += row.Count
+		case row.Act == llm.EffectReduced:
+			c.Scaled += row.Count
+		case row.Act == llm.EffectBlocked:
+			c.Blocked += row.Count
+		}
+	}
+	return nil
 }
 
 type decisionDetail struct {
@@ -309,7 +437,7 @@ func (a *API) list(ctx context.Context, account string, in listIn) (listOut, err
 		}
 		out.Items = append(out.Items, item)
 	}
-	return out, nil
+	return out, a.countEntries(ctx, svc, account, found, out.Items)
 }
 
 type exportIn struct {
