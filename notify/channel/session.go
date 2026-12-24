@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"strings"
 	"sync"
 	"time"
 
@@ -158,6 +159,9 @@ func (s *Session) Notify(ctx context.Context, msg notify.Message) error {
 	return nil
 }
 
+// orderActionZh are the direction words of orders.NewOrderMessage in Chinese.
+var orderActionZh = map[string]string{"Open Long": "做多开仓", "Open Short": "做空开仓", "Close Long": "做多平仓", "Close Short": "做空平仓"}
+
 // render is the single template -> payload implementation.
 func (s *Session) render(msg notify.Message) (map[string]string, bool) {
 	values := msg.Values()
@@ -170,6 +174,12 @@ func (s *Session) render(msg notify.Message) (map[string]string, bool) {
 		name += " [" + config.TestnetMarker + "]"
 	}
 	values["name"] = name
+	// order messages carry the direction in English; a Chinese-language bot reads it in Chinese
+	if action, ok := values["action"].(string); ok && strings.HasPrefix(strings.ToLower(s.config.ShowLangCode), "zh") {
+		if zh, known := orderActionZh[action]; known {
+			values["action"] = zh
+		}
+	}
 	template := s.config.Webhook[msg.Type]
 	if template == nil {
 		template, _ = DefaultWebhook(msg.Type)
