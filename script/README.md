@@ -79,3 +79,11 @@ function run(ctx) { /* ... */ }
 ## 真实账户交易（预授权规则）
 
 真实账户上脚本 trade 默认 Blocked（`Operation.LiveAccount && !PreAuthorized`）。解除的唯一途径是**人工创建的预授权规则**（`biz/control/script_preauth.go`，存于脚本目录（`BanScriptDir`，缺省 `<data_dir>/scripts`）的 `script-preauth.sqlite`）：绑定脚本名与程序哈希（哈希变化即失效）、账户、carrier、品种白名单、单笔上限 `max_cost`、每日名义额与次数、`reduce_only`、有效期（至多 7 天）。`Confirm` 只看宿主传入的 `PreAuthorized/PreAuthSummary`，不读规则存储；有规则时仍 `Required`，预览提示含规则摘要、账户、carrier 与 max_cost。意图级检查与额度预占由 `control.ScriptPreAuthGuard.Check`/`CheckIntent` 完成（`api_server.mcp.allow_real_account`、熔断、规则、品种、金额均在其中），被拒绝的意图不算脚本失败，不触发自动回滚。Agent 只能 `propose_script_preauth`，由人在 dashboard 输入密码批准。
+
+## 子进程执行（`script/sandbox`）
+
+不能与脚本共进程的宿主（站点 API、规则校验/回放）在短命子进程里执行，超内存或超时即杀：
+
+- 子进程：宿主自身二进制的一个子命令，`main` 中调用 `sandbox.ServeReplay(ctx, sources)`（任意任务用 `sandbox.Serve(ctx, handle)`），返回后退出。`sources` 为 `nil` 时只读请求里的 `bars`；否则由子进程打开自己的 `signal.BarReader`/`script.DataReader`。
+- 父进程：`sandbox.RunReplay(ctx, cmd, req, sandbox.Limits{MemoryBytes, Timeout})`，默认 512 MiB / 60 s。`req` 为 `{account, rule{id,version,hash,source,activation}, from_ms, to_ms, position?, max_evaluations?, bars:[{symbol,tf,rows:[{time,open,high,low,close,volume}]}], compile_only}`，应答 `{result: ReplayResult, hash}`。超限返回 `sandbox.ErrMemory` / `sandbox.ErrTimeout`，编译/回放错误原文返回。`cmd.Env` 由宿主决定（不要带密钥）。
+- 限额：Linux 用 `RLIMIT_DATA`（内核拒绝分配，子进程死亡）+ 子进程自查堆/栈 + 父进程查常驻内存；其他系统只有后两者。
