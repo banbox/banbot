@@ -3681,5 +3681,9 @@
 	"ux3_status_cancelled": "cancelled",
 	"ux3_status_interrupted": "interrupted",
 	"ux5_cfm_client": "Requested by: {name}",
-	"ux5_cfm_client_reported": "Requested by: {name} (name reported by the client; it uses no access key)"
+	"ux5_cfm_client_reported": "Requested by: {name} (name reported by the client; it uses no access key)",
+	"ux5_agent_unread": "AI assistant: new reply",
+	"ux5_follow_task_off": "Task #{id}: the assistant will not continue when it finishes",
+	"ux5_follow_task_on": "Task #{id}: the assistant will continue when it finishes",
+	"ux5_follow_task_enable": "Continue when finished"
 }

@@ -1632,7 +1632,7 @@ binance,BTC/USDT:USDT,2022-01-01,5,0.001,0.0004
 
 **设置页**。开发端 `/agent` 与仪表盘 `/dash/agent` 提供 Agent 设置，从导航或助手面板进入。页面展示模型配置状态、各模型条目（默认条目、不可用原因）、交易数据与策略源码外发状态、当前账户、可见工具及权限上限。仪表盘窄屏顶栏将机器人列表和添加入口显示为图标，截断过长的账户名称。开发端的浏览器工具目录在 HTTP MCP 关闭时仍可查看。设置 API 与 `mcp config/install` 共用 `web/mcp` 的 Go 配置生成器（`NewStdioConfig`、`HTTPConfigSnippet`），页面提供 Claude Code、Claude Desktop（仅 stdio）、Codex、Cursor、VS Code、Gemini CLI、Windsurf 与通用客户端的片段。开发 HTTP 使用已启用的回环监听地址，本机 stdio 示例默认使用 `--read-only`，须填写本机二进制、项目和数据目录的绝对路径。实盘 HTTP 在浏览器内将所选机器人地址（含代理路径前缀）填入服务端生成的片段。认证头通过客户端环境变量注入。
 
-**助手面板**（`ui/src/lib/agent/AgentPanel.svelte`）。会话下拉项为标题加最后更新时间；失败的工具卡显示服务端给出的原因；后台任务续跑说明中的任务状态按语言显示。
+**助手面板**（`ui/src/lib/agent/AgentPanel.svelte`）。会话下拉项为标题加最后更新时间；失败的工具卡显示服务端给出的原因；后台任务续跑说明中的任务状态按语言显示。会话开关关闭时，输入框上方列出仍在等待的任务（最多三个），可为单个任务开启完成后续跑。开发端布局在标签页可见时每 10 秒查询会话列表（`ui/src/lib/agent/unread.ts`，已读位置存浏览器），抽屉关闭期间有运行结束时在助手按钮上显示未读点，打开即清除。
 
 **路由**。`web/agent` 的 `Server.Mount` 在各自 API 前缀下注册 `GET /agent/status`、`POST /agent/chat`（SSE）、`POST /agent/ui_result`、`GET /agent/settings`、无请求体的 `POST /agent/model_test`，以及会话路由 `GET /agent/sessions`、`GET /agent/events?session_id=&after=`、`POST /agent/sessions/update`、`POST /agent/sessions/delete`、`POST /agent/cancel`（开发端经 `AgentLocalGuard`）；实盘端另有 `GET /agent/order?id=`。开发端前缀为 `/api/dev`（`web/dev/api_dev.go`），实盘端为 `/api/bot`（`web/live/gwlink/agent_api.go`）。
 
@@ -1656,7 +1656,7 @@ binance,BTC/USDT:USDT,2022-01-01,5,0.001,0.0004
 
 **会话存储**（`web/agent/session`）。`<datadir>/agent/sessions.sqlite`，首个会话创建时生成，权限 0600。所有者为账户与登录用户（开发端单一所有者）；读取、续聊、修改、删除和停止都按所有者过滤，他人的会话返回 404。每个所有者最多 100 个会话、每会话最多 2000 个事件，30 天未使用的会话删除。保存用户问题、回复文本、工具调用与结果、来源回执和提示；不保存页面上下文与 `ui_cmd`。工具结果只保存模型收到的内容：被外发开关挡下的结果只存占位（事件带 `withheld`）。无数据目录或数据库打不开时会话请求返回 `sessions_unavailable`。
 
-**任务续跑与每日检查**（`background.go`）。会话开关 `follow_tasks`、`daily_check` 默认关闭。`submit_backtest`/`submit_optimize` 提交的任务被记入会话；`web/workspace/task.SubscribeFinished` 轮询任务表，任务结束且 `follow_tasks` 开启时运行一轮续跑并写入会话（重启后仍能发现，记录 7 天过期）。`daily_check` 每个会话每 24 小时一轮（每个所有者最多 5 个会话，超出返回 409 `daily_limit`）。两类运行使用 `Registry.ReadOnly()` 且级别为 `read`，不提供 UI 工具；沿用会话的模型与外发开关约束，无法运行时写入 `notice`（`access_disabled`、`sharing_policy_changed`、模型状态码）。开发端提供两者；实盘端只有每日检查，运行时按当前配置复核账户、用户角色与 `api_server.mcp`。
+**任务续跑与每日检查**（`background.go`）。会话开关 `follow_tasks`、`daily_check` 默认关闭。`submit_backtest`/`submit_optimize` 提交的任务被记入会话；`web/workspace/task.SubscribeFinished` 轮询任务表，任务结束且 `follow_tasks` 开启、或该任务单独开启了续跑（`sessions/update` 的 `follow_task_id`，只对仍在等待的任务有效，否则 404）时运行一轮续跑并写入会话（重启后仍能发现，记录 7 天过期）。`GET /agent/sessions` 的 `tasks` 列出等待中的任务及其单独开关。`daily_check` 每个会话每 24 小时一轮（每个所有者最多 5 个会话，超出返回 409 `daily_limit`）。两类运行使用 `Registry.ReadOnly()` 且级别为 `read`，不提供 UI 工具；沿用会话的模型与外发开关约束，无法运行时写入 `notice`（`access_disabled`、`sharing_policy_changed`、模型状态码）。开发端提供两者；实盘端只有每日检查，运行时按当前配置复核账户、用户角色与 `api_server.mcp`。
 
 **来源回执**（`receipt.go`）。每轮结束发 `sources`：本轮数据工具（MCP 工具）的名称、对象（参数中的品种、周期、名称、路径、ID）、数据时间与 `failed`/`withheld`/`truncated` 标记，由代码生成；没有查询数据时为空列表。`marks` 列出各段回复中 `pkg/cite` 在本轮模型所见结果里找不到的数字位置（UTF-16 偏移；超过 100 项的数组只取前 100 项参与匹配，用户自己说过的数不标）。标记仅为提示，不改回复文本，匹配到也不代表结论正确。
 

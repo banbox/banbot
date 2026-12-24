@@ -20,10 +20,12 @@
 	import { pollWhileVisible } from '$lib/visible-poll';
 	import type { DevListConfirmsOutput } from '$lib/api.gen';
 	import { agentAsk } from '$lib/agent/ask';
+	import { unreadTracker } from '$lib/agent/unread';
 	import { AppShell, CopyButton, ThemeSwitch, type NavGroup } from '$lib/ui';
 	import Palette from '../../lib/palette/Palette.svelte';
 	import {
 		agentContext,
+		listSessions,
 		pageContext,
 		type PageContext,
 		type SetAgentContext
@@ -154,6 +156,26 @@
 		}, 10000);
 	});
 
+	// A follow-up can finish while the drawer is closed: mark the assistant button until it is opened.
+	let unread = $state(false);
+	const tracker = unreadTracker({
+		get: () => browserTaskStorage.getItem(`banbot.agent.seen/${$site.apiHost}`),
+		set: (value) => browserTaskStorage.setItem(`banbot.agent.seen/${$site.apiHost}`, value)
+	});
+	$effect(() => {
+		if (setup !== 'done') return;
+		const open = showAgent;
+		if (open) unread = false;
+		return pollWhileVisible(async () => {
+			try {
+				const { sessions } = await listSessions(false);
+				if (open === showAgent) unread = tracker(sessions, open);
+			} catch {
+				// The next poll tries again.
+			}
+		}, 10000);
+	});
+
 	let showLogs = $state(false);
 	let logs = $state('');
 	let logCursor = $state('');
@@ -229,14 +251,17 @@
 		<ThemeSwitch />
 		<button
 			type="button"
-			class="btn btn-sm btn-square {showAgent ? 'btn-primary' : 'btn-ghost'}"
-			title={m.agent_title()}
-			aria-label={m.agent_title()}
+			class="btn btn-sm btn-square relative {showAgent ? 'btn-primary' : 'btn-ghost'}"
+			title={unread ? m.ux5_agent_unread() : m.agent_title()}
+			aria-label={unread ? m.ux5_agent_unread() : m.agent_title()}
 			aria-expanded={showAgent}
 			aria-controls={showAgent ? 'agent-panel' : undefined}
 			bind:this={agentButton}
 			onclick={() => (showAgent = !showAgent)}
-			><Icon name="academic" class="size-[1.125rem]" /></button
+			><Icon name="academic" class="size-[1.125rem]" />{#if unread}<span
+					class="status status-primary absolute top-1 right-1"
+					aria-hidden="true"
+				></span>{/if}</button
 		>
 	{/snippet}
 	{#snippet topProgress()}

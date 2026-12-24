@@ -224,9 +224,10 @@ func (s *Server) settings(st *session.Store, owner session.Owner, sess session.S
 
 type sessionView struct {
 	session.Session
-	Running       bool `json:"running"`
-	SharedTrading bool `json:"shared_trading_data"`
-	SharedSource  bool `json:"shared_strategy_source"`
+	Tasks         []session.PendingTask `json:"tasks,omitempty"`
+	Running       bool                  `json:"running"`
+	SharedTrading bool                  `json:"shared_trading_data"`
+	SharedSource  bool                  `json:"shared_strategy_source"`
 }
 
 // Sessions lists the owner's conversations.
@@ -247,7 +248,13 @@ func (s *Server) Sessions(c *fiber.Ctx, access Access) error {
 			return fiber.ErrInternalServerError
 		}
 		for _, row := range rows {
-			list = append(list, sessionView{Session: row, Running: s.activeRun(row.ID) != nil,
+			var pending []session.PendingTask
+			if row.PendingTasks > 0 {
+				if pending, err = st.Pending(s.hub.ctx, row.ID); err != nil {
+					return fiber.ErrInternalServerError
+				}
+			}
+			list = append(list, sessionView{Session: row, Tasks: pending, Running: s.activeRun(row.ID) != nil,
 				SharedTrading: row.Policy&policyTrading != 0, SharedSource: row.Policy&policySource != 0})
 		}
 	}
@@ -288,6 +295,8 @@ type sessionRequest struct {
 	SessionID   string `json:"session_id"`
 	FollowTasks *bool  `json:"follow_tasks,omitempty"`
 	DailyCheck  *bool  `json:"daily_check,omitempty"`
+	// FollowTaskID asks for the follow-up of one pending task only.
+	FollowTaskID int64 `json:"follow_task_id,omitempty"`
 }
 
 func (s *Server) sessionPost(c *fiber.Ctx, access Access, act func(*session.Store, session.Session, sessionRequest) error) error {
@@ -308,6 +317,11 @@ func (s *Server) sessionPost(c *fiber.Ctx, access Access, act func(*session.Stor
 // UpdateSession changes the follow-up switches of a conversation.
 func (s *Server) UpdateSession(c *fiber.Ctx, access Access) error {
 	return s.sessionPost(c, access, func(st *session.Store, sess session.Session, req sessionRequest) error {
+		if req.FollowTaskID != 0 {
+			if err := st.FollowTask(s.hub.ctx, sess.ID, req.FollowTaskID); err != nil {
+				return sessionError(err)
+			}
+		}
 		return s.settings(st, ownerOf(access), sess, req.FollowTasks, req.DailyCheck)
 	})
 }
