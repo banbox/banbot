@@ -48,7 +48,7 @@ func fvWaitSnapshot(t *testing.T, a *fvAccountRT, ok func(ledger.AccountSnapshot
 	t.Helper()
 	deadline := time.Now().Add(30 * time.Second)
 	for {
-		if err := a.borrow.RecoverPersisted(context.Background()); err != nil {
+		if err := fvPullOrders(a); err != nil {
 			t.Fatalf("%s recover: %v", a.spec.Name, err)
 		}
 		snap, err := a.borrow.Snapshot(context.Background())
@@ -63,6 +63,28 @@ func fvWaitSnapshot(t *testing.T, a *fvAccountRT, ok func(ledger.AccountSnapshot
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
+}
+
+// fvPullOrders books what the venue knows about the account's orders while the report worker runs. It must not go
+// through RecoverPersisted, which is startup-only: it leaves the account unready, so a concurrent command is
+// refused until the next periodic reconciliation and a concurrent worker step freezes the account.
+func fvPullOrders(a *fvAccountRT) error {
+	ctx := context.Background()
+	return a.borrow.WithState(func(s *account.SharedAccount) error {
+		executor := s.ExecutorFor(ctx)
+		for after := ""; ; {
+			ids, err := s.AccountStore.RecoveryOrdersAfter(ctx, after)
+			if err != nil || len(ids) == 0 {
+				return err
+			}
+			for _, id := range ids {
+				if err := executor.Recover(id); err != nil {
+					return err
+				}
+			}
+			after = ids[len(ids)-1]
+		}
+	})
 }
 
 // fvBar feeds one closed 1h bar of an instrument of the world through the live Trader.
