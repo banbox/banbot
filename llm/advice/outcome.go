@@ -20,20 +20,28 @@ type Outcome struct {
 	Ratio        float64 `json:"ratio"`      // fraction of the size left, 0 when blocked
 	Reason       string  `json:"reason"`     // code of a blocked entry
 	Hypothetical bool    `json:"hypothetical"`
-	OrderID      string  `json:"order_id"` // "" while no order is known
+	OrderRef
+}
+
+// OrderRef names the order an entry became; it is empty while no order is known. HistoryKey is the key of its row in
+// the order history, which has an ID of its own there.
+type OrderRef struct {
+	ID         string `json:"order_id"`
+	HistoryKey string `json:"history_key"`
 }
 
 const outcomeSchema = `
 CREATE TABLE IF NOT EXISTS outcomes (
  id TEXT PRIMARY KEY, record_id TEXT NOT NULL, at_ms INTEGER NOT NULL, instrument TEXT NOT NULL, side TEXT NOT NULL,
- act TEXT NOT NULL, ratio REAL NOT NULL, reason TEXT NOT NULL, hypothetical INTEGER NOT NULL, order_id TEXT NOT NULL
+ act TEXT NOT NULL, ratio REAL NOT NULL, reason TEXT NOT NULL, hypothetical INTEGER NOT NULL, order_id TEXT NOT NULL,
+ history_key TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS outcomes_record ON outcomes(record_id, at_ms);`
 
 func outcomeColumns(o *Outcome) []column {
 	return []column{{"id", &o.ID}, {"record_id", &o.RecordID}, {"at_ms", &o.AtMS}, {"instrument", &o.Instrument},
 		{"side", &o.Side}, {"act", &o.Act}, {"ratio", &o.Ratio}, {"reason", &o.Reason},
-		{"hypothetical", &o.Hypothetical}, {"order_id", &o.OrderID}}
+		{"hypothetical", &o.Hypothetical}, {"order_id", &o.OrderRef.ID}, {"history_key", &o.HistoryKey}}
 }
 
 func splitColumns(cols []column) (names []string, values []any) {
@@ -44,9 +52,9 @@ func splitColumns(cols []column) (names []string, values []any) {
 	return names, values
 }
 
-// AddOutcomes stores the rows and then the order IDs of orders, keyed by the ID of the entry, in one transaction. A
+// AddOutcomes stores the rows and then the orders, keyed by the ID of the entry, in one transaction. A
 // row keeps the first content and the first order it gets; an order of an unknown entry is ignored.
-func (s *sqliteStore) AddOutcomes(ctx context.Context, rows []Outcome, orders map[string]string) error {
+func (s *sqliteStore) AddOutcomes(ctx context.Context, rows []Outcome, orders map[string]OrderRef) error {
 	for _, o := range rows {
 		if o.ID == "" || o.RecordID == "" || !slices.Contains([]Effect{EffectPassed, EffectReduced, EffectBlocked}, o.Act) {
 			return errors.New("advice: an outcome needs an ID, a record and what was done")
@@ -61,7 +69,7 @@ func (s *sqliteStore) AddOutcomes(ctx context.Context, rows []Outcome, orders ma
 			}
 		}
 		for id, order := range orders {
-			if _, err := tx.Exec("UPDATE outcomes SET order_id=? WHERE id=? AND order_id=''", order, id); err != nil {
+			if _, err := tx.Exec("UPDATE outcomes SET order_id=?, history_key=? WHERE id=? AND order_id='' AND history_key=''", order.ID, order.HistoryKey, id); err != nil {
 				return err
 			}
 		}

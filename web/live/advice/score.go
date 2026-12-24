@@ -1,6 +1,7 @@
 package advice
 
 import (
+	"cmp"
 	"context"
 	"math"
 	"slices"
@@ -142,7 +143,7 @@ func scaleOf(r llm.Record, side string) (float64, bool) {
 	return scale, true
 }
 
-// scoring collects the samples of the groups. closed holds the closed orders by order ID.
+// scoring collects the samples of the groups. closed is what closedOrders returns.
 type scoring struct {
 	closed       map[string]*ormo.InOutOrder
 	groups       map[groupKey]*scoreGroup
@@ -201,6 +202,9 @@ func (s *scoring) order(r llm.Record, orderID string, shadow bool, scaleOf func(
 	s.hypo[key].add(confidence, hit, (scale-1)*od.ProfitRate, (scale-1)*od.Profit)
 }
 
+// historyRef is the key closedOrders files an order under.
+func historyRef(o llm.OrderRef) string { return cmp.Or(o.HistoryKey, o.ID) }
+
 // entry counts one entry a posture decided and judges it by its order.
 func (s *scoring) entry(r llm.Record, o llm.Outcome) {
 	_, g := s.group(r)
@@ -208,10 +212,10 @@ func (s *scoring) entry(r llm.Record, o llm.Outcome) {
 	switch {
 	case !o.Hypothetical && o.Act == llm.EffectBlocked:
 		g.Blocked++
-	case o.OrderID == "":
+	case o.OrderRef == (llm.OrderRef{}):
 		g.Unlinked++
 	default:
-		s.order(r, o.OrderID, o.Hypothetical, func(string) (float64, bool) { return o.Ratio, true })
+		s.order(r, historyRef(o.OrderRef), o.Hypothetical, func(string) (float64, bool) { return o.Ratio, true })
 	}
 }
 
@@ -267,7 +271,8 @@ func (s *scoring) report(share bool) []scoreGroup {
 	return out
 }
 
-// closedOrders are the closed orders of the account that exited at or after sinceMS, by order ID.
+// closedOrders are the closed orders of the account that exited at or after sinceMS, by the ID of their row and by their history key.
+// A key belongs to one entry and is written by the engine; should its order have closed twice, the last close counts.
 func (a *API) closedOrders(ctx context.Context, account string, sinceMS int64) (map[string]*ormo.InOutOrder, error) {
 	task := a.core.TaskID(account)
 	if task <= 0 { // no history of its own; task 0 would read every account
@@ -283,9 +288,17 @@ func (a *API) closedOrders(ctx context.Context, account string, sinceMS int64) (
 		return nil, unavailable("the order history cannot be read")
 	}
 	out := make(map[string]*ormo.InOutOrder, len(orders))
+	// the paper accounts of a bot share one history task, so the task alone does not tell the account of an order
+	owner, owned := a.core.Deps.OwnerAccount()
+	mine := strings.Join([]string{owner.VenueSessionIdentity, owner.Account, owner.SettlementDomain, ""}, "|")
 	for _, od := range orders {
-		if od.Status >= ormo.InOutStatusFullExit {
-			out[strconv.FormatInt(od.ID, 10)] = od
+		key := od.GetInfoString(ormo.OdInfoArchiveKey)
+		if od.Status < ormo.InOutStatusFullExit || key != "" && (!owned || !strings.HasPrefix(key, mine)) {
+			continue
+		}
+		out[strconv.FormatInt(od.ID, 10)] = od
+		if key != "" && (out[key] == nil || out[key].ExitAt <= od.ExitAt) {
+			out[key] = od
 		}
 	}
 	return out, nil
@@ -318,7 +331,7 @@ func (a *API) score(ctx context.Context, account string, in scoreIn) (scoreOut, 
 	var closed map[string]*ormo.InOutOrder
 	// an order closes after the decision about it was asked, so older exits cannot be linked
 	if len(found) > 0 && (slices.ContainsFunc(found, func(r llm.Record) bool { return r.OrderID != "" }) ||
-		slices.ContainsFunc(outcomes, func(o llm.Outcome) bool { return o.OrderID != "" })) {
+		slices.ContainsFunc(outcomes, func(o llm.Outcome) bool { return o.OrderRef != (llm.OrderRef{}) })) {
 		since := found[len(found)-1].AskedMS
 		if closed, err = a.closedOrders(ctx, account, since); err != nil {
 			return out, err

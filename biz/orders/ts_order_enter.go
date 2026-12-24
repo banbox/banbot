@@ -340,5 +340,8 @@ func (m *TSOrderMgr) submitEntryLocked(e *hubEntry) (int64, error) {
 			return 0, saveErr
 		}
 	}
+	if entry := e.req.AdviceEntryID(); entry != "" && err == nil {
+		m.Deps.Strategies.NoteAdviceOrder(entry, e.orderID, timeSeriesArchiveKey(m.Config.Account, e.binding.ID, e.lot))
+	}
 	return e.orderID, err
 }

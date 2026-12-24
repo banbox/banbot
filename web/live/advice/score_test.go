@@ -39,7 +39,7 @@ func outcome(id, record string, shadow bool, scale float64, orderID string) llm.
 	case 1:
 		act = llm.EffectPassed
 	}
-	return llm.Outcome{ID: id, RecordID: record, Act: act, Ratio: scale, Hypothetical: shadow, OrderID: orderID}
+	return llm.Outcome{ID: id, RecordID: record, Act: act, Ratio: scale, Hypothetical: shadow, OrderRef: llm.OrderRef{ID: orderID}}
 }
 
 func near(t *testing.T, name string, got *float64, want float64) {
@@ -154,5 +154,22 @@ func TestScoreEntriesOfOnePosture(t *testing.T) {
 	}
 	if b.Entries != 2 || b.Blocked != 0 || b.Unlinked != 1 || b.IfEnforced.Samples != 1 || b.IfEnforced.WouldBlock != 1 || b.Followed.Samples != 0 {
 		t.Errorf("shadow: %+v", b)
+	}
+}
+
+// Each entry is judged with the posture of its own order, also when a strategy enters the same instrument again.
+func TestScoreHistoryKeyFindsTheRightPosture(t *testing.T) {
+	order := func(profit float64) *ormo.InOutOrder {
+		return &ormo.InOutOrder{IOrder: &ormo.IOrder{Status: ormo.InOutStatusFullExit, Profit: profit, ProfitRate: profit / 100}}
+	}
+	posture := func(id, model string) llm.Record {
+		return llm.Record{ID: id, Point: llm.Point{Kind: llm.KindPosture}, Mode: llm.ModePaper, Model: model, Status: llm.StatusOK}
+	}
+	first, second := outcome("e1", "r1", false, 1, "4821000001"), outcome("e2", "r2", false, 1, "4821000002")
+	first.HistoryKey, second.HistoryKey = "a|1", "a|2"
+	groups := scoreRecords([]llm.Record{posture("r1", "first"), posture("r2", "second")}, []llm.Outcome{first, second},
+		map[string]*ormo.InOutOrder{"a|1": order(5), "a|2": order(-5), "4821000001": order(-5), "4821000002": order(5)}, true)
+	if len(groups) != 2 || groups[0].Followed.Samples != 1 || groups[0].Followed.Wins != 1 || groups[1].Followed.Samples != 1 || groups[1].Followed.Wins != 0 {
+		t.Fatalf("%+v", groups)
 	}
 }

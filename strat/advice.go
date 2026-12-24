@@ -62,6 +62,7 @@ type AdviceGate struct {
 	Ratio    float64 // AdvicePass: 1; AdviceScale: [0,1]; anything else refuses the entry
 	Reason   string  // AdviceBlock: stable code
 	RecordID string  // decision record behind the answer, "" when no posture covers the entry
+	EntryID  string  // name the port gives this entry, to learn the order it becomes (engine.AdviceOrderObserver); "" is none
 }
 
 // AdviceEntry is the resolved entry the gate decides on. A caller always learns whether there is a stop price: 0 is
@@ -95,6 +96,7 @@ func (f JobFacts) Advice() (v AdviceView, ok bool) {
 // passAdvice asks the gate about a complete entry request, shrinks it when told to, and reports whether it may be
 // queued. A refusal goes the way of every other one (rejectEntry).
 func (s *StratJob) passAdvice(req *EnterReq, price float64) bool {
+	req.adviceEntry = "" // a request the strategy sends a second time still has the one of the first
 	h, ok := s.host().(AdviceHost)
 	if !ok || s.IsWarmUp() {
 		return true
@@ -103,6 +105,7 @@ func (s *StratJob) passAdvice(req *EnterReq, price float64) bool {
 	reason, qty := gate.Reason, 0.0
 	switch {
 	case gate.Ratio == 1 && (gate.Act == AdvicePass || gate.Act == AdviceScale):
+		req.adviceEntry = gate.EntryID
 		req.advised = gate.Act == AdviceScale || gate.RecordID != ""
 		return true
 	case gate.Act == AdviceScale && gate.Ratio == 0:
@@ -117,6 +120,7 @@ func (s *StratJob) passAdvice(req *EnterReq, price float64) bool {
 		req.Amount, req.LegalCost = amount, cost
 		req.advised, req.capAmount, req.capCost = true, amount, cost
 		if reason, qty = s.probeEntry(req, price); reason == "" {
+			req.adviceEntry = gate.EntryID
 			return true
 		}
 		h.NoteScaledRefusal(reason)
@@ -137,6 +141,10 @@ func (s *StratJob) passAdvice(req *EnterReq, price float64) bool {
 func (q *EnterReq) AdviceCap() (amount, cost float64, ok bool) {
 	return q.capAmount, q.capCost, q.advised
 }
+
+// AdviceEntryID is the name the advice port gave the entry, "" for an entry it did not name. It is no part of the
+// request a command is made of.
+func (q *EnterReq) AdviceEntryID() string { return q.adviceEntry }
 
 // passRollAdvice asks the gate about a RollEntry the strategy itself called: which order and what size it continues is
 // the strategy's word. The rolls the engine makes hold their entry through JobEngine and are not asked.

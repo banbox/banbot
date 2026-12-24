@@ -28,12 +28,12 @@ func TestOutcomes(t *testing.T) {
 		{ID: "e3", RecordID: "r2", AtMS: 2100, Side: SideLong, Act: EffectBlocked, Reason: "advice_direction"},
 		{ID: "e4", RecordID: "r3", AtMS: 3100, Side: SideLong, Act: EffectPassed, Ratio: 1},
 	}
-	if err := s.AddOutcomes(ctx, rows, map[string]string{"e1": "11", "unknown": "12"}); err != nil {
+	if err := s.AddOutcomes(ctx, rows, map[string]OrderRef{"e1": {ID: "11", HistoryKey: "k11"}, "unknown": {ID: "12"}}); err != nil {
 		t.Fatal(err)
 	}
 	changed := rows[0]
 	changed.Act = EffectBlocked
-	if err := s.AddOutcomes(ctx, []Outcome{changed}, map[string]string{"e1": "99", "e2": "22"}); err != nil {
+	if err := s.AddOutcomes(ctx, []Outcome{changed}, map[string]OrderRef{"e1": {ID: "99", HistoryKey: "k99"}, "e2": {ID: "22"}}); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.Close(); err != nil {
@@ -47,11 +47,11 @@ func TestOutcomes(t *testing.T) {
 	if err != nil || len(got) != 3 || got[0].ID != "e3" || got[2].ID != "e1" {
 		t.Fatalf("%+v %v", got, err)
 	}
-	reduced.OrderID = "22"
+	reduced.OrderRef.ID = "22"
 	if got[1] != reduced {
 		t.Errorf("%+v", got[1])
 	}
-	if got[2].OrderID != "11" || got[2].Act != EffectPassed {
+	if got[2].OrderRef != (OrderRef{"11", "k11"}) || got[2].Act != EffectPassed {
 		t.Errorf("a stored row was replaced: %+v", got[2])
 	}
 	if got, err = s.Outcomes(ctx, Query{Account: "a", Newest: true, Limit: 1}, 0); err != nil || len(got) != 1 || got[0].RecordID != "r2" {

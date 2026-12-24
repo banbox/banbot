@@ -56,7 +56,7 @@
 
 `OpenStore(ctx, path)`（约定 `<datadir>/advice/advice.sqlite`）使用 WAL：一个写连接，读（`List`、`Export`、`Usage`）走独立连接，不阻塞写；忙等待随 ctx 结束。表 `decisions`（列名同 JSONL 字段，`charge_*` 对应 `charge`）与按哈希去重的 `prompts`。`Usage` 合计全部账户（预算以它为准），`AccountUsage` 只计一个账户。`Mark` 只改 `ok` 记录，`effect` 限定枚举，`order_id` 只能配 `passed/reduced/exited/stop_moved` 且不会被空值覆盖；`Engine` 只写 `effect=none`。`Push` 把外部算好的姿态按同一校验落库（`mode=push`，影子引擎记 `shadow`），TTL 不得超过 `PostureTTL`（本身 ≤ `MaxPostureTTL`），不占预算。
 
-一条姿态决定许多开仓，所以它与订单的关联不在记录中，而在表 `outcomes`：每笔开仓一行 `{id, record_id, at_ms, instrument, side, act, ratio, reason, hypothetical, order_id}`，`act` 为 `passed`/`reduced`/`blocked`。`AddOutcomes` 在一个事务内写入多行并补订单 ID；已有的行与订单 ID 不会被改写。`Outcomes(query, limit)` 取所选记录的行，新的在前。它不进入导出，也不参与回放。
+一条姿态决定许多开仓，所以它与订单的关联不在记录中，而在表 `outcomes`：每笔开仓一行 `{id, record_id, at_ms, instrument, side, act, ratio, reason, hypothetical, order_id, history_key}`，`act` 为 `passed`/`reduced`/`blocked`。`AddOutcomes` 在一个事务内写入多行并补上订单（`OrderRef`：策略所见的订单 ID，与历史库中该订单的 `archive_key`）；已有的行与订单不会被改写。`Outcomes(query, limit)` 取所选记录的行，新的在前。它不进入导出，也不参与回放。
 
 ## 姿态时间轴与回放
 

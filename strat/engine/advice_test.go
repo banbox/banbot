@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"encoding/json"
 	"math"
 	"reflect"
 	"strings"
@@ -448,5 +449,106 @@ func TestAdviceScaleUnderflow(t *testing.T) {
 		if Of(job).PendingEntryCount() != 0 {
 			t.Fatalf("queued %+v", sized)
 		}
+	}
+}
+
+// orderAdvice names entries and learns the orders they became.
+type orderAdvice struct {
+	fixedAdvice
+	orders map[string]int64
+	broken bool
+}
+
+func (o *orderAdvice) EntryOrdered(entryID string, orderID int64, _ string) {
+	if o.broken {
+		panic("observer")
+	}
+	o.orders[entryID] = orderID
+}
+
+// The name of an entry reaches the queued request and nothing a command is made of; a strategy cannot bring one along.
+func TestAdviceEntryID(t *testing.T) {
+	pass := strat.AdviceGate{Act: strat.AdvicePass, Ratio: 1, RecordID: "r", EntryID: "e-1"}
+	half := strat.AdviceGate{Act: strat.AdviceScale, Ratio: 0.5, RecordID: "r", EntryID: "e-2"}
+	unnamed := strat.AdviceGate{Act: strat.AdvicePass, Ratio: 1}
+	long := pass
+	long.EntryID = strings.Repeat("x", adviceEntryMax+1)
+	submit := func(job *strat.StratJob, req *strat.EnterReq) *strat.EnterReq {
+		t.Helper()
+		if err := Of(job).SubmitEnter(req); err != nil {
+			t.Fatal(err)
+		}
+		queued := Of(job).Eng().DropEntryRequests()
+		if len(queued) != 1 {
+			t.Fatalf("%d entries queued", len(queued))
+		}
+		return queued[0]
+	}
+	var used *strat.EnterReq // went through the gate before and carries its name
+	for _, tc := range []struct {
+		name string
+		gate strat.AdviceGate
+		want string
+	}{{"pass", pass, "e-1"}, {"scale", half, "e-2"}, {"unnamed", unnamed, ""}, {"too long", long, ""}} {
+		port := &orderAdvice{fixedAdvice: fixedAdvice{gate: tc.gate}, orders: map[string]int64{}}
+		job, _, _ := advisedJob(t, port)
+		for _, req := range []*strat.EnterReq{{Tag: "t", LegalCost: 500}, used} {
+			if req == nil {
+				continue
+			}
+			got := submit(job, req.Clone()) // a copy keeps the name, too
+			if got.AdviceEntryID() != tc.want || got.Clone().AdviceEntryID() != tc.want {
+				t.Errorf("%s: entry %q, want %q", tc.name, got.AdviceEntryID(), tc.want)
+			}
+			if seen := port.reqs[len(port.reqs)-1].AdviceEntryID(); seen != "" {
+				t.Errorf("%s: the port was asked about an entry named %q", tc.name, seen)
+			}
+		}
+		if tc.want == "e-1" {
+			used = submit(job, &strat.EnterReq{Tag: "t", LegalCost: 500})
+		}
+	}
+	// a run without advice drops the name and builds the same command from the request
+	off, _, _ := advisedJob(t, nil)
+	named, err := json.Marshal(used)
+	if err != nil {
+		t.Fatal(err)
+	}
+	again := submit(off, used)
+	plain, _ := json.Marshal(submit(off, &strat.EnterReq{Tag: "t", LegalCost: 500}))
+	if again.AdviceEntryID() != "" || string(named) != string(plain) || strings.Contains(string(named), "e-1") {
+		t.Errorf("entry %q\nnamed %s\nplain %s", again.AdviceEntryID(), named, plain)
+	}
+}
+
+func TestNoteAdviceOrder(t *testing.T) {
+	port := &orderAdvice{orders: map[string]int64{}}
+	job, _, _ := advisedJob(t, port)
+	state := jobStateOf(job)
+	state.NoteAdviceOrder("e-1", 7, "k")
+	state.NoteAdviceOrder("", 8, "k")
+	if len(port.orders) != 1 || port.orders["e-1"] != 7 {
+		t.Fatalf("%v", port.orders)
+	}
+	port.broken = true
+	state.NoteAdviceOrder("e-2", 9, "k") // a panic stays inside
+	for _, other := range []AdvicePort{nil, &fixedAdvice{}} {
+		job, _, _ := advisedJob(t, other)
+		jobStateOf(job).NoteAdviceOrder("e-1", 7, "k")
+	}
+}
+
+// Shadow keeps the name and nothing else of the answer.
+func TestShadowKeepsOnlyTheEntryID(t *testing.T) {
+	job, _, _ := advisedJob(t, nil)
+	state := jobStateOf(job)
+	state.Core.SetMode(core.ModeLive)
+	state.ConfigView().AIAdvice = &config.AIAdviceConfig{Mode: config.AdviceShadow}
+	if err := state.BindAdvice(config.AdviceShadow, &fixedAdvice{gate: strat.AdviceGate{Act: strat.AdviceBlock, Reason: strat.RejectAdviceDirection, RecordID: "r", EntryID: "e-1"}}); err != nil {
+		t.Fatal(err)
+	}
+	got := state.GateEntry(job, &strat.EnterReq{Tag: "t"}, strat.AdviceEntry{})
+	if want := (strat.AdviceGate{Act: strat.AdvicePass, Ratio: 1, EntryID: "e-1"}); got != want {
+		t.Fatalf("%+v", got)
 	}
 }

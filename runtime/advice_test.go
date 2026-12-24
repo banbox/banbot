@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"math"
 	"net/http"
@@ -26,6 +27,7 @@ import (
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/llm/advice"
 	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/orm/ormo"
 	"github.com/banbox/banbot/orm/ormtest"
 	"github.com/banbox/banbot/orm/readmodel/readmodeltest"
 	"github.com/banbox/banbot/orm/schemas"
@@ -426,7 +428,7 @@ func TestAdviceShadowChangesNothing(t *testing.T) {
 		t.Fatal("shadow mode holds the enforcing timeline")
 	}
 	gate := x.s.gate.GateEntry(engine.AdviceAsk{AdviceSubject: engine.AdviceSubject{Policy: "legacy", Instrument: adviceLabel, NowMS: x.now}}, nil)
-	if gate.Act != strat.AdvicePass || gate.Ratio != 1 {
+	if gate.EntryID == "" || gate != (strat.AdviceGate{Act: strat.AdvicePass, Ratio: 1, EntryID: gate.EntryID}) {
 		t.Fatalf("gate %+v", gate)
 	}
 	// what would have happened is recorded as hypothetical
@@ -446,6 +448,85 @@ func TestAdviceShadowChangesNothing(t *testing.T) {
 	}
 }
 
+// Two entries of one strategy and instrument, each under a posture of its own, are found again in the order history.
+func TestAdviceOutcomesLeadToTheHistory(t *testing.T) {
+	for _, mode := range []string{config.AdvicePaper, config.AdviceShadow} {
+		x := newAdviceRun(t, mode, nil)
+		x.bind(t)
+		// the orders go to a robot that keeps a history; its strategies ask the same gate
+		f := newHubTSFixture(t, nil)
+		f.rt.Orders.BindTradesPath(filepath.Join(t.TempDir(), "orders.db"))
+		orders.EnsureTimeSeriesOrderTask(f.rt.BizDeps())
+		f.rt.Strategies.Config = config.NewSpec(adviceTestConfig(mode, nil))
+		if err := f.rt.Strategies.BindAdvice(mode, x.s.gate); err != nil {
+			t.Fatal(err)
+		}
+		btc := &orm.Instrument{ID: 1, Symbol: "BTC"}
+		type trade struct {
+			record string
+			at     int64
+		}
+		var trades []trade
+		for i, answer := range []string{answerNormal, answerHalf} {
+			x.at(t, adviceT0+int64(i)*1800_000, 100)
+			x.model.set(says(answer))
+			x.tick(t)
+			waitFor(t, "the posture", 5*time.Second, func() bool {
+				p := x.s.Status().Postures
+				return len(p) == 1 && p[0].State == "active" && (i == 0 || p[0].RecordID != trades[0].record)
+			})
+			trades = append(trades, trade{x.s.Status().Postures[0].RecordID, x.now})
+			if err := engine.Of(x.job).SubmitEnter(&strat.EnterReq{Tag: "same", Amount: 1, Infos: map[string]string{ormo.OdInfoArchiveKey: "forged"}}); err != nil {
+				t.Fatal(err)
+			}
+			reqs := engine.Of(x.job).Eng().DropEntryRequests()
+			if len(reqs) != 1 {
+				t.Fatalf("%d requests", len(reqs))
+			}
+			reqs[0].CommandID = fmt.Sprintf("open-%d", i)
+			od, err := f.manager.EnterOrder(btc, "ws", reqs[0])
+			if err != nil || od == nil {
+				t.Fatal(od, err)
+			}
+			od.SetInfo(ormo.OdInfoArchiveKey, "forged")
+			if _, err = f.manager.ExitOrder(od, &strat.ExitReq{CommandID: fmt.Sprintf("close-%d", i), Tag: "done"}); err != nil {
+				t.Fatal(err)
+			}
+			if err = f.manager.UpdateByDataSeries(nil, &orm.DataSeries{Sid: 1, TimeFrame: "ws"}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		sess, conn, err := f.rt.Orders.Conn(context.Background(), false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		rows, err := sess.GetOrders(context.Background(), ormo.GetOrdersArgs{TaskID: f.rt.Orders.GetTaskID("default"), Status: 2, OrderBy: "id"})
+		conn.Close()
+		if err != nil || len(rows) != 2 {
+			t.Fatalf("%s: %d orders in the history, %v", mode, len(rows), err)
+		}
+		waitFor(t, "the links", 5*time.Second, func() bool {
+			return !slices.ContainsFunc(x.outcomes(t, 2), func(o advice.Outcome) bool { return o.HistoryKey == "" })
+		})
+		for i, row := range rows {
+			key := row.GetInfoString(ormo.OdInfoArchiveKey)
+			var found []advice.Outcome
+			for _, o := range x.outcomes(t, 2) {
+				if o.HistoryKey == key {
+					found = append(found, o)
+				}
+			}
+			owner, ok := f.rt.BizDeps().OwnerAccount()
+			if !ok || !strings.HasPrefix(key, owner.VenueSessionIdentity+"|"+owner.Account+"|"+owner.SettlementDomain+"|") {
+				t.Errorf("key %q does not start with the account %+v, which the score relies on", key, owner)
+			}
+			if len(found) != 1 || found[0].RecordID != trades[i].record || found[0].AtMS != trades[i].at || found[0].Hypothetical != (mode == config.AdviceShadow) {
+				t.Errorf("%s: order %d with key %q has outcomes %+v, want record %s", mode, i, key, found, trades[i].record)
+			}
+		}
+	}
+}
+
 // Notes that cannot be kept are counted; what is queued when the run stops is still stored.
 func TestAdviceNotesAreKeptOrCounted(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "advice.sqlite")
@@ -459,11 +540,11 @@ func TestAdviceNotesAreKeptOrCounted(t *testing.T) {
 	g := newAdviceGate(&config.AIAdviceConfig{}, false)
 	ask := engine.AdviceAsk{AdviceSubject: engine.AdviceSubject{Instrument: adviceLabel, NowMS: 5}, Short: true}
 	id := g.noteEntry(ask, advice.Record{ID: "r"}, strat.AdviceGate{Act: strat.AdviceScale, Ratio: 0.5}, advice.EffectReduced)
-	g.EntryOrdered(id, 42)
+	g.EntryOrdered(id, 42, "key")
 	stopped, stop := context.WithCancel(t.Context())
 	stop()
 	g.work(stopped, store)
-	want := advice.Outcome{ID: id, RecordID: "r", AtMS: 5, Instrument: adviceLabel, Side: advice.SideShort, Act: advice.EffectReduced, Ratio: 0.5, OrderID: "42"}
+	want := advice.Outcome{ID: id, RecordID: "r", AtMS: 5, Instrument: adviceLabel, Side: advice.SideShort, Act: advice.EffectReduced, Ratio: 0.5, OrderRef: advice.OrderRef{ID: "42", HistoryKey: "key"}}
 	if got, err := store.Outcomes(t.Context(), advice.Query{}, 0); err != nil || len(got) != 1 || got[0] != want || len(id) > 24 {
 		t.Fatalf("outcomes %+v, %v", got, err)
 	}

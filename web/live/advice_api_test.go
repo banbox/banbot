@@ -13,9 +13,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/banbox/banbot/biz"
 	"github.com/banbox/banbot/biz/control"
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
+	"github.com/banbox/banbot/execution/ledger"
 	llm "github.com/banbox/banbot/llm/advice"
 	"github.com/banbox/banbot/orm/ormo"
 	"github.com/banbox/banbot/web/live/advice"
@@ -400,7 +402,7 @@ func TestAdviceScoreLinksClosedOrders(t *testing.T) {
 			t.Fatal(dbErr)
 		}
 		entry := "e" + strconv.FormatInt(id, 10)
-		if err := fake.store.AddOutcomes(t.Context(), []llm.Outcome{{ID: entry, RecordID: rec.ID, Act: llm.EffectPassed, Ratio: 1}}, map[string]string{entry: strconv.FormatInt(id, 10)}); err != nil {
+		if err := fake.store.AddOutcomes(t.Context(), []llm.Outcome{{ID: entry, RecordID: rec.ID, Act: llm.EffectPassed, Ratio: 1}}, map[string]llm.OrderRef{entry: {ID: strconv.FormatInt(id, 10)}}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -409,6 +411,49 @@ func TestAdviceScoreLinksClosedOrders(t *testing.T) {
 	}
 	code, body := adviceCall(t, app, http.MethodGet, "/api/bot/advice/score", "reader", "acc", "")
 	if code != 200 || !strings.Contains(body, `"samples":1,"wins":1`) || !strings.Contains(body, `"not_closed":1`) || strings.Contains(body, "hit_rate") {
+		t.Fatalf("score: %d %s", code, body)
+	}
+}
+
+// The history stores a closed order under an ID of its own. Its key leads each of two consecutive entries of a strategy
+// to the posture that decided it, and never to an order of another account.
+func TestAdviceScoreJoinsTheHistoryKey(t *testing.T) {
+	fake := newFakeAdvice(t)
+	app, h := adviceApp(t, fake, nil)
+	h.Deps.Orders.BindTradesPath(filepath.Join(t.TempDir(), "orders.db"))
+	if err := ormo.InitLiveTasksWithState(t.Context(), h.Deps.Orders, []string{"acc", "foreign"}, "bot", false); err != nil {
+		t.Fatal(err)
+	}
+	h.Deps.HubOrderBridge = &biz.HubOrderBridgeConfig{Account: ledger.AccountKey{VenueSessionIdentity: "v", Account: "acc", SettlementDomain: "USDT"}}
+	if h.Deps.Orders.GetTaskID("acc") != h.Deps.Orders.GetTaskID("foreign") {
+		t.Fatal("paper accounts have tasks of their own: this test no longer shows that the key is checked")
+	}
+	now := time.Now().UnixMilli()
+	archive := func(account, key string, at int64, profit float64) {
+		t.Helper()
+		od := &ormo.InOutOrder{IOrder: &ormo.IOrder{ID: 4821000017, TaskID: h.Deps.Orders.GetTaskID(account), Symbol: "ETH/USDT", Sid: 7, Strategy: "s",
+			Status: ormo.InOutStatusFullExit, Profit: profit, ProfitRate: profit / 100, EnterAt: at, ExitAt: at + 1000},
+			Enter: &ormo.ExOrder{Enter: true, Symbol: "ETH/USDT", Side: "buy", Filled: 1}}
+		if _, err := h.Deps.Orders.ArchiveOrder(t.Context(), od, key); err != nil {
+			t.Fatal(err)
+		}
+	}
+	link := func(entry, key string) {
+		t.Helper()
+		rec := fake.ask(t, "acc", normal)
+		outcome := llm.Outcome{ID: entry, RecordID: rec.ID, Act: llm.EffectPassed, Ratio: 1}
+		if err := fake.store.AddOutcomes(t.Context(), []llm.Outcome{outcome}, map[string]llm.OrderRef{entry: {ID: "4821000017", HistoryKey: key}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	link("e1", "v|acc|USDT|s|ts/x/1")
+	link("e2", "v|acc|USDT|s|ts/x/2")
+	link("e3", "v|foreign|USDT|s|ts/y/1") // the row belongs to the other account
+	archive("acc", "v|acc|USDT|s|ts/x/1", now, 12)
+	archive("acc", "v|acc|USDT|s|ts/x/2", now+5000, -7)
+	archive("foreign", "v|foreign|USDT|s|ts/y/1", now, 99)
+	code, body := adviceCall(t, app, http.MethodGet, "/api/bot/advice/score", "reader", "acc", "")
+	if code != 200 || !strings.Contains(body, `"samples":2,"wins":1`) || !strings.Contains(body, `"not_closed":1`) || !strings.Contains(body, `"entries":3`) {
 		t.Fatalf("score: %d %s", code, body)
 	}
 }

@@ -337,6 +337,7 @@ type EnterReq struct {
 	Infos           map[string]string
 	// advised is set when the advice gate decided by a posture, capAmount and capCost when it shrank the entry, see AdviceCap
 	advised            bool
+	adviceEntry        string // see AdviceEntryID
 	capAmount, capCost float64
 	refusal            string // set when OpenOrder refuses the request without queuing it, see JobEngine.Refusal
 	Log                bool   // 是否自动记录错误日志

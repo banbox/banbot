@@ -44,6 +44,16 @@ type AdvicePort interface {
 	View(sub AdviceSubject) (v strat.AdviceView, ok bool)
 }
 
+// AdviceOrderObserver is an optional extension of AdvicePort. EntryOrdered is called on the trading goroutine, under
+// the rules of AdvicePort, when an entry with an AdviceGate.EntryID has become an order.
+type AdviceOrderObserver interface {
+	// orderID is the ID strategies see; historyKey is ormo.OdInfoArchiveKey of the row the order gets in the history.
+	EntryOrdered(entryID string, orderID int64, historyKey string)
+}
+
+// adviceEntryMax bounds AdviceGate.EntryID; a longer one is dropped.
+const adviceEntryMax = 64
+
 const adviceSlow = 5 * time.Millisecond
 
 type adviceKey struct{}
@@ -141,10 +151,25 @@ func (s *State) GateEntry(job *strat.StratJob, req *strat.EnterReq, at strat.Adv
 			gate = b.port.GateEntry(AdviceAsk{AdviceSubject: s.adviceSubject(job), Short: req.Short, AdviceEntry: at}, req.Clone())
 		})
 	}
+	if len(gate.EntryID) > adviceEntryMax {
+		gate.EntryID = ""
+	}
 	if b.mode == config.AdviceShadow {
+		pass.EntryID = gate.EntryID
 		return pass
 	}
 	return gate
+}
+
+// NoteAdviceOrder tells the port which order an entry it named became. Whatever the port does, the order stands.
+func (s *State) NoteAdviceOrder(entryID string, orderID int64, historyKey string) {
+	b := s.advice()
+	if b == nil || entryID == "" {
+		return
+	}
+	if observer, ok := b.port.(AdviceOrderObserver); ok {
+		s.askAdvice(b, func() { observer.EntryOrdered(entryID, orderID, historyKey) })
+	}
 }
 
 // AdviceView implements strat.AdviceHost.
@@ -173,7 +198,7 @@ func (s *State) askAdvice(b *adviceBinding, ask func()) {
 	defer func() {
 		if cause := recover(); cause != nil {
 			if b.panics.Add(1) == 1 {
-				s.Core.Log().Error("ai_advice: the advice port panicked, new entries are refused while it does", zap.Any("cause", cause), zap.Stack("stack"))
+				s.Core.Log().Error("ai_advice: the advice port panicked, an entry it is asked about is refused while it does", zap.Any("cause", cause), zap.Stack("stack"))
 			}
 			return
 		}

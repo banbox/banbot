@@ -37,7 +37,7 @@ type Store interface {
 	Usage(ctx context.Context, dayStartMS int64) (Usage, error) // of every account, what Reserve checks
 	AccountUsage(ctx context.Context, account string, dayStartMS int64) (Usage, error)
 	// AddOutcomes stores what postures did to new entries and the orders that came of them, see Outcome.
-	AddOutcomes(ctx context.Context, rows []Outcome, orders map[string]string) error
+	AddOutcomes(ctx context.Context, rows []Outcome, orders map[string]OrderRef) error
 	Outcomes(ctx context.Context, q Query, limit int) ([]Outcome, error)
 	List(ctx context.Context, q Query) ([]Record, error)
 	Export(ctx context.Context, w io.Writer, q Query) error // JSONL, closed by a trailer

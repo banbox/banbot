@@ -185,6 +185,7 @@
 - 拒绝走拒单统一出口（`EvtOrderRejected` 与 `RejectCounts`），原因码：`advice_direction`（姿态不许该方向）、`advice_stale`（没有有效姿态）、`advice_scale_zero`、`advice_miss`（仅回放）、`advice_invalid`；有决策记录时 `Msg` 为 `advice record <ID>`。
 - 不经过闸门：预热期；引擎执行的换月续仓（`biz/rolls` 经 `engine.Job.ContinueRoll/HoldRollEntry` 持有、`TakeRollEntries` 直接入队）；人工或审批开仓（`biz/control` 经 `engine.Job.SubmitManualEnter`）；一切出场、止损止盈、强平与停机。计划任务在 `submitEnter` 已被拒绝。来源由调用路径决定，不看 `Tag` 或 `EnterReq.Rolled`，策略无法自称；策略自己调用 `Orders().RollEntry` 时订单与数量由它给出，订单字段可被策略改写，调用时也无法确认旧合约已平，引擎不能证明它只是续仓，故在持有前询问闸门；换月策略 `manual` 下姿态拒绝开仓可使仓位在换月处终止。
 - 闸门的决定由引擎保存：`EnterReq.AdviceCap()` 在闸门依据姿态放行或缩小时返回 `ok`（放行须带 `RecordID`，否则视为该策略不受约束），缩小时另给出数量上限。`SimBroker` 据此记下方向与上限（`biz/orders/advice_cap.go`）：成交入账时数量不超过上限，策略经 `Info`、`od.SetInfo` 或 `od.Enter.Amount` 写入的值不能放大；挂单的 `od.Short` 被改过则恢复并以 `advice_direction` 拒单，因为它已按另一方向撮合。记录只在内存中。没有姿态决定的订单不受影响，策略写入的值照旧生效。`TSOrderMgr` 按请求定量，不读这些字段。比例按每笔开仓计算，不限制同一策略多笔开仓的总敞口。
+- 开仓与订单的关联：端口可在 `AdviceGate.EntryID` 给这笔开仓一个不透明的短 ID。引擎在询问前清空、之后写入请求的未导出字段（`EnterReq.AdviceEntryID()` 只读），它不进入命令 JSON 及其哈希、订单信息或脚本；`shadow` 也保留它，订单与 `off` 相同。`TSOrderMgr.submitEntryLocked` 在命令落入日志后带着订单 ID 与历史键（`archive_key`）经 `State.NoteAdviceOrder` 通知实现了 `AdviceOrderObserver` 的端口，同样只许查内存，panic 在内恢复；丢失通知只丢关联，不影响订单。未启用时字段恒为空、没有调用。
 - 决策的归属名由 `AdviceSubject` 给出：`run_policy` 的 ID（`name`、`name_2`……）与 `<市场标签>@<品种>`。
 - `StratJob.Facts().Advice() (AdviceView, bool)` 供策略读取姿态：`ok=false` 表示没有建议在起作用（关闭、只记录、预热），照常交易；`ok=true` 且 `Active=false` 表示新开仓正在被拒绝。
 - 因子与统计套利引擎不经过 `openOrder`，不受闸门约束。

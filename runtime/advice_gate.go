@@ -26,7 +26,7 @@ type adviceNote struct {
 	shadow  *advice.Record  // a posture for the shadow timeline
 	outcome *advice.Outcome // or: what a posture did to an entry
 	entryID string          // or: the order an entry became
-	orderID string
+	order   advice.OrderRef
 }
 
 // postureTimeline is what advice.Timeline and advice.ShadowTimeline have in common.
@@ -60,7 +60,10 @@ type postureConfidence struct {
 	expires int64
 }
 
-var _ engine.AdvicePort = (*adviceGate)(nil)
+var (
+	_ engine.AdvicePort          = (*adviceGate)(nil)
+	_ engine.AdviceOrderObserver = (*adviceGate)(nil)
+)
 
 func newAdviceGate(cfg *config.AIAdviceConfig, shadow bool) *adviceGate {
 	g := &adviceGate{cfg: cfg, shadow: shadow, line: &advice.Timeline{}, notes: make(chan adviceNote, adviceNotes), run: rand.Text()[:10],
@@ -132,7 +135,8 @@ func (g *adviceGate) GateEntry(ask engine.AdviceAsk, _ *strat.EnterReq) strat.Ad
 	act := g.countEntry(gate)
 	if rec.ID != "" {
 		gate.RecordID = rec.ID
-		g.noteEntry(ask, rec, gate, act)
+		gate.EntryID = g.noteEntry(ask, rec, gate, act)
+		pass.EntryID = gate.EntryID
 	}
 	if g.shadow {
 		return pass
@@ -153,8 +157,8 @@ func (g *adviceGate) noteEntry(ask engine.AdviceAsk, rec advice.Record, gate str
 }
 
 // EntryOrdered notes the order an entry became. A lost note leaves the outcome without an order and nothing else.
-func (g *adviceGate) EntryOrdered(entryID string, orderID int64) {
-	g.note(adviceNote{entryID: entryID, orderID: strconv.FormatInt(orderID, 10)})
+func (g *adviceGate) EntryOrdered(entryID string, orderID int64, historyKey string) {
+	g.note(adviceNote{entryID: entryID, order: advice.OrderRef{ID: strconv.FormatInt(orderID, 10), HistoryKey: historyKey}})
 }
 
 func (g *adviceGate) countEntry(gate strat.AdviceGate) advice.Effect {
@@ -248,7 +252,7 @@ func (g *adviceGate) handle(ctx context.Context, store advice.Store, batch []adv
 		break
 	}
 	var rows []advice.Outcome
-	orders := map[string]string{}
+	orders := map[string]advice.OrderRef{}
 	for _, n := range batch {
 		switch {
 		case n.shadow != nil:
@@ -256,7 +260,7 @@ func (g *adviceGate) handle(ctx context.Context, store advice.Store, batch []adv
 		case n.outcome != nil:
 			rows = append(rows, *n.outcome)
 		default:
-			orders[n.entryID] = n.orderID
+			orders[n.entryID] = n.order
 		}
 	}
 	if len(rows)+len(orders) == 0 {
