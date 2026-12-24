@@ -148,4 +148,9 @@
 	</div>
 </Panel>
 
-<ReviewPanel {status} groups={reviewed} min={reply?.min_samples ?? 30} />
+<ReviewPanel
+	{status}
+	groups={reviewed}
+	coverage={reply?.coverage ?? []}
+	min={reply?.min_samples ?? 30}
+/>

@@ -13,6 +13,8 @@ export type Posture = NonNullable<AdviceStatus['postures']>[number];
 export type Decision = NonNullable<LiveListAdviceOutput['items']>[number];
 export type ScoreGroup = NonNullable<LiveScoreAdviceOutput['groups']>[number];
 export type ScoreReply = LiveScoreAdviceOutput;
+export type ReviewCoverage = NonNullable<LiveScoreAdviceOutput['coverage']>[number];
+export type ReviewTrigger = NonNullable<NonNullable<ScoreGroup['review']>['triggers']>[number];
 
 export const KINDS = ['posture', 'entry_review', 'exit_review', 'entry_proposal'] as const;
 export const STATUSES = [

@@ -75,6 +75,9 @@ const skips = {
 };
 export const skipLabel = (v: string) => pick(skips, v);
 
+const triggers = { cadence: m.ux14_trigger_cadence, adverse: m.ux14_trigger_adverse };
+export const triggerLabel = (v: string) => pick(triggers, v);
+
 const failures = {
 	unauthorized: m.ux8_err_unauthorized,
 	forbidden: m.ux8_err_forbidden,

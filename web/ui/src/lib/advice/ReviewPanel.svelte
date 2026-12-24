@@ -6,12 +6,21 @@
 	import { displayTimezone } from '$lib/stores/timezone';
 	import { Notice, Panel } from '$lib/ui';
 	import Text from './Text.svelte';
-	import { hasRates, type AdviceStatus, type ScoreGroup } from './logic';
-	import { costText, skipLabel, usd } from './labels';
+	import { hasRates, type AdviceStatus, type ReviewCoverage, type ScoreGroup } from './logic';
+	import { costText, kindLabel, skipLabel, triggerLabel, usd } from './labels';
 	import Failure from './Failure.svelte';
 
-	let { status, groups, min }: { status: AdviceStatus; groups: ScoreGroup[]; min: number } =
-		$props();
+	let {
+		status,
+		groups,
+		min,
+		coverage = []
+	}: {
+		status: AdviceStatus;
+		groups: ScoreGroup[];
+		min: number;
+		coverage?: ReviewCoverage[];
+	} = $props();
 	const review = $derived(status.review);
 	const whole = (v: number) => fmtNum(v, { digits: 0 });
 	const limit = (v: number, text: (v: number) => string) => (v > 0 ? text(v) : m.advice_no_limit());
@@ -21,6 +30,10 @@
 	<div class="flex flex-col gap-3 text-[0.8125rem]">
 		{#if !review}
 			<p class="bb-muted">{m.ux8_review_off()}</p>
+		{:else if review.unavailable}
+			<Notice tone="error" title={m.ux14_review_unavailable()}>
+				<Text text={review.unavailable} />
+			</Notice>
 		{:else}
 			<p>
 				{m.ux8_review_on()}
@@ -54,11 +67,14 @@
 									shared: sharedText ?? text(shared),
 									limit: limit(max, text)
 								})}
-							{:else}{m.advice_unknown()}{/if}
+							{:else}{m.ux14_review_usage_unknown({ limit: limit(max, text) })}{/if}
 						</dd>
 					</div>
 				{/each}
 			</dl>
+			{#if !(review.limits.usd_per_day > 0)}
+				<p class="bb-muted text-xs">{m.ux14_review_no_usd_limit()}</p>
+			{/if}
 			<p class="tabular-nums">{m.ux8_review_progress(review)}</p>
 			{#if Object.keys(review.skipped ?? {}).length}
 				<div>
@@ -85,8 +101,47 @@
 			{/if}
 		{/if}
 
+		{#if coverage.length}
+			<div class="flex flex-col gap-1">
+				<h3 class="font-semibold">{m.ux14_coverage_title()}</h3>
+				<p class="bb-muted text-xs">{m.ux14_coverage_hint()}</p>
+				<div class="bb-table-scroll">
+					<table class="table table-xs">
+						<thead>
+							<tr>
+								<th>{m.advice_filter_kind()}</th>
+								<th>{m.ux14_coverage_asked()}</th>
+								<th>{m.ux14_coverage_answered()}</th>
+								<th>{m.ux14_coverage_timeout()}</th>
+								<th>{m.ux14_coverage_failed()}</th>
+								<th>{m.ux14_coverage_skipped()}</th>
+							</tr>
+						</thead>
+						<tbody class="tabular-nums">
+							{#each coverage as c (c.kind)}
+								{@const skipped = Object.entries(c.skipped ?? {})}
+								<tr data-kind={c.kind}>
+									<th scope="row">{kindLabel(c.kind)}</th>
+									<td>{c.asked}</td>
+									<td>{c.answered}</td>
+									<td>{c.timeout}</td>
+									<td>{c.failed}</td>
+									<td>
+										{skipped.reduce((sum, [, n]) => sum + n, 0)}
+										{#each skipped as [reason, n] (reason)}
+											<div class="bb-muted">{skipLabel(reason)}: {n}</div>
+										{/each}
+									</td>
+								</tr>
+							{/each}
+						</tbody>
+					</table>
+				</div>
+			</div>
+		{/if}
+
 		<h3 class="font-semibold">{m.ux8_review_score()}</h3>
-		<p class="bb-muted">{m.ux8_review_score_note({ min })}</p>
+		<p class="bb-muted">{m.ux14_review_score_note({ min })}</p>
 		{#if !groups.length}
 			<p class="bb-muted">{m.ux8_review_score_empty()}</p>
 		{/if}
@@ -115,20 +170,72 @@
 						exit: g.review?.would_exit ?? 0
 					})}
 				</p>
-				{#if h.profit_diff != null || h.mean_profit_rate_diff != null}
+				{#if g.prompt_id === 'exit_review'}
+					<!-- one trigger's samples are not the other's: the group has counts only -->
+					{#if g.review?.repeated}
+						<p class="bb-muted tabular-nums">{m.ux14_repeated({ count: g.review.repeated })}</p>
+					{/if}
+					{#each g.review?.triggers ?? [] as t (t.trigger)}
+						<div class="flex flex-col gap-1 rounded bg-base-200 p-2" data-trigger={t.trigger}>
+							<h5 class="font-semibold">{triggerLabel(t.trigger)}</h5>
+							<p class="tabular-nums">
+								{m.ux14_trigger_counts({ samples: t.samples, judged: t.judged })}
+							</p>
+							<p class="tabular-nums">
+								<span class="bb-subtle">{m.ux14_trigger_diff()}</span>
+								{t.mean_profit_rate_diff != null
+									? fmtPct(t.mean_profit_rate_diff)
+									: m.advice_not_enough({ min })}
+							</p>
+							<p class="tabular-nums">
+								{hasRates(t)
+									? m.advice_rates({
+											hit: fmtPct(t.hit_rate, 1),
+											brier: fmtNum(t.brier, { digits: 3 })
+										})
+									: m.advice_rates_missing({ judged: t.judged, min })}
+							</p>
+							{#if t.buckets?.length}
+								<ul class="bb-muted text-xs tabular-nums">
+									{#each t.buckets as b (b.low)}
+										<li>
+											{m.ux14_bucket({
+												low: fmtPct(b.low, 0),
+												high: fmtPct(b.high, 0),
+												count: b.count,
+												hit: fmtPct(b.hit_rate, 0),
+												confidence: fmtPct(b.mean_confidence, 0)
+											})}
+										</li>
+									{/each}
+								</ul>
+							{/if}
+						</div>
+					{:else}
+						<p class="bb-muted">{m.ux14_trigger_none()}</p>
+					{/each}
+				{:else}
+					{#if g.review}
+						<p class="tabular-nums">
+							{m.ux14_fill_counts({ before: g.review.before_fill, after: g.review.after_fill })}
+						</p>
+					{/if}
 					<p class="tabular-nums">
 						<span class="bb-subtle">{m.advice_profit_diff()}</span>
+						{#if h.profit_diff == null && h.mean_profit_rate_diff == null}
+							{m.advice_not_enough({ min })}
+						{/if}
 						{#if h.profit_diff != null}{fmtNum(h.profit_diff, { sign: true })}{/if}
 						{#if h.mean_profit_rate_diff != null}
 							{m.advice_mean_rate_diff({ value: fmtPct(h.mean_profit_rate_diff) })}{/if}
 					</p>
-				{/if}
-				{#if hasRates(h)}
 					<p class="tabular-nums">
-						{m.advice_rates({
-							hit: fmtPct(h.hit_rate, 1),
-							brier: fmtNum(h.brier, { digits: 3 })
-						})}
+						{hasRates(h)
+							? m.advice_rates({
+									hit: fmtPct(h.hit_rate, 1),
+									brier: fmtNum(h.brier, { digits: 3 })
+								})
+							: m.advice_rates_missing({ judged: h.judged, min })}
 					</p>
 				{/if}
 				<p class="bb-muted text-xs tabular-nums">
