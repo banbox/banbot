@@ -1,0 +1,43 @@
+{
+  "type": "object",
+  "properties": {
+    "action": {
+      "type": "string",
+      "enum": [
+        "accept",
+        "reduce",
+        "skip"
+      ]
+    },
+    "confidence": {
+      "type": "number",
+      "description": "confidence in the decision, from 0 to 1"
+    },
+    "reason": {
+      "type": "string",
+      "description": "short plain text, at most 300 characters"
+    },
+    "ratio": {
+      "type": [
+        "null",
+        "number"
+      ],
+      "description": "with reduce: fraction of the size to keep, above 0 and at most 1; otherwise null"
+    },
+    "stop_price": {
+      "type": [
+        "null",
+        "number"
+      ],
+      "description": "optional closer stop with accept or reduce; otherwise null"
+    }
+  },
+  "required": [
+    "action",
+    "confidence",
+    "reason",
+    "ratio",
+    "stop_price"
+  ],
+  "additionalProperties": false
+}
