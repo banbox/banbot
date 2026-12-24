@@ -1387,6 +1387,40 @@ export interface LiveGetTradeDownloadInput {
 
 export type LiveGetTradeDownloadOutput = null | Array<number>;
 
+export interface LiveGetAdviceStatusInput {
+}
+
+export type LiveGetAdviceStatusOutput = { breaker_reason?: string; breaker_until_ms?: number; enabled: boolean; failures: number; last_error?: string; limits: { calls_per_day: number; tokens_per_day: number; usd_per_day: number; }; mode?: string; posture_source?: string; postures: null | Array<{ allow_long: boolean; allow_short: boolean; confidence: number; expires_at_ms?: number; hypothetical?: boolean; instrument: string; model?: string; policy: string; reason?: string; record_id?: string; scale: number; state: string; visible_at_ms?: number; }>; share_account_data: boolean; skipped_ticks: number; usage: { calls: number; known: boolean; tokens: number; usd: number; }; };
+
+export interface LiveListAdviceInput {
+	cursor?: string;
+	limit?: number;
+	id?: string;
+	kind?: "posture" | "entry_review" | "exit_review" | "entry_proposal";
+	instrument?: string;
+	status?: "pending" | "ok" | "timeout" | "invalid" | "refused" | "error" | "over_budget" | "stale" | "expired" | "abandoned" | "miss";
+	from_ms?: number;
+	to_ms?: number;
+}
+
+export type LiveListAdviceOutput = { enabled: boolean; items: null | Array<{ action?: string; asked_ms: number; bar_end_ms: number; confidence: number; cost_usd?: null | number; detail?: null | { account_hash?: string; input_json: string; input_truncated: boolean; market_hash?: string; response_text: string; response_truncated: boolean; system_hash?: string; }; effect: string; error?: string; expires_at_ms: number; hypothetical: boolean; id: string; in_tokens?: null | number; instrument: string; kind: string; latency_ms: number; mode: string; model?: string; model_entry?: string; order_id?: string; out_tokens?: null | number; policy: string; prompt_id?: string; prompt_version?: string; reason?: string; side?: string; source_ref?: string; status: string; tag?: string; timeframe?: string; verdict: { allow: boolean; allow_long: boolean; allow_short: boolean; kind?: string; ratio: number; side?: string; stop_price: number; }; visible_at_ms: number; }>; next_cursor?: string; };
+
+export interface LiveScoreAdviceInput {
+	kind?: "posture" | "entry_review" | "exit_review" | "entry_proposal";
+	from_ms?: number;
+	to_ms?: number;
+}
+
+export type LiveScoreAdviceOutput = { decisions: number; enabled: boolean; groups: null | Array<{ decisions: number; followed: { brier?: null | number; buckets?: null | Array<{ count: number; high: number; hit_rate: number; hits: number; low: number; mean_confidence: number; }>; hit_rate?: null | number; mean_profit_rate?: null | number; profit_sum?: null | number; samples: number; wins: number; }; if_enforced: { brier?: null | number; buckets?: null | Array<{ count: number; high: number; hit_rate: number; hits: number; low: number; mean_confidence: number; }>; hit_rate?: null | number; hypothetical: boolean; mean_profit_rate_diff?: null | number; profit_diff?: null | number; samples: number; unchanged: number; would_block: number; would_scale: number; }; model: string; no_order: number; not_closed: number; prompt_id: string; prompt_version: string; unscored: number; }>; min_samples: number; note?: string; share_account_data: boolean; truncated: boolean; };
+
+export interface LiveExportAdviceInput {
+	kind?: "posture" | "entry_review" | "exit_review" | "entry_proposal";
+	from_ms?: number;
+	to_ms?: number;
+}
+
+export type LiveExportAdviceOutput = Record<string, unknown>;
+
 export interface LiveGetNotificationStatusInput {
 }
 
@@ -1628,6 +1662,18 @@ export interface LiveGetAgentOrderInput {
 
 export type LiveGetAgentOrderOutput = null | { curPrice: number; enter: null | { amount: number; average: number; create_at: number; enter: boolean; fee: number; fee_quote: number; fee_type: string; filled: number; id: number; inout_id: number; order_id: string; order_type: string; price: number; side: string; status: number; symbol: string; task_id: number; update_at: number; }; enter_at: number; enter_intent: { is_exit: boolean; position_side: string; }; enter_tag: string; exit: null | { amount: number; average: number; create_at: number; enter: boolean; fee: number; fee_quote: number; fee_type: string; filled: number; id: number; inout_id: number; order_id: string; order_type: string; price: number; side: string; status: number; symbol: string; task_id: number; update_at: number; }; exit_at: number; exit_intent?: null | { is_exit: boolean; position_side: string; }; exit_tag: string; id: number; info: Record<string, unknown>; init_price: number; leverage: number; max_draw_down: number; max_pft_rate: number; oco_group?: string; profit: number; profit_rate: number; quote_cost: number; short: boolean; sid: number; status: number; stg_ver: number; stop: number; strategy: string; symbol: string; task_id: number; timeframe: string; };
 
+export interface LivePushAdvicePostureInput {
+	policy: string;
+	instrument: string;
+	answer?: { action: string; allow_long?: null | boolean; allow_short?: null | boolean; confidence: number; ratio?: null | number; reason: string; stop_price?: null | number; };
+	ttl_ms?: number;
+	model?: string;
+	usage?: null | { cost_usd?: null | number; in_tokens: number; out_tokens: number; };
+	source_ref?: string;
+}
+
+export type LivePushAdvicePostureOutput = { expires_at_ms: number; id: string; mode: string; status: string; verdict: { allow: boolean; allow_long: boolean; allow_short: boolean; kind?: string; ratio: number; side?: string; stop_price: number; }; };
+
 export interface LiveCreateConnectCodeInput {
 	level?: string;
 	client?: string;
@@ -1713,7 +1759,9 @@ export const liveOperations = {
 	delay_entry: { method: 'POST', path: '/api/bot/delay_entry', level: 'trade' },
 	exchange_connect_code: { method: 'POST', path: '/api/connect/exchange', level: 'read' },
 	exit_order: { method: 'POST', path: '/api/bot/exit_order', level: 'trade' },
+	export_advice: { method: 'GET', path: '/api/bot/advice/export', level: 'read' },
 	get_account_snapshot: { method: 'GET', path: '/api/bot/account_snapshot', level: 'read' },
+	get_advice_status: { method: 'GET', path: '/api/bot/advice/status', level: 'read' },
 	get_agent_order: { method: 'GET', path: '/api/bot/agent/order', level: 'read' },
 	get_approval: { method: 'GET', path: '/api/bot/approval', level: 'read' },
 	get_auth_options: { method: 'GET', path: '/api/auth_options', level: 'read' },
@@ -1755,6 +1803,7 @@ export const liveOperations = {
 	get_trade_diagnostics: { method: 'GET', path: '/api/bot/trade_summary', level: 'read' },
 	get_trade_download: { method: 'GET', path: '/api/bot/trade_download', level: 'read' },
 	kline_hist: { method: 'GET', path: '/api/kline/hist', level: 'read' },
+	list_advice: { method: 'GET', path: '/api/bot/advice/decisions', level: 'read' },
 	list_approval_rules: { method: 'GET', path: '/api/bot/approval_rules', level: 'read' },
 	list_approvals: { method: 'GET', path: '/api/bot/approvals', level: 'read' },
 	list_connect_tokens: { method: 'GET', path: '/api/bot/connect/tokens', level: 'read' },
@@ -1769,6 +1818,7 @@ export const liveOperations = {
 	login: { method: 'POST', path: '/api/login', level: 'read' },
 	ping: { method: 'GET', path: '/api/ping', level: 'read' },
 	preview_config_edit: { method: 'POST', path: '/api/bot/config_edit_preview', level: 'trade' },
+	push_advice_posture: { method: 'POST', path: '/api/bot/advice/posture', level: 'trade' },
 	query_audit: { method: 'GET', path: '/api/bot/remote_audit', level: 'read' },
 	refresh_wallet: { method: 'POST', path: '/api/bot/refresh_wallet', level: 'operate' },
 	reject_approval: { method: 'POST', path: '/api/bot/approval/reject', level: 'read' },
@@ -1781,6 +1831,7 @@ export const liveOperations = {
 	resume_script_trading: { method: 'POST', path: '/api/bot/script_preauth/resume', level: 'read' },
 	revoke_connect_token: { method: 'POST', path: '/api/bot/connect/revoke', level: 'read' },
 	revoke_preauth_rule: { method: 'POST', path: '/api/bot/script_preauth/revoke', level: 'read' },
+	score_advice: { method: 'GET', path: '/api/bot/advice/score', level: 'read' },
 	script_api_get: { method: 'GET', path: '/api/bot/script/get', level: 'read' },
 	script_api_history: { method: 'GET', path: '/api/bot/script/history', level: 'read' },
 	script_api_list: { method: 'GET', path: '/api/bot/script/list', level: 'read' },
@@ -1809,7 +1860,9 @@ export interface LiveOperationTypes {
 	delay_entry: { input: LiveDelayEntryInput; output: LiveDelayEntryOutput };
 	exchange_connect_code: { input: LiveExchangeConnectCodeInput; output: LiveExchangeConnectCodeOutput };
 	exit_order: { input: LiveExitOrderInput; output: LiveExitOrderOutput };
+	export_advice: { input: LiveExportAdviceInput; output: LiveExportAdviceOutput };
 	get_account_snapshot: { input: LiveGetAccountSnapshotInput; output: LiveGetAccountSnapshotOutput };
+	get_advice_status: { input: LiveGetAdviceStatusInput; output: LiveGetAdviceStatusOutput };
 	get_agent_order: { input: LiveGetAgentOrderInput; output: LiveGetAgentOrderOutput };
 	get_approval: { input: LiveGetApprovalInput; output: LiveGetApprovalOutput };
 	get_auth_options: { input: LiveGetAuthOptionsInput; output: LiveGetAuthOptionsOutput };
@@ -1851,6 +1904,7 @@ export interface LiveOperationTypes {
 	get_trade_diagnostics: { input: LiveGetTradeDiagnosticsInput; output: LiveGetTradeDiagnosticsOutput };
 	get_trade_download: { input: LiveGetTradeDownloadInput; output: LiveGetTradeDownloadOutput };
 	kline_hist: { input: LiveKlineHistInput; output: LiveKlineHistOutput };
+	list_advice: { input: LiveListAdviceInput; output: LiveListAdviceOutput };
 	list_approval_rules: { input: LiveListApprovalRulesInput; output: LiveListApprovalRulesOutput };
 	list_approvals: { input: LiveListApprovalsInput; output: LiveListApprovalsOutput };
 	list_connect_tokens: { input: LiveListConnectTokensInput; output: LiveListConnectTokensOutput };
@@ -1865,6 +1919,7 @@ export interface LiveOperationTypes {
 	login: { input: LiveLoginInput; output: LiveLoginOutput };
 	ping: { input: LivePingInput; output: LivePingOutput };
 	preview_config_edit: { input: LivePreviewConfigEditInput; output: LivePreviewConfigEditOutput };
+	push_advice_posture: { input: LivePushAdvicePostureInput; output: LivePushAdvicePostureOutput };
 	query_audit: { input: LiveQueryAuditInput; output: LiveQueryAuditOutput };
 	refresh_wallet: { input: LiveRefreshWalletInput; output: LiveRefreshWalletOutput };
 	reject_approval: { input: LiveRejectApprovalInput; output: LiveRejectApprovalOutput };
@@ -1877,6 +1932,7 @@ export interface LiveOperationTypes {
 	resume_script_trading: { input: LiveResumeScriptTradingInput; output: LiveResumeScriptTradingOutput };
 	revoke_connect_token: { input: LiveRevokeConnectTokenInput; output: LiveRevokeConnectTokenOutput };
 	revoke_preauth_rule: { input: LiveRevokePreauthRuleInput; output: LiveRevokePreauthRuleOutput };
+	score_advice: { input: LiveScoreAdviceInput; output: LiveScoreAdviceOutput };
 	script_api_get: { input: LiveScriptApiGetInput; output: LiveScriptApiGetOutput };
 	script_api_history: { input: LiveScriptApiHistoryInput; output: LiveScriptApiHistoryOutput };
 	script_api_list: { input: LiveScriptApiListInput; output: LiveScriptApiListOutput };

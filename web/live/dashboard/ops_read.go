@@ -6,6 +6,7 @@ import (
 
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/web/base"
+	"github.com/banbox/banbot/web/live/advice"
 	"github.com/banbox/banbot/web/live/common"
 	"github.com/banbox/banbot/web/op"
 	"github.com/gofiber/fiber/v2"
@@ -66,11 +67,12 @@ var AccountHeader = op.Header{Name: "X-Account", Required: true,
 // dashboardOps are the account operations of the dashboard that are also MCP tools; their REST principal
 // carries the highest level and the per-account roles (see requireAccountRole).
 func (h *Dashboard) DashboardOps() []op.Op {
-	return slices.Concat(h.AccountReadOps(), h.OrderReadOps(), h.statusOps(), h.AccountWriteOps())
+	return slices.Concat(h.AccountReadOps(), h.OrderReadOps(), h.statusOps(), h.AccountWriteOps(), h.Advice.ReadOps())
 }
 
 // mountDashboardOps registers the dashboard operation routes on router.
 func (h *Dashboard) MountDashboardOps(router fiber.Router) {
+	router.Use(advice.PushPath, advice.LimitBody)
 	op.Fiber(router, op.FiberOptions{Principal: h.DashboardPrincipal, Before: []fiber.Handler{common.MarketFromRequest}},
-		slices.Concat(h.DashboardOps(), h.ToolOps(), h.DashboardOnlyOps(), h.ControlOps(), h.ConfigEditOps(), []op.Op{h.NotificationTestOp()})...)
+		slices.Concat(h.DashboardOps(), h.ToolOps(), h.DashboardOnlyOps(), h.ControlOps(), h.ConfigEditOps(), []op.Op{h.NotificationTestOp()}, h.Advice.PushOps())...)
 }

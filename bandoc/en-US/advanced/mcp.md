@@ -157,6 +157,10 @@ On connect, the research server, a live robot and the gateway each send server i
 
 When a tool fails, `error.next` suggests what to do next (missing permission, rate limit, state conflict, operation in progress, not found). Tools that delete data, close positions, stop or pause something, cancel tasks or start and stop deployments carry the `destructiveHint` annotation, so a client can ask you before calling them. Annotations are hints only; the server still enforces permission levels and approvals.
 
+## AI advice tools
+
+A live robot offers `get_advice_status`, `list_advice` (pass `id` for one decision with its input and raw answer) and `score_advice`, all `read` level and limited to the account of the request. Text written by a model in their results is untrusted data. No MCP tool can push a posture. Fields and rules: [Dashboard API](../guide/dashboard_api.md#ai-advice).
+
 ## Approving destructive research tools
 
 `apply_setup_config`, `delete_bt_reports`, `manage_strategy_file` (delete), `run_data_maintenance` (all actions), `start_deploy` and `stop_deploy` do not run on an MCP client's word:

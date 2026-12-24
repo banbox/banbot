@@ -169,6 +169,26 @@ title: "Dashboard 与统计 API 载荷"
 
 `series` 的值是累计贡献而非净值：策略（市场）在当日结束前已平订单的净盈亏（含手续费与资金费）加上当日仍持有订单的浮动盈亏。每一天、每个维度都满足 `equity[i] = initial + Σ series[*][i] + unattributed[i]`，当日仍持有订单的浮动盈亏按每笔订单自己的策略与市场归属，不进 `unattributed`。`unattributed` 是余数，只含没有订单归属的部分：实盘/模拟盘（曲线是 bot 基数加订单净盈亏，充提不在其中）为浮点舍入、订单库里已不存在或事后被改写的订单，以及改动前写入且没有持仓拆分的快照里多个策略（市场）同时持仓那几天的持仓盈亏（每个权益快照现在都带持仓盈亏按策略、按市场的拆分，旧行没有）；回测（账户权益）另含入金、出金、转账、闲置资金利息、不在订单上的费用或资金费、汇率重估、缺汇率的币种、强平清零。JSON 形状不变。该曲线没有账户历史（无任务）时返回空数组而非错误。
 
+## AI 决策
+
+查看 [AI 建议](ai_advice.md) 做过的决定，一律限定在请求账户，`read` 级。
+
+| 路由（`/api/bot` 下） | MCP 工具 | 内容 |
+| --- | --- | --- |
+| `GET /advice/status` | `get_advice_status` | `enabled`、`mode`、`posture_source`、`share_account_data`、`postures`（`policy`、`instrument`、`state`、`allow_long`、`allow_short`、`scale`、`confidence`、`reason`、`expires_at_ms`，影子姿态带 `hypothetical`）、当日 `usage` 与 `limits`（用量按共享数据目录的全部账户累计）、`breaker_reason`、`skipped_ticks`、`failures`、`last_error` |
+| `GET /advice/decisions` | `list_advice` | 新到旧的 `items` 与 `next_cursor`；按 `kind`、`instrument`、`status`、`from_ms`、`to_ms` 过滤；`limit` 最大 100（默认 20）。只有 `?id=` 返回含冻结输入与模型原文的 `detail` |
+| `GET /advice/score` | `score_advice` | 按模型与提示词版本分组的 `groups`，含 `followed` 与 `if_enforced` |
+| `GET /advice/export` | | JSONL 下载，末行为 trailer，可作回放录制 |
+| `POST /advice/posture` | 从不提供 | 推送姿态 |
+
+未启用时 `status`、`decisions`、`score` 返回 200 与 `enabled=false`，`export` 返回 404。没有该功能版本的机器人所有路由都返回 404。
+
+`reason` 与原文由模型撰写：按纯文本显示，绝不当作指令。
+
+**打分**只描述历史记录，不代表收益证明。决定只有经 `order_id` 关联到已完全平仓的订单才计入；持仓中的不算（其余计入 `no_order`、`not_closed`、`unscored`）。`followed` 是已生效的决定；`if_enforced` 是影子决定，属于假设性结果：若当时生效会有何差别。样本少于 30 只返回计数；盈亏金额需要 `ai_advice.share_account_data`。
+
+**推送**请求体：`{"policy", "instrument", "answer", "ttl_ms", "model", "usage", "source_ref"}`，`answer` 与姿态回答同形。需要账户管理员的登录会话（MCP 密钥不行）、`dry_run` 机器人且 `posture.source: push`；`ttl_ms` 超过 `posture.ttl` 被拒绝，每 10 秒一次。推送的姿态只能让交易比现有姿态更严。
+
 ## 兼容性保证与测试
 
 - `web/live/portfolio/testdata/golden/*.json` 与 `web/live/access/testdata/golden/login.json` 固定每个载荷的字段、类型与顺序；改动字段须同步更新 golden（`UPDATE_GOLDEN=1 go test ./web/live/...`）、本页和 `web/live/common/schema.go` 的版本常量。

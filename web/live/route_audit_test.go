@@ -73,6 +73,7 @@ var liveRouteTable = map[string]routeClass{
 	"POST /api/bot/set_job_enabled":             classAccountWrite, // trade
 	"POST /api/bot/set_job_params":              classAccountWrite, // trade
 	"POST /api/bot/start_trade_download":        classAccountWrite, // operate
+	"POST /api/bot/advice/posture":              classAccountWrite, // admin, dry_run only (advice_api_test.go)
 	"POST /api/bot/config_edit_preview":         classAccountSelf,  // administrator (config_edit_test)
 	"POST /api/bot/config_edit_apply":           classAccountSelf,  // administrator (config_edit_test)
 	"POST /api/bot/kill_switch":                 classAccountSelf,  // trip: write role, reset: administrator + password (killswitch tests)
