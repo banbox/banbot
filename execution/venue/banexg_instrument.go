@@ -52,6 +52,12 @@ func InstrumentFromBanexgMarket(id string, market *banexg.Market, settlement *ba
 	if rules.Resolve == nil {
 		return none, errors.New("execution: a rule resolver is required to build an instrument")
 	}
+	if market.Option && market.ContractSize != 1 && market.ContractSize > 0 && (market.Asset == "" || market.Asset == banexg.AssetCrypto) {
+		// Crypto option amounts are in venue contracts in some banexg releases and in base units in others, while
+		// the ledger multiplies every quantity by the contract size: booking one would be off by the contract size
+		// (Binance DOGE: 1000x). Refused until banexg states one unit.
+		return none, ledger.Unsupported("crypto option with a contract size other than 1 (quantity unit not settled between banexg releases)", id)
+	}
 	if market.Spot && (market.Contract || market.Swap || market.Future) {
 		return none, errors.New("execution: market is flagged both spot and contract")
 	}
