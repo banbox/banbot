@@ -9,6 +9,7 @@ import (
 
 	"github.com/banbox/banbot/execution/dnum"
 	"github.com/banbox/banbot/execution/ledger"
+	"github.com/banbox/banbot/internal/startfail"
 	"github.com/banbox/banbot/market/rule"
 	"github.com/banbox/banexg/log"
 	"go.uber.org/zap"
@@ -488,9 +489,9 @@ type AccountReconciliation struct {
 // cash. The reconciliation committed nothing. The private report worker uses
 // it to fetch funding on demand (a settlement since the last fetch explains
 // the difference) and retries once before treating it as a failure.
-var ErrReconciliationCashMismatch = errors.New("execution: reconciliation settled cash mismatch")
+var ErrReconciliationCashMismatch = startfail.Sentinel("ledger_cash_mismatch", "execution: reconciliation settled cash mismatch")
 
-var ErrReconciliationPositionMismatch = errors.New("execution: reconciliation real position mismatch")
+var ErrReconciliationPositionMismatch = startfail.Sentinel("ledger_position_mismatch", "execution: reconciliation real position mismatch")
 
 // fundingRoundingPrefix identifies the correction of one modelled funding event booked without rounding.
 const fundingRoundingPrefix = "funding-rounding/"
@@ -500,8 +501,9 @@ const fundingRoundingPrefix = "funding-rounding/"
 // their correction (unassigned cash). Venue-reported amounts are never touched, and any other difference is
 // refused. It returns the corrected account cash.
 func (s *Store) repairFundingRounding(tx *StoreTxn, event AccountReconciliation, cash dnum.Dec) (dnum.Dec, error) {
-	mismatch := fmt.Errorf("%w: venue cash %s, ledger cash %s (difference %s)", ErrReconciliationCashMismatch,
-		event.AccountCash, cash, event.AccountCash.Sub(cash))
+	mismatch := startfail.Refuse(fmt.Errorf("%w: venue cash %s, ledger cash %s (difference %s)", ErrReconciliationCashMismatch,
+		event.AccountCash, cash, event.AccountCash.Sub(cash)), "ledger_cash_mismatch",
+		map[string]any{"venue_cash": event.AccountCash.String(), "ledger_cash": cash.String(), "difference": event.AccountCash.Sub(cash).String(), "currency": s.Key.SettlementDomain})
 	type correction struct {
 		id     string
 		amount dnum.Dec

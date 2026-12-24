@@ -2,11 +2,11 @@ package account
 
 import (
 	"context"
-	"errors"
 
 	"github.com/banbox/banbot/execution/dnum"
 	"github.com/banbox/banbot/execution/ledger"
 	"github.com/banbox/banbot/execution/store"
+	"github.com/banbox/banbot/internal/startfail"
 )
 
 // SimulatedVenue is the account's view of a simulated (paper) venue. The account applies ledger events,
@@ -61,4 +61,4 @@ type PaperAmendment struct {
 }
 
 // ErrPaperNotFlat: the simulated venue holds a position or an open order, so its costs cannot change.
-var ErrPaperNotFlat = errors.New("execution: the simulated venue is not flat")
+var ErrPaperNotFlat = startfail.Sentinel("paper_not_flat", "execution: the simulated venue is not flat")

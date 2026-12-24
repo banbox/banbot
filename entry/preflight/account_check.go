@@ -14,6 +14,7 @@ import (
 	"github.com/banbox/banbot/core"
 	exgmarket "github.com/banbox/banbot/exg/market"
 	exgvenue "github.com/banbox/banbot/exg/venue"
+	"github.com/banbox/banbot/internal/startfail"
 	"github.com/banbox/banbot/notify"
 	rpc "github.com/banbox/banbot/notify/channel"
 	"github.com/banbox/banexg"
@@ -52,7 +53,7 @@ const marginModeMixed = "mixed"
 // failure. Nothing is checked only where nothing can be traded: a run that is not real (dry_run) and an account
 // no market with a broker is bound to.
 func VerifyLiveAccounts(deps *biz.RuntimeDeps) error {
-	failed := checkLiveAccounts(deps)
+	failed, issues := checkLiveAccounts(deps)
 	if len(failed) == 0 {
 		return nil
 	}
@@ -65,23 +66,56 @@ func VerifyLiveAccounts(deps *biz.RuntimeDeps) error {
 	for _, account := range accounts {
 		parts = append(parts, account+": "+failed[account])
 	}
-	return fmt.Errorf("live account check failed: %s", strings.Join(parts, " | "))
+	return startfail.Refuse(fmt.Errorf("live account check failed: %s", strings.Join(parts, " | ")), checkReason(issues),
+		map[string]any{"accounts": issues})
+}
+
+// AccountIssue is one failed market type of an account: the fields of an account_check_* start refusal.
+type AccountIssue struct {
+	Account    string `json:"account"`
+	MarketType string `json:"market_type,omitempty"`
+	// Code is a position_mode_* code, capital_below_floor, not_checked or check_failed.
+	Code    string        `json:"code"`
+	Message string        `json:"message"`
+	Capital *CapitalIssue `json:"capital,omitempty"`
+}
+
+const (
+	issueCapitalFloor = "capital_below_floor"
+	issueNotChecked   = "not_checked"
+	issueCheckFailed  = "check_failed"
+)
+
+// checkReason names the whole failure: the position mode, else the capital floor, else any other.
+func checkReason(issues []AccountIssue) string {
+	reason := "account_check_failed"
+	for _, one := range issues {
+		if strings.HasPrefix(one.Code, "position_mode_") {
+			return "position_mode"
+		}
+		if one.Code == issueCapitalFloor {
+			reason = "capital_floor"
+		}
+	}
+	return reason
 }
 
 // liveRuntimeKey names a failure of the runtime itself in the result of checkLiveAccounts.
 const liveRuntimeKey = "(runtime)"
 
-// checkLiveAccounts returns the failing accounts with their error text, scrubbed of the accounts' credentials.
-func checkLiveAccounts(deps *biz.RuntimeDeps) map[string]string {
+// checkLiveAccounts returns the failing accounts with their error text and their issues, scrubbed of the
+// accounts' credentials.
+func checkLiveAccounts(deps *biz.RuntimeDeps) (map[string]string, []AccountIssue) {
 	failed := make(map[string]string)
+	var issues []AccountIssue
 	if deps == nil || deps.Env == nil || deps.Core == nil {
 		// without the runtime state nothing says whether the run is real: the check could not be performed
 		failed[liveRuntimeKey] = "runtime state is not available: the accounts cannot be checked"
-		return failed
+		return failed, []AccountIssue{{Account: liveRuntimeKey, Code: issueNotChecked, Message: failed[liveRuntimeKey]}}
 	}
 	if !deps.Core.IsReal() {
 		// a simulated run sends nothing to a venue
-		return failed
+		return failed, nil
 	}
 	logger := deps.Logger()
 	cfg := deps.ConfigView()
@@ -136,9 +170,17 @@ func checkLiveAccounts(deps *biz.RuntimeDeps) map[string]string {
 			// every session of the list is one the account trades: one that was not checked blocks like one
 			// that failed
 			text := strings.Join(one.Errors, "; ")
-			if text == "" {
-				text = "not checked (" + one.Reason + ")"
+			issue := AccountIssue{Account: account, MarketType: one.MarketType, Code: issueCheckFailed}
+			switch {
+			case text == "":
+				text, issue.Code = "not checked ("+one.Reason+")", issueNotChecked
+			case one.PositionIssue != nil:
+				issue.Code = one.PositionIssue.Code
+			case one.CapitalIssue != nil && one.CapitalIssue.BelowFloor:
+				issue.Code, issue.Capital = issueCapitalFloor, one.CapitalIssue
 			}
+			issue.Message = scrubText(text, secrets)
+			issues = append(issues, issue)
 			errors = append(errors, scrubText(one.MarketType+": "+text, secrets))
 		}
 		if len(errors) > 0 {
@@ -154,7 +196,7 @@ func checkLiveAccounts(deps *biz.RuntimeDeps) map[string]string {
 			failed[account] = strings.Join(errors, "; ")
 		}
 	}
-	return failed
+	return failed, issues
 }
 
 // liveSessions lists the venue sessions the runtime's markets bind an account to, in label order: one per

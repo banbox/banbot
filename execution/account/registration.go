@@ -607,3 +607,8 @@ func (s *SharedAccount) absentStrategies(ctx context.Context, declared []ledger.
 	slices.Sort(absent)
 	return absent, nil
 }
+
+// StartRefusal implements startfail.Refusal.
+func (e *RegistrationRefusedError) StartRefusal() (string, map[string]any) {
+	return "registration_change_refused", map[string]any{"changes": e.Changes}
+}

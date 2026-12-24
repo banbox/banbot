@@ -8,12 +8,13 @@ import (
 	"math"
 
 	"github.com/banbox/banbot/execution/dnum"
+	"github.com/banbox/banbot/internal/startfail"
 	"github.com/banbox/banbot/market/rule"
 )
 
 // ErrUnsupported marks a market feature the ledger does not implement. errors.Is matches every
 // *UnsupportedError; Feature says which one.
-var ErrUnsupported = errors.New("execution: not supported")
+var ErrUnsupported = startfail.Sentinel("unsupported_by_ledger", "execution: not supported")
 
 // UnsupportedError names a feature that is not implemented, for an instrument when one is involved.
 type UnsupportedError struct {
@@ -286,4 +287,9 @@ func (i Instrument) Plain() Instrument {
 	i.Rules = nil
 	i.Version = "units-" + i.Version[len(ruleVersionPrefix):]
 	return i
+}
+
+// StartRefusal implements startfail.Refusal.
+func (e *UnsupportedError) StartRefusal() (string, map[string]any) {
+	return "unsupported_by_ledger", nil
 }

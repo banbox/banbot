@@ -14,10 +14,11 @@ import (
 	"strings"
 
 	"github.com/banbox/banbot/execution/dnum"
+	"github.com/banbox/banbot/internal/startfail"
 )
 
 // ErrMoneyScaleConflict refuses a ledger whose open records of one instrument use two money scales.
-var ErrMoneyScaleConflict = errors.New("execution: conflicting money scales in the account ledger")
+var ErrMoneyScaleConflict = startfail.Sentinel("money_scale_conflict", "execution: conflicting money scales in the account ledger")
 
 // MoneyScales are the money scales an existing account ledger was written with. A persisted scale stays in force
 // across upgrades: the precision a venue adapter reports for a currency may change (banexg derives it from the
@@ -134,7 +135,8 @@ func (s *scaleScan) add(source int, id, currency string, scale int32) error {
 	}
 	old, ok := s.seen[source][id]
 	if ok && old.scale != scale && source == scaleFromPosition {
-		return fmt.Errorf("%w: it holds open positions of instrument %s with money_scale %d and %d; no descriptor can match both, so the account is not started: restore the ledger from a backup, or flatten the account at the venue and remove the store", ErrMoneyScaleConflict, id, min(old.scale, scale), max(old.scale, scale))
+		return startfail.Refuse(fmt.Errorf("%w: it holds open positions of instrument %s with money_scale %d and %d; no descriptor can match both, so the account is not started: restore the ledger from a backup, or flatten the account at the venue, stop the robot and run `banbot tool new-ledger <data dir> --name <robot> --force-with-open-positions`", ErrMoneyScaleConflict, id, min(old.scale, scale), max(old.scale, scale)),
+			"money_scale_conflict", map[string]any{"instrument": id, "scales": []int32{min(old.scale, scale), max(old.scale, scale)}})
 	}
 	if !ok || scale > old.scale {
 		s.seen[source][id] = pinnedScale{currency, scale}

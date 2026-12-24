@@ -21,6 +21,7 @@ import (
 	exgmarket "github.com/banbox/banbot/exg/market"
 	exgvenue "github.com/banbox/banbot/exg/venue"
 	"github.com/banbox/banbot/goods"
+	"github.com/banbox/banbot/internal/startfail"
 	rpc "github.com/banbox/banbot/notify/channel"
 	"github.com/banbox/banbot/opt"
 	"github.com/banbox/banbot/orm"
@@ -329,7 +330,8 @@ func initLeverageBrackets(markets *exgmarket.Markets, snapshot *config.Spec, mod
 			if exacct.TransientAccountReadError(err) {
 				code = err.Code // the venue did not answer: a restart may succeed
 			}
-			return errs.NewMsg(code, "account %s: the leverage brackets of %s could not be loaded, a live start does not fall back to default tiers: %s", account, exgvenue.VenueID(exchange), err.Short())
+			return errs.New(code, startfail.Refuse(fmt.Errorf("account %s: the leverage brackets of %s could not be loaded, a live start does not fall back to default tiers: %s", account, exgvenue.VenueID(exchange), err.Short()),
+				"leverage_tiers_not_loaded", map[string]any{"account": account, "venue": exgvenue.VenueID(exchange)}))
 		}
 		if logger != nil {
 			if err.Code == errs.CodeCredsRequired {

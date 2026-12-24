@@ -11,6 +11,7 @@ import (
 	"github.com/banbox/banbot/execution/dnum"
 	"github.com/banbox/banbot/execution/ledger"
 	"github.com/banbox/banbot/execution/store"
+	"github.com/banbox/banbot/internal/startfail"
 )
 
 type AccountMarket struct {
@@ -205,7 +206,7 @@ func (b *SharedAccountBorrow) RegisterAccountQuotes(instruments []ledger.Instrum
 				return ledger.Unsupported("instrument settled in "+i.SettlementCurrency+" on an account without FX rates (SharedExecutionOptions.FX)", i.ID)
 			}
 			if old, ok := s.Markets[i.ID]; ok && !store.SameAccountInstrument(old.Instrument, i) {
-				return errors.New("execution: account instrument descriptor mismatch")
+				return startfail.Refuse(errors.New("execution: account instrument descriptor mismatch"), "instrument_mismatch", map[string]any{"instrument": i.ID})
 			}
 		}
 		if s.Markets == nil {

@@ -31,6 +31,7 @@ import (
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/entry"
 	"github.com/banbox/banbot/internal/botlease"
+	"github.com/banbox/banbot/internal/botstatus"
 	"github.com/banbox/banbot/internal/goroutine"
 	_ "github.com/banbox/banbot/strat/examples" // registers the built-in example strategies (group "examples")
 	"github.com/banbox/banbot/web"
@@ -96,8 +97,10 @@ func (a *App) RunCmd() {
 				}
 			}
 		} else if jsonErrors {
+			reportStartRefusal(err)
 			code = cmdkit.WriteFatalJSON(os.Stderr, err)
 		} else {
+			reportStartRefusal(err)
 			writeCommandError(os.Stderr, err)
 			if errors.Is(err, botlease.ErrSuperseded) {
 				code = cmdkit.ExitConfig
@@ -106,6 +109,19 @@ func (a *App) RunCmd() {
 		a.root.StopAndWaitProcesses()
 		os.Exit(code)
 	}
+}
+
+// reportStartRefusal keeps the reason of a refused start in the status file, for a host that cannot read stderr.
+func reportStartRefusal(err error) {
+	fatal, _ := cmdkit.ClassifyError(err)
+	if fatal.Reason == "" {
+		return
+	}
+	params := map[string]any{"reason": fatal.Reason, "code": fatal.Code}
+	if len(fatal.Params) > 0 {
+		params["fields"] = fatal.Params
+	}
+	botstatus.Set(botstatus.StartRefused, fatal.Reason, botstatus.Clip(fatal.Message), params)
 }
 
 func writeCommandError(w io.Writer, err error) {

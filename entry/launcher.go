@@ -12,6 +12,7 @@ import (
 	datasource "github.com/banbox/banbot/data/source"
 	"github.com/banbox/banbot/entry/preflight"
 	"github.com/banbox/banbot/internal/lifecycle"
+	"github.com/banbox/banbot/internal/startfail"
 	"github.com/banbox/banbot/orm"
 	runtimepkg "github.com/banbox/banbot/runtime"
 	"github.com/banbox/banbot/series"
@@ -241,7 +242,7 @@ func (g *verifyGate) pass(ctx context.Context, ok bool) error {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	if g.failed {
-		return errors.New("live account check: another account of this run failed its check, no account starts")
+		return startfail.Refuse(errors.New("live account check: another account of this run failed its check, no account starts"), "account_check_peer_failed", nil)
 	}
 	return nil
 }

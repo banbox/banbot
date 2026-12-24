@@ -9,6 +9,7 @@ import (
 	"github.com/banbox/banbot/execution/ledger"
 	"github.com/banbox/banbot/execution/store"
 	"github.com/banbox/banbot/exg/rulemap"
+	"github.com/banbox/banbot/internal/startfail"
 	"github.com/banbox/banbot/market/rule"
 	"github.com/banbox/banexg"
 )
@@ -120,7 +121,7 @@ func InstrumentFromBanexgMarket(id string, market *banexg.Market, settlement *ba
 }
 
 // ErrOldContractUnits refuses a ledger booked with the venue's contract size on top of base-unit quantities.
-var ErrOldContractUnits = errors.New("execution: ledger booked with the old contract unit convention")
+var ErrOldContractUnits = startfail.Sentinel("old_contract_units", "execution: ledger booked with the old contract unit convention")
 
 // checkStoredUnits refuses a ledger that booked a linear crypto contract with the venue's contract size as
 // multiplier although banexg states its quantities in base units. Its money figures (cost, notional, margin, risk,
@@ -132,8 +133,9 @@ func checkStoredUnits(market *banexg.Market, instrument ledger.Instrument, store
 	}
 	for _, size := range stored.ContractSizes(instrument.ID) {
 		if !size.Equal(instrument.ContractSize) {
-			return fmt.Errorf("%w: it booked %s with contract size %s, not the unit of %s: quantities are base units, so its cost, notional, margin, risk and PnL figures are off by a factor of %s, and an order sized from a stake was sent at 1/%s times the stake. The account is not started. Compare the venue position with the ledger (scripts/check_contract_units.py), close or take it over by hand at the venue, move the account's ledger directory aside and start a new ledger (doc/upgrading.md)",
-				ErrOldContractUnits, instrument.ID, size, market.Symbol, size, size)
+			return startfail.Refuse(fmt.Errorf("%w: it booked %s with contract size %s, not the unit of %s: quantities are base units, so its cost, notional, margin, risk and PnL figures are off by a factor of %s, and an order sized from a stake was sent at 1/%s times the stake. The account is not started. Compare the venue position with the ledger (scripts/check_contract_units.py), close or take it over by hand at the venue, then stop the robot and run `banbot tool new-ledger <data dir> --name <robot> --force-with-open-positions` (the old ledger still lists the positions); moving only the ledger directory is not enough (doc/upgrading.md)",
+				ErrOldContractUnits, instrument.ID, size, market.Symbol, size, size), "old_contract_units",
+				map[string]any{"instrument": instrument.ID, "symbol": market.Symbol, "stored_contract_size": size.String(), "contract_size": instrument.ContractSize.String()})
 		}
 	}
 	return nil

@@ -9,6 +9,7 @@ import (
 
 	"github.com/banbox/banbot/execution/dnum"
 	"github.com/banbox/banbot/execution/ledger"
+	"github.com/banbox/banbot/internal/startfail"
 )
 
 // BootstrapCapital imports settled cash and explicit strategy allocations in
@@ -20,7 +21,7 @@ func (b *SharedAccountBorrow) BootstrapCapital(caller context.Context, capital m
 // ErrCapitalExceedsBalance: the account capital the configuration declares is larger than the settled cash the venue
 // holds, at the moment the account's ledger would be created. The CLI reports it as low_funds with the detail
 // capital_exceeds_balance; `tool check-account` reports the same condition as the capital_exceeds_balance issue.
-var ErrCapitalExceedsBalance = errors.New("execution: declared account capital exceeds actual settled cash")
+var ErrCapitalExceedsBalance = startfail.Sentinel("capital_exceeds_balance", "execution: declared account capital exceeds actual settled cash")
 
 // BootstrapDeclaredCapital is BootstrapCapital for an account whose robot declares its capital.
 //
@@ -79,10 +80,12 @@ func (b *SharedAccountBorrow) bootstrapDeclared(caller context.Context, capital 
 				total = total.Add(amount)
 			}
 			if total.GreaterThan(cash) {
-				return errors.New("execution: strategy capital exceeds actual settled cash")
+				return startfail.Refuse(errors.New("execution: strategy capital exceeds actual settled cash"), "capital_exceeds_balance",
+					map[string]any{"declared": total.String(), "settled_cash": cash.String()})
 			}
 			if declared.IsPositive() && declared.GreaterThan(cash) {
-				return fmt.Errorf("%w: declared %s, settled cash %s: fund the account or lower wallet_amounts", ErrCapitalExceedsBalance, declared, cash)
+				return startfail.Refuse(fmt.Errorf("%w: declared %s, settled cash %s: fund the account or lower wallet_amounts", ErrCapitalExceedsBalance, declared, cash),
+					"capital_exceeds_balance", map[string]any{"declared": declared.String(), "settled_cash": cash.String()})
 			}
 			sort.Strings(ids)
 			postings := []ledger.CashPosting{{Amount: cash.Sub(total)}}

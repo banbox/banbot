@@ -7,9 +7,10 @@ import (
 	"errors"
 
 	"github.com/banbox/banbot/execution/ledger"
+	"github.com/banbox/banbot/internal/startfail"
 )
 
-var ErrPolicyCancellationRecoveryRequired = errors.New("execution: accepted policy cancellation requires authoritative recovery")
+var ErrPolicyCancellationRecoveryRequired = startfail.Sentinel("policy_cancellation_recovery_required", "execution: accepted policy cancellation requires authoritative recovery")
 
 const PolicyCancellationActive = "policy-cancel-active:v1"
 

@@ -48,6 +48,8 @@ type factor/core.ExprError internal
 type factor/core.SnapshotIncompleteError internal
 type factor/expr.Diagnostic internal
 type internal/goroutine.PanicError internal
+type internal/startfail.Error internal
+type internal/startfail.sentinel internal
 type orm.DBError =db_kind
 type orm.ErrKind =db_kind
 type orm.SeriesByteLimitError out_of_resource

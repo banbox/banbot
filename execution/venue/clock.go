@@ -10,6 +10,7 @@ import (
 	accountpkg "github.com/banbox/banbot/execution/account"
 	exgvenue "github.com/banbox/banbot/exg/venue"
 	"github.com/banbox/banbot/internal/botstatus"
+	"github.com/banbox/banbot/internal/startfail"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/log"
 	"go.uber.org/zap"
@@ -32,7 +33,7 @@ const (
 )
 
 // ErrClockSkew matches a ClockSkewError: the host clock and the venue clock differ by more than the tolerance.
-var ErrClockSkew = errors.New("execution: host clock differs from the venue clock")
+var ErrClockSkew = startfail.Sentinel("clock_skew", "execution: host clock differs from the venue clock")
 
 // ClockSkewError reports a book whose stamp cannot be reconciled with the host clock. It is a transient data
 // fault (ErrAccountQuoteNotVisible): the book is dropped and read again, and new entries wait.
@@ -169,3 +170,6 @@ const ClockToleranceMS = accountClockSkewMS
 func MeasureClockOffset(ctx context.Context, exchange banexg.Venue) (offsetMS int64, ok bool) {
 	return new(venueClock).offset(ctx, exchange, false)
 }
+
+// StartRefusal implements startfail.Refusal.
+func (e *ClockSkewError) StartRefusal() (string, map[string]any) { return "clock_skew", nil }

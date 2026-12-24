@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"github.com/banbox/banbot/internal/botstatus"
+	"github.com/banbox/banbot/internal/startfail"
 	"github.com/banbox/banexg/log"
 	"go.uber.org/zap"
 )
@@ -44,7 +45,7 @@ const (
 )
 
 // ErrSuperseded ends a run whose bot was placed elsewhere.
-var ErrSuperseded = errors.New("this bot process was superseded by a newer placement of the bot: it stopped trading and sends nothing")
+var ErrSuperseded = startfail.Sentinel("lease_superseded", "this bot process was superseded by a newer placement of the bot: it stopped trading and sends nothing")
 
 // State is what the lease allows.
 type State uint8

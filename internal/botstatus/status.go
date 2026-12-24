@@ -33,6 +33,7 @@ const (
 	StopEditFailed     = "stop_edit_failed"    // a stop or protection change was not applied
 	StopsUnwatched     = "stops_unwatched"     // a stop was crossed while no data arrived: it did not fire
 	RoundSkipped       = "round_skipped"       // a factor decision round was skipped and will not be replayed
+	StartRefused       = "start_refused"       // the run was refused for a reason with a stable code (internal/startfail)
 )
 
 // resolvedKept is how long a resolved condition stays in the file, so that a reader which was cut off still sees it.

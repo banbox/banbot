@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 
 	"github.com/banbox/banbot/execution/ledger"
+	"github.com/banbox/banbot/internal/startfail"
 )
 
 // SenderIdentity is physical account ownership, independent of settlement
@@ -59,7 +60,7 @@ func AcquireSenderLeases(key ledger.AccountKey, domains []string, dir string) (f
 
 // ErrLeaseHeld is returned (wrapped) by AcquireStoreLease and AcquireSenderLeases while another process or
 // handle holds the lease: the account has a running writer.
-var ErrLeaseHeld = errors.New("execution: account lease is held by another writer")
+var ErrLeaseHeld = startfail.Sentinel("account_in_use", "execution: account lease is held by another writer")
 
 // A kernel-held account lease has no TTL or stealing path. Store.Close joins
 // gated operations before releasing it; process exit releases its OS handle.

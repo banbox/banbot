@@ -15,6 +15,7 @@ import (
 	"github.com/banbox/banbot/execution/ledger"
 	"github.com/banbox/banbot/internal/botlease"
 	"github.com/banbox/banbot/internal/fsroot"
+	"github.com/banbox/banbot/internal/startfail"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/qdbx"
 	"github.com/banbox/banbot/orm/readmodel"
@@ -50,6 +51,9 @@ type FatalError struct {
 	Message       string `json:"message"`
 	Detail        string `json:"detail,omitempty"`
 	Field         string `json:"field,omitempty"`
+	// Reason names a start refusal (internal/startfail) and Params its fields; absent for other failures.
+	Reason string         `json:"reason,omitempty"`
+	Params map[string]any `json:"params,omitempty"`
 }
 
 // FatalCodes is the table of stable fatal error codes and their exit statuses (documented in the CLI reference).
@@ -198,13 +202,22 @@ func typedCode(err error) (code, detail string) {
 // usage error, database kind, typed config issue, banexg/core error code, typed error without a code,
 // cancellation, otherwise internal. A run-plan refusal (config.RunPlanError) carries its rule in Detail.
 func ClassifyError(err error) (FatalError, int) {
+	res, status := classifyError(err)
+	res.Reason, res.Params = startfail.Of(err)
+	if res.Reason == "" && res.Detail == config.CodeVenueNoTestnet {
+		res.Reason, res.Params = config.CodeVenueNoTestnet, map[string]any{"field": res.Field}
+	}
+	return res, status
+}
+
+func classifyError(err error) (FatalError, int) {
 	if errors.Is(err, botlease.ErrSuperseded) {
 		return FatalError{SchemaVersion: FatalSchemaVersion, Code: "lease_superseded", Message: botlease.ErrSuperseded.Error()}, ExitConfig
 	}
 	var unmanaged *account.UnmanagedPositionsError
 	if errors.As(err, &unmanaged) {
 		// the cause keeps its own class; the report says that positions are left unwatched
-		res, status := ClassifyError(unmanaged.Err)
+		res, status := classifyError(unmanaged.Err)
 		res.Message = fmt.Sprintf("%d open position(s) are UNMANAGED, their software stops are not watched: %s", unmanaged.Positions, res.Message)
 		res.Detail = DetailPositionsUnmanaged
 		return res, status
