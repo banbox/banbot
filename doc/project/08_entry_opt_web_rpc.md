@@ -269,7 +269,7 @@ banbot tool compare-backtests /path/to/left-run /path/to/right-run
 **设置与连接**。
 
 - `/api/dev/setup/{mode,config,yaml,test}` 与 `/api/dev/onboarding/status` 是 `op.Operation`（`web/dev/deploy/ops_setup.go`，业务在 `web/workspace/setup.Service`），以 `base.SameOriginGuard` 作为 `op.FiberOptions.Before` 挂载，沿用开发 Web 鉴权并拒绝跨来源请求；仅设置模式的服务只挂载这些操作与 `ConnectOps`。失败用统一错误体 `{"error":{code,field,message,details}}`，表单字段错误在 `details`（键为表单字段，值为 `invalid|required|conflict|connection_failed` 等）。表单与 YAML 保存前用同一加载器检查合并后的配置：当前配置可加载、编辑后不可加载时返回 400（原因在 `details.reason`，界面随失败提示显示）且不写文件；本就不完整的配置（首次配置）可分步保存：此时先用最低优先级的占位值补齐加载器要求而尚未填写的 `markets`（及各市场的 `venue`/`type`）、`base_currency`、`time_start` 再检查，因此只拒绝加载器不接受的值（如未知场所、缺 `profile` 的非内置市场标签、错误类型），不拒绝尚未填写的部分；补齐后原内容仍不可加载时不拦截，便于逐步改正。
-- 读操作（`get_onboarding_status`、`get_setup_config`、`get_setup_yaml`）同时是 MCP 工具；`get_setup_mode` 仅 REST。写操作 REST 版（`save_setup_config`、`save_setup_yaml`、`check_setup_connection`，仅 REST）与 MCP 版（`preview_setup_config`、`apply_setup_config`、`test_setup`，仅 MCP，带预览与 `confirm` 门）输入不同，分开定义。
+- 读操作（`get_onboarding_status`、`get_setup_config`、`get_setup_yaml`）同时是 MCP 工具；`get_setup_mode` 仅 REST。写操作 REST 版（`save_setup_config`、`save_setup_yaml`、`check_setup_connection`，仅 REST）与 MCP 版（`preview_setup_config`、`apply_setup_config`、`test_setup`，仅 MCP，`apply_setup_config` 须经「研究端破坏性操作确认」）输入不同，分开定义。
 - 表单原子更新 `config.local.yml` 中指定节点，原样保留未编辑节点的数据。摘要覆盖读取的配置层，启动参数指定的上层文件仍有优先权。高级 YAML 只接受 `base` 和 `local` 两个文件标识，按原位置恢复掩码对应的凭据。预览省略注释，含锚点、别名或合并键的文档由主机侧编辑。连接测试使用有限时的 PGWire 探测或 banexg 公共行情读取，数据库自动创建、账户认证与交易均不属于探测。
 - 研究 API 密钥：`POST /api/dev/connect/code`、`GET /api/dev/connect/tokens`、`POST /api/dev/connect/revoke`（`create_connect_code`、`list_connect_tokens`、`revoke_connect_token`，业务在 `web/workspace/access.Keys`：一次性配对码、密钥列表与吊销，持有 `connect.Service`），只供 Web UI 使用，无对应 MCP 工具；实盘侧同类路由是 `/api/bot/connect/{code,tokens,revoke}`；`api_server.mcp.enable` 关闭时只挂 `tokens`，返回 `enabled: false` 与空列表（`access.RegConnectOff`），前端据此隐藏连接提示。
 
@@ -1494,20 +1494,21 @@ binance,BTC/USDT:USDT,2022-01-01,5,0.001,0.0004
 | `update_bt_note`、`delete_bt_reports` | edit | 备注（≤ 2000 字符）与删除已结束回测（≤ 50 个；运行中拒绝；删除须经确认）。 |
 | `create_strategy`、`manage_strategy_file` | edit | 新建策略（固定模板，不生成 agent 脚手架）；`.go` 文件重命名或删除（删除须经确认）。 |
 | `get_onboarding_status`、`get_setup_config`、`get_setup_yaml` | read | 首检状态与脱敏配置，密钥保持脱敏；与对应 REST 路由是同一个 Operation。 |
-| `preview_setup_config`、`apply_setup_config`、`test_setup` | read、edit、run | 配置 YAML 编辑须先预览（校验与行 diff，不写入）再 `confirm=true` 应用，摘要过期返回 `conflict`；`test_setup` 的 `target` 为 `database` 或 `market`（可带 `market` 标签），检查数据库或该市场数据场所的公开行情连通性。校验共用 `setup.Service` 的 YAML 准备流程。 |
+| `preview_setup_config`、`apply_setup_config`、`test_setup` | read、edit、run | 配置 YAML 编辑须先预览（校验与行 diff，不写入）再经确认应用，摘要过期返回 `conflict`；`test_setup` 的 `target` 为 `database` 或 `market`（可带 `market` 标签），检查数据库或该市场数据场所的公开行情连通性。校验共用 `setup.Service` 的 YAML 准备流程。 |
 | `factor_validate`、`factor_draft`、`factor_params_draft` | read | 因子表达式编译、草稿编辑与参数草稿，只返回文本。 |
 | `factor_research_submit`、`factor_research_status`、`factor_research_artifact` | run、read、read | 因子研究任务，须开启研究开关（`web --factor-research`，未开启返回 `forbidden`），一次一个任务，结果分页。 |
 | `get_deploy_options`、`preview_deploy`、`start_deploy`、`stop_deploy` | read、run、edit、edit | 仅模拟盘部署，注册在回环认证注册表（同 `list_deployments`）。`start_deploy` 返回脱敏预览，`start_deploy`/`stop_deploy` 须经确认，实盘账户由预览服务拒绝。 |
 | `get_deploy_package_status` | read | 只读服务器包构建状态。不提供包创建：响应带一次性访问密钥，不能进入模型上下文。 |
 
-**研究端破坏性操作确认**（`web/workspace/confirm`）。`delete_bt_reports`、`manage_strategy_file`（delete）、`run_data_maintenance`、`start_deploy`、`stop_deploy` 经 `Store.Ask`/`Store.Run`：
+**研究端破坏性操作确认**（`web/workspace/confirm`）。`apply_setup_config`、`delete_bt_reports`、`manage_strategy_file`（delete）、`run_data_maintenance`、`start_deploy`、`stop_deploy` 经 `Store.Ask`/`Store.Run`：
 
-- MCP 客户端（任何未经 `confirm.InUI` 标记的调用）：`confirm: true` 返回 `forbidden`；首次调用返回 `confirmation_required`、`confirm_id`、`confirm_url`（`/ai#confirm=<id>`）、`expires_at_ms`、`preview`，不执行；用户批准后以相同参数加 `confirm_id` 重发。确认项绑定工具名、参数哈希（不含 `confirm`/`confirm_id`）与目标状态摘要（报告为 ID/状态/创建时间/路径，策略文件为内容摘要，数据维护为计划、品种与目录文件清单，部署为预览或运行摘要），TTL 5 分钟、一次性、仅内存、每进程至多 50 个。同一请求复用同一项；被拒绝的请求在过期前不能重提。未批准或被拒返回 `forbidden`，过期、已用、换参数或目标变化返回 `conflict`，均带 `next`。消费发生在幂等段内，已执行调用按同一 `idempotency_key` 重发得到原结果。
+- MCP 客户端（任何未经 `confirm.InUI` 标记的调用）：`confirm: true` 返回 `forbidden`；首次调用返回 `confirmation_required`、`confirm_id`、`confirm_url`（`/ai#confirm=<id>`）、`expires_at_ms`、`preview`，不执行；用户批准后以相同参数加 `confirm_id` 重发。确认项绑定工具名、参数哈希（不含 `confirm`/`confirm_id`）与目标状态摘要（报告为 ID/状态/创建时间/路径，策略文件为内容摘要，数据维护为计划、品种与目录文件清单，部署为预览或运行摘要及运行是否已存在，配置为两个工作区文件的摘要与改动项），TTL 5 分钟、一次性、仅内存、每进程至多 50 个。同一请求复用同一项；被拒绝的请求在过期前不能重提。未批准或被拒返回 `forbidden`，过期、已用、换参数或目标变化返回 `conflict`，均带 `next`。消费发生在幂等段内，已执行调用按同一 `idempotency_key` 重发得到原结果。
+- 配置预览（`setup/review.go:ReviewYAML`）逐键列出改动，值按编辑视图遮盖（密钥改动仍列出），超过 500 项拒绝。研究端启用脚本不在此列：客户端回传 `fingerprint` 确认，研究节点上没有人参与。
 - 浏览器内置助手：`dev/api_dev.go:regAgentAPI` 以 `confirm.InUI` 标记其调用，沿用对话内确认后传 `confirm=true`。
 - 批准接口（`dev/ops_confirm.go`，仅 REST）：`GET /api/dev/confirms`、`POST /api/dev/confirms/decide`（`{id,approve}`）。后者在开发端鉴权与同源校验之上要求带匹配的 `Origin`、JSON 请求体、无 Bearer 凭据。它区分不了持有 Web 密码（或无密码时本机任意进程）而伪造请求头的客户端。
 - `Store` 仅在 `RegAPI` 挂载批准接口后启用；`bot mcp`（stdio）下这些工具返回 `forbidden`。
 - 界面：`/ai` 页的 `ui/src/lib/ai/PendingConfirms.svelte` 轮询列表，预览一律按纯文本显示。
-- 测试：`web/dev/confirm_test.go`。
+- 测试：`web/dev/confirm_test.go`、`web/dev/deploy/confirm_test.go`。
 
 守护测试：`web/dev/mcp_coverage_test.go` 的 `TestMCPCoverageToolsAreLabelledAndLeveled`（表中工具的级别、`[research]` 前缀、写工具必有 `idempotency_key`，部署控制与包导出不在默认注册表）、`TestMCPCoverageWritesNeedWriteLevel`（写工具在 `run` 级别被拒）。研究端 `--read-only` 集合见「权限、传输与注册表」：上表所有 read 工具自动在内（`factor_research_*`、`get_deploy_package_status` 仍受研究开关约束）；研究档诊断放行等级不高于 `run` 的工具，`test_setup` 与 `factor_research_submit` 属其中。模型外发白名单（`web/agent/privacy.go`）对本表工具只含元数据：`get_onboarding_status`、`get_symbol_gaps`、`get_symbol_info`、`get_indicator_catalog`、`factor_validate`，`factor_research_submit/status` 只回传任务 ID 与状态，其余结果（配置、K 线、报告、部署预览）仅在浏览器可见。
 

@@ -23,6 +23,7 @@
 	const gone = $derived(loaded && !!wanted && !items.some((i) => i.id === wanted));
 
 	const titles: Record<string, () => string> = {
+		apply_setup_config: m.cfm_tool_config,
 		delete_bt_reports: m.cfm_tool_delete_reports,
 		manage_strategy_file: m.cfm_tool_delete_file,
 		run_data_maintenance: m.cfm_tool_data,

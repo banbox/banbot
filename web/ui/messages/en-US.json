@@ -3453,5 +3453,6 @@
 	"cfm_approved": "Approved. It runs when the AI client repeats the call.",
 	"cfm_expires": "Expires in {seconds} s",
 	"cfm_gone": "That request has expired, was rejected or has already run.",
-	"cfm_failed": "The decision was not recorded; the request may have expired."
+	"cfm_failed": "The decision was not recorded; the request may have expired.",
+	"cfm_tool_config": "Change the workspace configuration"
 }

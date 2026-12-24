@@ -3453,5 +3453,6 @@
 	"cfm_approved": "已批准，AI 客户端重新调用后执行。",
 	"cfm_expires": "{seconds} 秒后失效",
 	"cfm_gone": "该请求已过期、已拒绝或已执行。",
-	"cfm_failed": "决定未记录，请求可能已过期。"
+	"cfm_failed": "决定未记录，请求可能已过期。",
+	"cfm_tool_config": "修改工作区配置"
 }

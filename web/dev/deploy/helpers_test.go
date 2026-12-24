@@ -3,8 +3,12 @@ package deploy
 import (
 	"context"
 	"os"
+	"os/signal"
+	"path/filepath"
 	"sync"
+	"syscall"
 	"testing"
+	"time"
 
 	wdeploy "github.com/banbox/banbot/web/workspace/deploy"
 
@@ -21,6 +25,10 @@ import (
 )
 
 func TestMain(m *testing.M) {
+	// A managed deployment launches this binary as the robot: record the start and wait to be stopped.
+	if len(os.Args) > 2 && os.Args[1] == "trade" {
+		standInRobot(os.Args[len(os.Args)-1])
+	}
 	testenv.Setup()
 	os.Exit(m.Run())
 }
@@ -61,4 +69,18 @@ func newDevServer(deps testDeps) *Handlers {
 	s := New(core, bt, res, ed, deps.DeploymentConfig, deps.InspectPaper)
 	testPeers.Store(s, &peerSet{bt: bt, research: res, editor: ed, data: d, tasks: tasks.New(core, d, ed)})
 	return s
+}
+
+func standInRobot(dataDir string) {
+	stop := make(chan os.Signal, 1)
+	signal.Notify(stop, os.Interrupt, syscall.SIGTERM)
+	if file, err := os.OpenFile(filepath.Join(dataDir, launchLog), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600); err == nil {
+		file.WriteString("started\n")
+		file.Close()
+	}
+	select {
+	case <-stop:
+	case <-time.After(time.Minute):
+	}
+	os.Exit(0)
 }

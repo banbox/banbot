@@ -124,7 +124,9 @@ func (s *Handlers) controlOp(name, summary string, ask func(id string) (map[stri
 				Describe: func() (map[string]any, any, error) {
 					var err error
 					action, err = ask(args.ID)
-					return action, action, err
+					// A preview stays readable after its run started, so the run is part of the state.
+					_, noRun := s.deployment.Run(args.ID)
+					return action, []any{action, noRun == nil}, err
 				}}
 			pending, err := ask(args.ID)
 			if err != nil {
@@ -142,7 +144,8 @@ func (s *Handlers) controlOp(name, summary string, ask func(id string) (map[stri
 				}
 			}
 			return s.McpWrites.Do(name, args.Key, keyed, func() (any, error) {
-				if pending != nil {
+				// An approval given for a run that changed meanwhile must not run.
+				if pending != nil || args.ConfirmID != "" {
 					if err := s.McpWrites.Confirms.Run(ctx, call); err != nil {
 						return nil, err
 					}

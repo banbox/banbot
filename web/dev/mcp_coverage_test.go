@@ -219,10 +219,11 @@ func TestMCPSetupYAMLPreviewAndApply(t *testing.T) {
 		t.Fatal("preview wrote the file")
 	}
 	args["idempotency_key"] = "setup-1"
-	if result := callMCP(t, r, mcp.Edit, "apply_setup_config", args); result.Error == nil || result.Error.Field != "confirm" {
-		t.Fatalf("apply without confirm: %+v", result)
+	s.McpWrites.Confirms.Enable()
+	approveConfirm(t, s, r, "apply_setup_config", args)
+	if raw, _ := os.ReadFile(filepath.Join(dir, "config.local.yml")); !strings.Contains(string(raw), "binance") {
+		t.Fatal("asking for approval wrote the file")
 	}
-	args["confirm"] = true
 	if result := callMCP(t, r, mcp.Edit, "apply_setup_config", args); result.Error != nil {
 		t.Fatalf("apply: %+v", result)
 	}
@@ -230,6 +231,7 @@ func TestMCPSetupYAMLPreviewAndApply(t *testing.T) {
 		t.Fatalf("file not updated: %s", raw)
 	}
 	// A stale digest is a conflict and the replayed key does not write again.
+	delete(args, "confirm_id")
 	args["idempotency_key"] = "setup-2"
 	if result := callMCP(t, r, mcp.Edit, "apply_setup_config", args); result.Error == nil || result.Error.Code != mcp.CodeConflict {
 		t.Fatalf("stale digest accepted: %+v", result)

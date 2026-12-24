@@ -12,7 +12,8 @@ type inUIKey struct{}
 // keeps the confirm=true contract. Every unmarked call is treated as an MCP client's.
 func InUI(ctx context.Context) context.Context { return context.WithValue(ctx, inUIKey{}, true) }
 
-func isInUI(ctx context.Context) bool {
+// IsInUI reports whether the call carries the InUI mark.
+func IsInUI(ctx context.Context) bool {
 	on, _ := ctx.Value(inUIKey{}).(bool)
 	return on
 }
@@ -46,7 +47,7 @@ const inUINext = "ask the user to approve, then repeat the call with confirm=tru
 // Ask returns the prompt of a call that may not run yet, or nil when the caller may proceed to Redeem.
 // It changes nothing but the pending confirmations.
 func (s *Store) Ask(ctx context.Context, c Call) (*Prompt, error) {
-	if isInUI(ctx) {
+	if IsInUI(ctx) {
 		if c.Confirm {
 			return nil, nil
 		}
@@ -86,7 +87,7 @@ func (s *Store) Ask(ctx context.Context, c Call) (*Prompt, error) {
 // Run consumes the approval of the call just before it executes. Call it inside the idempotent section, so a
 // replay of an executed call needs no second approval.
 func (s *Store) Run(ctx context.Context, c Call) error {
-	if isInUI(ctx) {
+	if IsInUI(ctx) {
 		return nil
 	}
 	return s.Redeem(c.ID, c.Tool, c.Args, func() (any, error) {

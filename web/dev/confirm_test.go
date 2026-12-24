@@ -12,6 +12,7 @@ import (
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/web/mcp"
 	"github.com/banbox/banbot/web/workspace/confirm"
+	"github.com/banbox/banbot/web/workspace/setup"
 )
 
 // approveConfirm files the confirmation of a tool call, approves it as the person would and adds its ID to
@@ -74,6 +75,7 @@ func TestConfirmRejectsClientConfirmFlag(t *testing.T) {
 		"manage_strategy_file": {"op": "delete", "path": "a.go", "confirm": true, "idempotency_key": "k"},
 		"delete_bt_reports":    {"task_ids": []int64{1}, "confirm": true, "idempotency_key": "k"},
 		"run_data_maintenance": {"action": "export", "folder": "out", "confirm": true, "idempotency_key": "k"},
+		"apply_setup_config":   {"file": "local", "content": "name: x", "digest": "d", "confirm": true, "idempotency_key": "k"},
 		"stop_deploy":          {"id": "abcdefgh", "confirm": true, "idempotency_key": "k"},
 	} {
 		result := callMCP(t, r, mcp.Edit, tool, args)
@@ -229,6 +231,79 @@ func TestConfirmDeleteReports(t *testing.T) {
 	result := callMCP(t, r, mcp.Edit, "delete_bt_reports", args)
 	if result.Error != nil || wireData(t, result)["success"] != float64(1) {
 		t.Fatalf("delete: %+v %v", result.Error, result.Data)
+	}
+}
+
+func TestConfirmApplySetupConfig(t *testing.T) {
+	dir := t.TempDir()
+	s := newTestDevServer(dir)
+	defer s.Stop()
+	path := filepath.Join(dir, "config.local.yml")
+	write := func(name, text string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("config.local.yml", "name: demo\ndatabase:\n  url: postgresql://u:old-password@localhost/db\nmarkets:\n  crypto: {venue: binance}\n")
+	r := s.MCPRegistry()
+	read := callMCP(t, r, mcp.Read, "get_setup_yaml", map[string]any{"file": "local"})
+	if read.Error != nil {
+		t.Fatalf("yaml: %+v", read.Error)
+	}
+	view := wireData(t, read)
+	content := strings.Replace(view["data"].(string), "binance", "okx", 1)
+	// The client replaces the masked database address with one carrying its own password.
+	content = strings.Replace(content, "url: "+setup.Mask, "url: postgresql://u:new-password@localhost/db", 1)
+	args := map[string]any{"file": "local", "content": content, "digest": view["digest"], "idempotency_key": "c1"}
+
+	wantToolError(t, callMCP(t, r, mcp.Edit, "apply_setup_config", args), mcp.CodeForbidden, "does not serve")
+	s.McpWrites.Confirms.Enable()
+	pending := callMCP(t, r, mcp.Edit, "apply_setup_config", args)
+	if pending.Error != nil {
+		t.Fatalf("ask: %+v", pending.Error)
+	}
+	shown := string(mustJSON(t, pending.Data))
+	if strings.Contains(shown, "password") {
+		t.Fatalf("preview leaks a secret: %s", shown)
+	}
+	for _, want := range []string{`"/database/url"`, `"/markets/crypto/venue"`, `"before":"binance"`, `"after":"okx"`} {
+		if !strings.Contains(shown, want) {
+			t.Fatalf("preview lacks %s: %s", want, shown)
+		}
+	}
+	id := wireData(t, pending)["confirm_id"].(string)
+	args["confirm_id"] = id
+	wantToolError(t, callMCP(t, r, mcp.Edit, "apply_setup_config", args), mcp.CodeForbidden, "not approved")
+
+	// The other workspace file changes after the approval.
+	if err := s.McpWrites.Confirms.Decide(id, true); err != nil {
+		t.Fatal(err)
+	}
+	write("config.yml", "stake_amount: 5\n")
+	wantToolError(t, callMCP(t, r, mcp.Edit, "apply_setup_config", args), mcp.CodeConflict, "target changed")
+	if raw, _ := os.ReadFile(path); !strings.Contains(string(raw), "binance") {
+		t.Fatal("a stale approval wrote the file")
+	}
+
+	delete(args, "confirm_id")
+	approveConfirm(t, s, r, "apply_setup_config", args)
+	if result := callMCP(t, r, mcp.Edit, "apply_setup_config", args); result.Error != nil {
+		t.Fatalf("apply: %+v", result.Error)
+	}
+	if raw, _ := os.ReadFile(path); !strings.Contains(string(raw), "okx") || !strings.Contains(string(raw), "new-password") {
+		t.Fatalf("file not saved: %s", raw)
+	}
+	args["idempotency_key"] = "c2"
+	if result := callMCP(t, r, mcp.Edit, "apply_setup_config", args); result.Error == nil {
+		t.Fatal("the approval ran twice")
+	}
+
+	// The built-in assistant keeps its own contract.
+	ctx := confirm.InUI(t.Context())
+	result := r.Call(ctx, mcp.Edit, "apply_setup_config", mustJSON(t, map[string]any{"file": "local", "content": content, "digest": "x", "idempotency_key": "ui"}))
+	if result.Error == nil || result.Error.Field != "confirm" {
+		t.Fatalf("assistant without confirm: %+v", result)
 	}
 }
 

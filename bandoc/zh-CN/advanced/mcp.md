@@ -141,7 +141,7 @@ api_server:
 
 ## 研究端破坏性操作的批准
 
-`delete_bt_reports`、`manage_strategy_file`（删除）、`run_data_maintenance`（全部动作）、`start_deploy`、`stop_deploy` 不会凭 MCP 客户端一句话执行：
+`apply_setup_config`、`delete_bt_reports`、`manage_strategy_file`（删除）、`run_data_maintenance`（全部动作）、`start_deploy`、`stop_deploy` 不会凭 MCP 客户端一句话执行：
 
 1. 不带 `confirm` 调用。返回 `confirmation_required`、`confirm_id`、`confirm_url`（`bot web` 地址上的 `/ai#confirm=<id>`）、`expires_at_ms` 和按目标当前状态生成的 `preview`，不做任何改动。
 2. 用户打开链接批准或拒绝。只有 Web 界面能作决定，任何工具、API 令牌或 MCP 连接都不能。
@@ -149,7 +149,9 @@ api_server:
 
 确认 5 分钟过期、只能用一次，绑定工具、参数和目标状态：目标变化返回 `conflict`。传 `confirm: true` 一律拒绝。stdio（`bot mcp`）下没有可批准的 Web 界面，这些工具返回 `forbidden`，请改用 `bot web`，或直接用 Web 界面和命令行。确认只存内存，每个进程最多 50 个。
 
-`apply_setup_config`（`confirm: true`）和研究端启用脚本（`confirm_fingerprint`）仍由客户端自行确认。
+`apply_setup_config` 的预览逐项列出将变化的设置，密钥已遮盖。
+
+研究端启用脚本不同：由客户端回传指纹（`confirm_fingerprint`）确认，研究节点上没有人参与。
 
 ## 研究流程
 
