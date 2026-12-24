@@ -539,3 +539,33 @@ func TestOversizedStateFailsTheCall(t *testing.T) {
 		t.Fatal(e.kinds(), e.sinkActions())
 	}
 }
+
+// A replay says which requested actions were accepted and which were refused, so that a host does not count a rule
+// whose every exit was refused as tested.
+func TestReplayCountsAcceptedAndRefusedActions(t *testing.T) {
+	bars := loadBars(t)
+	first, end := bars.span()
+	run := func(body string) *signal.ReplayResult {
+		t.Helper()
+		act := signal.Activation{Pairs: []string{btc}, Capabilities: allCaps, TimeFrames: []string{"15m"}, OrderFilter: &signal.OrderFilter{}}
+		spec, err := signal.CompileRule("main", ruleOf(t, "a", src("a", body), act))
+		if err != nil {
+			t.Fatal(err)
+		}
+		res, err := signal.Replay(context.Background(), signal.ReplayInput{Spec: spec, Bars: bars, FromMS: first + 86400_000, ToMS: end,
+			Position: &signal.SyntheticPosition{Side: "long", EntryPrice: 45000, EntryAt: first + 2*86400_000}})
+		if err != nil || len(res.Errors) != 0 {
+			t.Fatal(res, err)
+		}
+		return res
+	}
+	// with an order_filter an exit needs the order id: this one never closes anything
+	res := run(`function onBar(ctx){ ctx.exit() }`)
+	if got := res.Actions[script.ActionExit]; got.Accepted != 0 || got.Refused == 0 {
+		t.Fatalf("refused exits: %+v", res.Actions)
+	}
+	res = run(`function onBar(ctx){ for (const p of ctx.query.positions()) ctx.exit({orderId: p.id}) }`)
+	if got := res.Actions[script.ActionExit]; got.Accepted != 1 || got.Refused != 0 {
+		t.Fatalf("accepted exit: %+v", res.Actions)
+	}
+}

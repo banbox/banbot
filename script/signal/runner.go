@@ -202,6 +202,8 @@ type Runner struct {
 	closed  bool
 
 	onWould func(script.Intent) // replay: sees every dry-run intent
+	// onRefused sees every intent policy did not let through (replay)
+	onRefused func(script.Intent)
 
 	lmu       sync.Mutex       // account ledger, stop guards, limits and recent event keys
 	recent    map[string]int64 // event de-duplication

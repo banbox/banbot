@@ -243,6 +243,9 @@ func (v *evaluation) hold(in script.Intent, reason string) { v.block(in, "info",
 func (v *evaluation) block(in script.Intent, level, reason string) {
 	v.ok = false
 	v.e.blocked.Add(1)
+	if level == "warn" && v.r.onRefused != nil {
+		v.r.onRefused(in)
+	}
 	v.r.recordOnce(fmt.Sprintf("blk|%s|%s|%s|%d|%s", v.spec.ID, in.Action, in.Symbol, in.OrderID, reason), v.spec,
 		v.event(in, EventBlocked, level, reason))
 	v.r.sendSystem(v.e, v.spec, v.j, level, "trade intent blocked: "+reason, "blocked")

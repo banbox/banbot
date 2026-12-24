@@ -341,7 +341,15 @@ func (s *simulation) run(steps []replayStep) error {
 	}
 	defer r.Stop()
 	r.opt.DelayMS = 0 // bars are complete the moment they close
-	r.onWould = s.apply
+	r.onWould = func(in script.Intent) {
+		s.count(in.Action, 1, 0)
+		s.apply(in)
+	}
+	r.onRefused = func(in script.Intent) {
+		if !s.rp.closed {
+			s.count(in.Action, 0, 1)
+		}
+	}
 	s.runner = r
 	s.entry = &entry{id: s.spec.ID, ctx: s.ctx, queued: map[string]bool{}, seen: map[string]bool{}, barRows: map[string]barCache{}}
 	closedSent, called := false, map[string]bool{}
@@ -384,6 +392,16 @@ func (s *simulation) run(steps []replayStep) error {
 		}
 	}
 	return nil
+}
+
+func (s *simulation) count(action string, accepted, refused int) {
+	if s.res.Actions == nil {
+		s.res.Actions = map[string]ActionCount{}
+	}
+	c := s.res.Actions[action]
+	c.Accepted += accepted
+	c.Refused += refused
+	s.res.Actions[action] = c
 }
 
 // apply moves the synthetic position as the rule asked.

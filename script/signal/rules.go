@@ -139,17 +139,29 @@ type ReplayInput struct {
 	Data func() script.DataReader
 }
 
+// ActionCount is how many intents of one action a replay accepted and refused.
+type ActionCount struct {
+	Accepted int `json:"accepted"`
+	Refused  int `json:"refused"`
+}
+
 // ReplayResult shows behaviour, not profit.
 type ReplayResult struct {
-	Hash          string   `json:"hash"`
-	Evaluations   int      `json:"evaluations"`
-	Fires         int      `json:"fires"`
-	Events        []Event  `json:"events"`
-	Errors        []string `json:"errors,omitempty"`
-	MaxDurationMS int64    `json:"max_duration_ms"`
-	Approximate   bool     `json:"approximate,omitempty"` // tick rules replayed on 1m bars
-	Truncated     bool     `json:"truncated,omitempty"`
-	Notes         []string `json:"notes,omitempty"` // what the replay could not reproduce
+	Hash        string   `json:"hash"`
+	Evaluations int      `json:"evaluations"`
+	Fires       int      `json:"fires"`
+	Events      []Event  `json:"events"`
+	Errors      []string `json:"errors,omitempty"`
+	// Actions counts the trade intents of the replay per action (enter, exit, set_stop) that the activation
+	// accepted or refused. A rule with refused actions and none accepted has not been shown to work; a host that
+	// arms a rule requires acceptance of what it is meant to do. Entries held by the rule's own cooldown or fire
+	// limit, repeats of an action already taken, stops that would not tighten and intents after the synthetic
+	// position closed count as neither.
+	Actions       map[string]ActionCount `json:"actions,omitempty"`
+	MaxDurationMS int64                  `json:"max_duration_ms"`
+	Approximate   bool                   `json:"approximate,omitempty"` // tick rules replayed on 1m bars
+	Truncated     bool                   `json:"truncated,omitempty"`
+	Notes         []string               `json:"notes,omitempty"` // what the replay could not reproduce
 	// Incomplete says what the replay did not see: missing bars, evaluations without data, the time limit. A replay
 	// with any entry has not tested the rule.
 	Incomplete []string `json:"incomplete,omitempty"`
