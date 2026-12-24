@@ -556,6 +556,11 @@ func newMCPConnectCommand() *cobra.Command {
 			if !ok {
 				return fmt.Errorf("--client must be one of %s, or auto", strings.Join(pairing.Clients, ", "))
 			}
+			if normalized == pairing.ClientGeneric && apply && tokenEnv == "" {
+				return fmt.Errorf("--client generic writes no client configuration, so --apply would spend the one-time code for nothing: "+
+					"name your client with --client (%s), or add --token-env BANBOT_MCP_TOKEN to save the token and print a snippet that reads it; "+
+					"the code is still unused", strings.Join(remoteClients, ", "))
+			}
 			clients := []string{normalized}
 			if normalized == "auto" {
 				if clients = detectClients(project); len(clients) == 0 {

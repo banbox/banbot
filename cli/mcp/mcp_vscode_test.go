@@ -95,3 +95,20 @@ func TestAutoConnectSkipsVSCodePlaintext(t *testing.T) {
 		t.Fatalf("cursor was not configured: %v %s", err, raw)
 	}
 }
+
+// generic has no configuration file to write: it refuses before the code is spent unless the token can be
+// referenced from the environment.
+func TestGenericApplyRefusesBeforeSpendingTheCode(t *testing.T) {
+	e := newConnectEnv(t)
+	code := e.code(t, pairing.LevelRead)
+	args := []string{"connect", code, "--client", "generic", "--from", e.srv.URL, "--no-doctor", "--apply"}
+	_, log, err := runMCPCommand(t, args...)
+	if err == nil || !strings.Contains(err.Error(), "--token-env") || !strings.Contains(err.Error(), "--client") || len(e.tokens(t)) != 0 {
+		t.Fatalf("want refusal that keeps the code: %v %s", err, log)
+	}
+	out, log, err := runMCPCommand(t, append(args, "--token-env", "BANBOT_MCP_TOKEN")...)
+	if err != nil || !strings.Contains(log, "${BANBOT_MCP_TOKEN}") || !strings.Contains(log, "export BANBOT_MCP_TOKEN=") ||
+		strings.Contains(out+log, "bbk_") || len(e.tokens(t)) != 1 {
+		t.Fatalf("token-env: %v %q", err, log)
+	}
+}

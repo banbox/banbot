@@ -99,9 +99,18 @@ func BuildPrompt(spec PromptSpec) string {
 	if base == "" {
 		base = DefaultInstallURL
 	}
-	connect := fmt.Sprintf("bot mcp connect %s --client %s --apply --skills", spec.Code, spec.Client)
-	if spec.Client == ClientVSCode {
+	// generic writes no configuration file and has no skills folder.
+	generic := spec.Client == ClientGeneric
+	connect := fmt.Sprintf("bot mcp connect %s --client %s --apply", spec.Code, spec.Client)
+	if !generic {
+		connect += " --skills"
+	}
+	if generic || spec.Client == ClientVSCode {
 		connect += " --token-env " + promptTokenEnv
+	}
+	doctor := "bot mcp doctor --name " + spec.ServerName
+	if !generic {
+		doctor += " --client " + spec.Client
 	}
 	if spec.ExchangeBase != "" {
 		connect += " --from " + spec.ExchangeBase
@@ -119,10 +128,21 @@ func BuildPrompt(spec PromptSpec) string {
 		if spec.Client == ClientVSCode {
 			w("VS Code keeps MCP servers in the project's .vscode/mcp.json, so the token is not written there: after step 1, set %s (from the token file the command names, without printing it) in the environment VS Code starts from. Never add --force.", promptTokenEnv)
 		}
-		w("2. Run `bot mcp doctor --name %s --client %s` and confirm it passes; if not, read the hint and fix it, or tell me what is wrong.", spec.ServerName, spec.Client)
-		w("3. Tell me to restart %s, then after the restart demonstrate with one sentence: \"show my robot status\".", client)
+		if generic {
+			w("The command prints a configuration snippet that reads %s and how to set it: add the snippet to your own MCP configuration yourself.", promptTokenEnv)
+		}
+		w("2. Run `%s` and confirm it passes; if not, read the hint and fix it, or tell me what is wrong.", doctor)
+		example, write := "show my recent backtests", "operation that deletes or overwrites data, or starts or stops a deployment"
+		if spec.Role != AudienceResearch {
+			write = "write operation on a live robot (orders, closing positions, switches)"
+			example = "show my robot status"
+		}
+		if spec.Role == AudienceFleet {
+			example = "show the status of all my robots"
+		}
+		w("3. Tell me to restart %s, then after the restart demonstrate with one sentence: \"%s\".", client, example)
 		w("")
-		w("Rules: never raise the access level for me and never ask for more than %s; never print or save any token in chat; this pairing code is the only secret in this message. Before any write operation on a live robot (orders, closing positions, switches), restate exactly what will happen and wait for my explicit confirmation; if an approval is required, tell me where to approve it.", spec.Level)
+		w("Rules: never raise the access level for me and never ask for more than %s; never print or save any token in chat; this pairing code is the only secret in this message. Before any %s, restate exactly what will happen and wait for my explicit confirmation; if an approval is required, tell me where to approve it.", spec.Level, write)
 		return b.String()
 	}
 	w("请帮我把 Banbot %s 连接到 %s。所有步骤请你一次性自己完成，中途不要让我确认任何事，最后只汇报结果。", roleTitle("zh", spec.Role, spec), client)
@@ -133,9 +153,20 @@ func BuildPrompt(spec PromptSpec) string {
 	if spec.Client == ClientVSCode {
 		w("VS Code 的 MCP 配置在项目的 .vscode/mcp.json 里，所以令牌不会写进去：第 1 步之后，从命令提示的令牌文件（不要打印内容）设置环境变量 %s，并确保 VS Code 启动时能读到。不要添加 --force。", promptTokenEnv)
 	}
-	w("2. 运行 `bot mcp doctor --name %s --client %s` 验证；不通过就读提示修复，或告诉我哪里不对。", spec.ServerName, spec.Client)
-	w("3. 告诉我重启 %s，重启后用一句话演示：“看看我的机器人状态”。", client)
+	if generic {
+		w("命令会打印一段读取环境变量 %s 的配置片段和设置方法：请你自己把片段加入 MCP 配置。", promptTokenEnv)
+	}
+	w("2. 运行 `%s` 验证；不通过就读提示修复，或告诉我哪里不对。", doctor)
+	example, write := "看看我最近的回测", "任何删除或覆盖数据、启停部署的操作"
+	if spec.Role != AudienceResearch {
+		write = "对实盘机器人的任何写操作（下单、平仓、开关）"
+		example = "看看我的机器人状态"
+	}
+	if spec.Role == AudienceFleet {
+		example = "看看所有机器人的状态"
+	}
+	w("3. 告诉我重启 %s，重启后用一句话演示：“%s”。", client, example)
 	w("")
-	w("规则：不要替我提升权限，也不要索取高于 %s 的权限；不要在对话里打印或保存任何令牌，这条消息里唯一的秘密就是上面的配对码；对实盘机器人的任何写操作（下单、平仓、开关）必须先复述具体内容并等待我明确确认，需要审批时告诉我去哪里审批。", spec.Level)
+	w("规则：不要替我提升权限，也不要索取高于 %s 的权限；不要在对话里打印或保存任何令牌，这条消息里唯一的秘密就是上面的配对码；%s必须先复述具体内容并等待我明确确认，需要审批时告诉我去哪里审批。", spec.Level, write)
 	return b.String()
 }
