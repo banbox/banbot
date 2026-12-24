@@ -13,6 +13,7 @@
 	import OrderLifecycle from './OrderLifecycle.svelte';
 	import OrderExcursion from './OrderExcursion.svelte';
 	import type { OrderEvent } from './lifecycle';
+	import { exitTagText } from './exit-tag';
 
 	let {
 		show = $bindable(false),
@@ -112,7 +113,7 @@
 		<div class="bb-dl-cols">
 			<dl class="bb-dl">
 				<dt>{isEnter ? m.enter_tag() : m.exit_tag()}</dt>
-				<dd>{tag || '-'}</dd>
+				<dd>{(isEnter ? tag : exitTagText(tag)) || '-'}</dd>
 				<dt>{m.order_type()}</dt>
 				<dd>{orderTypeText(od.order_type)}</dd>
 				<dt>{m.side()}</dt>
@@ -225,6 +226,7 @@
 							>{currentOrder.exit_at ? fmtTime(currentOrder.exit_at, $displayTimezone) : ''}</span
 						>
 					</dd>
+					{@render protection(currentOrder)}
 					{#if currentOrder.status < 4 && currentOrder.curPrice}
 						<dt>{m.cur_price()}</dt>
 						<dd class="font-medium">{fmtAmount(currentOrder.curPrice)}</dd>
@@ -282,6 +284,32 @@
 		{/if}
 	{/if}
 </DetailDrawer>
+
+<!-- an open order always says whether it has a stop; a finished one only shows what it had -->
+{#snippet protection(od: InOutOrder)}
+	{@const open = od.status < 4}
+	{@const ladder = (od.info?.TakeProfits?.rungs ?? []).filter(
+		(rung: { price?: number }) => rung.price
+	)}
+	{#if open || od.info?.StopLoss?.price}
+		<dt>{m.ux23_stop_loss_trigger()}</dt>
+		<dd>{od.info?.StopLoss?.price ? fmtAmount(od.info.StopLoss.price) : m.ux23_not_set()}</dd>
+	{/if}
+	{#if od.info?.CallbackPct}
+		<dt>{m.ux23_trailing_stop()}</dt>
+		<dd>{fmtAmount(od.info.CallbackPct)}%</dd>
+	{/if}
+	{#if open || od.info?.TakeProfit?.price || ladder.length}
+		<dt>{m.ux23_take_profit_trigger()}</dt>
+		<dd>
+			{ladder.length
+				? ladder.map((rung: { price: number }) => fmtAmount(rung.price)).join(' / ')
+				: od.info?.TakeProfit?.price
+					? fmtAmount(od.info.TakeProfit.price)
+					: m.ux23_not_set()}
+		</dd>
+	{/if}
+{/snippet}
 
 {#snippet drawerActions()}
 	{#if currentOrder}{@render actions?.(currentOrder)}{/if}

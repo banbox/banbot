@@ -241,6 +241,12 @@ The overview page (`/dash/board`) shows the account's ledger:
 - **Live alerts**: settlement degraded (settlement events cannot be applied, the ledger may lag), order guard halted (the order rate was exceeded and sending stopped until it is reset after investigation) and roll failed (the old contract could not be closed and the position stays on it).
 - Leverage is shown only above 1x. The back-test result page lists the typed order rejections (for example `below_lot`, `no_short`, `insufficient_funds`) with counts, and the account list marks a day's profit that lacks an exchange rate.
 
+Day-to-day checks and control:
+- **Is it running**: every dashboard page shows the bot, account and environment (Dry run / Test / Production) in the top bar and the tab title. When the bot stops answering, a banner gives the time of the last answer; the figures below it are old.
+- **Pause**: "Pause or close" on the overview jumps to the entry control. A pause stops new entries for that account only; open positions stay and can still exit, and 0 hours lifts it. To close positions, use Close on the Orders page: it lists what would be closed before anything is sent. Stopping the bot itself is done where its process runs.
+- **What it did**: the Orders page shows each order's entry and exit reason (built-in exit tags are explained, a strategy's own tags are shown as written); the order detail shows the stop-loss and take-profit triggers, or "Not set".
+- **Dry run with several accounts**: they can share order and equity history, so statistics and order rows may include another account's.
+
 The web service mentioned above is started with HTTP. It is recommended that you set the `bind_ip` to the local or intranet IP of the server to prevent unauthorized access.
 
 If you need to access the server's Dashboard from your local machine, you can connect to the server running the bot via SSH and then use port forwarding to forward requests from a local port to the server port:
