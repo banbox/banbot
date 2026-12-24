@@ -204,7 +204,7 @@ pairs: [BTC/USDT, AAPL.US, 600519.SH]
 | --- | --- |
 | `detail.json` | 全部指标、分组、权益曲线 `plots`、`dailyEquity`，以及本页的 `annualDays`、`annualDaysSource`、`dailyReturns`、`feeBreakdown`、`fxUnavailable`、`rejectCounts`、`tfScoreMisses`（任务载入时 K 线评分低于 `min_tf_score` 的品种，每项含 `policy`、`symbol`、`minTfScore`、各周期的 `scores`（没有已存 K 线时为空对象）和 `action`：`dropped` 表示所有候选周期都低于阈值、该品种没有分到作业，`kept_fixed_pool` 表示它是只有一个周期的策略显式写出的固定品种，仍然运行；没有时省略） |
 | `card.json` | 权益曲线预览（任务列表用），见 [card.json](#card_schema) |
-| `orders.csv` | 逐单明细，列为 `sid, symbol, timeframe, direction, leverage, entAt, entTag, entPrice, entAmount, entCost, entFee, exitAt, exitTag, exitPrice, exitAmount, exitGot, exitFee, maxPftRate, maxDrawDown, profitRate, profit, strategy, funding`，金额为订单结算货币。可能被电子表格当作公式的文本单元格（品种、周期、标签、策略名以 `=`、`+`、`-`、`@`、制表符或换行开头）前面加 `'`，数值列不变 |
+| `orders.csv` | 逐单明细，列为 `sid, symbol, timeframe, direction, leverage, entAt, entTag, entPrice, entAmount, entCost, entFee, exitAt, exitTag, exitPrice, exitAmount, exitGot, exitFee, maxPftRate, maxDrawDown, profitRate, profit, strategy, funding`，金额为订单结算货币。内容按原值写出供程序读取，不做公式转义：用电子表格打开时需留意（以 `=`、`+`、`-`、`@` 开头的标签或名称可能被当作公式），或改用 Web 界面的导出（会转义） |
 | `orders.gob` | 订单的二进制转储 |
 | `run_card.json` | 本次运行用了什么、假设了什么、结果有多敏感，见[运行卡](#run_card) |
 | `assets.html`、`enters.html` | 资产曲线与入场分布图 |
