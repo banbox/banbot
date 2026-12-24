@@ -377,8 +377,9 @@ func (e *Engine) call(ctx context.Context, system, user string, schema json.RawM
 	ctx, cancel := context.WithTimeout(ctx, wait)
 	defer cancel()
 	type result struct {
-		reply Reply
-		err   error
+		reply    Reply
+		err      error
+		panicked bool
 	}
 	done := make(chan result, 1)
 	backend, maxTokens := e.o.Backend, e.o.MaxTokens
@@ -388,7 +389,7 @@ func (e *Engine) call(ctx context.Context, system, user string, schema json.RawM
 		defer func() {
 			// recovered here: the launcher would log the panic value, which may hold a credential
 			if r := recover(); r != nil {
-				res.err = backendPanic(e.panicked(r))
+				res.err, res.panicked = fmt.Errorf("backend panicked: %s", e.panicked(r)), true
 			}
 		}()
 		res.reply, res.err = backend.Call(ctx, system, user, schema, maxTokens)
@@ -400,7 +401,7 @@ func (e *Engine) call(ctx context.Context, system, user string, schema json.RawM
 		res.err = ctx.Err()
 	}
 	switch ctxErr := ctx.Err(); {
-	case errors.As(res.err, new(backendPanic)):
+	case res.panicked:
 		return res.reply, StatusError, res.err
 	case errors.Is(ctxErr, context.DeadlineExceeded):
 		return res.reply, StatusTimeout, context.DeadlineExceeded
@@ -413,11 +414,6 @@ func (e *Engine) call(ctx context.Context, system, user string, schema json.RawM
 	}
 	return res.reply, "", nil
 }
-
-// backendPanic is the redacted value of a recovered panic.
-type backendPanic string
-
-func (p backendPanic) Error() string { return "backend panicked: " + string(p) }
 
 // panicked logs a recovered panic with its value redacted and returns that text.
 func (e *Engine) panicked(value any) string {
