@@ -14,6 +14,8 @@ title: "用 AI 操作 Banbot（零基础指南）"
 
 > 截图占位：“连接 AI”页面，高亮“复制”按钮。
 
+用 Claude Code 做研究时，也可以跳过网页，直接执行 `claude plugin install banbot --marketplace banbox/banbot` 安装只读插件，条件见 [一步安装](./mcp.md#一步安装)。
+
 重启后对 AI 说“看看 Banbot 现在能做什么”，它会做一次只读演示，不会改动任何东西。一句话有效期很短，失效了回页面重新复制即可。`bot web` 默认已开启开发端 MCP（`127.0.0.1:8001`），无需额外参数。需要手动配置或排错时看 [MCP 接入指南](./mcp.md)。整体流程见[典型使用流程](../guide/workflow.md)。
 
 ## 你可以对 AI 说什么

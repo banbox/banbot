@@ -2,37 +2,56 @@
 
 ## Claude Code plugin
 
-`claude-plugin/` is the Banbot plugin root. Load it for one Claude Code
-session with `claude --plugin-dir /absolute/path/to/packaging/mcp/claude-plugin`.
-Use Claude Code 2.1.337 or later and configure the plugin's three required
-options when prompted. For an installed copy, open `/plugin configure banbot`.
+`claude-plugin/` is the Banbot plugin root. The repository root
+`.claude-plugin/marketplace.json` lists it, so one command adds the marketplace
+and installs the plugin (Claude Code 2.1.292 or later):
 
-| Option | Absolute path to provide |
-| --- | --- |
-| `binary` | Banbot executable built with your strategy project and supporting `mcp --read-only` and `--project-dir` |
-| `project_dir` | Strategy project root |
-| `data_dir` | Banbot research data directory |
+```sh
+claude plugin install banbot --marketplace banbox/banbot
+```
 
-Claude Code substitutes those values into the local `banbot-research` stdio
-server's command and arguments. Paths with spaces are passed as individual
-arguments.
+To try a checkout without installing, run `claude --plugin-dir
+/absolute/path/to/packaging/mcp/claude-plugin`.
+
+It installs the workflow skills and a local `banbot-research` stdio server:
 
 ```text
 <binary> mcp --read-only --project-dir <project_dir> --datadir <data_dir>
 ```
 
-The plugin ships 16 workflow skills, available as `/banbot:<name>`:
-`banbot-onboarding` (first connection), `banbot-connect` (clients, doctor,
-update, uninstall), `banbot-router` (research, live or fleet server choice),
-`banbot-risk-confirm` (restate, impact, confirm for every write),
-`banbot-daily-check`, `banbot-review`, `banbot-troubleshoot`,
-`banbot-deploy-check`, `banbot-research`, `banbot-optimize`,
+All options are optional (`/plugin configure banbot@banbot`):
+
+| Option | Default | Value |
+| --- | --- | --- |
+| `binary` | `banbot` on `PATH` | Banbot executable built with your strategy project |
+| `project_dir` | detected | Strategy project root |
+| `data_dir` | `BanDataDir` | Banbot research data directory |
+
+An empty `project_dir` is detected from `BanStratDir`, else the folder Claude
+Code runs in, else the executable's folder; the last two must be strategy
+projects (`main.go` and a `go.mod` requiring `github.com/banbox/banbot`).
+Otherwise, and without a data directory, the server exits with an error that says
+what to set (see `claude --debug` or `bot mcp doctor`). The workspace also needs
+its first-run setup (config and database); `bot web --datadir <dir>` guides it.
+
+The plugin ships 18 workflow skills, available as `/banbot:<name>`:
+`banbot-onboarding` (first connection and first backtest without exchange keys),
+`banbot-connect` (clients, doctor, update, uninstall), `banbot-router`
+(research, live or fleet server choice), `banbot-risk-confirm` (restate, impact,
+confirm, and which writes need a Web approval), `banbot-daily-check`,
+`banbot-review`, `banbot-troubleshoot`, `banbot-deploy-check`,
+`banbot-paper-graduation` (read-only paper checklist), `banbot-research` (with
+the result checks), `banbot-challenge` (adversarial review), `banbot-optimize`,
 `banbot-factor-research`, `banbot-data-maintenance`, `banbot-live-ops`,
-`banbot-script-write`, `banbot-script-ops` and `banbot-migrate-strategy` (old strategy source to the current API). They are written for users with
-no technical background. Live diagnostics and the fleet gateway are separate
+`banbot-script-write`, `banbot-script-ops` and `banbot-migrate-strategy` (old
+strategy source to the current API). They are written for users with no
+technical background. Live diagnostics and the fleet gateway are separate
 connections (`banbot-live-<name>`, `banbot-fleet`) set up with `banbot-connect`.
-See the Claude Code [plugin manifest] and [MCP configuration]
-references for how `userConfig` and `${user_config.KEY}` work.
+See the Claude Code [plugin manifest], [marketplace] and [MCP configuration]
+references.
+
+For Codex and other clients, `bot mcp install --client codex --skills --apply`
+writes the MCP entry and the skills in one command.
 
 ## Standalone skills
 
@@ -52,13 +71,15 @@ It writes both skill trees. Check mode reports drift without writing.
 GOWORK=off GOPROXY=off GOSUMDB=off go run ./packaging/mcp
 GOWORK=off GOPROXY=off GOSUMDB=off go run ./packaging/mcp -check
 GOWORK=off GOPROXY=off GOSUMDB=off go test ./packaging/mcp ./kb
+claude plugin validate . --strict
 claude plugin validate packaging/mcp/claude-plugin --strict
 ```
 
 Edit the source workflow in `kb/skills/` and regenerate its distributed
-copies. For a new workflow, add its description in `generate.go` (and to `liveSkills` there if it belongs with live connections). `kb/skills_test.go` checks the registered list and that every `banbot-*` cross reference resolves. When a
+copies. For a new workflow, add its description in `generate.go` (and to `liveSkills` there if it belongs with live connections). `kb` tests check the registered list, that every `banbot-*` cross reference and backticked tool name exists, that no skill tells a client to send `confirm: true`, and that the review checklists name no write tool. When a
 workflow is removed, remove its distributed directories before regenerating.
 Bump the plugin manifest version and regenerate when releasing updated contents.
 
-[plugin manifest]: https://code.claude.com/docs/en/plugins/manifest-reference#user-configuration
+[plugin manifest]: https://code.claude.com/docs/en/plugins-reference#user-configuration
+[marketplace]: https://code.claude.com/docs/en/plugin-marketplaces
 [MCP configuration]: https://code.claude.com/docs/en/mcp#plugin-provided-mcp-servers

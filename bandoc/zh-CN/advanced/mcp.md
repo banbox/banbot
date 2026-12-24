@@ -30,7 +30,25 @@ go build -o bot .
 
 生成的 stdio 配置默认带 `--read-only`。`--read-only` 暴露的工具就是声明为 `read` 等级的研究工具（包括只读的回测产物查询），没有另外维护的名单。需要提交研究任务、下载或取消时，给 `install` 或 `config` 加 `--allow-research-run`，诊断该权限时也给 `doctor` 加同一参数。使用单独的研究数据目录和数据库。生成的配置不开放源码编辑、构建和实盘交易。
 
-仓库提供 [Claude Code 插件和独立 skills](https://github.com/banbox/banbot/blob/main/packaging/mcp/README.md)。插件会提示填写策略二进制、项目和数据目录。独立 skills 可装入支持 `SKILL.md` 的客户端。
+### 一步安装
+
+Claude Code 插件（工作流 skills 加只读研究端 MCP，需要 Claude Code 2.1.292 或更新版本）：
+
+```sh
+claude plugin install banbot --marketplace banbox/banbot
+```
+
+插件的三个路径都可留空：二进制默认用 `PATH` 中的 `banbot`（要用自己策略编译出的程序时，在 `/plugin configure banbot@banbot` 里填它的绝对路径），项目目录和数据目录按下文规则探测。工作区需已完成首次设置（数据目录里有可用配置、数据库可连接），否则服务启动失败。
+
+不用插件时，在策略项目目录执行一条命令写入 MCP 配置并安装 skills（Codex 换成 `--client codex`，skills 写入用户级目录；Claude Code 写入项目的 `.claude/skills`）：
+
+```sh
+./bot mcp install --client claude-code --datadir /path/to/research-data --skills --apply
+```
+
+路径缺省时的探测（`mcp install`、`config`、`doctor`，以及收到空 `--project-dir` 的 `bot mcp`）：项目目录依次取 `BanStratDir`、当前目录、可执行文件所在目录，后两者须同时有 `main.go` 和引用 `github.com/banbox/banbot` 的 `go.mod`；数据目录取 `BanDataDir`。探测不到会报错并给出补法，不猜其它位置。Claude Code 的 `.mcp.json` 只写进当前目录或 `--project-dir` 指定的目录。
+
+更多打包细节见 [packaging/mcp](https://github.com/banbox/banbot/blob/main/packaging/mcp/README.md)；独立 skills 可装入支持 `SKILL.md` 的客户端。
 
 需要项目指南和只读示例时，可在项目根目录执行以下命令，也可以在「新建策略」时勾选「添加 Agent 指南和只读 MCP 示例」。
 

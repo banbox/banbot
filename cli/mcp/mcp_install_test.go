@@ -155,7 +155,7 @@ func TestMCPInstallRejectsEscapingSymlinks(t *testing.T) {
 func TestMCPInstallRequiresApply(t *testing.T) {
 	root := filepath.Join(t.TempDir(), "new-config")
 	t.Setenv("CODEX_HOME", root)
-	args := []string{"install", "--client", "codex", "--datadir", t.TempDir(), "--dry-run=false"}
+	args := []string{"install", "--client", "codex", "--project-dir", t.TempDir(), "--datadir", t.TempDir(), "--dry-run=false"}
 	if _, log, err := runMCPCommand(t, args...); err != nil || !strings.Contains(log, "Dry run:") {
 		t.Fatalf("expected preview without --apply: %q, %v", log, err)
 	}

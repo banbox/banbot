@@ -59,12 +59,15 @@ func mcpTarget(client, project string) (mcpConfigTarget, error) {
 func newMCPInstallCommand() *cobra.Command {
 	var opts mcpLaunchOptions
 	var client string
-	var dryRun, apply, uninstall, yes, force bool
+	var dryRun, apply, uninstall, yes, force, skills bool
 	var role, name, mcpURL, tokenEnv, tokenFile, scope, account string
 	cmd := &cobra.Command{
 		Use: "install", Short: "preview, install or remove the managed Banbot MCP entry", Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			apply = apply || yes
+			if skills && (role != "" || mcpURL != "" || name != "" || (client != "claude-code" && client != "codex")) {
+				return fmt.Errorf("--skills needs --client claude-code or codex without --role, --name or --url; use 'bot mcp skills install' otherwise")
+			}
 			if role != "" || mcpURL != "" || name != "" {
 				return runRemoteInstallCommand(cmd, remoteInstallFlags{client: client, role: role, name: name, url: mcpURL,
 					tokenEnv: tokenEnv, tokenFile: tokenFile, scope: scope, account: account, project: opts.project,
@@ -93,6 +96,10 @@ func newMCPInstallCommand() *cobra.Command {
 				if err != nil {
 					return err
 				}
+				// Claude Code reads .mcp.json from the project, so only a folder the user is in or named gets one.
+				if client == "claude-code" && opts.project == "" && entry.Args[2] != project {
+					return fmt.Errorf("the strategy project is %s but this command would write .mcp.json into %s; run it from the project or pass --project-dir", entry.Args[2], project)
+				}
 				snippet, err = entry.Snippet(client)
 				if err != nil {
 					return err
@@ -120,6 +127,20 @@ func newMCPInstallCommand() *cobra.Command {
 			if err == nil && backup != "" {
 				_, err = fmt.Fprintf(out, "Backup: %s\n", filepath.Join(target.root, backup))
 			}
+			if err == nil && skills {
+				scope := ""
+				if client == "claude-code" {
+					scope = "project"
+				}
+				if preview {
+					var dir string
+					if dir, err = skillsDir(client, scope, project); err == nil {
+						_, err = fmt.Fprintf(out, "Dry run: would %s the Banbot skills in %s\n", operation, dir)
+					}
+				} else {
+					err = installSkills(out, client, "", scope, project, uninstall)
+				}
+			}
 			if err == nil && preview && snippet != nil {
 				_, err = cmd.OutOrStdout().Write(snippet)
 			}
@@ -141,6 +162,7 @@ func newMCPInstallCommand() *cobra.Command {
 	flags.BoolVar(&dryRun, "dry-run", true, "preview without modifying files")
 	flags.BoolVar(&apply, "apply", false, "apply changes after backing up any existing config")
 	flags.BoolVar(&uninstall, "uninstall", false, "remove the managed Banbot entry")
+	flags.BoolVar(&skills, "skills", false, "also install the Banbot Agent Skills (claude-code: into the project; codex: into the user directory)")
 	return cmd
 }
 
