@@ -8,6 +8,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/banbox/banbot/btime"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/internal/botstatus"
 	"github.com/banbox/banbot/internal/goroutine"
@@ -163,7 +164,7 @@ func (m *TSOrderMgr) editFailed(orderID int64, action string, cause error) {
 	m.Deps.Logger().Error("stop/take-profit change not applied; the previous protection stays", zap.Int64("order_id", orderID),
 		zap.String("action", action), zap.Error(cause))
 	failure := core.StopEditFailure{OrderID: orderID, Action: kind.name, Protective: kind.protective, Reason: cause.Error(),
-		CorrelationID: fmt.Sprintf("stop_edit-%d-%s-%d", orderID, kind.name, time.Now().UnixMilli())}
+		CorrelationID: fmt.Sprintf("stop_edit-%d-%s-%d", orderID, kind.name, btime.UTCStamp())}
 	m.failed.mu.Lock()
 	if m.failed.items == nil {
 		m.failed.items = map[int64][]core.StopEditFailure{}
