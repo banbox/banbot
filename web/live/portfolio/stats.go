@@ -14,6 +14,7 @@ import (
 	"github.com/banbox/banbot/pkg/stats"
 
 	"github.com/banbox/banbot/market/calendar"
+	"github.com/banbox/banbot/marketstate"
 	"github.com/banbox/banbot/opt/metrics"
 	"github.com/banbox/banbot/orm/ormo"
 	"github.com/banbox/banexg/log"
@@ -126,6 +127,10 @@ type todayStats struct {
 	DayDonePft    float64 `json:"dayDonePft"`
 	DayOpenNum    int     `json:"dayOpenNum"`
 	DayOpenPft    float64 `json:"dayOpenPft"`
+	// Stale tells that the open profit rests on a price older than the freshness bound, or on none; PriceAtMS is
+	// the time of the oldest price behind it (both omitted with no open position or no price feed).
+	Stale     bool  `json:"stale,omitempty"`
+	PriceAtMS int64 `json:"price_at_ms,omitempty"`
 	// FxUnavailable lists currencies without a rate; their profit is not in the sums.
 	FxUnavailable []string `json:"fxUnavailable"`
 	// OrderRejects counts, by reason code, the order requests refused since the bot started (e.g. size_rejected: below
@@ -142,7 +147,11 @@ func (h *Portfolio) todayStatsCore(ctx context.Context, acc string) (*todayStats
 	openList := openPositions(openOds)
 	lock.Unlock()
 	for _, od := range openList { // marked at the current price, like the order list and the position view
-		if price := h.PriceSid(int32(od.Sid)); price > 0 {
+		price := h.PriceSid(int32(od.Sid))
+		if price <= 0 { // no current price: the last one is shown, dated (openList holds copies)
+			price, _ = h.lastKnown(od)
+		}
+		if price > 0 {
 			od.UpdateProfits(price)
 		}
 	}
@@ -188,6 +197,7 @@ func (h *Portfolio) todayStatsCore(ctx context.Context, acc string) (*todayStats
 			res.OrderRejects = nil
 		}
 	}
+	res.PriceAtMS, res.Stale = h.openPriceAge(openList, nowMS)
 	// profits are in the base currency; these currencies have no rate and are not in the sums
 	res.FxUnavailable = fxMissing
 	if res.FxUnavailable == nil {
@@ -196,38 +206,77 @@ func (h *Portfolio) todayStatsCore(ctx context.Context, acc string) (*todayStats
 	return res, nil
 }
 
+// lastKnown is the newest price of an order's instrument whatever its age, for display only.
+func (h *Portfolio) lastKnown(od *ormo.InOutOrder) (float64, int64) {
+	if h.Deps.Market == nil || h.Deps.Market.Prices == nil {
+		return 0, 0
+	}
+	return h.Deps.Market.Prices.LastKnownAt(int32(od.Sid))
+}
+
+// openPriceAge dates the prices behind the profit of the open positions: the oldest one (price or currency rate),
+// and whether one is missing or older than a live decision would read.
+func (h *Portfolio) openPriceAge(orders []*ormo.InOutOrder, nowMS int64) (atMS int64, stale bool) {
+	if h.Deps.Market == nil || h.Deps.Market.Prices == nil {
+		return 0, false
+	}
+	older := func(at int64) {
+		if atMS == 0 || at < atMS {
+			atMS = at
+		}
+		stale = stale || nowMS-at > marketstate.DecisionPriceMaxAgeMS
+	}
+	for _, od := range orders {
+		if od.Enter == nil || od.Enter.Filled <= 0 {
+			continue // nothing held yet: no profit rests on a price
+		}
+		if price, at := h.lastKnown(od); price > 0 {
+			older(at)
+		} else {
+			stale = true
+		}
+		if at := h.ccyPriceMS(od.Currency()); at > 0 {
+			older(at)
+		}
+	}
+	return atMS, stale
+}
+
 // accountStatistics is the whole-history statistics of the bot orders of an account.
 type accountStatistics struct {
-	SchemaVersion     int              `json:"schema_version"`
-	FxUnavailable     []string         `json:"fxUnavailable"`
-	DoneProfitMean    float64          `json:"doneProfitMean"`
-	DoneProfitPctMean float64          `json:"doneProfitPctMean"`
-	DoneProfitSum     float64          `json:"doneProfitSum"`
-	DoneProfitPctSum  float64          `json:"doneProfitPctSum"`
-	AllProfitMean     float64          `json:"allProfitMean"`
-	AllProfitPctMean  float64          `json:"allProfitPctMean"`
-	AllProfitSum      float64          `json:"allProfitSum"`
-	AllProfitPctSum   float64          `json:"allProfitPctSum"`
-	OrderNum          int              `json:"orderNum"`
-	DoneOrderNum      int              `json:"doneOrderNum"`
-	FirstOdTs         int64            `json:"firstOdTs"`
-	LastOdTs          int64            `json:"lastOdTs"`
-	AvgDuration       int64            `json:"avgDuration"`
-	BestPair          string           `json:"bestPair"`
-	BestProfitPct     float64          `json:"bestProfitPct"`
-	WinNum            int              `json:"winNum"`
-	LossNum           int              `json:"lossNum"`
-	ProfitFactor      float64          `json:"profitFactor"`
-	WinRate           float64          `json:"winRate"`
-	Expectancy        float64          `json:"expectancy"`
-	ExpectancyRatio   float64          `json:"expectancyRatio"`
-	MaxDrawdownPct    float64          `json:"maxDrawdownPct"`
-	MaxDrawdownVal    float64          `json:"maxDrawdownVal"`
-	TotalCost         float64          `json:"totalCost"`
-	BotStartMs        int64            `json:"botStartMs"`
-	RunTfs            []string         `json:"runTfs"`
-	Markets           []core.MarketRef `json:"markets"`
-	Pairs             []string         `json:"pairs"`
+	SchemaVersion     int      `json:"schema_version"`
+	FxUnavailable     []string `json:"fxUnavailable"`
+	DoneProfitMean    float64  `json:"doneProfitMean"`
+	DoneProfitPctMean float64  `json:"doneProfitPctMean"`
+	DoneProfitSum     float64  `json:"doneProfitSum"`
+	DoneProfitPctSum  float64  `json:"doneProfitPctSum"`
+	AllProfitMean     float64  `json:"allProfitMean"`
+	AllProfitPctMean  float64  `json:"allProfitPctMean"`
+	AllProfitSum      float64  `json:"allProfitSum"`
+	AllProfitPctSum   float64  `json:"allProfitPctSum"`
+	OrderNum          int      `json:"orderNum"`
+	DoneOrderNum      int      `json:"doneOrderNum"`
+	FirstOdTs         int64    `json:"firstOdTs"`
+	LastOdTs          int64    `json:"lastOdTs"`
+	AvgDuration       int64    `json:"avgDuration"`
+	BestPair          string   `json:"bestPair"`
+	BestProfitPct     float64  `json:"bestProfitPct"`
+	WinNum            int      `json:"winNum"`
+	LossNum           int      `json:"lossNum"`
+	ProfitFactor      float64  `json:"profitFactor"`
+	WinRate           float64  `json:"winRate"`
+	Expectancy        float64  `json:"expectancy"`
+	ExpectancyRatio   float64  `json:"expectancyRatio"`
+	MaxDrawdownPct    float64  `json:"maxDrawdownPct"`
+	// Stale and PriceAtMS date the prices behind the open orders in the all-orders sums (see todayStats).
+	Stale          bool             `json:"stale,omitempty"`
+	PriceAtMS      int64            `json:"price_at_ms,omitempty"`
+	MaxDrawdownVal float64          `json:"maxDrawdownVal"`
+	TotalCost      float64          `json:"totalCost"`
+	BotStartMs     int64            `json:"botStartMs"`
+	RunTfs         []string         `json:"runTfs"`
+	Markets        []core.MarketRef `json:"markets"`
+	Pairs          []string         `json:"pairs"`
 }
 
 // realisedByDay sums the realised profit of closed orders per trading date. A profit belongs to the trading day
@@ -281,6 +330,7 @@ func (h *Portfolio) statisticsCore(ctx context.Context, acc string) (*accountSta
 	var winValue, lossValue float64
 	var bestPair string
 	var bestRate float64
+	var open []*ormo.InOutOrder // their profit is part of the all-orders sums
 	// profits are base currency amounts; a day is the trading day of the order's instrument
 	conv := h.Deps.BaseConv(acc, orders)
 	var fxMissing []string
@@ -303,6 +353,9 @@ func (h *Portfolio) statisticsCore(ctx context.Context, acc string) (*accountSta
 		if !pftOK {
 			fxMissing = append(fxMissing, od.Currency())
 			continue
+		}
+		if od.Status < ormo.InOutStatusFullExit {
+			open = append(open, od)
 		}
 		profitSum += pft
 		profitRateSum += od.ProfitRate
@@ -366,7 +419,10 @@ func (h *Portfolio) statisticsCore(ctx context.Context, acc string) (*accountSta
 	if fxUnavailable == nil {
 		fxUnavailable = []string{}
 	}
+	priceAtMS, stale := h.openPriceAge(open, curMS)
 	return &accountStatistics{
+		Stale:             stale,
+		PriceAtMS:         priceAtMS,
 		SchemaVersion:     common.SchemaStatistics,
 		FxUnavailable:     fxUnavailable,
 		DoneProfitMean:    doneProfitMean,

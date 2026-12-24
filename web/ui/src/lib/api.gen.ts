@@ -1141,12 +1141,12 @@ export type LiveListStratJobsOutput = null | { jobs: null | Array<null | { lastB
 export interface LiveGetTodayStatsInput {
 }
 
-export type LiveGetTodayStatsOutput = null | { dayDoneNum: number; dayDonePft: number; dayOpenNum: number; dayOpenPft: number; fxUnavailable: null | Array<string>; orderRejects?: Record<string, number>; running: boolean; schema_version: number; };
+export type LiveGetTodayStatsOutput = null | { dayDoneNum: number; dayDonePft: number; dayOpenNum: number; dayOpenPft: number; fxUnavailable: null | Array<string>; orderRejects?: Record<string, number>; price_at_ms?: number; running: boolean; schema_version: number; stale?: boolean; };
 
 export interface LiveGetStatisticsInput {
 }
 
-export type LiveGetStatisticsOutput = null | { allProfitMean: number; allProfitPctMean: number; allProfitPctSum: number; allProfitSum: number; avgDuration: number; bestPair: string; bestProfitPct: number; botStartMs: number; doneOrderNum: number; doneProfitMean: number; doneProfitPctMean: number; doneProfitPctSum: number; doneProfitSum: number; expectancy: number; expectancyRatio: number; firstOdTs: number; fxUnavailable: null | Array<string>; lastOdTs: number; lossNum: number; markets: null | Array<{ data_venue: string; label: string; profile: string; trade_venue?: string; type?: string; }>; maxDrawdownPct: number; maxDrawdownVal: number; orderNum: number; pairs: null | Array<string>; profitFactor: number; runTfs: null | Array<string>; schema_version: number; totalCost: number; winNum: number; winRate: number; };
+export type LiveGetStatisticsOutput = null | { allProfitMean: number; allProfitPctMean: number; allProfitPctSum: number; allProfitSum: number; avgDuration: number; bestPair: string; bestProfitPct: number; botStartMs: number; doneOrderNum: number; doneProfitMean: number; doneProfitPctMean: number; doneProfitPctSum: number; doneProfitSum: number; expectancy: number; expectancyRatio: number; firstOdTs: number; fxUnavailable: null | Array<string>; lastOdTs: number; lossNum: number; markets: null | Array<{ data_venue: string; label: string; profile: string; trade_venue?: string; type?: string; }>; maxDrawdownPct: number; maxDrawdownVal: number; orderNum: number; pairs: null | Array<string>; price_at_ms?: number; profitFactor: number; runTfs: null | Array<string>; schema_version: number; stale?: boolean; totalCost: number; winNum: number; winRate: number; };
 
 export interface LiveGetTaskPairsInput {
 	start_ms?: number;
