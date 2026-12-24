@@ -4,10 +4,12 @@
 	import { Panel } from '$lib/ui';
 	import Text from './Text.svelte';
 	import { pushPosture } from './api';
+	import { untrack } from 'svelte';
 	import {
 		ACTIONS,
 		emptyPushForm,
 		htmlText,
+		maxTtlMinutes,
 		pushBody,
 		validatePush,
 		type AdviceStatus,
@@ -17,11 +19,14 @@
 
 	let { status, pushed }: { status: AdviceStatus; pushed: () => void } = $props();
 	let form = $state(emptyPushForm());
+	const ttlMax = $derived(maxTtlMinutes(status.posture?.ttl_ms));
+	// the offered default must be one the robot accepts
+	untrack(() => (form.ttlMinutes = String(Math.min(Number(form.ttlMinutes), ttlMax))));
 	let errors = $state<PushErrors>({});
 	let busy = $state(false);
 	let refusal = $state('');
 	let done = $state('');
-	const policies = $derived([...new Set((status.postures ?? []).map((p) => p.policy))]);
+	const policies = $derived(status.posture?.policies ?? []);
 	const instruments = $derived([
 		...new Set(['*', ...(status.postures ?? []).map((p) => p.instrument)])
 	]);
@@ -29,7 +34,7 @@
 	async function submit(event: SubmitEvent) {
 		event.preventDefault();
 		if (busy) return;
-		errors = validatePush(form);
+		errors = validatePush(form, status.posture?.ttl_ms);
 		refusal = '';
 		done = '';
 		if (Object.keys(errors).length) return;
@@ -127,6 +132,9 @@
 				bind:value={form.ttlMinutes}
 				aria-invalid={!!errors.ttlMinutes}
 			/>
+			{#if status.posture?.ttl_ms}<span class="text-xs bb-muted"
+					>{m.ux8_advice_ttl_hint({ max: ttlMax })}</span
+				>{/if}
 			{@render err('ttlMinutes')}
 		</label>
 		<label class="flex min-w-0 flex-col gap-1 sm:col-span-2">
