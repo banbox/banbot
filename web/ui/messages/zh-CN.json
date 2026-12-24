@@ -3833,5 +3833,6 @@
 	"ux8_hint_unreachable": "请检查 llm_models 条目的 base_url 以及机器人的网络。",
 	"ux8_hint_no_data": "请检查这些品种的 K 线是否在入库。",
 	"ux8_hint_entry": "llm_models 条目：",
-	"ux14_advice_err_ttl": "请输入大于 0、不超过 {max} 的分钟数"
+	"ux14_advice_err_ttl": "请输入大于 0、不超过 {max} 的分钟数",
+	"ux14_chunk_reload": "页面的一部分加载失败，机器人升级后常见。要重新加载页面吗？未保存的输入将丢失。"
 }

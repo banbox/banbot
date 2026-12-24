@@ -3833,5 +3833,6 @@
 	"ux8_hint_unreachable": "Check base_url of the llm_models entry and the network of the robot.",
 	"ux8_hint_no_data": "Check that bars of the instruments are being collected.",
 	"ux8_hint_entry": "llm_models entry:",
-	"ux14_advice_err_ttl": "Enter minutes above 0 and at most {max}"
+	"ux14_advice_err_ttl": "Enter minutes above 0 and at most {max}",
+	"ux14_chunk_reload": "Part of this page could not be loaded, which is common after the robot was upgraded. Reload the page? Unsaved input will be lost."
 }

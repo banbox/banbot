@@ -42,7 +42,7 @@ npm run preview
 
 | 路径                                                                            | 内容                                                                                                                                                                                     |
 | ------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `src/app.html`、`src/hooks.ts`、`src/hooks.server.ts`                           | HTML 模板；国际化路由钩子                                                                                                                                                                |
+| `src/app.html`、`src/hooks*.ts`                                                 | HTML 模板；国际化路由钩子                                                                                                                                                                |
 | `src/routes/+layout.svelte`                                                     | 全局布局：toast 容器与模态框                                                                                                                                                             |
 | `src/lib/ui/`                                                                   | 外壳与页面骨架：`AppShell`、`PageHeader`、`Panel`、`Kpi`、`EmptyState`、共享原语（见「界面约定」）、`ThemeSwitch`、`DateTimeInput`、`PnlCurve`，以及验证码组件 `PowCaptcha`、`Turnstile` |
 | `src/lib/stores/`                                                               | 全站状态（`site`、`alerts`、`modals`、`theme`、`timezone`）                                                                                                                              |
@@ -71,4 +71,5 @@ npm run preview
 - **实盘审批**：控制台显示当前账户待处理数（切换会话时清空，窗口聚焦或每 30 秒刷新，审批功能停用时隐藏）。`/dash/approvals?id=<32 位十六进制编号>` 展示影响预览、执行结果、可用的 Hub 命令证据和对账结论；与申请人不同的同账户管理员重新输入自己的密码后可批准、拒绝或把待人工核实的记录标记为已核实，冲突时页面重新加载状态。助手在 `tool_result.result.data.confirmation_required` 为 `true` 时用同一结果里的 `approval_id` 显示审批入口。
 - **脚本管理**：`src/lib/script/api.ts` 是页面所需的最小 REST 约定（开发端 `/api/dev/script/*`，实盘只读 `/api/bot/script/*`）。启用、回滚、停用先取 `confirm_preview`，显示 `reasons` 与 `preview_hints`，勾选确认后才提交；实盘页只读并提供审批入口。
 - **接入机器人**：`ConnectBot` 接受连接码、地址、用户名、密钥，按 `auth_options` 的 `captcha` 字段显示内置 PoW 验证码或 Turnstile，分类显示登录错误与 429 倒计时；不保存密码。
+- **分块加载失败**：`src/hooks.client.ts` 监听 `vite:preloadError`（多见于机器人升级后仍开着的旧标签页），经确认框询问是否重新加载；`src/lib/chunk-recovery.ts` 保证重载后 60 秒内不再询问，不会形成循环。客户端路由跳转时若构建版本已变，SvelteKit 自身也会整页重载。
 - **后端边界**：开发后端 `web/dev.DevServer` 持有任务、订单缓存、WebSocket 和数据工具状态；实盘后端 `web/live.ApiServer` 使用各自 Runtime，前端切换机器人不合并后端状态。
