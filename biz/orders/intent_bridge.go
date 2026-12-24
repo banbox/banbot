@@ -16,14 +16,17 @@ import (
 // quantity*ContractSize*ReferencePrice in the strategy NAV currency. Leverage
 // is retained for later risk validation; it does not multiply LegalCost.
 type IntentBridgeContext struct {
-	Account          ledger.AccountKey
-	Strategy         ledger.StrategyID
-	StrategyName     string
-	Lot              ledger.VirtualLotID
-	Intent           ledger.VirtualIntentID
-	Instrument       string
-	QuantityStep     dnum.Dec
-	ContractSize     dnum.Dec
+	Account      ledger.AccountKey
+	Strategy     ledger.StrategyID
+	StrategyName string
+	Lot          ledger.VirtualLotID
+	Intent       ledger.VirtualIntentID
+	Instrument   string
+	QuantityStep dnum.Dec
+	ContractSize dnum.Dec
+	// Inverse marks a coin-margined contract: budgets are in the base coin and a contract is worth
+	// ContractSize / price of it.
+	Inverse          bool
 	ReferencePrice   dnum.Dec
 	StrategyNAV      dnum.Dec
 	StakeNAVFraction dnum.Dec
@@ -158,7 +161,12 @@ func validateTakeProfitLadder(req *strat.EnterReq) error {
 // NAV share scaled by CostRate), and returns the notional of one step.
 func entrySteps(c IntentBridgeContext, req *strat.EnterReq) (int64, dnum.Dec, error) {
 	amount := dnum.NewFromFloat(req.Amount)
-	unitNotional := c.QuantityStep.Mul(c.ContractSize).Mul(c.ReferencePrice)
+	face := c.QuantityStep.Mul(c.ContractSize)
+	unitNotional := face.Mul(c.ReferencePrice)
+	if c.Inverse {
+		// truncated, so that the steps a budget buys never add up to more than the budget
+		unitNotional, _ = face.QuoRem(c.ReferencePrice, 18)
+	}
 	if amount.IsPositive() {
 		steps, err := ledger.QuantitySteps(amount, c.QuantityStep)
 		return steps, unitNotional, err
@@ -172,6 +180,10 @@ func entrySteps(c IntentBridgeContext, req *strat.EnterReq) (int64, dnum.Dec, er
 		cost = c.StrategyNAV.Mul(c.StakeNAVFraction).Mul(rate)
 	}
 	units, _ := cost.QuoRem(unitNotional, 0)
+	if c.Inverse {
+		// floor of cost / (face / price), without the rounding of the quotient
+		units, _ = cost.Mul(c.ReferencePrice).QuoRem(face, 0)
+	}
 	steps, err := ledger.QuantitySteps(units, dnum.NewFromInt(1))
 	return steps, unitNotional, err
 }

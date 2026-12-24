@@ -190,12 +190,21 @@ func (m *TSOrderMgr) applyProfitsLocked(lot *HubProjectedLot, od *ormo.InOutOrde
 		}
 		held := dnum.NewFromInt(lot.Entered - lot.Exited).Mul(instrument.QuantityStep).Mul(instrument.ContractSize)
 		unrealized := held.Mul(dnum.NewFromFloat(mark).Sub(dnum.NewFromFloat(od.Enter.Average)))
+		if instrument.IsInverse() {
+			// long profit in the base coin: what the position cost there less what it is worth at the mark
+			basis := lot.EntryCost.Mul(dnum.NewFromInt(lot.Entered - lot.Exited)).Div(dnum.NewFromInt(lot.Entered))
+			unrealized = basis.Sub(instrument.Notional(lot.Entered-lot.Exited, dnum.NewFromFloat(mark)))
+		}
 		if od.Short {
 			unrealized = unrealized.Neg()
 		}
 		od.Profit = lot.Realized.Add(lot.Funding).Add(unrealized).Sub(lot.Fees).InexactFloat64()
 	}
-	od.ProfitRate = od.Profit / (od.Enter.Average * od.Enter.Filled)
+	enterValue := od.Enter.Average * od.Enter.Filled
+	if instrument.IsInverse() {
+		enterValue = lot.EntryCost.InexactFloat64()
+	}
+	od.ProfitRate = od.Profit / enterValue
 	if math.IsNaN(od.ProfitRate) || math.IsInf(od.ProfitRate, 0) {
 		od.ProfitRate = 0
 		return

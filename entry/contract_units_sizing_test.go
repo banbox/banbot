@@ -63,15 +63,11 @@ func TestStakeSizesLinearContractsInVenueValue(t *testing.T) {
 	}
 }
 
-// Known limitation, not fixed: a stake is sized with the linear formula for inverse contracts too. A 0.05 BTC
-// stake on OKX BTC/USD (100 USD contracts, step 0.1) at 60000 is 30 contracts, but 0.05 / (0.1 x 100 x 60000)
-// rounds to no step. Real trading of inverse contracts is refused for this reason (BanexgAdapter); the back-test
-// ledger sizes them correctly. Remove the skip when entrySteps and the average prices derived from cost learn the
-// inverse formulas.
+// A 0.05 BTC stake on OKX BTC/USD (100 USD contracts, step 0.1) at 60000 is 30 contracts: an inverse contract is
+// sized as budget x price / face value.
 func TestStakeSizesInverseContracts(t *testing.T) {
-	t.Skip("time-series order sizing is linear only")
 	ctx := orders.IntentBridgeContext{Account: ledger.AccountKey{VenueSessionIdentity: "paper", Account: "account", SettlementDomain: "BTC"}, Strategy: "s", StrategyName: "s", Lot: "l", Intent: "i", Instrument: "x",
-		QuantityStep: dnum.RequireFromString("0.1"), ContractSize: dnum.NewFromInt(100), ReferencePrice: dnum.NewFromInt(60000),
+		QuantityStep: dnum.RequireFromString("0.1"), ContractSize: dnum.NewFromInt(100), Inverse: true, ReferencePrice: dnum.NewFromInt(60000),
 		StrategyNAV: dnum.RequireFromString("0.5"), StakeNAVFraction: dnum.RequireFromString("0.1"), MaxNotional: dnum.RequireFromString("0.05"), NowMS: 10, Bar: 5}
 	got, err := orders.BridgeEntryReq(ctx, &strat.EnterReq{Tag: "t"})
 	if err != nil || got.Intent.QuantitySteps != 300 {

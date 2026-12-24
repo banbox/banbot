@@ -465,7 +465,7 @@ func TestVenueNotionalAppliesContractSize(t *testing.T) {
 	}
 }
 
-// Order sizing and average prices are linear only, so no inverse contract is traded on a real venue.
+// No real order, fill or fee report of an inverse contract has been verified, so none is traded on a real venue.
 func TestBanexgAdapterRefusesInverseContracts(t *testing.T) {
 	_, _, exchange, _, config := banexgFixture(t)
 	config.Instruments[0].Instrument.Valuation = ledger.ValuationInversePerpetual

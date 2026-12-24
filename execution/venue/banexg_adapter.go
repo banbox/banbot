@@ -197,8 +197,9 @@ func (a *BanexgAdapter) indexInstruments() error {
 			return ledger.Unsupported("live instrument settled in "+entry.Instrument.SettlementCurrency+" on an account whose settlement domain is "+a.config.Account.SettlementDomain, entry.Instrument.ID)
 		}
 		if entry.Instrument.IsInverse() {
-			// order sizing and the displayed average prices assume linear contracts
-			return ledger.Unsupported("real trading of an inverse (coin-margined) contract: order sizing and average prices are linear only", entry.Instrument.ID)
+			// dry_run sizes, prices and values inverse contracts; no venue's real order, fill and fee reports of one
+			// have been verified against the ledger
+			return ledger.Unsupported("real trading of an inverse (coin-margined) contract is not verified; run it in dry_run", entry.Instrument.ID)
 		}
 		if entry.Instrument.Hedged() && !a.proof.TwoSidedPositions {
 			return ledger.Unsupported("two-sided positions on a venue session without the TwoSidedPositions proof", entry.Instrument.ID)

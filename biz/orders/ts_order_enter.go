@@ -282,7 +282,7 @@ func (m *TSOrderMgr) buildEntryLocked(e *hubEntry) error {
 		return err
 	}
 	e.lot = ledger.VirtualLotID("ts/" + m.Journal.Session + "/" + fmt.Sprint(m.Journal.Serial))
-	c := IntentBridgeContext{Account: m.Config.Account, Strategy: e.binding.ID, StrategyName: e.name, Lot: e.lot, Intent: ledger.VirtualIntentID(e.commandID), Instrument: e.instrument.ID, QuantityStep: e.instrument.QuantityStep, ContractSize: e.instrument.ContractSize, ReferencePrice: e.mid, StrategyNAV: e.nav, StakeNAVFraction: e.binding.StakeNAVFraction, MaxNotional: e.binding.MaxNotional, NowMS: m.Deps.Clock.TimeMS()}
+	c := IntentBridgeContext{Account: m.Config.Account, Strategy: e.binding.ID, StrategyName: e.name, Lot: e.lot, Intent: ledger.VirtualIntentID(e.commandID), Instrument: e.instrument.ID, QuantityStep: e.instrument.QuantityStep, ContractSize: e.instrument.ContractSize, Inverse: e.instrument.IsInverse(), ReferencePrice: e.mid, StrategyNAV: e.nav, StakeNAVFraction: e.binding.StakeNAVFraction, MaxNotional: e.binding.MaxNotional, NowMS: m.Deps.Clock.TimeMS()}
 	info := map[string]any{}
 	for k, v := range e.req.Infos {
 		info[k] = v

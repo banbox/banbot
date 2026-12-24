@@ -146,6 +146,20 @@ func (i Instrument) Notional(steps int64, price dnum.Dec) dnum.Dec {
 	return units.Mul(price)
 }
 
+// AveragePrice is the price at which steps quantity steps are worth value in the settlement currency, the inverse
+// of Notional: value / (quantity x contract size), or quantity x contract size / value for an inverse contract.
+// Zero when it is undefined.
+func (i Instrument) AveragePrice(steps int64, value dnum.Dec) dnum.Dec {
+	units := dnum.NewFromInt(steps).Mul(i.QuantityStep).Mul(i.ContractSize)
+	if !units.IsPositive() || !value.IsPositive() {
+		return dnum.Zero
+	}
+	if i.IsInverse() {
+		return units.Div(value)
+	}
+	return value.Div(units)
+}
+
 type Plan struct {
 	ID                     string
 	Sequence               int64
