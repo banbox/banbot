@@ -27,7 +27,7 @@ const (
 	CapTrade    Capability = "trade"     // submit trade INTENTS (never direct orders)
 	CapUI       Capability = "ui"        // display commands (navigate/overlay/watchlist), no trading
 	CapKV       Capability = "kv"        // per-script persistent key/value
-	CapNet      Capability = "net"       // allow-listed HTTP, disabled in backtest
+	CapNet      Capability = "net"       // reserved: network access is not implemented
 )
 
 // Slot identifies one fixed script integration point.
@@ -229,7 +229,7 @@ type CallInput struct {
 	// set is Granted ∩ SlotSpec.Allowed ∩ Meta.Capabilities. Anything outside
 	// is not bound at all (calling it throws "capability not granted").
 	Granted  []Capability
-	Backtest bool // disables net, makes clock/random deterministic
+	Backtest bool // makes clock/random deterministic
 }
 
 // Lazy is an Input value materialized on the first script access in a call

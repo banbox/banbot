@@ -4,7 +4,7 @@ title: "Operating Banbot with AI (beginner guide)"
 
 ## What is this
 
-Connect Banbot to your AI assistant (Claude, Codex, Cursor and others) and describe what you want in plain words. The AI can backtest strategies, inspect live trading, write scripts and run risk checks. You do not need commands or code, and the AI asks you before it changes anything.
+Connect Banbot to your AI assistant (Claude, Codex, Cursor and others) and describe what you want in plain words. The AI can backtest strategies, inspect live trading, write scripts and run risk checks. You do not need commands or code, and by convention the AI asks you before it changes anything. [Safety](#safety) says which actions the server enforces and which rely on the AI asking.
 
 ## Three steps
 
@@ -62,7 +62,11 @@ Scripts:
 
 **Real accounts are off by default.** Even with Operate or Trade, the AI cannot touch a real account unless you enable it. It works with paper trading (dry_run) only. To enable: run stably on paper first, confirm the exchange API key has no withdrawal permission, set `api_server.mcp.allow_real_account` to `true` in the live config, restart the bot, and start with the Operate level. Ask the AI "run the go-live checklist" to be walked through each item.
 
-**You are always the final approver.** Before any change the AI states what it will do (symbol, amount, account), what will happen, and asks whether to proceed. For key real-account actions you must also click confirm on the dashboard approval page. The AI cannot click it for you.
+**Live trading actions need a server-enforced approval.** Closing one order or all orders, manual entry, changing strategy parameters, enabling or disabling a strategy task, and pausing or resuming new entries, on paper and real accounts alike: the AI can only file a request. It runs after another administrator of the same account approves it with their password on the dashboard approval page, and expires after two minutes. Without approvals configured these actions are refused (setup: [MCP guide](./mcp.md)). Activating, rolling back or disabling a risky script on a live bot also needs dashboard approval.
+
+These live actions have no per-action approval: emergency stop, wallet refresh, trade history download, and switching read-only or notify-only scripts. An activated trading script does not ask per order either; on a real account it can only trade within the limits of a pre-authorization rule that an administrator approved.
+
+**Research actions rely on the AI and your client asking; the server does not enforce it.** Submitting backtests and optimizations, downloading data, saving strategy source, building and saving scripts have no server-side confirmation. Deleting strategy files or backtest reports, purging or correcting data, applying configuration, starting or stopping a paper deployment and activating risky scripts have a confirmation step, but the AI fills in the confirmation itself, so the server cannot tell whether you agreed. By convention the AI states what it will do and what follows, then asks. For a hard gate, keep per-call tool approval on in your AI app.
 
 **Emergency stop (kill switch).** If something looks wrong, tell the AI "emergency stop" or press the emergency stop button on the dashboard. After that the AI performs no trading writes, and only you can release it on the dashboard. Find out why before releasing.
 
@@ -72,9 +76,9 @@ Scripts:
 
 **The AI says it has no Banbot tools.** Restart the AI app. If that fails, ask "check my Banbot connection" and it will follow the troubleshooting flow.
 
-**Can the AI place real-money orders automatically?** Not by default. You must enable it yourself as described above, and key actions need your approval each time.
+**Can the AI place real-money orders automatically?** Not by default. You must enable it yourself as described above, and every trading action the AI requests then needs a dashboard approval. The one exception is a script pre-authorization rule you approve: a matching script places orders on its own within those limits.
 
-**Will it change my strategies without asking?** Editing strategy source and building are writes. Local `bot web` lets loopback AI clients edit source and build by default (`--mcp-write=false` turns this off), and the AI explains what it will change first; forwarded remote connections stay read-only. Backtesting and viewing are safe.
+**Will it change my strategies without asking?** Editing strategy source and building are writes. Local `bot web` lets loopback AI clients edit source and build by default (`--mcp-write=false` turns this off), the server asks for no confirmation, and by convention the AI explains what it will change first; forwarded remote connections stay read-only. Backtesting and viewing are safe.
 
 **I have research and live bots connected. Will it mix them up?** No. It picks the bot from what you say, and for writes it restates which bot and account it is acting on.
 

@@ -31,6 +31,15 @@ func TestEmbeddedSkills(t *testing.T) {
 			}
 		}
 	}
+	// Live writes are approved in the dashboard only: no skill may tell an agent to replay with confirm set.
+	for _, name := range want {
+		if md, _ := GetSkill(name); strings.Contains(md, "with `confirm: true`") {
+			t.Errorf("skill %s tells the agent to send confirm: true", name)
+		}
+	}
+	if md, _ := GetSkill("banbot-live-ops"); !strings.Contains(md, "approval_url") || !strings.Contains(md, "get_operation") {
+		t.Error("banbot-live-ops must describe the dashboard approval flow")
+	}
 	if _, err := GetSkill("../kb_ts_en"); err == nil {
 		t.Fatal("expected an unknown skill error")
 	}
