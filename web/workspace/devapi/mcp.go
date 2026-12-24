@@ -12,6 +12,7 @@ import (
 
 	"github.com/banbox/banbot/orm/ormu"
 	"github.com/banbox/banbot/web/mcp"
+	"github.com/banbox/banbot/web/workspace/confirm"
 	"github.com/banbox/banbot/web/workspace/report"
 	tasks "github.com/banbox/banbot/web/workspace/task"
 	"github.com/gofiber/fiber/v2"
@@ -43,19 +44,11 @@ type McpTaskArgs struct {
 
 var McpBuildTarget = regexp.MustCompile(`^[a-z0-9]+$`)
 
-// McpIdem is the process-local idempotency journal of the write tools; Do is the method of the embedded
-// mcp.Idempotency.
-type McpIdem struct{ mcp.Idempotency }
-
-// McpNeedConfirm is the confirm gate shared by destructive research tools. Without confirm=true the tool
-// performs no change and returns the summary for the user to approve.
-func McpNeedConfirm(confirm bool, summary map[string]any) (any, bool) {
-	if confirm {
-		return nil, false
-	}
-	summary["confirmation_required"] = true
-	summary["next"] = "ask the user to approve, then repeat the call with confirm=true and the same idempotency_key"
-	return summary, true
+// McpIdem is the process-local state of the write tools: the idempotency journal (Do is the method of the
+// embedded mcp.Idempotency) and the confirmations of the destructive ones.
+type McpIdem struct {
+	mcp.Idempotency
+	Confirms confirm.Store
 }
 
 // McpReportResourceID parses the numeric ID of a report resource URI.

@@ -3475,5 +3475,20 @@
 	"agt_interrupted": "运行在完成前被中断，例如服务器重启。",
 	"agt_cancelled": "已停止。",
 	"agt_session_missing": "该会话已不存在。",
-	"agt_sessions_unavailable": "无法保存会话，请查看服务器日志。"
+	"agt_sessions_unavailable": "无法保存会话，请查看服务器日志。",
+	"cfm_title": "等待你批准",
+	"cfm_hint": "AI 客户端请求的操作。你在这里批准、且客户端重新调用之后才会执行。",
+	"cfm_tool_delete_reports": "删除回测报告",
+	"cfm_tool_delete_file": "删除策略文件",
+	"cfm_tool_data": "执行数据维护",
+	"cfm_tool_start_deploy": "启动模拟盘部署",
+	"cfm_tool_stop_deploy": "停止模拟盘部署",
+	"cfm_approve": "批准",
+	"cfm_reject": "拒绝",
+	"cfm_approved": "已批准，AI 客户端重新调用后执行。",
+	"cfm_expires": "{seconds} 秒后失效",
+	"cfm_gone": "该请求已过期、已拒绝或已执行。",
+	"cfm_failed": "决定未记录，请求可能已过期。",
+	"cfm_tool_config": "修改工作区配置",
+	"agt_note_paused": "页面已关闭或连接已断开，会改动内容的步骤（{tool}）未执行。需要时请重新提出。"
 }

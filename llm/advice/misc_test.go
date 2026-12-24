@@ -31,12 +31,12 @@ func TestFreeze(t *testing.T) {
 // Changing a prompt requires a new version: update the version and this hash together.
 func TestPrompts(t *testing.T) {
 	want := map[Kind]string{
-		KindPosture: "4f24820286d3482d", KindEntry: "b170512172435263",
-		KindExit: "c62536a7ac8e7b93", KindPropose: "a5a039f2f4992f0a",
+		KindPosture: "49e589f87dfd6b2a", KindEntry: "1077ce0137e4558b",
+		KindExit: "de07685e11dea497", KindPropose: "6ab5da3353853e95",
 	}
 	for kind := range want {
 		p, ok := PromptFor(kind)
-		if !ok || p.Version != "v1" || p.ID != string(kind) {
+		if !ok || p.Version != "v2" || p.ID != string(kind) {
 			t.Fatalf("%s: %+v", kind, p)
 		}
 		if got := hashHex([]byte(p.System))[:16]; got != want[kind] {

@@ -165,9 +165,10 @@ type MCPNoteArgs struct {
 
 // MCPDeleteArgs deletes finished backtests; without Confirm it only lists the targets.
 type MCPDeleteArgs struct {
-	TaskIDs []int64 `json:"task_ids" validate:"required,min=1,max=50,unique,dive,gt=0" jsonschema:"1 to 50 finished backtest task IDs"`
-	Confirm bool    `json:"confirm,omitempty" jsonschema:"False lists what would be deleted. Set true after the user approved"`
-	Key     string  `json:"idempotency_key" validate:"required,max=128"`
+	TaskIDs   []int64 `json:"task_ids" validate:"required,min=1,max=50,unique,dive,gt=0" jsonschema:"1 to 50 finished backtest task IDs"`
+	Confirm   bool    `json:"confirm,omitempty" jsonschema:"Rejected from MCP clients; only the built-in assistant sets it after the user agreed"`
+	ConfirmID string  `json:"confirm_id,omitempty" validate:"max=64" jsonschema:"ID of the confirmation the user approved in the Web UI"`
+	Key       string  `json:"idempotency_key" validate:"required,max=128"`
 }
 
 // MCPBenchmarkArgs compares a backtest with buy-and-hold.
@@ -189,11 +190,16 @@ type MCPLogArgs struct {
 	Query string `json:"query,omitempty" validate:"max=500" jsonschema:"Literal substring a line must contain"`
 }
 
-// ConfirmOut is the reply of a destructive tool: the plan while confirm is false, the result after.
+// ConfirmOut is the reply of a destructive tool: the plan and the pending confirmation until the call is
+// approved, the result after.
 type ConfirmOut struct {
-	ConfirmationRequired bool   `json:"confirmation_required,omitempty"`
-	Next                 string `json:"next,omitempty"`
-	Action               string `json:"action,omitempty"`
+	ConfirmationRequired bool           `json:"confirmation_required,omitempty"`
+	Next                 string         `json:"next,omitempty"`
+	Action               string         `json:"action,omitempty"`
+	ConfirmID            string         `json:"confirm_id,omitempty"`
+	ConfirmURL           string         `json:"confirm_url,omitempty"`
+	ExpiresAtMS          int64          `json:"expires_at_ms,omitempty"`
+	Preview              map[string]any `json:"preview,omitempty"`
 }
 
 // DeleteTarget is one task a delete would remove.

@@ -42,6 +42,7 @@ rtenv/env.go 1  # the one sanctioned fallback for an Env with no bound runtime S
 runtime/order_notify.go 1  # notifier start outside a request
 runtime/shared_sources_update.go 1  # generation join during runtime swap, detached from callers
 script/signal/runner.go 1  # runner lifecycle root
+llm/advice/engine.go 1  # a decision is recorded even after the caller cancelled, under its own time limit
 llm/model.go 1  # model construction, no I/O
 web/agent/background.go 1  # WithoutCancel: a note about a skipped check is still saved while the server stops
 web/agent/runs.go 2  # WithoutCancel: a conversation run must outlive the request that started it (bounded by its own deadline and the server ctx) and saves its final events after being cancelled

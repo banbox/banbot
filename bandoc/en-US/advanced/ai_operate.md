@@ -14,6 +14,8 @@ Connect Banbot to your AI assistant (Claude, Codex, Cursor and others) and descr
 
 > Screenshot placeholder: the Connect AI page with the Copy button highlighted.
 
+For research with Claude Code you can skip the page and install the read-only plugin with `claude plugin install banbot --marketplace banbox/banbot`; see [one-step install](./mcp.md#one-step-install) for what it needs.
+
 After the restart, ask the AI "What can Banbot do now?". It runs a read-only demo and changes nothing. The sentence expires quickly; copy a fresh one from the page if it stops working. `bot web` already serves the developer MCP by default (`127.0.0.1:8001`), so no extra flag is needed. For manual setup and diagnostics see the [MCP guide](./mcp.md). For the overall journey see the [Typical workflow](../guide/workflow.md).
 
 ## What you can say
@@ -66,7 +68,9 @@ Scripts:
 
 These live actions have no per-action approval: emergency stop, wallet refresh, trade history download, and switching read-only or notify-only scripts. An activated trading script does not ask per order either; on a real account it can only trade within the limits of a pre-authorization rule that an administrator approved.
 
-**Research actions rely on the AI and your client asking; the server does not enforce it.** Submitting backtests and optimizations, downloading data, saving strategy source, building and saving scripts have no server-side confirmation. Deleting strategy files or backtest reports, purging or correcting data, applying configuration, starting or stopping a paper deployment and activating risky scripts have a confirmation step, but the AI fills in the confirmation itself, so the server cannot tell whether you agreed. By convention the AI states what it will do and what follows, then asks. For a hard gate, keep per-call tool approval on in your AI app.
+**Deleting and deploying need your approval in the Web UI.** When an external AI client asks to delete a strategy file or backtest reports, to export, import, purge or correct stored data, to start or stop a paper deployment, or to change the workspace configuration, nothing runs yet. The AI gives you a link to the "Connect AI" page of `bot web`; review what is listed there and press Approve or Reject. An approval is good once, for that exact request, for 5 minutes, and is void if the target changes. The AI cannot approve. A client connected through `bot mcp` (stdio) has no Web UI and cannot run these actions: connect it to `bot web`, or do them yourself in the Web UI or CLI. The assistant built into the Web UI asks you in the conversation instead.
+
+**Other research actions rely on the AI and your client asking; the server does not enforce it.** Submitting backtests and optimizations, downloading data, saving strategy source, building and saving scripts have no server-side confirmation. Activating a risky script has a confirmation step, but the client confirms by echoing a fingerprint; no human is involved on a research node, so the server cannot tell whether you agreed. By convention the AI states what it will do and what follows, then asks. For a hard gate, keep per-call tool approval on in your AI app.
 
 **Emergency stop (kill switch).** If something looks wrong, tell the AI "emergency stop" or press the emergency stop button on the dashboard. After that the AI performs no trading writes, and only you can release it on the dashboard. Find out why before releasing.
 

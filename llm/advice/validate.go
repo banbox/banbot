@@ -8,6 +8,7 @@ import (
 	"io"
 	"math"
 	"strconv"
+	"strings"
 	"unicode"
 	"unicode/utf8"
 )
@@ -20,36 +21,102 @@ type Answer struct {
 	Ratio      *float64 `json:"ratio,omitempty"`
 	StopPrice  *float64 `json:"stop_price,omitempty"`
 	Confidence float64  `json:"confidence"` // [0,1]
-	Reason     string   `json:"reason"`     // at most 300 characters of plain text, untrusted
+	Reason     string   `json:"reason"`     // one line of at most 300 characters, untrusted
 }
 
 // Bounds are the limits code sets for one decision. The model can only stay inside them.
 type Bounds struct {
 	// Side is the direction of the entry or position under review. For an entry proposal it restricts the
 	// direction the model may pick; "" allows both.
-	Side      string  `json:"side,omitempty"`
-	RefPrice  float64 `json:"ref_price,omitempty"`  // current price
-	StopPrice float64 `json:"stop_price,omitempty"` // existing stop, 0 = none
-	// MaxStopDist is the largest distance of a proposed stop from RefPrice as a fraction of RefPrice, in (0,1).
-	// Only entry proposals use it; 0 rejects every proposal.
+	Side     string  `json:"side,omitempty"`
+	RefPrice float64 `json:"ref_price,omitempty"` // current price
+	// Reviews set exactly one of HasStop, with the existing stop in StopPrice on the losing side of RefPrice,
+	// and NoStop, with StopPrice 0. Setting neither or both is an input error, as is setting any of the three
+	// for an entry proposal.
+	HasStop   bool    `json:"has_stop"`
+	NoStop    bool    `json:"no_stop"`
+	StopPrice float64 `json:"stop_price,omitempty"`
+	// MinStopDist and MaxStopDist bound the distance of a proposed stop from RefPrice as a fraction of
+	// RefPrice, 0 < min <= max < 1. Only entry proposals use them, and reject every proposal without them.
+	MinStopDist float64 `json:"min_stop_dist,omitempty"`
 	MaxStopDist float64 `json:"max_stop_dist,omitempty"`
 }
 
 // Verdict is what code allows after validation. Its zero value means no action: open nothing, close
-// nothing, move no stop.
+// nothing, move no stop. Read sizes through EntryScale, CloseFraction and Scale: the meaning of Ratio
+// depends on Kind, and those report false whenever there is nothing to size.
 //
-//	posture         Allow: some direction may still open; Ratio scales sizes; AllowLong, AllowShort.
-//	entry_review    Allow: the entry goes ahead with Ratio times its size; StopPrice tightens the stop.
-//	exit_review     Allow: there is something to do; Ratio is the fraction of the position to close;
-//	                StopPrice is the new stop.
-//	entry_proposal  Allow: open Side with Ratio times the maximum size and the stop StopPrice.
+//	posture         Allow: some direction may still open; AllowLong, AllowShort; Scale.
+//	entry_review    Allow: the entry goes ahead with EntryScale times its size; StopPrice tightens the stop.
+//	exit_review     Allow: there is something to do; CloseFraction of the position, or StopPrice as new stop.
+//	entry_proposal  Allow: open Side with EntryScale times the maximum size and the stop StopPrice.
 type Verdict struct {
+	Kind       Kind    `json:"kind,omitempty"` // empty in the zero verdict
 	Allow      bool    `json:"allow"`
-	Ratio      float64 `json:"ratio"`      // [0,1]
+	Ratio      float64 `json:"ratio"`      // [0,1]; use the accessors
 	StopPrice  float64 `json:"stop_price"` // 0 = unchanged
 	AllowLong  bool    `json:"allow_long"`
 	AllowShort bool    `json:"allow_short"`
 	Side       string  `json:"side,omitempty"` // entry proposals only
+}
+
+// usableRatio is Ratio when it is allowed and in (0,1].
+func (v Verdict) usableRatio() (float64, bool) {
+	if !v.Allow || !(v.Ratio > 0 && v.Ratio <= 1) {
+		return 0, false
+	}
+	return v.Ratio, true
+}
+
+// EntryScale returns the factor of an entry review on the entry size, or of a proposal on the maximum size.
+// On false the entry must not happen.
+func (v Verdict) EntryScale() (float64, bool) {
+	if v.Kind != KindEntry && v.Kind != KindPropose {
+		return 0, false
+	}
+	return v.usableRatio()
+}
+
+// CloseFraction returns the fraction of the position an exit review closes. On false nothing is closed.
+func (v Verdict) CloseFraction() (float64, bool) {
+	if v.Kind != KindExit {
+		return 0, false
+	}
+	return v.usableRatio()
+}
+
+// Scale returns the factor of a posture on the size of a new position of a side. On false no position of
+// that side may be opened.
+func (v Verdict) Scale(side string) (float64, bool) {
+	if v.Kind != KindPosture || !(side == SideLong && v.AllowLong || side == SideShort && v.AllowShort) {
+		return 0, false
+	}
+	return v.usableRatio()
+}
+
+// sane reports whether the numbers of a verdict are usable at all.
+func (v Verdict) sane() bool {
+	return v.Ratio >= 0 && v.Ratio <= 1 && finite(v.StopPrice) && v.StopPrice >= 0
+}
+
+// intersect returns what both the verdict derived from the answer and the stored one allow. It reports false
+// when they cannot belong to the same decision.
+func intersect(derived, stored Verdict) (Verdict, bool) {
+	if !finite(stored.Ratio) || stored.Ratio < 0 || !finite(stored.StopPrice) || stored.StopPrice < 0 {
+		return Verdict{}, false
+	}
+	if derived == (Verdict{}) || stored == (Verdict{}) {
+		return Verdict{}, true
+	}
+	if derived.Kind != stored.Kind || derived.Side != stored.Side || derived.StopPrice != stored.StopPrice {
+		return Verdict{}, false
+	}
+	v := derived
+	v.Allow = derived.Allow && stored.Allow
+	v.AllowLong = derived.AllowLong && stored.AllowLong
+	v.AllowShort = derived.AllowShort && stored.AllowShort
+	v.Ratio = min(derived.Ratio, stored.Ratio)
+	return v, true
 }
 
 const (
@@ -60,18 +127,23 @@ const (
 // ErrNoAction is returned by Record.Apply for a record without a usable verdict.
 var ErrNoAction = errors.New("advice: the record carries no verdict")
 
-// Apply validates the stored answer against the bounds that hold now. Replay must use it instead of
-// Record.Verdict for reviews and proposals: the recorded verdict was checked against the stop and price of
-// the recording run, and applying it unchecked could move a stop away.
+// Apply validates the stored answer against the bounds that hold now and returns what both it and the
+// stored verdict allow. Replay must use it instead of Record.Verdict for reviews and proposals: the recorded
+// verdict was checked against the stop and price of the recording run, and applying it unchecked could move
+// a stop away. A posture ignores the bounds; one combined by Timeline.At stays as narrow as it was.
 func (r Record) Apply(b Bounds) (Answer, Verdict, error) {
 	if r.Status != StatusOK || r.ResponseTruncated {
 		return Answer{}, Verdict{}, ErrNoAction
 	}
 	a, v, err := Validate(r.Kind, []byte(r.ResponseText), b)
-	if err == nil && r.Kind == KindPosture {
-		v = r.Verdict // a posture combined by Timeline.At or PostureAt is narrower than its own answer
+	if err != nil {
+		return Answer{}, Verdict{}, err
 	}
-	return a, v, err
+	v, ok := intersect(v, r.Verdict)
+	if !ok {
+		return Answer{}, Verdict{}, ErrNoAction
+	}
+	return a, v, nil
 }
 
 // Validate checks the raw model answer of a kind against the bounds. Every rule is hard: a value out of
@@ -82,7 +154,10 @@ func Validate(kind Kind, raw []byte, b Bounds) (Answer, Verdict, error) {
 		return Answer{}, Verdict{}, fmt.Errorf("advice: %w", err)
 	}
 	var v Verdict
-	if err = checkFields(kind, a); err == nil {
+	if err = checkStopInput(kind, b); err == nil {
+		err = checkFields(kind, a)
+	}
+	if err == nil {
 		switch kind {
 		case KindPosture:
 			v, err = postureVerdict(a)
@@ -100,6 +175,28 @@ func Validate(kind Kind, raw []byte, b Bounds) (Answer, Verdict, error) {
 	return a, v, nil
 }
 
+// checkStopInput rejects bounds that do not say unambiguously whether there is a stop.
+func checkStopInput(kind Kind, b Bounds) error {
+	switch kind {
+	case KindEntry, KindExit:
+		switch {
+		case b.HasStop == b.NoStop:
+			return errors.New("bounds: exactly one of has_stop and no_stop is required")
+		case b.NoStop && b.StopPrice != 0:
+			return errors.New("bounds: no_stop comes with a stop_price")
+		case b.HasStop:
+			if err := stopBehindPrice(b.Side, b.RefPrice, b.StopPrice); err != nil {
+				return fmt.Errorf("bounds: existing stop: %w", err)
+			}
+		}
+	case KindPropose:
+		if b.HasStop || b.NoStop || b.StopPrice != 0 {
+			return errors.New("bounds: a proposal has no existing stop")
+		}
+	}
+	return nil
+}
+
 // decodeAnswer reads exactly one flat JSON object with known, unique, case-sensitive keys.
 func decodeAnswer(raw []byte) (a Answer, err error) {
 	if len(raw) > maxAnswerBytes || !utf8.Valid(raw) {
@@ -111,6 +208,11 @@ func decodeAnswer(raw []byte) (a Answer, err error) {
 	}
 	hasConfidence, hasReason := false, false
 	for name, val := range fields {
+		switch name {
+		case "action", "reason", "allow_long", "allow_short", "ratio", "stop_price", "confidence":
+		default:
+			return a, errors.New("unknown field")
+		}
 		if val == nil {
 			continue // null counts as absent
 		}
@@ -141,18 +243,17 @@ func decodeAnswer(raw []byte) (a Answer, err error) {
 			default:
 				a.Confidence, hasConfidence = num, true
 			}
-		default:
-			return a, errors.New("unknown field")
 		}
 		if !ok {
 			return a, fmt.Errorf("field %s has the wrong type", name)
 		}
 	}
+	a.Reason = flattenLayout(a.Reason)
 	switch {
 	case !hasConfidence || a.Confidence < 0 || a.Confidence > 1:
 		return a, errors.New("confidence must be in [0,1]")
 	case !hasReason || !plainText(a.Reason):
-		return a, fmt.Errorf("reason must be plain text of at most %d characters", maxReasonRunes)
+		return a, fmt.Errorf("reason must be one line of plain text of at most %d characters", maxReasonRunes)
 	}
 	return a, nil
 }
@@ -200,12 +301,30 @@ func finiteNumber(val any) (float64, bool) {
 
 func finite(f float64) bool { return !math.IsNaN(f) && !math.IsInf(f, 0) }
 
+// flattenLayout turns every run of line breaks and tabs into one space.
+func flattenLayout(s string) string {
+	var b strings.Builder
+	inRun := false
+	for _, r := range s {
+		layout := r == '\n' || r == '\r' || r == '\t'
+		switch {
+		case !layout:
+			b.WriteRune(r)
+		case !inRun:
+			b.WriteByte(' ')
+		}
+		inRun = layout
+	}
+	return b.String()
+}
+
 func plainText(s string) bool {
 	if utf8.RuneCountInString(s) > maxReasonRunes {
 		return false
 	}
 	for _, r := range s {
-		if r != '\n' && r != '\t' && (unicode.IsControl(r) || unicode.Is(unicode.Bidi_Control, r)) {
+		// line breaks, controls and invisible format or tag characters would let logged text pose as other lines
+		if unicode.IsControl(r) || unicode.In(r, unicode.Cf, unicode.Zl, unicode.Zp) || r >= 0xE0000 && r <= 0xE0FFF {
 			return false
 		}
 	}
@@ -286,7 +405,7 @@ func postureVerdict(a Answer) (Verdict, error) {
 	if long != wantLong || short != wantShort {
 		return Verdict{}, fmt.Errorf("allow_long and allow_short contradict action %s", a.Action)
 	}
-	return Verdict{Allow: (long || short) && ratio > 0, Ratio: ratio, AllowLong: long, AllowShort: short}, nil
+	return Verdict{Kind: KindPosture, Allow: (long || short) && ratio > 0, Ratio: ratio, AllowLong: long, AllowShort: short}, nil
 }
 
 // partialRatio returns a ratio in (0,1].
@@ -313,10 +432,7 @@ func tighterStop(b Bounds, stop float64, strict bool) error {
 	if err := stopBehindPrice(b.Side, b.RefPrice, stop); err != nil {
 		return err
 	}
-	if !finite(b.StopPrice) || b.StopPrice < 0 {
-		return errors.New("existing stop is not a price")
-	}
-	if b.StopPrice == 0 {
+	if b.NoStop {
 		return nil
 	}
 	farther := stop < b.StopPrice
@@ -333,7 +449,7 @@ func entryVerdict(a Answer, b Bounds) (v Verdict, err error) {
 	if a.Action == "skip" {
 		return v, nil
 	}
-	v = Verdict{Allow: true, Ratio: 1}
+	v = Verdict{Kind: KindEntry, Allow: true, Ratio: 1}
 	if a.Action == "reduce" {
 		if v.Ratio, err = partialRatio(a); err != nil {
 			return Verdict{}, err
@@ -351,20 +467,27 @@ func entryVerdict(a Answer, b Bounds) (v Verdict, err error) {
 func exitVerdict(a Answer, b Bounds) (v Verdict, err error) {
 	switch a.Action {
 	case "exit":
-		return Verdict{Allow: true, Ratio: 1}, nil
+		return Verdict{Kind: KindExit, Allow: true, Ratio: 1}, nil
 	case "reduce":
 		ratio, err := partialRatio(a)
 		if err != nil {
 			return Verdict{}, err
 		}
-		return Verdict{Allow: true, Ratio: ratio}, nil
+		return Verdict{Kind: KindExit, Allow: true, Ratio: ratio}, nil
 	case "tighten_stop":
 		if err = tighterStop(b, *a.StopPrice, true); err != nil {
 			return Verdict{}, err
 		}
-		return Verdict{Allow: true, StopPrice: *a.StopPrice}, nil
+		return Verdict{Kind: KindExit, Allow: true, StopPrice: *a.StopPrice}, nil
 	}
 	return Verdict{}, nil // hold
+}
+
+func checkStopRange(b Bounds) error {
+	if !(b.MinStopDist > 0 && b.MinStopDist <= b.MaxStopDist && b.MaxStopDist < 1) {
+		return errors.New("bounds: stop distances need 0 < min <= max < 1")
+	}
+	return nil
 }
 
 func proposeVerdict(a Answer, b Bounds) (Verdict, error) {
@@ -382,9 +505,12 @@ func proposeVerdict(a Answer, b Bounds) (Verdict, error) {
 	if err = stopBehindPrice(a.Action, b.RefPrice, stop); err != nil {
 		return Verdict{}, err
 	}
-	if !(b.MaxStopDist > 0 && b.MaxStopDist < 1) || math.Abs(b.RefPrice-stop) > b.MaxStopDist*b.RefPrice {
-		return Verdict{}, errors.New("stop is farther than the maximum distance")
+	if err = checkStopRange(b); err != nil {
+		return Verdict{}, err
 	}
-	return Verdict{Allow: true, Ratio: ratio, StopPrice: stop, Side: a.Action,
+	if dist := math.Abs(b.RefPrice - stop); dist > b.MaxStopDist*b.RefPrice || dist < b.MinStopDist*b.RefPrice {
+		return Verdict{}, errors.New("stop is outside the allowed distance")
+	}
+	return Verdict{Kind: KindPropose, Allow: true, Ratio: ratio, StopPrice: stop, Side: a.Action,
 		AllowLong: a.Action == SideLong, AllowShort: a.Action == SideShort}, nil
 }

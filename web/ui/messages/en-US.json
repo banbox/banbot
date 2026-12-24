@@ -3475,5 +3475,20 @@
 	"agt_interrupted": "The run was interrupted before it finished, for example by a server restart.",
 	"agt_cancelled": "Stopped.",
 	"agt_session_missing": "The conversation no longer exists.",
-	"agt_sessions_unavailable": "Conversations cannot be saved; check the server log."
+	"agt_sessions_unavailable": "Conversations cannot be saved; check the server log.",
+	"cfm_title": "Waiting for your approval",
+	"cfm_hint": "Actions an AI client asked for. Nothing runs until you approve it here and the client repeats the call.",
+	"cfm_tool_delete_reports": "Delete backtest reports",
+	"cfm_tool_delete_file": "Delete a strategy file",
+	"cfm_tool_data": "Run data maintenance",
+	"cfm_tool_start_deploy": "Start a paper deployment",
+	"cfm_tool_stop_deploy": "Stop a paper deployment",
+	"cfm_approve": "Approve",
+	"cfm_reject": "Reject",
+	"cfm_approved": "Approved. It runs when the AI client repeats the call.",
+	"cfm_expires": "Expires in {seconds} s",
+	"cfm_gone": "That request has expired, was rejected or has already run.",
+	"cfm_failed": "The decision was not recorded; the request may have expired.",
+	"cfm_tool_config": "Change the workspace configuration",
+	"agt_note_paused": "A step that changes something ({tool}) was not run because the page was closed or disconnected. Ask again to run it."
 }

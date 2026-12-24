@@ -43,8 +43,8 @@ func skillDescription(body string) string {
 		if line == "" || strings.HasPrefix(line, "#") || strings.HasPrefix(line, "<!--") {
 			continue
 		}
-		if len(line) > 240 {
-			line = line[:240]
+		if runes := []rune(line); len(runes) > 240 {
+			line = string(runes[:240])
 		}
 		return strings.ReplaceAll(line, `"`, `'`)
 	}

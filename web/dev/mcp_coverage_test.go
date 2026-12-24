@@ -127,7 +127,8 @@ func TestMCPNoteAndDeleteGuards(t *testing.T) {
 		t.Fatalf("long note accepted: %+v", result)
 	}
 	// A queued task is not terminal and so cannot be deleted.
-	del := map[string]any{"task_ids": []int64{id}, "confirm": true, "idempotency_key": "del-1"}
+	s.McpWrites.Confirms.Enable()
+	del := map[string]any{"task_ids": []int64{id}, "idempotency_key": "del-1"}
 	if result := callMCP(t, r, mcp.Edit, "delete_bt_reports", del); result.Error == nil || result.Error.Code != mcp.CodeConflict {
 		t.Fatalf("queued task deleted: %+v", result)
 	}
@@ -147,6 +148,7 @@ func TestMCPStrategyFileManagement(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(root, "old.go"), []byte("package sample\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	s.McpWrites.Confirms.Enable()
 	r := s.MCPRegistry()
 	bad := []map[string]any{
 		{"op": "rename", "path": "../x.go", "target": "y.go", "idempotency_key": "k"},
@@ -179,7 +181,8 @@ func TestMCPStrategyFileManagement(t *testing.T) {
 	if result := callMCP(t, r, mcp.Edit, "manage_strategy_file", rename); result.Error != nil {
 		t.Fatalf("rename replay: %+v", result)
 	}
-	del := map[string]any{"op": "delete", "path": "new.go", "confirm": true, "idempotency_key": "del-1"}
+	del := map[string]any{"op": "delete", "path": "new.go", "idempotency_key": "del-1"}
+	approveConfirm(t, s, r, "manage_strategy_file", del)
 	if result := callMCP(t, r, mcp.Edit, "manage_strategy_file", del); result.Error != nil {
 		t.Fatalf("delete: %+v", result)
 	}
@@ -216,10 +219,11 @@ func TestMCPSetupYAMLPreviewAndApply(t *testing.T) {
 		t.Fatal("preview wrote the file")
 	}
 	args["idempotency_key"] = "setup-1"
-	if result := callMCP(t, r, mcp.Edit, "apply_setup_config", args); result.Error == nil || result.Error.Field != "confirm" {
-		t.Fatalf("apply without confirm: %+v", result)
+	s.McpWrites.Confirms.Enable()
+	approveConfirm(t, s, r, "apply_setup_config", args)
+	if raw, _ := os.ReadFile(filepath.Join(dir, "config.local.yml")); !strings.Contains(string(raw), "binance") {
+		t.Fatal("asking for approval wrote the file")
 	}
-	args["confirm"] = true
 	if result := callMCP(t, r, mcp.Edit, "apply_setup_config", args); result.Error != nil {
 		t.Fatalf("apply: %+v", result)
 	}
@@ -227,6 +231,7 @@ func TestMCPSetupYAMLPreviewAndApply(t *testing.T) {
 		t.Fatalf("file not updated: %s", raw)
 	}
 	// A stale digest is a conflict and the replayed key does not write again.
+	delete(args, "confirm_id")
 	args["idempotency_key"] = "setup-2"
 	if result := callMCP(t, r, mcp.Edit, "apply_setup_config", args); result.Error == nil || result.Error.Code != mcp.CodeConflict {
 		t.Fatalf("stale digest accepted: %+v", result)

@@ -7,6 +7,7 @@ import (
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/web/mcp"
 	"github.com/banbox/banbot/web/workspace/artifact"
+	"github.com/banbox/banbot/web/workspace/confirm"
 	"github.com/banbox/banbot/web/workspace/devapi"
 	"github.com/banbox/banbot/web/workspace/editor"
 	"github.com/banbox/banbot/web/workspace/fail"
@@ -48,6 +49,8 @@ type Host struct {
 	Task   func(ctx context.Context, id int64, source *mcp.Source) (*ormu.Task, error)
 	View   func(ctx context.Context, task *ormu.Task) (map[string]any, error)
 	Writes *mcp.Idempotency
+	// Confirms holds the pending approvals of the destructive tools.
+	Confirms *confirm.Store
 }
 
 // WithDB runs f with a task database connection that is closed afterwards.

@@ -22,14 +22,16 @@ func TestPluginLaunchConfig(t *testing.T) {
 	if manifest.Name != "banbot" || !regexp.MustCompile(`^[0-9]+\.[0-9]+\.[0-9]+$`).MatchString(manifest.Version) {
 		t.Fatalf("invalid plugin identity %q at version %q", manifest.Name, manifest.Version)
 	}
-	fields := map[string]string{"binary": "file", "project_dir": "directory", "data_dir": "directory"}
+	// Every option is optional: the binary defaults to PATH, empty directories are detected by `bot mcp`.
+	fields := map[string]string{"binary": "string", "project_dir": "directory", "data_dir": "directory"}
+	defaults := map[string]any{"binary": "banbot", "project_dir": "", "data_dir": ""}
 	if len(manifest.UserConfig) != len(fields) {
 		t.Fatalf("unexpected configuration fields: %v", manifest.UserConfig)
 	}
 	for key, fieldType := range fields {
 		option := manifest.UserConfig[key]
-		if option.Type != fieldType || !option.Required || option.Default != nil {
-			t.Errorf("%s must require an explicit %s path", key, fieldType)
+		if option.Type != fieldType || option.Required || option.Default != defaults[key] {
+			t.Errorf("%s must be an optional %s with default %q", key, fieldType, defaults[key])
 		}
 	}
 
@@ -61,5 +63,22 @@ func readJSON(t *testing.T, file string, dest any) {
 	}
 	if err := json.Unmarshal(data, dest); err != nil {
 		t.Fatalf("%s: %v", file, err)
+	}
+}
+
+// The repository root marketplace is what `claude plugin install banbot --marketplace banbox/banbot` reads.
+func TestMarketplaceListsThePlugin(t *testing.T) {
+	var market struct {
+		Name    string
+		Owner   struct{ Name string }
+		Plugins []struct{ Name, Source string }
+	}
+	readJSON(t, "../../.claude-plugin/marketplace.json", &market)
+	if market.Name != "banbot" || market.Owner.Name == "" || len(market.Plugins) != 1 ||
+		market.Plugins[0].Name != "banbot" || market.Plugins[0].Source != "./packaging/mcp/claude-plugin" {
+		t.Fatalf("unexpected marketplace: %+v", market)
+	}
+	if _, err := os.Stat("../../" + market.Plugins[0].Source + "/.claude-plugin/plugin.json"); err != nil {
+		t.Fatal(err)
 	}
 }

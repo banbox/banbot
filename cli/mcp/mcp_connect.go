@@ -920,7 +920,7 @@ func runAutoStdioInstall(cmd *cobra.Command, opts mcpLaunchOptions, apply, unins
 		sub := newMCPInstallCommand()
 		sub.SetOut(cmd.OutOrStdout())
 		sub.SetErr(cmd.ErrOrStderr())
-		args := []string{"--client", c, "--project-dir", project, "--datadir", opts.data, "--binary", opts.binary}
+		args := []string{"--client", c, "--project-dir", opts.project, "--datadir", opts.data, "--binary", opts.binary}
 		for _, cfg := range opts.configs {
 			args = append(args, "--config", cfg)
 		}

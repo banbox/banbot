@@ -1,6 +1,9 @@
 package advice
 
-import "encoding/json"
+import (
+	"encoding/json"
+	"unicode/utf8"
+)
 
 // Kind selects what a decision may change.
 type Kind string
@@ -32,9 +35,23 @@ type Point struct {
 	Seq        int    `json:"seq"`        // ordinal among asks with the same other fields, from 0
 }
 
+// validText reports whether every text field is valid UTF-8; other bytes would be rewritten when stored.
+func (p Point) validText() bool {
+	for _, s := range []string{string(p.Kind), p.Policy, p.Account, p.Instrument, p.TimeFrame, p.Tag, p.Side} {
+		if !utf8.ValidString(s) {
+			return false
+		}
+	}
+	return true
+}
+
 // Key is the canonical form of the point. It leaves out Account, so that a recording of one account replays
-// under another name; recordings of several accounts have to be exported one account at a time.
+// under another name; recordings of several accounts have to be exported one account at a time. A point with
+// a field that is not valid UTF-8 has the key "".
 func (p Point) Key() string {
+	if !p.validText() {
+		return ""
+	}
 	data, err := json.Marshal([]any{p.Kind, p.Policy, p.Instrument, p.TimeFrame, p.BarEndMS, p.Tag, p.Side, p.Seq})
 	if err != nil { // strings and integers always marshal
 		return ""
@@ -117,6 +134,7 @@ type Record struct {
 	Status            Status   `json:"status"`
 	Error             string   `json:"error"`
 	Verdict           Verdict  `json:"verdict_json"`
+	Reason            string   `json:"reason"` // normalised reason of an ok answer, untrusted; show this one
 	Effect            Effect   `json:"effect"`
 	OrderID           string   `json:"order_id"`
 	SourceRef         string   `json:"source_ref"` // origin of a pushed posture
@@ -139,8 +157,9 @@ type Budget struct {
 }
 
 func (b Budget) exceededBy(used, next Usage) bool {
-	return used.Calls+next.Calls > b.CallsPerDay || used.Tokens+next.Tokens > b.TokensPerDay ||
-		b.USDPerDay > 0 && used.USD+next.USD > b.USDPerDay
+	// compared as next > cap - used, which cannot overflow for non-negative consumption
+	return next.Calls > b.CallsPerDay-used.Calls || next.Tokens > b.TokensPerDay-used.Tokens ||
+		b.USDPerDay > 0 && next.USD > b.USDPerDay-used.USD
 }
 
 // Query filters stored records; zero fields do not filter. Records are ordered by ask time.

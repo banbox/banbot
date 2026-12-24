@@ -755,6 +755,18 @@ export interface DevGetFactorResearchAnalysisInput {
 
 export type DevGetFactorResearchAnalysisOutput = null | { incomplete?: null | Array<{ decisions: number; incomplete: number; strategy_id: string; streams: null | Array<{ first_grid_ms: number; found_event_ms?: number; invalid: number; last_grid_ms: number; missing: number; sid: number; source: string; timeframe: string; want_event_ms?: number; }>; }>; issues: null | Array<{ code: string; grid?: null | { calendar: string; expected_phase: string; found_offset_ms: number; found_phase: string; misaligned_rows: number; required_rows: number; samples: null | Array<{ found_end: number; next_grid: number; offset_ms: number; sid: number; source: string; symbol?: string; timeframe: string; }>; share: number; streams: null | Array<{ misaligned_rows: number; source: string; timeframe: string; }>; threshold: number; timeframe: string; }; message: string; path: string; severity: string; strategy_id?: string; }>; quantiles: number; schema_version: number; strategies: null | Array<{ columns: null | Array<{ column: string; decay: null | { autocorrelation: null | Array<{ lag: number; mean: null | number; sections: number; }>; autocorrelation_half_life: { decisions: null | number; ms: null | number; points: number; r2: null | number; rate: null | number; reason?: string; }; lag_curves: null | Array<{ half_life: { decisions: null | number; ms: null | number; points: number; r2: null | number; rate: null | number; reason?: string; }; horizon_ms: number; label: string; points: null | Array<{ lag: number; mean_ic: null | number; mean_rank_ic: null | number; retention: null | number; sections: number; }>; }>; median_decision_ms: null | number; }; labels: null | Array<{ groups: null | Array<{ decisions: number; group: string; mean_contribution: null | number; mean_factor_rank: null | number; mean_ic: null | number; mean_long_short: null | number; mean_pairs: number; mean_rank_ic: null | number; mean_return: null | number; rank_ic_ir: null | number; sections: number; share_of_pairs: number; unlabeled: boolean; }>; horizon_ms: number; ic_ir: null | number; ic_stats: null | { adjusted_p: null | number; effective_samples: null | number; excess_kurtosis: null | number; lag: number; mean: number; overlap_known: boolean; p_value: null | number; positive_share: number; samples: number; skewness: null | number; std: number; std_err: null | number; t_stat: null | number; }; label: string; layers: null | { decision_times: null | Array<number>; end_times: null | Array<number>; layers: null | Array<{ annual_return: null | number; annual_volatility: null | number; calmar: null | number; empty_periods: number; gross_nav: null | Array<number>; layer: string; max_drawdown: null | number; mean_turnover: null | number; missing_returns: number; net_nav: null | Array<number>; profit_loss_ratio: null | number; sharpe: null | number; sortino: null | number; total_cost: number; total_return: null | number; win_rate: null | number; }>; periods: number; quantiles: number; }; long_short_ir: null | number; matured_sections: number; mean_ic: null | number; mean_long_short: null | number; mean_rank_ic: null | number; quantile_means: null | Array<null | number>; rank_ic_ir: null | number; rank_ic_stats: null | { adjusted_p: null | number; effective_samples: null | number; excess_kurtosis: null | number; lag: number; mean: number; overlap_known: boolean; p_value: null | number; positive_share: number; samples: number; skewness: null | number; std: number; std_err: null | number; t_stat: null | number; }; sections: number; series: null | Array<{ as_of: number; decision_time: number; ic: null | number; long_short: null | number; monotonicity: null | number; pairs: number; quantile_returns: null | Array<null | number>; rank_ic: null | number; }>; unmatured_sections: number; }>; mean_coverage: number; mean_rank_autocorrelation: null | number; top_quantile_turnover: { mean: null | number; series: null | Array<{ decision_time: number; value: number; }>; }; }>; correlations: { columns: null | Array<string>; matrix: null | Array<null | Array<null | number>>; sections: null | Array<null | Array<number>>; }; decisions: number; evaluations: number; factor_returns: null | Array<{ decision_times: null | Array<number>; factors: null | Array<{ factor: string; ir: null | number; mean: null | number; p_value: null | number; positive_share: null | number; returns: null | Array<null | number>; sections: number; t_stat: null | number; }>; hac_lag: number; horizon_ms: number; label: string; mean_adj_r2: null | number; mean_instruments: number; mean_intercept: null | number; mean_r2: null | number; r2: null | Array<null | number>; sections: number; }>; portfolio: null | Array<{ horizon_ms: number; kind: string; label: string; mean_gross: null | number; mean_net: null | number; mean_one_way_turnover: number; series: null | Array<{ as_of: number; costs: number; decision_time: number; gross: null | number; net: null | number; one_way_turnover: number; }>; }>; redundancy: null | { clusters: null | Array<{ columns: null | Array<string>; dropped: null | Array<{ column: string; correlation: null | number; inverted: boolean; }>; max_abs_corr: number; mean_abs_corr: number; representative: string; representative_label: string; }>; independent: null | Array<string>; threshold: number; }; strategy_id: string; }>; };
 
+export interface DevListConfirmsInput {
+}
+
+export type DevListConfirmsOutput = { items: null | Array<{ created_at_ms: number; expires_at_ms: number; id: string; preview: Record<string, unknown>; status: string; tool: string; }>; };
+
+export interface DevDecideConfirmInput {
+	id: string;
+	approve?: boolean;
+}
+
+export type DevDecideConfirmOutput = { ok: boolean; };
+
 export interface DevKlineHistInput {
 	sid?: number;
 	market?: string;
@@ -816,6 +828,7 @@ export const devOperations = {
 	compare_metrics: { method: 'GET', path: '/api/dev/compare_metrics', level: 'read' },
 	create_connect_code: { method: 'POST', path: '/api/dev/connect/code', level: 'read' },
 	create_strategy: { method: 'POST', path: '/api/dev/new_strat', level: 'trade' },
+	decide_confirm: { method: 'POST', path: '/api/dev/confirms/decide', level: 'trade' },
 	del_bt_reports: { method: 'POST', path: '/api/dev/del_bt_reports', level: 'trade' },
 	edit_project_file: { method: 'POST', path: '/api/dev/file_op', level: 'trade' },
 	factor_draft: { method: 'POST', path: '/api/dev/factor_draft', level: 'read' },
@@ -873,6 +886,7 @@ export const devOperations = {
 	list_available_strategies: { method: 'GET', path: '/api/dev/available_strats', level: 'read' },
 	list_bt_tasks: { method: 'GET', path: '/api/dev/bt_tasks', level: 'read' },
 	list_build_envs: { method: 'GET', path: '/api/dev/build_envs', level: 'read' },
+	list_confirms: { method: 'GET', path: '/api/dev/confirms', level: 'read' },
 	list_connect_tokens: { method: 'GET', path: '/api/dev/connect/tokens', level: 'read' },
 	list_data_audit_reports: { method: 'GET', path: '/api/dev/data_audit_reports', level: 'read' },
 	list_data_sources: { method: 'GET', path: '/api/kline/data_sources', level: 'read' },
@@ -921,6 +935,7 @@ export interface DevOperationTypes {
 	compare_metrics: { input: DevCompareMetricsInput; output: DevCompareMetricsOutput };
 	create_connect_code: { input: DevCreateConnectCodeInput; output: DevCreateConnectCodeOutput };
 	create_strategy: { input: DevCreateStrategyInput; output: DevCreateStrategyOutput };
+	decide_confirm: { input: DevDecideConfirmInput; output: DevDecideConfirmOutput };
 	del_bt_reports: { input: DevDelBtReportsInput; output: DevDelBtReportsOutput };
 	edit_project_file: { input: DevEditProjectFileInput; output: DevEditProjectFileOutput };
 	factor_draft: { input: DevFactorDraftInput; output: DevFactorDraftOutput };
@@ -978,6 +993,7 @@ export interface DevOperationTypes {
 	list_available_strategies: { input: DevListAvailableStrategiesInput; output: DevListAvailableStrategiesOutput };
 	list_bt_tasks: { input: DevListBtTasksInput; output: DevListBtTasksOutput };
 	list_build_envs: { input: DevListBuildEnvsInput; output: DevListBuildEnvsOutput };
+	list_confirms: { input: DevListConfirmsInput; output: DevListConfirmsOutput };
 	list_connect_tokens: { input: DevListConnectTokensInput; output: DevListConnectTokensOutput };
 	list_data_audit_reports: { input: DevListDataAuditReportsInput; output: DevListDataAuditReportsOutput };
 	list_data_sources: { input: DevListDataSourcesInput; output: DevListDataSourcesOutput };

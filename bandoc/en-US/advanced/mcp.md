@@ -30,7 +30,25 @@ Use `./bot mcp config --client codex --datadir /path/to/research-data` to print 
 
 The generated stdio entries default to `--read-only`. `--read-only` exposes exactly the research tools declared at level `read` (including the read-only backtest artifact queries); there is no separate allow list. To allow research submissions, downloads and task cancellation, add `--allow-research-run` to `install` or `config`, and use it with `doctor` to check that profile. Scope the data directory and database to research. Source editing, building and live trading are outside the generated configurations.
 
-The repository includes a [Claude Code plugin and standalone skills](https://github.com/banbox/banbot/blob/main/packaging/mcp/README.md). The plugin prompts for the strategy binary, project and data paths. Standalone skills can be installed separately in a client that supports `SKILL.md`.
+### One-step install
+
+Claude Code plugin (workflow skills plus the read-only research MCP server; needs Claude Code 2.1.292 or later):
+
+```sh
+claude plugin install banbot --marketplace banbox/banbot
+```
+
+All three plugin paths are optional. The binary defaults to `banbot` on `PATH` (set the absolute path of the executable built with your strategies under `/plugin configure banbot@banbot`), and the project and data directories are detected as described below. The workspace must have finished first-run setup (a usable config in the data directory and a reachable database), or the server fails to start.
+
+Without the plugin, one command in the strategy project writes the MCP entry and installs the skills (use `--client codex` for Codex, which gets the skills in the user directory; Claude Code gets them in the project's `.claude/skills`):
+
+```sh
+./bot mcp install --client claude-code --datadir /path/to/research-data --skills --apply
+```
+
+Detection of unset paths (`mcp install`, `config`, `doctor`, and `bot mcp` given an empty `--project-dir`): the project is `BanStratDir`, else the working directory, else the executable's folder; the last two count only with `main.go` and a `go.mod` that requires `github.com/banbox/banbot`. The data directory is `BanDataDir`. When nothing matches the command fails and says what to set; it guesses no other folder. Claude Code's `.mcp.json` is only written into the working directory or the `--project-dir` you name.
+
+See [packaging/mcp](https://github.com/banbox/banbot/blob/main/packaging/mcp/README.md) for packaging details. The standalone skills work in any client that supports `SKILL.md`.
 
 For optional project guidance and a read-only example, run the scaffold command from the strategy project or select **Add agent guide and read-only MCP example** in **New Strategy**.
 
@@ -138,6 +156,20 @@ With `pairing_file`, `public_url` and `admin_token_file` configured, an operator
 On connect, the research server, a live robot and the gateway each send server instructions (MCP `instructions`): which read-only tools to call first, how writes are approved, and that figures must come from tool results. When only some tools are exposed (for example `--read-only`), the instructions say so; resources and prompts stay available.
 
 When a tool fails, `error.next` suggests what to do next (missing permission, rate limit, state conflict, operation in progress, not found). Tools that delete data, close positions, stop or pause something, cancel tasks or start and stop deployments carry the `destructiveHint` annotation, so a client can ask you before calling them. Annotations are hints only; the server still enforces permission levels and approvals.
+
+## Approving destructive research tools
+
+`apply_setup_config`, `delete_bt_reports`, `manage_strategy_file` (delete), `run_data_maintenance` (all actions), `start_deploy` and `stop_deploy` do not run on an MCP client's word:
+
+1. Call the tool without `confirm`. The reply carries `confirmation_required`, `confirm_id`, `confirm_url` (`/ai#confirm=<id>` on the `bot web` address), `expires_at_ms` and a `preview` built from the current target. Nothing changes.
+2. The user opens the link and approves or rejects. Only the Web UI can decide; no tool, API token or MCP connection can.
+3. Repeat the identical call, including `idempotency_key`, adding `confirm_id`.
+
+A confirmation expires after 5 minutes, works once, and is bound to the tool, its arguments and the state of the target: a changed target returns `conflict`. `confirm: true` is rejected. Under stdio (`bot mcp`) these tools return `forbidden` because no Web UI serves the approval; use `bot web`, or the Web UI and CLI directly. The process holds at most 50 confirmations, in memory.
+
+The `apply_setup_config` preview lists each setting that changes, with secrets masked.
+
+Script activation on a research server is different: the client confirms by echoing a fingerprint (`confirm_fingerprint`); no human is involved on a research node.
 
 ## Research workflow
 
