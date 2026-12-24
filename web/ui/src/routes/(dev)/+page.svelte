@@ -331,9 +331,6 @@
 		flex-basis: 100%;
 		font-size: 0.8125rem;
 		color: var(--bb-muted);
-		overflow: hidden;
-		text-overflow: ellipsis;
-		white-space: nowrap;
 	}
 	.bb-chain-links {
 		display: flex;

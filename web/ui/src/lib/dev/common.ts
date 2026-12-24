@@ -1,6 +1,6 @@
 import * as m from '$lib/paraglide/messages.js';
 import { alerts } from '$lib/stores/alerts';
-import { postApi } from '$lib/netio';
+import { getApi, postApi } from '$lib/netio';
 import { site } from '$lib/stores/site';
 import { get } from 'svelte/store';
 
@@ -158,6 +158,17 @@ export function showPairs(pairs: string) {
 	}
 }
 
+/** The head of the newest failed build's compiler output, or null when it cannot be read. */
+async function lastBuildError() {
+	const list = await getApi('/dev/tasks', { mode: 'build', status: 4 });
+	const id = list.code === 200 ? list.items?.[0]?.id : undefined;
+	if (!id) return null;
+	const task = await getApi('/dev/task', { id: String(id) });
+	const log = task.code === 200 ? String((task as { log?: string }).log ?? '').trim() : '';
+	if (!log) return null;
+	return { id: String(id), output: log.split('\n').slice(0, 8).join('\n') };
+}
+
 export async function clickCompile() {
 	const siteShot = get(site);
 	if (siteShot.building) {
@@ -172,7 +183,10 @@ export async function clickCompile() {
 	const res = await postApi('/dev/build', {});
 	if (res.code !== 200) {
 		console.error('build failed', res);
-		alerts.error(res.msg || 'build failed');
+		const failed = await lastBuildError();
+		// the compiler output names the file and line; keep it on screen until closed
+		if (failed) alerts.error(m.ux19_build_failed({ id: failed.id, output: failed.output }), 0);
+		else alerts.error(res.msg || 'build failed');
 		return false;
 	}
 	return true;

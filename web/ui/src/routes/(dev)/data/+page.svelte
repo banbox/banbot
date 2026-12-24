@@ -288,6 +288,8 @@
 	});
 </script>
 
+<svelte:head><title>{m.nav_market_data()} · Banbot</title></svelte:head>
+
 {#snippet skeleton(cols: number)}
 	{#each [...Array(6).keys()] as row (row)}
 		<tr>

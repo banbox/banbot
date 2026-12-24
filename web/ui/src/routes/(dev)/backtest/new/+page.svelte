@@ -394,6 +394,8 @@
 	}
 </script>
 
+<svelte:head><title>{m.run_backtest()} · Banbot</title></svelte:head>
+
 <Modal
 	title={m.duplicate_backtest()}
 	buttons={['backup_start', 'overwrite_start', 'cancel']}
@@ -517,6 +519,7 @@
 										? m.local_config_desc()
 										: m.global_config_desc()}</span
 							>
+							<span class="basis-full">{m.ux19_bt_fields()}</span>
 						</div>
 						<div class="flex flex-col gap-2 border-t border-base-300 px-4 py-2 text-[0.8125rem]">
 							<div class="flex flex-wrap gap-x-8 gap-y-2">
@@ -666,6 +669,9 @@
 											class="bb-muted"
 										>
 											{m.research_coverage_ok()}
+										</p>{/if}
+									{#if inspection.data_coverage?.some((row) => row.gaps?.length)}<p>
+											{m.ux19_gaps_auto()}
 										</p>{/if}
 									{#each inspection.data_coverage ?? [] as row (`${row.pair}:${row.timeframe}`)}
 										{#if row.gaps?.length}

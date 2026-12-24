@@ -1003,7 +1003,7 @@ ${m.holding()}: ${fmtDuration((td.exit_at - td.enter_at) / 1000)}`;
 	});
 	const rangeText = $derived(
 		bounds[0] > 0 && bounds[1] > bounds[0]
-			? `${fmtDateStr(bounds[0], 'YYYY-MM-DD', $displayTimezone)} – ${fmtDateStr(bounds[1], 'YYYY-MM-DD', $displayTimezone)}`
+			? `${fmtDateStr(bounds[0], 'YYYY-MM-DD', 'UTC')} – ${fmtDateStr(bounds[1], 'YYYY-MM-DD', 'UTC')} (UTC)`
 			: ''
 	);
 	const pairsText = $derived.by(() => {
@@ -1039,6 +1039,17 @@ ${m.holding()}: ${fmtDuration((td.exit_at - td.enter_at) / 1000)}`;
 		}[activeGroupTab] ?? []) as GroupData[]
 	);
 
+	function strategyCurrency(block: unknown) {
+		const currency = (block as { currency?: unknown } | null | undefined)?.currency;
+		return typeof currency === 'string' ? currency : '';
+	}
+
+	function exitTagHint(tag: string) {
+		if (tag === 'bot_stop') return m.ux19_exit_bot_stop();
+		if (tag === 'liquidation') return m.ux19_exit_liquidation();
+		return undefined;
+	}
+
 	// 组织次要统计信息的数据，返回最大3列的二维数组
 	function getInfoColumns() {
 		if (!detail || !task) return [];
@@ -1047,12 +1058,12 @@ ${m.holding()}: ${fmtDuration((td.exit_at - td.enter_at) / 1000)}`;
 				{ label: m.strategy(), value: task?.strats || '-' },
 				{ label: m.time_period(), value: task?.periods || '-' },
 				{
-					label: m.start_time(),
+					label: `${m.start_time()} (${$displayTimezone})`,
 					value: fmtDateStr(detail.startMS, undefined, $displayTimezone),
 					value_tip: $displayTimezone
 				},
 				{
-					label: m.end_time(),
+					label: `${m.end_time()} (${$displayTimezone})`,
 					value: fmtDateStr(detail.endMS, undefined, $displayTimezone),
 					value_tip: $displayTimezone
 				}
@@ -1106,6 +1117,8 @@ ${m.holding()}: ${fmtDuration((td.exit_at - td.enter_at) / 1000)}`;
 		}
 	}
 </script>
+
+<svelte:head><title>{m.bt_report()} #{id} · Banbot</title></svelte:head>
 
 {#snippet runInfoPanel(collapsed = false)}
 	{#if runInfo}
@@ -1283,7 +1296,11 @@ ${m.holding()}: ${fmtDuration((td.exit_at - td.enter_at) / 1000)}`;
 					</div>
 				{/if}
 				{#if researchTaskID(id) && lifecycle === 3}
-					<a class="btn btn-sm btn-primary" href={localizeHref(paperDeployHref(id))}>
+					<a
+						class="btn btn-sm btn-primary"
+						class:hidden={detail?.barNum === 0}
+						href={localizeHref(paperDeployHref(id))}
+					>
 						{m.research_paper_preview()}<Icon name="arrow-right" class="size-4" />
 					</a>
 				{/if}
@@ -1448,67 +1465,100 @@ ${m.holding()}: ${fmtDuration((td.exit_at - td.enter_at) / 1000)}`;
 						total_fee: detail.totFee
 					})}
 					{@const distortions = distortionWarnings(detail.distortionWarnings)}
+					{@const cur = strategyCurrency(detail.strategyEquity)}
+					{@const money = (value: number, digits = 2) =>
+						`${formatNumber(value, digits)}${cur ? ` ${cur}` : ''}`}
+					{#if detail.barNum === 0}
+						<Notice tone="error" title={m.ux19_no_bars_title()}>
+							<p>{m.ux19_no_bars_desc()}</p>
+							{#snippet actions()}
+								<a class="btn btn-xs" href={localizeHref('/data')}>{m.ux19_open_data()}</a>
+								<button class="btn btn-xs" onclick={() => setActiveTab('logs')}
+									>{m.ux19_open_logs()}</button
+								>
+							{/snippet}
+						</Notice>
+					{:else if detail.orderNum === 0}
+						<Notice tone="warn" title={m.ux19_no_orders_title()}>
+							<p>{m.ux19_no_orders_desc()}</p>
+						</Notice>
+					{/if}
 					{#if distortions.length}<DistortionWarnings warnings={distortions} />{/if}
 
-					<div class="bb-kpis kpi-grid">
-						<Kpi
-							label={m.profit_rate()}
-							value={detail.returnUnavailable ? '-' : formatPercent(detail.totProfitPct, 1)}
-							trend={detail.returnUnavailable ? undefined : detail.totProfitPct}
-							sub={detail.returnUnavailable
-								? m.return_unavailable_investment()
-								: `${m.tot_profit()} ${formatNumber(detail.totProfit, 2)}`}
-						/>
-						<Kpi
-							label={m.annualized_return()}
-							value={annual.status === 'ready' ? formatPercent(annual.pct, 1) : '-'}
-							trend={annual.status === 'ready' ? annual.pct : undefined}
-							sub={annual.status === 'ready'
-								? m.research_return_annual_obs({ days: annual.days })
-								: annual.status === 'unavailable'
-									? (annualReasons[annual.reason] ?? m.research_annual_reason_unknown)()
+					{#if detail.barNum !== 0}
+						<div class="bb-kpis kpi-grid">
+							<Kpi
+								label={m.profit_rate()}
+								hint={m.ux19_hint_profit_rate()}
+								value={detail.returnUnavailable ? '-' : formatPercent(detail.totProfitPct, 1)}
+								trend={detail.returnUnavailable ? undefined : detail.totProfitPct}
+								sub={detail.returnUnavailable
+									? m.return_unavailable_investment()
+									: `${m.tot_profit()} ${money(detail.totProfit)}`}
+							/>
+							<Kpi
+								label={m.annualized_return()}
+								hint={m.ux19_hint_annual()}
+								value={annual.status === 'ready' ? formatPercent(annual.pct, 1) : '-'}
+								trend={annual.status === 'ready' ? annual.pct : undefined}
+								sub={annual.status === 'ready'
+									? annual.days < 365
+										? m.ux19_annual_short({ days: annual.days })
+										: m.research_return_annual_obs({ days: annual.days })
+									: annual.status === 'unavailable'
+										? (annualReasons[annual.reason] ?? m.research_annual_reason_unknown)()
+										: undefined}
+							/>
+							<Kpi
+								label={m.steady_score()}
+								value={detail.steadyScore == null ? '--' : detail.steadyScore.toFixed(3)}
+								hint={m.steady_score_hint()}
+							/>
+							<Kpi
+								label={m.sharpe_sortino()}
+								hint={m.ux19_hint_sharpe()}
+								value={`${formatNumber(detail.sharpeRatio, 2)} / ${formatNumber(detail.sortinoRatio, 2)}`}
+							/>
+							<Kpi
+								label={m.max_drawdown()}
+								value={formatPercent(detail.showDrawDownPct)}
+								tone="danger"
+								hint={m.ux19_hint_drawdown()}
+								sub={money(detail.showDrawDownVal)}
+							/>
+							<Kpi
+								label={m.win_rate()}
+								hint={m.ux19_hint_win_rate()}
+								value={formatPercent(detail.winRatePct)}
+								sub={`${m.order_num()} ${detail.orderNum}`}
+							/>
+							<Kpi
+								label={m.tot_fee()}
+								value={money(detail.totFee)}
+								sub={detail.totProfit > 0
+									? m.ux19_fee_of_profit({
+											pct: formatPercent((detail.totFee / detail.totProfit) * 100)
+										})
 									: undefined}
-						/>
-						<Kpi
-							label={m.steady_score()}
-							value={detail.steadyScore == null ? '--' : detail.steadyScore.toFixed(3)}
-							hint={m.steady_score_hint()}
-						/>
-						<Kpi
-							label={m.sharpe_sortino()}
-							value={`${formatNumber(detail.sharpeRatio, 2)} / ${formatNumber(detail.sortinoRatio, 2)}`}
-						/>
-						<Kpi
-							label={m.max_drawdown()}
-							value={formatPercent(detail.showDrawDownPct)}
-							tone="danger"
-							sub={formatNumber(detail.showDrawDownVal)}
-						/>
-						<Kpi
-							label={m.win_rate()}
-							value={formatPercent(detail.winRatePct)}
-							sub={`${m.order_num()} ${detail.orderNum}`}
-						/>
-						<Kpi
-							label={m.tot_fee()}
-							value={formatNumber(detail.totFee)}
-							sub={detail.totProfit > 0
-								? formatPercent((detail.totFee / detail.totProfit) * 100)
-								: undefined}
-							hint={m.bt_fee_share_hint()}
-						/>
-						<Kpi
-							label={m.init_amount()}
-							value={formatNumber(task?.walletAmount || 0, 0)}
-							sub={[
-								leverageText(task?.leverage) && `${m.leverage()} ${leverageText(task?.leverage)}`,
-								task?.stakeAmount && `${m.stake_amt()} ${formatNumber(task.stakeAmount, 0)}`
-							]
-								.filter(Boolean)
-								.join(' · ') || undefined}
-						/>
-						<Kpi label={m.ulcer_index()} value={riskMetric(detail.ulcerIndex, '%')} />
-					</div>
+								hint={m.bt_fee_share_hint()}
+							/>
+							<Kpi
+								label={m.init_amount()}
+								value={money(task?.walletAmount || 0, 0)}
+								sub={[
+									leverageText(task?.leverage) && `${m.leverage()} ${leverageText(task?.leverage)}`,
+									task?.stakeAmount && `${m.stake_amt()} ${formatNumber(task.stakeAmount, 0)}`
+								]
+									.filter(Boolean)
+									.join(' · ') || undefined}
+							/>
+							<Kpi
+								label={m.ulcer_index()}
+								hint={m.ux19_hint_ulcer()}
+								value={riskMetric(detail.ulcerIndex, '%')}
+							/>
+						</div>
+					{/if}
 
 					{#if detail.fxUnavailable?.length}
 						<Notice tone="warn" compact>
@@ -1516,7 +1566,10 @@ ${m.holding()}: ${fmtDuration((td.exit_at - td.enter_at) / 1000)}`;
 						</Notice>
 					{/if}
 
-					<Panel title={m.bt_assets()}>
+					<Panel
+						title={cur ? `${m.bt_assets()} (${cur})` : m.bt_assets()}
+						class={detail.barNum === 0 ? 'hidden' : ''}
+					>
 						{#snippet actions()}
 							{#if equity.length >= 2 && bounds[1] > bounds[0]}
 								<form class="bb-toolbar" onsubmit={applyWindow}>
@@ -1901,7 +1954,14 @@ ${m.holding()}: ${fmtDuration((td.exit_at - td.enter_at) / 1000)}`;
 										<td class="whitespace-nowrap"
 											>{fmtDateStr(order.exit_at, undefined, $displayTimezone)}</td
 										>
-										<td><Trunc text={order.exit_tag} max="10rem" /></td>
+										<td title={exitTagHint(order.exit_tag)}
+											><Trunc
+												text={order.exit_tag}
+												max="10rem"
+											/>{#if exitTagHint(order.exit_tag)}<span class="sr-only"
+													>{exitTagHint(order.exit_tag)}</span
+												>{/if}</td
+										>
 										<td class="num">{fmtNumber(order.exit?.average || order.exit?.price || 0)}</td>
 										<td class="num">{fmtNumber(order.exit?.filled || order.exit?.amount || 0)}</td>
 										<td
@@ -2064,7 +2124,14 @@ ${m.holding()}: ${fmtDuration((td.exit_at - td.enter_at) / 1000)}`;
 											<td class="num"
 												>{fmtNumber(order.enter?.average || order.enter?.price || 0)}</td
 											>
-											<td><Trunc text={order.exit_tag} max="10rem" /></td>
+											<td title={exitTagHint(order.exit_tag)}
+												><Trunc
+													text={order.exit_tag}
+													max="10rem"
+												/>{#if exitTagHint(order.exit_tag)}<span class="sr-only"
+														>{exitTagHint(order.exit_tag)}</span
+													>{/if}</td
+											>
 											<td
 												class="num font-medium"
 												class:up={order.profit > 0}
@@ -2156,7 +2223,7 @@ ${m.holding()}: ${fmtDuration((td.exit_at - td.enter_at) / 1000)}`;
 						{/if}
 						{#if logs}
 							<pre
-								class="max-h-[70vh] overflow-auto whitespace-pre-wrap break-all bg-base-200 p-4 font-mono text-xs leading-relaxed">{formatLogTimes(
+								class="max-h-[70vh] overflow-auto whitespace-pre bg-base-200 p-4 font-mono text-xs leading-relaxed">{formatLogTimes(
 									logs,
 									$displayTimezone
 								)}</pre>

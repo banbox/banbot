@@ -121,6 +121,8 @@
 	};
 </script>
 
+<svelte:head><title>{m.lb_bots_title()} · Banbot</title></svelte:head>
+
 <div class="bb-page">
 	<PageHeader title={m.lb_bots_title()} description={m.lb_bots_desc_short()}>
 		{#snippet actions()}

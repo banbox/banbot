@@ -20,11 +20,11 @@ go build -o bot
 ./bot web --datadir /path/to/data
 ```
 
-The WebUI has four options at the top: [Strategy]/[Backtest]/[Data]/[Live Trading].
+The sidebar leads from [Strategy] through [Backtest] to the data pages and deployment.
 
-You can first write a strategy in [Strategy]. If you want your new or modified strategy to take effect, you need to click the [Compile] button (refresh icon) in the upper right corner.
+You can first write a strategy in [Strategy]. If you want your new or modified strategy to take effect, you need to click the [Compile] button (refresh icon) in the upper right corner. When a build fails, a message shows the first lines of the compiler output (file and line); the full output is in the Task center.
 
-Then, configure the parameters and run the backtest in [Backtest].
+Then, configure the parameters and run the backtest in [Backtest]. Set the period (`time_start`, `time_end`), symbols (`pairs`), strategy and timeframes (`run_policy`), starting capital (`wallet_amounts`) and amount per order (`stake_amount`). Missing candles are downloaded when the run starts (unless `bt_no_kline_download` is on).
 
 After the backtest is finished, you can go to the backtest report page to view the detailed backtest report.
 
@@ -32,6 +32,8 @@ Each backtest submitted in the WebUI runs in its own child process by default: a
 
 #### Drill into a report
 
+- The list shows the backtest range in UTC, as written in the configuration; times elsewhere use the display timezone. A completed run that filled no orders is marked **No orders**. A run that processed no candles has no result: the report says so and hides the figures.
+- Each headline figure has a short explanation behind its info icon. Profit is net of fees over the whole run; annualised return, Sharpe and Sortino are annualised, and an annualised figure from less than a year is labelled as an extrapolation.
 - Select a time window on the asset curve or enter start and end times. Run Logs, Orders, and Order Analysis use the same window. Logs match replay timestamps recognized in the message body. Clear the selection to see the full log.
 - Export metrics and group metrics from Overview, or export matching orders and cumulative fills from Orders. Each offers CSV and JSON. With `bt_record_signals` enabled, Order Analysis also exports recorded simulated fill events.
 - In Order Analysis, open **Additional time-series fields** to query local K-line columns or a registered custom source. Numeric values can be plotted, and the value table preserves NULL and field types.

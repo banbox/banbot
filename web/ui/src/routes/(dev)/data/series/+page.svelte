@@ -266,6 +266,8 @@
 	});
 </script>
 
+<svelte:head><title>{m.palette_series()} · Banbot</title></svelte:head>
+
 <div class="bb-page min-w-0">
 	<PageHeader title={m.palette_series()} description={m.dr_series_desc()}>
 		{#snippet actions()}

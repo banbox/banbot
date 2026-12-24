@@ -319,6 +319,8 @@
 		fmtSpan(seconds, { days: m.days(), hours: m.hours(), mins: m.mins() });
 </script>
 
+<svelte:head><title>{symbol?.symbol ?? m.details()} · Banbot</title></svelte:head>
+
 <div class="bb-page">
 	<PageHeader
 		title={symbol?.symbol ?? (id ? `#${id}` : m.details())}

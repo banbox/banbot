@@ -416,6 +416,11 @@
 														aria-label={m.task_report()}>{m.dev_task_report()}</a
 													>
 												{/if}
+												{#if task.status === 4}
+													<a class="btn btn-ghost btn-xs" href={taskHref(task.id)}
+														>{m.ux19_view_error()}</a
+													>
+												{/if}
 												{#if task.canCancel}
 													<button
 														type="button"

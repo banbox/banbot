@@ -348,6 +348,8 @@
 	}
 </script>
 
+<svelte:head><title>{m.bt_compare()} · Banbot</title></svelte:head>
+
 <div class="bb-page">
 	<PageHeader
 		title={m.bt_compare()}
@@ -453,6 +455,12 @@
 
 	{#if tasks.length}
 		{@const benchmarkBounds = timeWindow(tasks[0])}
+		{@const idle = tasks.filter((task) => task.status === 3 && task.metrics.orderNum === 0)}
+		{#if idle.length}
+			<Notice tone="warn" compact>
+				{m.ux19_compare_no_orders({ ids: idle.map((task) => `#${task.id}`).join(', ') })}
+			</Notice>
+		{/if}
 		<section class="bb-panel" aria-labelledby="backtest-returns">
 			<div class="bb-panel-head">
 				<h2 id="backtest-returns" class="bb-panel-title">{m.research_return()}</h2>

@@ -353,9 +353,15 @@
 	}
 </script>
 
+<svelte:head><title>{m.backtest()} · Banbot</title></svelte:head>
+
 {#snippet statusBadge(task: BtTask)}
 	{#if task.status === 3}
 		<span class="badge badge-sm badge-soft badge-success">{m.bt_completed()}</span>
+		{#if task.orderNum === 0}<span
+				class="badge badge-sm badge-soft badge-warning"
+				title={m.ux19_no_orders_title()}>{m.ux19_no_orders_badge()}</span
+			>{/if}
 	{:else if task.status === cancelled}
 		<span class="badge badge-sm badge-ghost">{m.bt_cancelled()}</span>
 	{:else if task.status === 6}
@@ -481,10 +487,10 @@
 			</div>
 		</td>
 		<td class="whitespace-nowrap">
-			{fmtDateStr(task.startAt, 'YYYY-MM-DD', $displayTimezone)} – {fmtDateStr(
+			{fmtDateStr(task.startAt, 'YYYY-MM-DD', 'UTC')} – {fmtDateStr(
 				task.stopAt,
 				'YYYY-MM-DD',
-				$displayTimezone
+				'UTC'
 			)}
 		</td>
 		<td
@@ -779,7 +785,7 @@
 						</th>
 						<th class="w-8 px-0!"></th>
 						<th>{m.strategy()}</th>
-						<th>{m.bt_col_range()}</th>
+						<th>{m.bt_col_range()} (UTC)</th>
 						<th class="max-sm:hidden">{m.status()}</th>
 						<th class="col-equity">{m.bt_equity()}</th>
 						{@render sortHead('profit', m.profit_rate(), 'max-sm:hidden')}
