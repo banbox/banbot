@@ -34,6 +34,7 @@ const dashPages: Page[] = [
 	['/dash/order', m.order],
 	['/dash/exec', m.exec_title, m.version],
 	['/dash/risk', m.exec_risk_title],
+	['/dash/advice', m.advice_title],
 	['/dash/kline', m.kline],
 	['/dash/series', m.data],
 	['/dash/perf', m.perf],

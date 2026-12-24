@@ -348,7 +348,12 @@ export const rejectCodes = [
 	'venue_account_restricted',
 	'venue_position_mode',
 	'venue_throttled',
-	'venue_unknown_outcome'
+	'venue_unknown_outcome',
+	'advice_direction',
+	'advice_stale',
+	'advice_scale_zero',
+	'advice_miss',
+	'advice_invalid'
 ] as const;
 
 /** Rejection counts sorted by count (descending), then code; invalid counts are dropped. */

@@ -38,6 +38,8 @@
 
 	import type { UnifiedBacktestReport } from '$lib/dev/types';
 	import UnifiedReport from '$lib/results/UnifiedReport.svelte';
+	import AdviceBlock from '$lib/results/AdviceBlock.svelte';
+	import { adviceWarnings, readAdviceRun, type AdviceRun } from '$lib/results/advice-report';
 	import { readUnifiedReport, riskMetric } from '$lib/results/report';
 	import {
 		backtestSignals,
@@ -118,6 +120,7 @@
 	}>();
 	let resultSource = $state('');
 	let runCard = $state.raw<RunCard | null>(null);
+	let adviceRun = $state.raw<AdviceRun | null>(null);
 	let benchmark = $state<Benchmark | null>(null);
 	let windowStart = $state('');
 	let windowEnd = $state('');
@@ -328,6 +331,7 @@
 		task = rsp.task;
 		runInfo = rsp.research;
 		runCard = readRunCard(rsp.run_card);
+		adviceRun = readAdviceRun(rsp.advice);
 		resultSource =
 			rsp.result_source === 'run.json' || rsp.result_source === 'detail.json'
 				? rsp.result_source
@@ -1589,6 +1593,10 @@ ${m.holding()}: ${fmtDuration((td.exit_at - td.enter_at) / 1000)}`;
 					</Panel>
 
 					{#if runCard}<RunCardPanel card={runCard} />{/if}
+
+					{#if adviceRun || adviceWarnings(detail?.distortionWarnings).length}
+						<AdviceBlock run={adviceRun} warnings={adviceWarnings(detail?.distortionWarnings)} />
+					{/if}
 
 					{@render runInfoPanel(true)}
 

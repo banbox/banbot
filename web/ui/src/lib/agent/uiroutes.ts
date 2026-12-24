@@ -17,6 +17,7 @@ export const RESEARCH_ROUTES: Record<string, { path: string; id?: 'required' }> 
 };
 
 export const LIVE_ROUTES: Record<string, { path: string; id?: 'optional'; numeric?: boolean }> = {
+	advice: { path: '/dash/advice' },
 	order: { path: '/dash/order', id: 'optional', numeric: true },
 	approvals: { path: '/dash/approvals', id: 'optional' },
 	script: { path: '/dash/script' },

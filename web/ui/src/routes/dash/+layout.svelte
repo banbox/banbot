@@ -124,6 +124,7 @@
 			items: [
 				{ href: localizeHref('/dash/exec'), label: m.exec_title(), icon: 'bolt' },
 				{ href: localizeHref('/dash/risk'), label: m.exec_risk_title(), icon: 'alert' },
+				{ href: localizeHref('/dash/advice'), label: m.advice_title(), icon: 'academic' },
 				{
 					href: localizeHref('/dash/approvals'),
 					label: m.approvals_title(),

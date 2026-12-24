@@ -216,6 +216,9 @@ func (s *Service) Detail(ctx context.Context, id int64, research bool) (map[stri
 	if card := LoadRunCard(btPath); card != nil {
 		result["run_card"] = card
 	}
+	if advice := LoadAdviceReport(btPath); advice != nil {
+		result["advice"] = advice
+	}
 	if research {
 		result["research"] = s.RunInfo(task)
 		result["result_source"] = source

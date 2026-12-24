@@ -45,4 +45,6 @@ var uiOnlyRejectCodes = []string{
 	"venue_refused", "venue_insufficient_funds", "venue_insufficient_margin", "venue_risk_limit", "venue_precision",
 	"venue_reduce_only", "venue_would_trigger", "venue_not_tradable", "venue_account_restricted", "venue_position_mode",
 	"venue_throttled", "venue_unknown_outcome",
+	// reported by the advice gate of strat, not by the Hub
+	"advice_direction", "advice_stale", "advice_scale_zero", "advice_miss", "advice_invalid",
 }

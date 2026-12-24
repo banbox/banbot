@@ -29,6 +29,7 @@ export interface BackTestPlots {
 }
 
 export interface BacktestDetail {
+	distortionWarnings?: unknown;
 	pairGrps: GroupItem[];
 	dateGrps: GroupItem[];
 	profitGrps: GroupItem[];

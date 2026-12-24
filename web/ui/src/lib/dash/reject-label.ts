@@ -46,7 +46,12 @@ const labels: Record<(typeof rejectCodes)[number], () => string> = {
 	venue_account_restricted: m.mm_reject_venue_account_restricted,
 	venue_position_mode: m.mm_reject_venue_position_mode,
 	venue_throttled: m.mm_reject_venue_throttled,
-	venue_unknown_outcome: m.mm_reject_venue_unknown_outcome
+	venue_unknown_outcome: m.mm_reject_venue_unknown_outcome,
+	advice_direction: m.advice_reject_direction,
+	advice_stale: m.advice_reject_stale,
+	advice_scale_zero: m.advice_reject_scale_zero,
+	advice_miss: m.advice_reject_miss,
+	advice_invalid: m.advice_reject_invalid
 };
 
 /** The translated label of a typed rejection code; an unknown code is shown as it is. */

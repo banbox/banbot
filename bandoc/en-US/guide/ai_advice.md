@@ -78,6 +78,18 @@ ai_advice:
 
 3. Follow it in `/advice/status`, `/advice/decisions` and `/advice/score` of the dashboard API or the matching MCP tools, see [Dashboard API](./dashboard_api.md#ai-advice). What `/advice/export` downloads can be replayed in a backtest.
 
+### Read the Dashboard Page {#dashboard}
+
+**AI decisions** in the live dashboard (`/dash/advice`) shows the same data for the selected account.
+
+- **Status**: mode, posture source, the posture of each strategy and instrument with the time it has left, today's calls, tokens and cost (the limits are shared by every bot that uses the data directory), the reason the model is not asked, skipped ticks, failures and clock lead. In `shadow` mode a label says that nothing is enforced. When advice is not enabled, the page shows the configuration to start with.
+- **Decisions**: newest first, with what each did (shadow ones are "not enforced"), latency and cost; filter by kind, instrument or status and open one for its frozen input, raw answer and validation result. The effect is the strongest recorded on any entry; per-entry counts are in the scoring.
+- **Scoring**: per model and prompt version, the profit difference made by the restrictions first, then hit rate and Brier score, only from 30 judged samples. Enforced decisions are shown apart from "if enforced" ones, which are hypothetical. It describes past paper decisions and is no evidence of future benefit.
+- **Push a posture**: only for account administrators, on a `shadow` or `paper` bot with `posture.source: push`. A newer push replaces the previous one, also when it allows more.
+- **Export JSONL**: the recording a backtest replays.
+
+Everything a model wrote is shown as plain text.
+
 The model is asked once at start and then every `every`, once per strategy, waiting at most 2 minutes for an answer. An answer applies from the moment it arrives until `ttl` has passed; a failed question leaves the posture before it as it is. When a strategy is left without a valid posture, it is asked about again after 30 seconds, then 2 and 8 minutes. When `ttl` equals `every`, the time the answer takes leaves a short gap between two postures, in which `paper` refuses entries.
 
 **What the model sees**: instrument symbols and timeframes; returns, volatility, position in the range and the relative change of the other numeric columns over the last 48 closed bars; the share of rising instruments; side, exposure relative to equity and profit ratio of open positions; equity relative to its peak; the sides the strategy may open. **Amounts are not sent by default**; `share_account_data: true` adds equity, available funds and position cost. Keys, account names, strategy names, strategy source and news are not sent, and neither are the reasons the model gave earlier. The data goes to the model provider you configure.
@@ -135,6 +147,8 @@ The result directory has one more file, `advice.json`:
 | `latency_ms` | distribution of the recorded time from question to answer |
 
 The answer time is only reported; it is not added to any fill.
+
+The backtest report page shows this file as **AI participation**, together with the `ADVICE_*` warnings. To see what the decisions changed, run the range with `mode: off` too and compare the two runs in the backtest history.
 
 ## Read the Posture in a Strategy
 

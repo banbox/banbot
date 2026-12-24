@@ -151,7 +151,7 @@ func uiRouteRule(live bool, route string) (string, bool) {
 		switch route {
 		case "order", "approvals":
 			return "optional", true
-		case "script", "setting":
+		case "advice", "script", "setting":
 			return "", true
 		}
 		return "", false
