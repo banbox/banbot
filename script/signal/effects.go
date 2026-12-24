@@ -275,6 +275,10 @@ func (v *evaluation) intent(in script.Intent) {
 	}
 	cost, release := 0.0, func() {}
 	if in.Action == script.ActionEnter {
+		if v.spec.ExitsOnly {
+			v.refuse(in, "the new version was rejected: the previous one only closes and protects")
+			return
+		}
 		// checked per entry: an earlier one of this call has already fired
 		if held := v.rl.held(v.spec.Act.Limits, in.Symbol, v.now); held != "" {
 			v.refuse(in, held)

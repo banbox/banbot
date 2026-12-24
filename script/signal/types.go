@@ -76,6 +76,8 @@ type Spec struct {
 	Meta script.Meta
 	Prog Caller
 	Act  Activation
+	// ExitsOnly runs the script without letting it open (a rule whose newer version was rejected).
+	ExitsOnly bool
 }
 
 // SpecFromProgram builds a Spec from a compiled program.

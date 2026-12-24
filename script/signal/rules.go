@@ -65,6 +65,9 @@ const (
 	EventWouldSetStop = "would_set_stop"
 	EventAutoDisabled = "auto_disabled"
 	EventState        = "state"
+	// EventProtectionLost says a trading rule stopped doing what it did: detail.reason is auto_disabled, removed or
+	// version_rejected; detail.exits_only says the previous version still closes and protects.
+	EventProtectionLost = "protection_lost"
 )
 
 // Event is one firing, intent result or state change of a rule.

@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -33,6 +34,8 @@ type hostState struct {
 	Killed   bool              `json:"killed,omitempty"`
 	KilledBy string            `json:"killed_by,omitempty"`
 	Disabled map[string]string `json:"disabled,omitempty"` // rule id -> auto-disabled hash
+	// Fallback keeps, for a rule whose new version was rejected, the version that goes on closing and protecting.
+	Fallback map[string]RuleSpec `json:"fallback,omitempty"`
 }
 
 // RuleHost is safe for concurrent use.
@@ -114,7 +117,7 @@ func OpenRuleHost(account, dir string, base Options) (*RuleHost, error) {
 	}
 	h.sync.Lock()
 	defer h.sync.Unlock()
-	h.apply(h.st.Desired)
+	h.apply(h.st.Desired, nil)
 	h.restarted = false
 	return h, nil
 }
@@ -148,17 +151,82 @@ func (h *RuleHost) Sync(set DesiredSet) (RulesState, error) {
 		h.st.Killed, h.st.KilledBy = false, ""
 	}
 	set.Resume = false
+	previous := h.st.Desired.Rules
 	h.st.Desired = set
 	h.mu.Unlock()
 	if err := h.save(); err != nil {
 		return RulesState{}, err
 	}
 	h.runner.setAccountLimits(accountLimits(set.AccountLimits))
-	h.apply(set)
+	h.apply(set, previous)
+	if err := h.save(); err != nil {
+		return RulesState{}, err
+	}
 	return h.State(), nil
 }
 
-func (h *RuleHost) apply(set DesiredSet) {
+// start runs one rule; exitsOnly keeps it from opening.
+func (h *RuleHost) start(rule RuleSpec, exitsOnly bool) error {
+	spec, err := CompileRule(h.account, rule)
+	if err == nil {
+		err = h.checkRule(spec)
+	}
+	if err != nil {
+		return err
+	}
+	spec.ExitsOnly = exitsOnly
+	return h.runner.Apply(spec)
+}
+
+// protects reports whether a running spec could act on the account's positions.
+func protects(spec *Spec) bool { return spec.Act.HasCap(script.CapTrade) && !spec.Act.DryRun }
+
+// lost records, and tells the owner at once, that a trading rule no longer does what it did.
+func (h *RuleHost) lost(spec *Spec, reason, text string, exitsOnly bool) {
+	level := "error"
+	if reason == "removed" {
+		level = "warn"
+	}
+	h.runner.record(spec, Event{Kind: EventProtectionLost, Level: level, Message: text,
+		Detail: map[string]any{"reason": reason, "exits_only": exitsOnly}})
+	h.runner.deliver(Message{Account: spec.Act.Account, Script: spec.ID, Hash: spec.Hash, Version: spec.Meta.Version,
+		Level: level, Text: text, TimeMS: h.clock()})
+}
+
+// keepProtecting goes on running the previous version of a rule whose new version cannot run, without entries.
+func (h *RuleHost) keepProtecting(rule RuleSpec, previous []RuleSpec, cause error) bool {
+	h.mu.Lock()
+	old, have := h.st.Fallback[rule.ID]
+	h.mu.Unlock()
+	if !have {
+		for _, p := range previous {
+			if p.ID == rule.ID && p.Hash != rule.Hash {
+				old, have = p, true
+			}
+		}
+	}
+	running, _ := h.runner.running(rule.ID)
+	if !have || h.start(old, true) != nil {
+		if running != nil && protects(running) {
+			h.lost(running, "version_rejected", "the new version cannot run and nothing protects the rule's positions: "+cause.Error(), false)
+		}
+		return false
+	}
+	spec, _ := h.runner.running(rule.ID)
+	h.mu.Lock()
+	if h.st.Fallback == nil {
+		h.st.Fallback = map[string]RuleSpec{}
+	}
+	_, told := h.st.Fallback[rule.ID]
+	h.st.Fallback[rule.ID] = old
+	h.mu.Unlock()
+	if spec != nil && protects(spec) && !told {
+		h.lost(spec, "version_rejected", "the new version was rejected, the previous one only closes and protects now: "+cause.Error(), true)
+	}
+	return true
+}
+
+func (h *RuleHost) apply(set DesiredSet, previous []RuleSpec) {
 	errs, keep, seen := map[string]string{}, map[string]bool{}, map[string]bool{}
 	for _, rule := range set.Rules {
 		if seen[rule.ID] {
@@ -178,25 +246,29 @@ func (h *RuleHost) apply(set DesiredSet) {
 			errs[rule.ID] = autoDisabledText
 			continue
 		}
-		spec, err := CompileRule(h.account, rule)
-		if err == nil {
-			err = h.checkRule(spec)
-		}
-		if err == nil {
-			err = h.runner.Apply(spec)
-		}
-		if err != nil {
+		if err := h.start(rule, false); err != nil {
 			errs[rule.ID] = err.Error()
+			if h.keepProtecting(rule, previous, err) {
+				errs[rule.ID] = "new version rejected, the previous one still closes and protects: " + err.Error()
+				keep[rule.ID] = true
+			}
 			continue
 		}
+		h.mu.Lock()
+		delete(h.st.Fallback, rule.ID)
+		h.mu.Unlock()
 		keep[rule.ID] = true
 	}
 	for _, st := range h.runner.Status() {
 		if !keep[st.ID] {
+			if spec, ok := h.runner.running(st.ID); ok && !seen[st.ID] && protects(spec) {
+				h.lost(spec, "removed", "the rule was removed: it no longer closes or protects its positions", false)
+			}
 			h.runner.Remove(st.ID)
 		}
 	}
 	h.mu.Lock()
+	maps.DeleteFunc(h.st.Fallback, func(id string, _ RuleSpec) bool { return !seen[id] })
 	h.errs = errs
 	h.mu.Unlock()
 }
@@ -352,6 +424,9 @@ func (h *RuleHost) ReportFailure(id, hash string, cause error) bool {
 	if _, err := h.journal.Append(Event{TS: h.clock(), Rule: id, Version: spec.Version, Hash: hash, Account: h.account,
 		Kind: EventAutoDisabled, Level: "error", Message: autoDisabledText + ": " + cause.Error()}); err != nil {
 		log.Error("script rules: append event fail", zap.String("rule", id), zap.Error(err))
+	}
+	if running, ok := h.runner.running(id); ok && protects(running) {
+		h.lost(running, "auto_disabled", "the rule was auto-disabled and no longer closes or protects its positions: "+cause.Error(), false)
 	}
 	// Remove waits for the worker this is called from
 	h.runner.spawn(func() { h.runner.Remove(id) })

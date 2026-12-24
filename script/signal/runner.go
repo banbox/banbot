@@ -432,6 +432,16 @@ func Validate(spec Spec) error {
 	return err
 }
 
+// running is the spec of a script the runner runs.
+func (r *Runner) running(id string) (*Spec, bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if e := r.entries[id]; e != nil {
+		return e.spec.Load(), true
+	}
+	return nil, false
+}
+
 // Apply adds or hot-updates one script without restarting anything. A running
 // call keeps the version it started with; the next trigger uses the new one.
 func (r *Runner) Apply(spec Spec) error {

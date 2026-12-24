@@ -21,6 +21,7 @@ const (
 	maxReplayEvents      = 1000
 	maxReplayErrors      = 20
 	maxReplayBars        = 20000
+	maxReplayTimeFrames  = 5
 	replayTimeout        = 30 * time.Second
 	replayOrderID        = 1
 )
@@ -130,6 +131,9 @@ func Replay(ctx context.Context, in ReplayInput) (*ReplayResult, error) {
 	tfs, pairs, err := resolveTriggers(spec)
 	if err != nil {
 		return nil, err
+	}
+	if len(pairs) > maxRuleSymbols || len(tfs) > maxReplayTimeFrames {
+		return nil, fmt.Errorf("scriptsignal: replay covers at most %d symbols and %d timeframes", maxRuleSymbols, maxReplayTimeFrames)
 	}
 	ctx, cancel := context.WithTimeout(ctx, replayTimeout)
 	defer cancel()

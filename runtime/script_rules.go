@@ -3,8 +3,10 @@ package runtime
 import (
 	"cmp"
 	"context"
+	"errors"
 	"path/filepath"
 	"regexp"
+	"sync/atomic"
 
 	"github.com/banbox/banbot/biz/control"
 	"github.com/banbox/banbot/orm/ormo"
@@ -21,6 +23,8 @@ type ruleRunner struct {
 	account string
 	parts   scriptSignalParts
 	unbind  func()
+	// replaying holds the one replay a trading robot runs at a time.
+	replaying atomic.Bool
 }
 
 var unsafeDirName = regexp.MustCompile(`[^A-Za-z0-9._-]`)
@@ -93,6 +97,10 @@ func (r *ruleRunner) Account() string { return r.account }
 
 // Replay evaluates a rule, running or not, over recorded history without any effect.
 func (r *ruleRunner) Replay(ctx context.Context, req scriptsignal.ReplayRequest) (*scriptsignal.ReplayResult, error) {
+	if !r.replaying.CompareAndSwap(false, true) {
+		return nil, errors.New("another replay is running on this robot; try again when it has finished")
+	}
+	defer r.replaying.Store(false)
 	spec, err := scriptsignal.CompileRule(r.account, req.Rule)
 	if err != nil {
 		return nil, err
