@@ -8,6 +8,7 @@ import (
 	"io"
 	"math"
 	"strconv"
+	"strings"
 	"unicode"
 	"unicode/utf8"
 )
@@ -20,7 +21,7 @@ type Answer struct {
 	Ratio      *float64 `json:"ratio,omitempty"`
 	StopPrice  *float64 `json:"stop_price,omitempty"`
 	Confidence float64  `json:"confidence"` // [0,1]
-	Reason     string   `json:"reason"`     // at most 300 characters of plain text, untrusted
+	Reason     string   `json:"reason"`     // one line of at most 300 characters, untrusted
 }
 
 // Bounds are the limits code sets for one decision. The model can only stay inside them.
@@ -29,9 +30,11 @@ type Bounds struct {
 	// direction the model may pick; "" allows both.
 	Side     string  `json:"side,omitempty"`
 	RefPrice float64 `json:"ref_price,omitempty"` // current price
-	// HasStop says that a stop exists, at StopPrice. Reviews require HasStop and a positive StopPrice to be
-	// set together: one without the other is an input error.
+	// Reviews set exactly one of HasStop, with the existing stop in StopPrice on the losing side of RefPrice,
+	// and NoStop, with StopPrice 0. Setting neither or both is an input error, as is setting any of the three
+	// for an entry proposal.
 	HasStop   bool    `json:"has_stop"`
+	NoStop    bool    `json:"no_stop"`
 	StopPrice float64 `json:"stop_price,omitempty"`
 	// MinStopDist and MaxStopDist bound the distance of a proposed stop from RefPrice as a fraction of
 	// RefPrice, 0 < min <= max < 1. Only entry proposals use them, and reject every proposal without them.
@@ -172,13 +175,24 @@ func Validate(kind Kind, raw []byte, b Bounds) (Answer, Verdict, error) {
 	return a, v, nil
 }
 
-// checkStopInput rejects review bounds that do not say consistently whether there is a stop.
+// checkStopInput rejects bounds that do not say unambiguously whether there is a stop.
 func checkStopInput(kind Kind, b Bounds) error {
-	if kind != KindEntry && kind != KindExit {
-		return nil
-	}
-	if b.HasStop && !(finite(b.StopPrice) && b.StopPrice > 0) || !b.HasStop && b.StopPrice != 0 {
-		return errors.New("bounds: has_stop and stop_price disagree")
+	switch kind {
+	case KindEntry, KindExit:
+		switch {
+		case b.HasStop == b.NoStop:
+			return errors.New("bounds: exactly one of has_stop and no_stop is required")
+		case b.NoStop && b.StopPrice != 0:
+			return errors.New("bounds: no_stop comes with a stop_price")
+		case b.HasStop:
+			if err := stopBehindPrice(b.Side, b.RefPrice, b.StopPrice); err != nil {
+				return fmt.Errorf("bounds: existing stop: %w", err)
+			}
+		}
+	case KindPropose:
+		if b.HasStop || b.NoStop || b.StopPrice != 0 {
+			return errors.New("bounds: a proposal has no existing stop")
+		}
 	}
 	return nil
 }
@@ -234,6 +248,7 @@ func decodeAnswer(raw []byte) (a Answer, err error) {
 			return a, fmt.Errorf("field %s has the wrong type", name)
 		}
 	}
+	a.Reason = flattenLayout(a.Reason)
 	switch {
 	case !hasConfidence || a.Confidence < 0 || a.Confidence > 1:
 		return a, errors.New("confidence must be in [0,1]")
@@ -285,6 +300,23 @@ func finiteNumber(val any) (float64, bool) {
 }
 
 func finite(f float64) bool { return !math.IsNaN(f) && !math.IsInf(f, 0) }
+
+// flattenLayout turns every run of line breaks and tabs into one space.
+func flattenLayout(s string) string {
+	var b strings.Builder
+	inRun := false
+	for _, r := range s {
+		layout := r == '\n' || r == '\r' || r == '\t'
+		switch {
+		case !layout:
+			b.WriteRune(r)
+		case !inRun:
+			b.WriteByte(' ')
+		}
+		inRun = layout
+	}
+	return b.String()
+}
 
 func plainText(s string) bool {
 	if utf8.RuneCountInString(s) > maxReasonRunes {
@@ -400,7 +432,7 @@ func tighterStop(b Bounds, stop float64, strict bool) error {
 	if err := stopBehindPrice(b.Side, b.RefPrice, stop); err != nil {
 		return err
 	}
-	if !b.HasStop {
+	if b.NoStop {
 		return nil
 	}
 	farther := stop < b.StopPrice

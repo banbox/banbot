@@ -195,7 +195,7 @@ func TestUnrecordedDecisionIsNotUsed(t *testing.T) {
 	overflow := `INSERT INTO decisions SELECT 'o'||x, schema_version, kind, policy, account, instrument, timeframe, bar_end_ms,
  tag, side, seq, key, mode, prompt_id, prompt_version, system_hash, input_json, market_hash, account_hash, response_text,
  response_truncated, model_entry, model, in_tokens, out_tokens, usage_known, cost_usd, asked_ms, answered_ms, latency_ms,
- visible_at_ms, expires_at_ms, status, error, verdict_json, effect, order_id, source_ref, charge_calls,
+ visible_at_ms, expires_at_ms, status, error, verdict_json, reason, effect, order_id, source_ref, charge_calls,
  9223372036854775807, charge_usd FROM decisions, (SELECT 1 x UNION SELECT 2)`
 	for name, sabotage := range map[string]string{
 		"begin":  `CREATE TRIGGER t BEFORE INSERT ON decisions BEGIN SELECT RAISE(ABORT,'disk full'); END`,

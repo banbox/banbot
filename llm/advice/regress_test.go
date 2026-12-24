@@ -451,14 +451,12 @@ func TestMarkIsGuarded(t *testing.T) {
 func TestSmallRules(t *testing.T) {
 	for name, raw := range map[string]string{
 		"unknown null": `{"action":"skip","confidence":1,"reason":"","leverage":null}`,
-		"newline":      `{"action":"skip","confidence":1,"reason":"a\nERROR forged"}`,
-		"tab":          `{"action":"skip","confidence":1,"reason":"a\tb"}`,
 		"line sep":     `{"action":"skip","confidence":1,"reason":"a\u2028b"}`,
 		"paragraph":    `{"action":"skip","confidence":1,"reason":"a\u2029b"}`,
 		"zero width":   `{"action":"skip","confidence":1,"reason":"a\u200bb"}`,
 		"tag char":     `{"action":"skip","confidence":1,"reason":"a\udb40\udc41b"}`,
 	} {
-		if _, _, err := Validate(KindEntry, []byte(raw), Bounds{}); err == nil {
+		if _, _, err := Validate(KindEntry, []byte(raw), Bounds{NoStop: true}); err == nil {
 			t.Error("accepted", name)
 		}
 	}
@@ -510,7 +508,7 @@ func TestVerdictAccessors(t *testing.T) {
 		}
 		return out
 	}
-	long := Bounds{Side: SideLong, RefPrice: 100}
+	long := Bounds{Side: SideLong, RefPrice: 100, NoStop: true}
 	for want, v := range map[string]Verdict{
 		"- - - - ":    {},
 		"0.5 - - - ":  read(KindEntry, `"action":"reduce","ratio":0.5`, long),

@@ -134,6 +134,7 @@ type Record struct {
 	Status            Status   `json:"status"`
 	Error             string   `json:"error"`
 	Verdict           Verdict  `json:"verdict_json"`
+	Reason            string   `json:"reason"` // normalised reason of an ok answer, untrusted; show this one
 	Effect            Effect   `json:"effect"`
 	OrderID           string   `json:"order_id"`
 	SourceRef         string   `json:"source_ref"` // origin of a pushed posture

@@ -53,7 +53,7 @@ CREATE TABLE IF NOT EXISTS decisions (
  in_tokens INTEGER, out_tokens INTEGER, usage_known INTEGER NOT NULL, cost_usd REAL,
  asked_ms INTEGER NOT NULL, answered_ms INTEGER NOT NULL, latency_ms INTEGER NOT NULL,
  visible_at_ms INTEGER NOT NULL, expires_at_ms INTEGER NOT NULL, status TEXT NOT NULL, error TEXT NOT NULL,
- verdict_json TEXT NOT NULL, effect TEXT NOT NULL, order_id TEXT NOT NULL, source_ref TEXT NOT NULL,
+ verdict_json TEXT NOT NULL, reason TEXT NOT NULL, effect TEXT NOT NULL, order_id TEXT NOT NULL, source_ref TEXT NOT NULL,
  charge_calls INTEGER NOT NULL, charge_tokens INTEGER NOT NULL, charge_usd REAL NOT NULL
 );
 CREATE INDEX IF NOT EXISTS decisions_asked ON decisions(asked_ms, id);
@@ -78,7 +78,7 @@ func columns(r *Record) []column {
 		{"in_tokens", &r.InTokens}, {"out_tokens", &r.OutTokens}, {"usage_known", &r.UsageKnown},
 		{"cost_usd", &r.CostUSD}, {"asked_ms", &r.AskedMS}, {"answered_ms", &r.AnsweredMS},
 		{"latency_ms", &r.LatencyMS}, {"visible_at_ms", &r.VisibleAtMS}, {"expires_at_ms", &r.ExpiresAtMS},
-		{"status", &r.Status}, {"error", &r.Error}, {"verdict_json", jsonColumn{&r.Verdict}},
+		{"status", &r.Status}, {"error", &r.Error}, {"verdict_json", jsonColumn{&r.Verdict}}, {"reason", &r.Reason},
 		{"effect", &r.Effect}, {"order_id", &r.OrderID}, {"source_ref", &r.SourceRef},
 		{"charge_calls", &r.Charge.Calls}, {"charge_tokens", &r.Charge.Tokens}, {"charge_usd", &r.Charge.USD},
 	}

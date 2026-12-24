@@ -94,7 +94,7 @@ func readExport(r io.Reader) ([]Record, error) {
 // verify replaces the stored verdict by what the stored answer supports.
 func verify(rec *Record) error {
 	if rec.Status != StatusOK {
-		rec.Verdict = Verdict{}
+		rec.Verdict, rec.Reason = Verdict{}, ""
 		return nil
 	}
 	if rec.AskedMS <= 0 || rec.VisibleAtMS < rec.AskedMS || rec.ExpiresAtMS <= rec.VisibleAtMS {
@@ -108,8 +108,8 @@ func verify(rec *Record) error {
 		}
 		bounds = msg.Bounds
 	}
-	_, v, err := rec.Apply(bounds)
-	rec.Verdict = v
+	a, v, err := rec.Apply(bounds)
+	rec.Verdict, rec.Reason = v, a.Reason
 	return err
 }
 

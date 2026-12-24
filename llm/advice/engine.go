@@ -207,7 +207,7 @@ func (e *Engine) Ask(ctx context.Context, pt Point, p Prompt, s Snapshot, b Boun
 	case usageErr != nil:
 		status, err = StatusError, usageErr
 	default:
-		status, v, err = judge(rec.Kind, reply, b)
+		status, v, rec.Reason, err = judge(rec.Kind, reply, b)
 	}
 	rec.Status, rec.Verdict = status, v
 	if err != nil {
@@ -304,6 +304,9 @@ func checkInput(pt Point, p Prompt, b Bounds) error {
 		}
 		return checkStopInput(pt.Kind, b)
 	case KindPropose:
+		if err := checkStopInput(pt.Kind, b); err != nil {
+			return err
+		}
 		if b.Side != "" && !side(b.Side) || pt.Side != "" && pt.Side != b.Side || !(finite(b.RefPrice) && b.RefPrice > 0) {
 			return errors.New("bounds of a proposal need a price and a side that matches the point")
 		}
@@ -465,20 +468,20 @@ func (e *Engine) account(rec *Record, r Reply) (err error) {
 	return err
 }
 
-// judge turns a delivered reply into a status and verdict.
-func judge(kind Kind, r Reply, b Bounds) (Status, Verdict, error) {
+// judge turns a delivered reply into a status, verdict and reason.
+func judge(kind Kind, r Reply, b Bounds) (Status, Verdict, string, error) {
 	switch r.StopReason {
 	case "stop":
 	case "refusal":
-		return StatusRefused, Verdict{}, errors.New("the model refused")
+		return StatusRefused, Verdict{}, "", errors.New("the model refused")
 	default:
-		return StatusInvalid, Verdict{}, fmt.Errorf("incomplete answer, stop reason %q", r.StopReason)
+		return StatusInvalid, Verdict{}, "", fmt.Errorf("incomplete answer, stop reason %q", r.StopReason)
 	}
-	_, v, err := Validate(kind, []byte(r.Text), b)
+	a, v, err := Validate(kind, []byte(r.Text), b)
 	if err != nil {
-		return StatusInvalid, Verdict{}, err
+		return StatusInvalid, Verdict{}, "", err
 	}
-	return StatusOK, v, nil
+	return StatusOK, v, a.Reason, nil
 }
 
 // PushedPosture is a posture computed outside the engine.
@@ -521,13 +524,13 @@ func (e *Engine) Push(ctx context.Context, p PushedPosture) (Record, Verdict, er
 	if err := e.o.Store.Begin(ctx, rec); err != nil {
 		return Record{}, Verdict{}, fmt.Errorf("advice: store pushed posture: %w", err)
 	}
-	_, v, invalid := Validate(KindPosture, p.Answer, Bounds{})
+	a, v, invalid := Validate(KindPosture, p.Answer, Bounds{})
 	if invalid == nil {
 		invalid = usageErr
 	}
-	rec.Status, rec.Verdict = StatusOK, v
+	rec.Status, rec.Verdict, rec.Reason = StatusOK, v, a.Reason
 	if invalid != nil {
-		rec.Status, rec.Verdict, rec.Error = StatusInvalid, Verdict{}, e.redact(invalid.Error())
+		rec.Status, rec.Verdict, rec.Reason, rec.Error = StatusInvalid, Verdict{}, "", e.redact(invalid.Error())
 		v = Verdict{}
 	}
 	rec.AnsweredMS = e.nowMS()
