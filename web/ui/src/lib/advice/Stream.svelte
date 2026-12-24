@@ -6,6 +6,7 @@
 	import { fmtTime } from '$lib/dateutil';
 	import { displayTimezone } from '$lib/stores/timezone';
 	import Text from './Text.svelte';
+	import Failure from './Failure.svelte';
 	import { getDecision, listDecisions } from './api';
 	import { effectOf, KINDS, STATUSES, type Decision } from './logic';
 	import { actionLabel, effectLabel, kindLabel, statusLabel, usd } from './labels';
@@ -203,7 +204,7 @@
 						{#if d.reason || d.error}
 							<div class="px-3 pb-2 pl-12">
 								{#if d.reason}<Text text={d.reason} />{/if}
-								{#if d.error}<div class="text-error"><Text text={d.error} /></div>{/if}
+								{#if d.error}<div class="text-error"><Failure error={d.error} /></div>{/if}
 							</div>
 						{/if}
 						{#if open === d.id}
@@ -240,10 +241,8 @@
 										{/if}
 									</dl>
 									<h4 class="font-semibold">{m.advice_validation()}</h4>
-									<p>
-										{statusLabel(detail.status)}
-										{#if detail.error}: <Text text={detail.error} />{/if}
-									</p>
+									<p>{statusLabel(detail.status)}</p>
+									{#if detail.error}<Failure error={detail.error} />{/if}
 									{#if detail.status === 'ok'}
 										<pre
 											class="rounded bg-base-200 p-2 text-xs break-all whitespace-pre-wrap">{JSON.stringify(
