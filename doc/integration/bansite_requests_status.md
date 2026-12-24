@@ -16,7 +16,7 @@
 
 | # | 优先级 | 状态 | 现状（命令/接口） | 文档位置 |
 |---|---|---|---|---|
-| 1 | P1 | 已有 | `SignalOrderMsg` 只追加字段：`sid/market/venue/asset/kind/scope/base/quote/multiplier/signal_version`，以及平仓判定 `is_exit`、`position_side`（见 乙25）；`signal_version` 当前为 3（`notify.SignalVersion`），旧字段 JSON 逐字节不变（`TestSignalOrderMsgGoldenJSON`）。`symbol` 为品种规范代码，仅在同一 `scope` 内唯一，须以 `sid` 或 `(scope, symbol)` 识别 | bandoc `notifications.md`「消息格式」、doc/project/05 |
+| 1 | P1 | 已有 | `SignalOrderMsg` 只追加字段：`sid/market/venue/asset/kind/scope/base/quote/multiplier/signal_version`，以及平仓判定 `is_exit`、`position_side`（见 乙25）；`signal_version` 当前为 4（`notify.SignalVersion`；`multiplier` 是数量单位的价值，线性加密合约恒为 1），旧字段 JSON 逐字节不变（`TestSignalOrderMsgGoldenJSON`）。`symbol` 为品种规范代码，仅在同一 `scope` 内唯一，须以 `sid` 或 `(scope, symbol)` 识别 | bandoc `notifications.md`「消息格式」、doc/project/05 |
 | 2 | P0 | 已有 | `banbot tool validate-config --json`：`{schema_version, ok, engines, strategy_count, problems:[{code,field,message,severity}]}`（类型化 `config.Issue`，稳定规则码 + 字段路径，脱敏）；`ok` 为 false 时退出码 2。`--for backtest\|live\|config`（见 乙23）、`--skip-strategy-names`、`--user-level`、`--no-env-expand` | bandoc `cli_json.md`、doc/project/01、08 |
 | 3 | P0 | 已有 | `banbot version --json`：`version/ui_version/bt_feature_level/wire_version/exec_schema/migrations/go_version/os/arch/build`，只含编译期常量，不连库 | 同上 |
 | 4 | P1 | 已有 | 无 `RuntimeDeps` 的只读读模型包 `orm/readmodel`（`Connect` 经只读 `Storage` 打开，写入以 `orm.ErrReadOnly` 失败，不自动拉起 QuestDB、不迁移；两个数据库后端均实现）；`tool symbols`（`--scope/--exchange/--venue/--market/--asset/--kind/--q/--sid/--cursor/--limit`）、`tool markets/calendar/ranges --json`。后续扩充的读取见 §2.4 | bandoc `database.md`「只读目录与覆盖」、doc/project/02 |

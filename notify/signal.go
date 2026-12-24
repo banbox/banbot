@@ -2,8 +2,10 @@ package notify
 
 // SignalVersion is the signal_version of the current SignalOrderMsg shape. Version 1 (no signal_version field)
 // carried only the fields up to traded_at; version 2 appended the instrument identity fields; version 3 appended
-// the engine's leg intent (is_exit, position_side).
-const SignalVersion = 3
+// the engine's leg intent (is_exit, position_side); version 4 added no field: it states the unit of the quantities,
+// multiplier being what one unit of amount/filled is worth (value = quantity x multiplier x price, quantity x
+// multiplier / price when inverse), 1 for linear crypto contracts whatever their venue contract size.
+const SignalVersion = 4
 
 // SignalOrderMsg mirrors bansite biz.SignalOrderMsg (JSON field names are the protocol). Fields are only ever
 // appended; the first block (secret .. traded_at) is the frozen version 1 shape.
@@ -45,7 +47,7 @@ type SignalOrderMsg struct {
 	Scope         string  `json:"scope"`          // listing MIC or venue id; identity is (scope, symbol)
 	Base          string  `json:"base"`           // base currency
 	Quote         string  `json:"quote"`          // quote currency
-	Multiplier    float64 `json:"multiplier"`     // contract multiplier
+	Multiplier    float64 `json:"multiplier"`     // worth of one amount unit (version 4)
 	SignalVersion int32   `json:"signal_version"` // notify.SignalVersion
 
 	// Appended in signal_version 3: the engine's own role of the leg (see ormo.LegIntent). An older sender omits

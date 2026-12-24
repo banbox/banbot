@@ -161,7 +161,7 @@ func TestSignalOrderMsgGoldenJSON(t *testing.T) {
 		`"max_delay_secs":9,"price":100,"amount":2,"filled":2,"average":101,"cost":202,"fee":0.1,"fee_asset":"USDT",` +
 		`"status":` + strconv.Itoa(int(ormo.OdStatusClosed)) + `,"traded_at":1500,` +
 		`"sid":42,"market":"cn","venue":"binance","asset":"stock","kind":"spot","scope":"XSHG","base":"600000",` +
-		`"quote":"CNY","multiplier":1,"signal_version":3,` +
+		`"quote":"CNY","multiplier":1,"signal_version":4,` +
 		`"is_exit":false,"position_side":"long"}`
 	if string(raw) != want {
 		t.Fatalf("json drift:\n got %s\nwant %s", raw, want)
@@ -190,12 +190,32 @@ func TestSignalOrderMsgLegIntent(t *testing.T) {
 		od.Short = tc.short
 		od.Exit.Side = tc.side
 		enter, ok := NewSignalOrderMsg(od, true, "s", 0, true)
-		if !ok || enter.IsExit || enter.PositionSide != tc.pos || enter.SignalVersion != 3 {
+		if !ok || enter.IsExit || enter.PositionSide != tc.pos || enter.SignalVersion != notify.SignalVersion {
 			t.Fatalf("%s enter: %+v", tc.name, enter)
 		}
 		exit, ok := NewSignalOrderMsg(od, false, "s", 0, true)
 		if !ok || !exit.IsExit || exit.PositionSide != tc.pos || exit.Side != tc.side {
 			t.Fatalf("%s exit: %+v", tc.name, exit)
+		}
+	}
+}
+
+// TestSignalOrderMsgUnit: quantities of a linear crypto contract are base units, so their unit is worth 1 whatever a
+// catalog row states (rows written before the base-unit rule carry the venue's contract size).
+func TestSignalOrderMsgUnit(t *testing.T) {
+	for _, tc := range []struct {
+		ins  orm.Instrument
+		want float64
+	}{
+		{orm.Instrument{Asset: "crypto", Kind: orm.KindPerp, Multiplier: 1000}, 1},
+		{orm.Instrument{Asset: "crypto", Kind: orm.KindFuture, Multiplier: 0.01}, 1},
+		{orm.Instrument{Asset: "crypto", Kind: orm.KindPerp, Inverse: true, Multiplier: 100}, 100},
+		{orm.Instrument{Asset: "future", Kind: orm.KindFuture, Multiplier: 10}, 10},
+	} {
+		msg := &notify.SignalOrderMsg{}
+		ApplySignalInstrument(msg, &tc.ins, "", "")
+		if msg.Multiplier != tc.want {
+			t.Errorf("%+v: multiplier %v, want %v", tc.ins, msg.Multiplier, tc.want)
 		}
 	}
 }

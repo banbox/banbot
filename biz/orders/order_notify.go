@@ -9,6 +9,7 @@ import (
 	"github.com/banbox/banbot/notify"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/ormo"
+	"github.com/banbox/banexg"
 )
 
 // NewOrderMessage builds the rpc entry/exit notification payload for a filled
@@ -244,4 +245,8 @@ func ApplySignalInstrument(msg *notify.SignalOrderMsg, ins *orm.Instrument, mark
 	}
 	msg.Asset, msg.Kind, msg.Scope = ins.Asset, ins.Kind, ins.Scope
 	msg.Base, msg.Quote, msg.Multiplier = ins.Base, ins.Quote, ins.Multiplier
+	// banexg amounts of linear crypto contracts are base units; a catalog row may still state the contract size
+	if ins.Asset == banexg.AssetCrypto && !ins.Inverse && (ins.Kind == orm.KindPerp || ins.Kind == orm.KindFuture) {
+		msg.Multiplier = 1
+	}
 }
