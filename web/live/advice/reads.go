@@ -76,6 +76,24 @@ type statusOut struct {
 	SkippedTicks     int64            `json:"skipped_ticks"`
 	Failures         int              `json:"failures" jsonschema:"questions without a posture since the last one that brought one"`
 	LastError        string           `json:"last_error,omitempty" jsonschema:"code of the last failed question; untrusted text"`
+	Review           *reviewPayload   `json:"review,omitempty" jsonschema:"reviews of single orders, absent when off; they are only recorded and never applied"`
+}
+
+type reviewPayload struct {
+	Hypothetical   bool             `json:"hypothetical" jsonschema:"always true: a review changes no order"`
+	Entries        bool             `json:"entries"`
+	Positions      bool             `json:"positions"`
+	Usage          usagePayload     `json:"usage" jsonschema:"review model use of this robot and account in the current UTC day"`
+	SharedUsage    usagePayload     `json:"shared_usage" jsonschema:"review model use of every robot and account of the data directory, which the limits are for"`
+	Limits         limitsPayload    `json:"limits" jsonschema:"daily review limits, apart from those of the postures"`
+	BreakerReason  string           `json:"breaker_reason,omitempty"`
+	BreakerUntilMS int64            `json:"breaker_until_ms,omitempty"`
+	Eligible       int64            `json:"eligible" jsonschema:"entries and due positions that could be reviewed since the start of the run"`
+	Asked          int64            `json:"asked"`
+	Reviewed       int64            `json:"reviewed" jsonschema:"of the eligible, those with a recorded review"`
+	Failed         int64            `json:"failed"`
+	Skipped        map[string]int64 `json:"skipped" jsonschema:"not reviewed, by reason"`
+	LastError      string           `json:"last_error,omitempty" jsonschema:"code of the last failed review question"`
 }
 
 type usagePayload struct {
@@ -120,6 +138,14 @@ func (a *API) status(_ context.Context, account string, _ struct{}) (statusOut, 
 	out.Usage = usagePayload{st.Usage.Calls, st.Usage.Tokens, st.Usage.USD, st.UsageKnown}
 	out.SharedUsage = usagePayload{st.SharedUsage.Calls, st.SharedUsage.Tokens, st.SharedUsage.USD, st.UsageKnown}
 	out.Limits = limitsPayload{st.Limits.CallsPerDay, st.Limits.TokensPerDay, st.Limits.USDPerDay}
+	if r := st.Review; r != nil {
+		out.Review = &reviewPayload{Hypothetical: true, Entries: r.Entries, Positions: r.Positions,
+			Usage:         usagePayload{r.Usage.Calls, r.Usage.Tokens, r.Usage.USD, r.UsageKnown},
+			SharedUsage:   usagePayload{r.SharedUsage.Calls, r.SharedUsage.Tokens, r.SharedUsage.USD, r.UsageKnown},
+			Limits:        limitsPayload{r.Limits.CallsPerDay, r.Limits.TokensPerDay, r.Limits.USDPerDay},
+			BreakerReason: safeText(r.Breaker), BreakerUntilMS: r.BreakerUntilMS, Eligible: r.Eligible, Asked: r.Asked, Reviewed: r.OK,
+			Failed: r.Failed, Skipped: r.Skipped, LastError: safeText(r.LastError)}
+	}
 	for _, p := range st.Postures {
 		item := posturePayload{Policy: p.Policy, Instrument: p.Instrument, State: p.State}
 		if p.State == "active" {

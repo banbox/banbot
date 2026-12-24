@@ -176,6 +176,8 @@
 | `runtime/live_hooks.go` | execution 路径的运行时钩子 `liveHooks`（`BindFactorTSJobs` 末尾的 `bindLiveHooks`）：加载策略绩效、批量回调触发、策略关停钩子、向仪表盘转发行情行的观察者队列 |
 | `runtime/script_signal.go` / `script_signal_reader.go` | `StartScriptSignal`：把 `script/signal` 信号运行器接入运行时（注册表订阅、远程命令控制器、Telegram 提供者、通知与意图出口、已收盘 K 线读取器） |
 | `script/signal/` | 信号运行器内核（`runner.go` 触发与每脚本串行队列、全局并发上限；`effects.go` 通知与交易意图闸门；`throttle.go` 通知节流；`state.go` ctx.state 文件存储；`activations.go` 启用配置存储）；只依赖 `script` 契约与小接口 |
+| `biz/orders/advice_review.go` | `TSOrderMgr.AdvicePositions`：在订单锁内复制未平 lot 的只读视图，锁外取报价，供逐单复核 |
+| `runtime/advice_review.go`、`advice_review_snapshot.go` | 逐单复核（只记录、不生效），见「AI 建议服务」 |
 | `runtime/advice_supervisor.go`、`advice_gate.go`、`advice_snapshot.go` | `dry_run` 账户的 AI 建议服务 `AdviceService`：定时提问、开仓闸门、给模型看的快照，见「AI 建议服务」 |
 | `runtime/live_crons.go` | 维护任务的唯一注册点：`StartExecutionRobotCrons`/`ExecutionRobotCronOptions`/`registerExecutionRobotCrons`（execution 路径的任务集合，见「execution 路径的维护任务」）与各任务实现，cron 注册（`*WithRuntime` 版本）：小时线补齐 `fetchHourKlinesFromWithRuntime`、市场加载、K 线延迟监控（含 `close_on_stuck`）、10 分钟收数汇总、策略输出落盘；`runtimeRunGate` 防止同一任务重入；`sendRuntimeMessage` |
 
@@ -533,6 +535,12 @@ owner 在准入时拒绝不是价格 tick 整数倍的订单价（`limit_off_tic
 - **闸门**（`adviceGate`）：交易协程上只查内存中的时间轴。`paper` 用 `Timeline`；`shadow` 用 `ShadowTimeline`，算出本会如何、计数，然后一律放行。每笔在姿态下的开仓得到 `EntryID`，记在对该方向限制最严的那条姿态名下，结果与订单 ID 经容量 1024 的队列由一个 goroutine 批量写入 `outcomes` 表（影子标 `hypothetical`）；启动时与此后每天删除本身份早于 `outcome_days`（默认 180 天）的行。队列满或写入失败即丢弃并计入 `dropped_notes`，不影响交易。
 - **快照**（`adviceSnapshots`）：只读库中在提问时刻已收盘的 bar（前复权，经 `DataSeries.Values` 通用读取全部数值列），不碰策略正在使用的序列。行情：每品种周期最近 48 根的 1/5/20/全程收益、每根波动、区间位置、距高点、其余列相对均值的偏离，以及有价格的品种（`priced`）的上涨比例与收益中位数，没有价格的不计入；逐一描述至多 20 个、读取至多 60 个，有持仓的在前；最新 bar 迟于 max(3 根, 15 分钟) 视为无数据。账户：权益相对峰值、持仓方向、敞口与盈亏比例；金额只在 `share_account_data` 时给出。另有可开方向、提问间隔与有效期。不含新闻、策略名、账户名或密钥，也不含以往回答的 `reason`。
 - **推送**（`posture.source: push`）：不建模型后端、不提问；`PushPosture` 核对账户、策略与品种，其余由决策核心校验。新推送取代同策略同品种的上一条推送，也可以更宽；返回被取代的记录 ID 与是否更宽（`advice.Pushed`）。
+- **逐单复核**（`adviceReviewer`，`ai_advice.review.entries` 或 `exits_every` 开启，`shadow`/`paper` 下）：询问模型“会怎么做”，只写记录与 `outcomes` 行，不持有任何改单手段、不向闸门返回值。自带一个固定为 `ModeShadow` 的 `advice.Engine`（与姿态共用存储），记录进不了生效时间轴。开启时构造函数对 `IsReal()` 或 prod/test 报错。
+  - 开仓：闸门给出 `EntryID` 时记下请求的值副本（至多 256 条、保留 1 分钟），`EntryOrdered` 只在内存中判断并入队（容量 64，满则丢弃计数），在交易协程上不做 I/O、不持跨 I/O 的锁、恢复 panic。不问：姿态已拒绝、周期短于 5 分钟或非 K 线、带辅助决策周期的作业。同一策略、品种、方向两问至少相隔 max(一根 bar, 15 分钟)。截止时间取 `deadline` 与该 bar 下一次收盘中较早者。
+  - 持仓：`exits_every>0` 时调度器每分钟 `poke`，单独的 goroutine 读 `AdvicePositions`；每个持仓按开仓起的整 `exits_every` 提问一次（启动时已过的节拍不补），浮亏到止损距离一半（无止损时到 3 倍波动）再问一次；同一持仓两问至少 15 分钟、每日至多 12 次。
+  - 2 个 worker：姿态轮次进行中先让路；预算（`review.budget`，与姿态分开）随 UTC 日逐步开放（起始 15%），持仓提问至多用其中 60%；连续 5 次失败熔断 10 分钟起、翻倍到 2 小时，与姿态熔断互不影响。超时、超预算、无数据一律跳过并按原因计数（`Status().Review.Skipped`）。
+  - 快照：提问时冻结，只含已收盘 bar（开仓时最多等 5 秒刚收盘的那根）的通用特征（列名限字母数字下划线）、订单或持仓自身参数与账户比例（金额仅 `share_account_data`），不超过 8 KiB；不含 `tag`、策略与账户名、以往 `reason`。
+  - `outcomes` 行恒为 `hypothetical`，订单按 `history_key` 关联；持仓复核记下回答时的平仓价与持有比例。
 - **关停**：`OnClose` 取消进行中的提问，`OnCloseWait` 等待全部 goroutine、写完排队的记录后关闭存储。
 
 #### execution 路径的维护任务（`runtime/live_crons.go`）

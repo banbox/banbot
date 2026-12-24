@@ -49,6 +49,21 @@ type Status struct {
 	SkippedTicks   int64
 	Failures       int
 	LastError      string // code of the last failed question
+
+	Review *Review // of single orders, nil when it is off
+}
+
+// Review is the state of the reviews of single orders since the start of the run. They are only recorded.
+type Review struct {
+	Entries, Positions          bool
+	Usage, SharedUsage          llm.Usage // review budget of the current UTC day
+	UsageKnown                  bool
+	Limits                      llm.Budget
+	Breaker                     string
+	BreakerUntilMS              int64
+	Eligible, Asked, OK, Failed int64
+	Skipped                     map[string]int64
+	LastError                   string
 }
 
 // Posture is the posture of one policy and instrument as the gate sees it now, or would see it in shadow mode.

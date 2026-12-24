@@ -40,6 +40,14 @@ const (
 	maxPostureTTL       = 24 * time.Hour // advice.MaxPostureTTL
 	defaultAdviceCalls  = 200
 	defaultAdviceTokens = 300_000
+
+	defaultReviewCalls    = 150
+	defaultReviewTokens   = 400_000
+	defaultReviewDeadline = 20 * time.Second
+	minReviewDeadline     = 5 * time.Second
+	maxReviewDeadline     = time.Minute
+	minReviewExitsEvery   = 15 * time.Minute
+	maxReviewExitsEvery   = 24 * time.Hour
 )
 
 // AdviceRetries is how many early retries follow a question that failed.
@@ -52,7 +60,7 @@ type AIAdviceConfig struct {
 	Model            string          `yaml:"model,omitempty" mapstructure:"model" doc:"Entry name of llm_models that answers; not used by replay or by pushed postures." doc_zh:"作答模型在 llm_models 中的条目名；replay 与推送姿态不需要"`
 	Policies         []string        `yaml:"policies,omitempty,flow" mapstructure:"policies" doc:"run_policy names it applies to (name, name_2 ... when a name repeats); empty = all." doc_zh:"生效的 run_policy 名（同名策略为 name、name_2 ……）；为空表示全部"`
 	Posture          AIAdvicePosture `yaml:"posture,omitempty" mapstructure:"posture" doc:"Market posture: which sides may be opened and at what fraction of the size." doc_zh:"市场姿态：允许开哪个方向、按多大比例开仓"`
-	Review           AIAdviceReview  `yaml:"review,omitempty" mapstructure:"review" doc:"Per-order review. Not supported yet: any value is refused." doc_zh:"逐单复核。尚不支持，设置任何值都会报错"`
+	Review           AIAdviceReview  `yaml:"review,omitempty" mapstructure:"review" doc:"Review of single orders of a dry_run: recorded and scored as hypothetical, never applied, whatever mode says." doc_zh:"dry_run 的逐单复核：只作为假设记录与打分，任何 mode 下都不生效"`
 	Budget           AIAdviceBudget  `yaml:"budget,omitempty" mapstructure:"budget" doc:"Limits of one UTC day; nothing is asked once one is reached." doc_zh:"每个 UTC 日的用量上限，任一项用完后不再提问"`
 	ShareAccountData bool            `yaml:"share_account_data,omitempty" mapstructure:"share_account_data" doc:"true sends account amounts to the model; false (default) only ratios." doc_zh:"true 时把账户金额发给模型；默认 false，只发送比例"`
 	OutcomeDays      int             `yaml:"outcome_days,omitempty" mapstructure:"outcome_days" schema:"default=180 min=0" doc:"Days for which it is kept what the postures did to each entry, which their score is taken from; 0 = 180. The decisions themselves are never deleted." doc_zh:"姿态对每笔开仓的处理结果（打分依据）保留的天数，0 为 180；决策记录本身从不删除"`
@@ -66,9 +74,54 @@ type AIAdvicePosture struct {
 }
 
 type AIAdviceReview struct {
-	Entries    bool   `yaml:"entries,omitempty" mapstructure:"entries" doc:"Review every entry. Not supported yet." doc_zh:"逐笔复核开仓。尚不支持"`
-	ExitsEvery string `yaml:"exits_every,omitempty" mapstructure:"exits_every" doc:"Interval of reviewing open positions, e.g. 4h. Not supported yet." doc_zh:"复核持仓的间隔，如 4h。尚不支持"`
-	Deadline   string `yaml:"deadline,omitempty" mapstructure:"deadline" doc:"Longest wait for an answer, at most 60s. Not supported yet." doc_zh:"等待回答的最长时间，上限 60s。尚不支持"`
+	Entries    bool                 `yaml:"entries,omitempty" mapstructure:"entries" doc:"true asks what it would do with every eligible new entry, after it became an order." doc_zh:"true 时对每笔符合条件的新开仓（已成为订单）询问模型会如何处理"`
+	ExitsEvery string               `yaml:"exits_every,omitempty" mapstructure:"exits_every" doc:"Interval of asking about each open position, 15m to 24h, e.g. 4h; empty asks about none. A position that moves half way to its stop is asked about once more." doc_zh:"逐个询问持仓的间隔，15m 到 24h，如 4h；为空则不询问。浮亏达到止损距离一半的持仓会额外询问一次"`
+	Deadline   string               `yaml:"deadline,omitempty" mapstructure:"deadline" schema:"default=20s" doc:"Longest wait for an answer, 5s to 60s; for an entry never past the next close of its bar." doc_zh:"等待回答的最长时间，5s 到 60s；开仓复核不超过该 K 线的下一次收盘"`
+	Budget     AIAdviceReviewBudget `yaml:"budget,omitempty" mapstructure:"budget" doc:"Limits of one UTC day for reviews only; ai_advice.budget and these never count against each other." doc_zh:"仅用于复核的每个 UTC 日上限；与 ai_advice.budget 互不占用"`
+}
+
+type AIAdviceReviewBudget struct {
+	CallsPerDay  int     `yaml:"calls_per_day,omitempty" mapstructure:"calls_per_day" schema:"default=150 min=0" doc:"Review calls per day, for all accounts and bots of the data directory." doc_zh:"每日复核调用次数上限，由数据目录内全部账户与机器人合用"`
+	TokensPerDay int64   `yaml:"tokens_per_day,omitempty" mapstructure:"tokens_per_day" schema:"default=400000 min=0" doc:"Input and output tokens of reviews per day." doc_zh:"每日复核的输入与输出 token 上限"`
+	USDPerDay    float64 `yaml:"usd_per_day,omitempty" mapstructure:"usd_per_day" schema:"min=0" doc:"Cost of reviews per day in USD, 0 = no limit; needs price_in and price_out of the model entry." doc_zh:"每日复核美元费用上限，0 为不限；需要模型条目配置 price_in 与 price_out"`
+}
+
+// Enabled reports whether single orders are reviewed.
+func (r AIAdviceReview) Enabled() bool { return r.Entries || r.ExitsEvery != "" }
+
+// Times returns the longest wait for an answer and the interval of asking about positions, 0 for never.
+func (r AIAdviceReview) Times() (deadline, exitsEvery time.Duration, err error) {
+	if deadline, err = adviceDuration("review.deadline", r.Deadline, defaultReviewDeadline); err != nil {
+		return 0, 0, err
+	}
+	if deadline < minReviewDeadline || deadline > maxReviewDeadline {
+		return 0, 0, adviceIssue(CodeInvalidValue, "review.deadline", "must be between %s and %s", minReviewDeadline, maxReviewDeadline)
+	}
+	if r.ExitsEvery == "" {
+		return deadline, 0, nil
+	}
+	if exitsEvery, err = adviceDuration("review.exits_every", r.ExitsEvery, 0); err != nil {
+		return 0, 0, err
+	}
+	if exitsEvery < minReviewExitsEvery || exitsEvery > maxReviewExitsEvery {
+		return 0, 0, adviceIssue(CodeInvalidValue, "review.exits_every", "must be between %s and %s", minReviewExitsEvery, maxReviewExitsEvery)
+	}
+	return deadline, exitsEvery, nil
+}
+
+// Limits is budget with its defaults.
+func (r AIAdviceReview) Limits() AIAdviceReviewBudget {
+	b := r.Budget
+	b.CallsPerDay, b.TokensPerDay = cmp.Or(b.CallsPerDay, defaultReviewCalls), cmp.Or(b.TokensPerDay, defaultReviewTokens)
+	return b
+}
+
+func (r AIAdviceReview) validate() error {
+	if b := r.Budget; b.CallsPerDay < 0 || b.TokensPerDay < 0 || !(b.USDPerDay >= 0) {
+		return adviceIssue(CodeBelowMin, "review.budget", "limits must not be negative")
+	}
+	_, _, err := r.Times()
+	return err
 }
 
 type AIAdviceBudget struct {
@@ -217,8 +270,8 @@ func (c *Config) validateAdvice() error {
 	if !slices.Contains([]string{AdviceShadow, AdvicePaper, AdviceReplay}, mode) {
 		return adviceIssue(CodeEnumInvalid, "mode", "must be off, shadow, paper or replay, got %q", mode)
 	}
-	if a.Review != (AIAdviceReview{}) {
-		return adviceIssue(CodeInvalidValue, "review", "reviewing single orders is not supported yet, remove the section")
+	if err := a.Review.validate(); err != nil {
+		return err
 	}
 	if len(c.Policies) > 0 && len(c.TimeSeriesPolicies()) == 0 {
 		return adviceIssue(CodeInvalidValue, "mode", "only time_series policies take advice, this configuration has none")
@@ -338,8 +391,32 @@ func (c *Config) ValidateAdviceLive() error {
 	if err := c.validateAdviceSource(); err != nil {
 		return err
 	}
+	if err := c.validateAdviceReview(); err != nil {
+		return err
+	}
 	if mode == AdvicePaper && c.Unnamed() { // shadow warns when it starts
 		return NewIssue(CodeRequired, "name", "name: ai_advice mode paper needs a name for the bot: bots without one that use the same data directory and account name would apply each other's decisions")
+	}
+	return nil
+}
+
+// validateAdviceReview checks what reviews need when they are on: a model, and a name of the bot, as their records are
+// read back by it.
+func (c *Config) validateAdviceReview() error {
+	r := c.AIAdvice.Review
+	if !r.Enabled() {
+		return nil
+	}
+	if err := c.validateAdviceModel(); err != nil {
+		return err
+	}
+	if r.Budget.USDPerDay > 0 {
+		if model, err := c.GetLLMModel(c.AIAdvice.Model); err != nil || !positive(model.PriceIn) || !positive(model.PriceOut) {
+			return adviceIssue(CodeRequired, "review.budget.usd_per_day", "needs price_in and price_out of llm_models.%s", c.AIAdvice.Model)
+		}
+	}
+	if c.Unnamed() {
+		return NewIssue(CodeRequired, "name", "name: ai_advice.review needs a name for the bot: bots without one that use the same data directory and account name would mix their reviews")
 	}
 	return nil
 }

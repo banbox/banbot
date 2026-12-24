@@ -363,7 +363,7 @@ func TestReplayRefusesToStart(t *testing.T) {
 		"holds no posture":      replaying(empty),
 		"ai_advice.policies[0]": replaying(path, func(cfg *config.Config) { cfg.AIAdvice.Policies = []string{"ma_cros"} }),
 		"relay_sim_unfinish":    replaying(path, func(cfg *config.Config) { cfg.RelaySimUnFinish = true }),
-		"not supported yet":     replaying(path, func(cfg *config.Config) { cfg.AIAdvice.Review.Entries = true }),
+		"review.deadline":       replaying(path, func(cfg *config.Config) { cfg.AIAdvice.Review.Deadline = "1s" }),
 	} {
 		if msg := offlineError(t, name, change).Short(); !strings.Contains(msg, want) {
 			t.Errorf("%q is not in: %s", want, msg)

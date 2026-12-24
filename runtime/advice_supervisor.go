@@ -73,6 +73,8 @@ type AdviceStatus struct {
 
 	Entries      AdviceEntryCounts `json:"entries"`       // since the start of the run
 	DroppedNotes int64             `json:"dropped_notes"` // records of what the gate did that were lost to a full queue
+
+	Review *AdviceReviewStatus `json:"review,omitempty"` // of single orders, absent when ai_advice.review is off
 }
 
 // AdviceLimits is the daily budget; USDPerDay 0 is no limit.
@@ -153,9 +155,10 @@ const (
 )
 
 // adviceSetup is what a test replaces: a nil backend is the configured model, a nil clock the one of the runtime, nil
-// retries are adviceRetries.
+// retries are adviceRetries, a nil review backend is backend.
 type adviceSetup struct {
 	backend advice.Backend
+	review  advice.Backend
 	clock   func() int64
 	retries []time.Duration
 }
@@ -177,6 +180,8 @@ type adviceSupervisor struct {
 	prompt    advice.Prompt
 	gate      *adviceGate
 	snapshots *adviceSnapshots
+	rt        *Runtime
+	reviewer  *adviceReviewer // nil when ai_advice.review is off
 
 	ctx    context.Context
 	cancel context.CancelFunc
@@ -261,7 +266,7 @@ func newAdviceSupervisor(rt *Runtime, cfg *config.Config, setup adviceSetup) (_ 
 		return nil, err
 	}
 	s := &adviceSupervisor{account: rt.defaultAccount, mode: cfg.AdviceMode(), source: a.PostureSource(), every: every, ttl: ttl, keep: a.OutcomeKeep(),
-		identity: adviceIdentity(cfg, rt.defaultAccount), retries: setup.retries,
+		identity: adviceIdentity(cfg, rt.defaultAccount), retries: setup.retries, rt: rt,
 		budget: advice.Budget{CallsPerDay: limits.CallsPerDay, TokensPerDay: limits.TokensPerDay, USDPerDay: limits.USDPerDay},
 		clock:  setup.clock, gate: newAdviceGate(a, cfg.AdviceMode() == config.AdviceShadow)}
 	if s.clock == nil {
@@ -313,6 +318,14 @@ func newAdviceSupervisor(rt *Runtime, cfg *config.Config, setup adviceSetup) (_ 
 	if err = s.restore(); err != nil {
 		return nil, fmt.Errorf("ai_advice: read the current postures: %w", err)
 	}
+	reviewBackend := setup.review
+	if reviewBackend == nil {
+		reviewBackend = setup.backend
+	}
+	if s.reviewer, err = newAdviceReviewer(s, rt, cfg, reviewBackend); err != nil {
+		return nil, err
+	}
+	s.gate.review = s.reviewer
 	s.spawn("runtime.advice notes", func() { s.gate.work(s.ctx, s.store) })
 	s.spawn("runtime.advice prune", s.keepBounded)
 	return s, nil
@@ -350,7 +363,7 @@ func (s *adviceSupervisor) engineOptions(cfg *config.Config, backend advice.Back
 		if err != nil {
 			return o, fmt.Errorf("ai_advice.model: %w", err)
 		}
-		backend = adviceModel{caller, model}
+		backend = adviceModel{caller, model, adviceSchemaName}
 	}
 	o.Backend, o.ModelEntry, o.Secrets = backend, s.model, []string{model.APIKey}
 	if model.PriceIn != nil && model.PriceOut != nil {
@@ -363,10 +376,11 @@ func (s *adviceSupervisor) engineOptions(cfg *config.Config, backend advice.Back
 type adviceModel struct {
 	caller llm.StructuredCaller
 	cfg    *config.LLMModelConfig
+	schema string // name the provider is given for the answer
 }
 
 func (m adviceModel) Call(ctx context.Context, system, user string, schema json.RawMessage, maxTokens int) (advice.Reply, error) {
-	r, err := m.caller.CallStructured(ctx, llm.StructuredRequest{System: system, User: user, SchemaName: adviceSchemaName, Schema: schema, MaxTokens: maxTokens})
+	r, err := m.caller.CallStructured(ctx, llm.StructuredRequest{System: system, User: user, SchemaName: m.schema, Schema: schema, MaxTokens: maxTokens})
 	reply := advice.Reply{Text: r.Text, Model: r.Model, StopReason: r.StopReason, InTokens: r.InTokens, OutTokens: r.OutTokens, UsageKnown: r.UsageKnown}
 	if usd, known := llm.CostUSD(m.cfg, r); known {
 		reply.CostUSD = &usd
@@ -468,10 +482,15 @@ func startAdvice(scheduler sched.Scheduler, deps *biz.RuntimeDeps) {
 }
 
 func (s *adviceSupervisor) start(scheduler sched.Scheduler) {
-	if s.source != config.PostureBuiltin {
-		return
-	}
 	s.once.Do(func() {
+		if r := s.reviewer; r != nil && r.exitsEvery > 0 {
+			if _, err := scheduler.AddFunc("@every 1m", r.poke); err != nil {
+				log.Error("ai_advice: cannot schedule the reviews of positions", zap.Error(err))
+			}
+		}
+		if s.source != config.PostureBuiltin {
+			return
+		}
 		if _, err := scheduler.AddFunc("@every "+s.every.String(), s.trigger); err != nil {
 			log.Error("ai_advice: cannot schedule the questions, no posture will come", zap.Error(err))
 		}
@@ -668,10 +687,13 @@ func (s *adviceSupervisor) Status() AdviceStatus {
 		Limits: AdviceLimits{CallsPerDay: s.budget.CallsPerDay, TokensPerDay: s.budget.TokensPerDay, USDPerDay: s.budget.USDPerDay}}
 	ctx, cancel := context.WithTimeout(s.ctx, adviceStoreWait)
 	defer cancel()
-	usage, err := s.store.RunUsage(ctx, s.identity, now-now%adviceDayMS)
-	shared, sharedErr := s.store.Usage(ctx, now-now%adviceDayMS)
+	usage, err := s.store.ClassUsage(ctx, advice.BudgetPosture, s.identity, now-now%adviceDayMS)
+	shared, sharedErr := s.store.ClassUsage(ctx, advice.BudgetPosture, "", now-now%adviceDayMS)
 	out.Usage, out.SharedUsage, out.UsageKnown = usage, shared, err == nil && sharedErr == nil
 	out.ClockLeadMS = s.engine.ClockLeadMS()
+	if s.reviewer != nil {
+		out.Review = s.reviewer.status(ctx, now)
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.resting(now) {

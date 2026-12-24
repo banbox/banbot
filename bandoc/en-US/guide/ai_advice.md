@@ -110,6 +110,42 @@ The model is asked once at start and then every `every`, once per strategy, wait
 
 **A wrong clock**: when the clock ran ahead and is set back by more than a minute, postures from the wrong time are dropped, while the bot runs as well as after a restart. The next question or push brings a new one; until then `paper` refuses entries, for at most `every`. A question that was being answered at that moment expires. The records are kept, and `clock_lead_ms` in the status shows how far they are ahead until the clock has caught up.
 
+## Review of Single Orders {#review}
+
+`ai_advice.review` asks the model what it **would** do with single orders of a paper account. **It changes nothing**: no order, size, stop or exit is touched, in `shadow` and in `paper` alike. Every answer is stored as hypothetical and scored.
+
+- `entries: true`: after a new entry has become an order, would it keep, shrink or refuse it, or tighten its stop?
+- `exits_every`: at this interval after the entry of each open position, and once more when the position moves against it (half way to its stop, or three bars of volatility without a stop), would it hold, tighten the stop, reduce or close?
+
+```yaml
+name: my-bot                 # required by review
+ai_advice:
+  mode: shadow               # or paper; review is the same in both
+  model: advisor
+  review:
+    entries: true
+    exits_every: 4h          # 15m to 24h; omit to ask about no position
+    deadline: 20s            # 5s to 60s
+    budget:
+      calls_per_day: 150     # default
+      tokens_per_day: 400000 # default
+      usd_per_day: 0         # 0 = no limit; needs price_in and price_out
+```
+
+Not every order is asked about: none on bars shorter than 5 minutes or of a job with a decision timeframe of its own, none the posture refuses, at most one entry per strategy, instrument and side per bar (at least 15 minutes apart), and at most 12 questions a day about one position. What is left out is counted by reason in `review.skipped` of the status. A question that finds no time, budget or data is dropped, never queued for later.
+
+**Cost.** Reviews have a budget and a breaker of their own: using them up does not stop posture questions, and the other way round. The budget opens over the UTC day (15% at midnight), and positions may use at most 60% of it. A day costs at most the limits: by default 150 calls and 400,000 tokens, which at prices of 2.5 / 10 USD per million input / output tokens is below 4 USD even if every token were an output token. A provider that reports no usage is charged the whole reservation, about 10,000 tokens a call, so the tokens then last for about 40 calls.
+
+**What the model sees**: features of closed bars, the parameters of the order or position as ratios, and the account as ratios (amounts only with `share_account_data: true`). The order tag, strategy and account names and earlier reasons are not sent.
+
+**Reading the score.** `/advice/score` has groups for `entry_review` and `exit_review` with `if_enforced` and `review`. A veto or a smaller size is worked out from the realised result of that very order. A reduction or exit compares the price at the time of the answer with the price the position was in fact closed at, without fees or slippage, and counts once per position: the first answer that would have acted. A tighter stop is only counted, since what the price would have done to it is not simulated. A restriction is a hit only when the order lost, and below 30 samples only counts are shown.
+
+:::caution
+These figures are hypothetical. They describe past paper orders, leave out what would have happened after a different decision, and are **no evidence that review improves results**.
+:::
+
+Backtests neither ask nor replay reviews; reviews in a recording are only counted as `reviews_ignored` in `advice.json`.
+
 ## Replay in a Backtest
 
 A backtest never calls a model. What a model would have answered at a past time cannot be reproduced, and it may already "know" what the market did next, so a backtest can only replay decisions that were **recorded at the time**:
@@ -145,6 +181,7 @@ The result directory has one more file, `advice.json`:
 | `file`, `file_hash`, `records`, `models` | name and hash of the recording, number of records, models that answered |
 | `recorded_ms`, `covered_ms` | start and end of the recorded time; the periods in it with a posture of any strategy or instrument |
 | `entries` | `hit` (a posture was valid), `gap` (hole in the recording), `miss` (outside it); `passed`, `scaled`, `scaled_refused` (shrunk, then refused below the minimum order), `blocked` (gaps and misses included) and `by_reason` |
+| `reviews_ignored` | [reviews](#review) in the recording, which a replay does not apply |
 | `views`, `view_gaps`, `view_misses`, `first_miss_ms` | reads of the posture by a strategy: all, in a hole of the recording, outside it; first missing moment, 0 when there is none |
 | `before_model_cutoff` | `true` when replayed time lies before the model's knowledge cutoff: it may have known the outcome, so the result is not reliable and the report warns with `ADVICE_BEFORE_MODEL_CUTOFF`. Present only when the `llm_models` entry has a `knowledge_cutoff` |
 | `latency_ms` | distribution of the recorded time from question to answer |
@@ -163,4 +200,4 @@ if v, ok := s.Facts().Advice(); ok && !v.Active {
 
 `ok` is `false` when no AI is acting (off, or during warm-up): trade as usual. Reading the posture is optional, as the gate always applies.
 
-All keys are listed in [Configuration](./configuration.md) and `doc/config.yml`. `review` (review of single orders) is not supported yet; any value is refused.
+All keys are listed in [Configuration](./configuration.md) and `doc/config.yml`. [Review of single orders](#review) is set under `review`.

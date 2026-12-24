@@ -20,6 +20,8 @@ type AdviceSubject struct {
 	Policy, Instrument, Account, TimeFrame string
 	BarMS                                  int64 // end of the newest bar of the job, 0 before the first
 	NowMS                                  int64 // time of the run
+	// DecisionTF is the timeframe of the auxiliary-series callback the request is made in, "" on the job's own bar.
+	DecisionTF string
 }
 
 // AdviceAsk is a new entry the port decides on.
@@ -121,7 +123,8 @@ func (s *State) adviceMissing() bool {
 
 // adviceSubject names a job in the terms of AdviceSubject.
 func (s *State) adviceSubject(job *strat.StratJob) AdviceSubject {
-	sub := AdviceSubject{Policy: job.Strat.Name, Instrument: job.Ins.Symbol, Account: job.Account, TimeFrame: job.TimeFrame, NowMS: job.NowMS()}
+	sub := AdviceSubject{Policy: job.Strat.Name, Instrument: job.Ins.Symbol, Account: job.Account, TimeFrame: job.TimeFrame, NowMS: job.NowMS(),
+		DecisionTF: Of(job).DecisionTF()}
 	if job.Strat.Policy != nil {
 		sub.Policy = job.Strat.Policy.ID()
 	}

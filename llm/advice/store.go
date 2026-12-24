@@ -22,8 +22,9 @@ import (
 // Store keeps decisions. Every call must give up when its context ends, and reading must not hold up
 // writing.
 type Store interface {
-	// Reserve checks the budget of the record's UTC day and writes the pending record with its Charge in one
-	// atomic step, also across processes. It reports false, writing nothing, when the budget does not allow it.
+	// Reserve checks the budget of the record's UTC day, counting the records of its Kind.Class only, and writes the
+	// pending record with its Charge in one atomic step, also across processes. It reports false, writing nothing,
+	// when the budget does not allow it.
 	Reserve(ctx context.Context, r Record, b Budget) (bool, error)
 	Begin(ctx context.Context, r Record) error // writes a pending record of a decision that is not budgeted
 	// Finish completes a pending or abandoned record. It calls stamp inside the write transaction, once the
@@ -35,8 +36,11 @@ type Store interface {
 	// and blocked the strongest one stays, whichever comes last.
 	Mark(ctx context.Context, id string, effect Effect, orderID string) error
 	Abandon(ctx context.Context) (int, error)                   // turns pending records into abandoned ones
-	Usage(ctx context.Context, dayStartMS int64) (Usage, error) // of every run, what Reserve checks
+	Usage(ctx context.Context, dayStartMS int64) (Usage, error) // of every run and budget class
 	RunUsage(ctx context.Context, identity string, dayStartMS int64) (Usage, error)
+	// ClassUsage is the consumption of a budget class in a UTC day, what Reserve checks, of one run or with identity "" of
+	// all.
+	ClassUsage(ctx context.Context, class BudgetClass, identity string, dayStartMS int64) (Usage, error)
 	// AddOutcomes stores what postures did to new entries and the orders that came of them, see Outcome.
 	AddOutcomes(ctx context.Context, rows []Outcome, orders map[string]OrderRef) error
 	Outcomes(ctx context.Context, q Query, limit int) ([]Outcome, error)
@@ -220,7 +224,7 @@ func (s *sqliteStore) Begin(ctx context.Context, r Record) error {
 func (s *sqliteStore) Reserve(ctx context.Context, r Record, b Budget) (ok bool, err error) {
 	err = s.write(ctx, func(tx *sql.Tx) error {
 		ok = false
-		used, err := usage(ctx, tx, dayStartMS(r.AskedMS), "")
+		used, err := usage(ctx, tx, r.Kind.Class(), dayStartMS(r.AskedMS), "")
 		if err != nil || b.exceededBy(used, r.Charge) {
 			return err
 		}
@@ -321,12 +325,12 @@ type queryer interface {
 	QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row
 }
 
-// usage is the consumption of a UTC day, of one run or with "" of all.
-func usage(ctx context.Context, q queryer, dayStart int64, identity string) (u Usage, err error) {
+// usage is the consumption of a UTC day: of one budget class or with "" of all, of one run or with identity "" of all.
+func usage(ctx context.Context, q queryer, class BudgetClass, dayStart int64, identity string) (u Usage, err error) {
 	const day = 24 * 60 * 60 * 1000
 	err = q.QueryRowContext(ctx, `SELECT COALESCE(SUM(charge_calls),0), COALESCE(SUM(charge_tokens),0),
- COALESCE(SUM(charge_usd),0.0) FROM decisions WHERE asked_ms>=? AND asked_ms<? AND (?='' OR identity=?)`,
-		dayStart, dayStart+day, identity, identity).
+ COALESCE(SUM(charge_usd),0.0) FROM decisions WHERE asked_ms>=? AND asked_ms<? AND (?='' OR identity=?)
+ AND (?='' OR (kind IN (?,?,?))=?)`, dayStart, dayStart+day, identity, identity, class, KindEntry, KindExit, KindPropose, class == BudgetReview).
 		Scan(&u.Calls, &u.Tokens, &u.USD)
 	return u, err
 }
@@ -335,9 +339,13 @@ func (s *sqliteStore) Usage(ctx context.Context, dayStartMS int64) (Usage, error
 	return s.RunUsage(ctx, "", dayStartMS)
 }
 
-func (s *sqliteStore) RunUsage(ctx context.Context, identity string, dayStartMS int64) (u Usage, err error) {
+func (s *sqliteStore) RunUsage(ctx context.Context, identity string, dayStartMS int64) (Usage, error) {
+	return s.ClassUsage(ctx, "", identity, dayStartMS)
+}
+
+func (s *sqliteStore) ClassUsage(ctx context.Context, class BudgetClass, identity string, dayStartMS int64) (u Usage, err error) {
 	err = retryBusy(ctx, func() error {
-		u, err = usage(ctx, s.reads, dayStartMS, identity)
+		u, err = usage(ctx, s.reads, class, dayStartMS, identity)
 		return err
 	})
 	return u, err

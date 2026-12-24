@@ -22,6 +22,22 @@ const (
 	SideShort = "short"
 )
 
+// BudgetClass is what a daily budget covers: the records of one class never count against the limits of another.
+type BudgetClass string
+
+const (
+	BudgetPosture BudgetClass = "posture"
+	BudgetReview  BudgetClass = "review" // the reviews of single orders, and proposals
+)
+
+// Class is the budget a kind of decision is paid from.
+func (k Kind) Class() BudgetClass {
+	if k == KindEntry || k == KindExit || k == KindPropose {
+		return BudgetReview
+	}
+	return BudgetPosture
+}
+
 // Point identifies one decision point; replay looks decisions up by its Key.
 type Point struct {
 	Kind       Kind   `json:"kind"`

@@ -176,6 +176,7 @@ var pkg/stats.ErrNoNegativeResults internal
 var pkg/stats.errNegativeValueOutOfRange internal
 var pkg/stats.errZeroValue internal
 var runtime.errAdviceNoData internal
+var runtime.errReviewData internal
 var script.ErrNoPrevious internal
 var script.ErrNotFound internal
 var script/signal.ErrDataNotReady internal

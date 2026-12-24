@@ -26,7 +26,10 @@ const scoreNote = "Descriptive figures of recorded decisions linked to closed or
 	"The profit difference is the main figure: what the restrictions changed. A hit is a restricted entry whose order lost, a miss one whose order did not; " +
 	"entries left alone are counted as unchanged and not judged. Entries under one posture are not independent of each other. " +
 	"if_enforced is hypothetical: what shadow decisions would have changed had they been applied, ignoring every knock-on effect. " +
-	"Neither is evidence of a benefit."
+	"Neither is evidence of a benefit. Reviews of single orders are never applied, so their figures are all hypothetical: " +
+	"a veto or a smaller entry is taken from the realised result of the order, a reduction or exit of a position from the price when the review " +
+	"was answered against the average exit price, without fees; a tighter stop is only counted. Repeated reviews of a position count once, " +
+	"the first that would have acted."
 
 type scoreIn struct {
 	Kind   string `json:"kind,omitempty" query:"kind" validate:"omitempty,oneof=posture entry_review exit_review entry_proposal"`
@@ -54,7 +57,7 @@ type scoreGroup struct {
 	NoOrder       int    `json:"no_order" jsonschema:"decisions linked to no order; a posture that decided no entry"`
 	Pruned        int    `json:"pruned" jsonschema:"postures older than ai_advice.outcome_days: what they did to entries is no longer known"`
 	// Entries, Blocked and Unlinked count the entries postures decided, one decision may have many.
-	Entries   int `json:"entries" jsonschema:"entries decided by postures"`
+	Entries   int `json:"entries" jsonschema:"entries decided by postures; for reviews, reviewed entries or positions"`
 	Blocked   int `json:"blocked" jsonschema:"entries an applied posture refused; no order exists to judge them by"`
 	Unlinked  int `json:"unlinked" jsonschema:"entries let through without a known order: refused later, sent again after an error, or the link was not recorded"`
 	NotClosed int `json:"not_closed" jsonschema:"linked order is still open; excluded"`
@@ -65,6 +68,18 @@ type scoreGroup struct {
 	Followed followed `json:"followed"`
 	// IfEnforced are shadow decisions, which were never applied.
 	IfEnforced ifEnforced `json:"if_enforced"`
+	// Review is what only reviews of single orders have; their other hypothetical figures are in IfEnforced.
+	Review *reviewScore `json:"review,omitempty"`
+}
+
+type reviewScore struct {
+	Hypothetical bool `json:"hypothetical"`
+	BeforeFill   int  `json:"before_fill" jsonschema:"entry reviews of closed orders answered before the order filled"`
+	AfterFill    int  `json:"after_fill" jsonschema:"entry reviews of closed orders answered only after the fill"`
+	WouldTighten int  `json:"would_tighten" jsonschema:"suggested a closer stop; counted only"`
+	WouldReduce  int  `json:"would_reduce" jsonschema:"positions a review would have reduced"`
+	WouldExit    int  `json:"would_exit" jsonschema:"positions a review would have closed"`
+	Repeated     int  `json:"repeated" jsonschema:"further reviews of a position, which are not counted"`
 }
 
 // rates are taken from the judged samples and present from minSamples of them on.
@@ -122,10 +137,15 @@ type tally struct {
 // restricted the order was right when the order lost, so its profit counts the other way round; one that left the order
 // alone says nothing that could be right or wrong.
 func (t *tally) add(scale, confidence float64, od *ormo.InOutOrder, sizeDiff float64) {
+	t.addDiff(scale, confidence, od, (scale-1)*od.ProfitRate, sizeDiff)
+}
+
+// addDiff is add with the change of the profit rate given, for a decision that does not work through the size.
+func (t *tally) addDiff(scale, confidence float64, od *ormo.InOutOrder, rateDiff, sizeDiff float64) {
 	t.samples++
 	t.rate += od.ProfitRate
 	t.amount += od.Profit
-	t.rateDiff += (scale - 1) * od.ProfitRate
+	t.rateDiff += rateDiff
 	t.sizeDiff += sizeDiff
 	if scale < 1 {
 		t.judged = append(t.judged, llm.Scored{Confidence: confidence, PnL: -od.Profit})
@@ -195,6 +215,9 @@ func (s *scoring) group(r llm.Record) (groupKey, *scoreGroup) {
 	if g == nil {
 		g = &scoreGroup{Model: key.model, PromptID: key.promptID, PromptVersion: key.promptVersion}
 		g.IfEnforced.Hypothetical = true
+		if r.Kind == llm.KindEntry || r.Kind == llm.KindExit {
+			g.Review = &reviewScore{Hypothetical: true}
+		}
 		s.groups[key], s.follow[key], s.hypo[key] = g, &tally{}, &tally{}
 	}
 	return key, g
@@ -257,6 +280,103 @@ func (s *scoring) entry(r llm.Record, o llm.Outcome) {
 	}
 }
 
+// entryReview judges the review of one entry through its own row, like an entry a shadow posture decided.
+func (s *scoring) entryReview(r llm.Record, o llm.Outcome) {
+	_, g := s.group(r)
+	s.entry(r, o)
+	od := s.closed[historyRef(o.OrderRef)]
+	if o.OrderRef == (llm.OrderRef{}) || od == nil {
+		return
+	}
+	if od.RealEnterMS() >= o.AtMS {
+		g.Review.BeforeFill++
+	} else {
+		g.Review.AfterFill++
+	}
+	if o.Act == llm.EffectStopMoved {
+		g.Review.WouldTighten++
+	}
+}
+
+// reviewedLot is the review of a position that counts: the first that would have acted, else the first.
+type reviewedLot struct {
+	record llm.Record
+	row    llm.Outcome
+	all    int
+}
+
+type lotKey struct {
+	group groupKey
+	order string
+}
+
+func (s *scoring) keepFirst(lots map[lotKey]*reviewedLot, r llm.Record, o llm.Outcome) {
+	key, _ := s.group(r)
+	k := lotKey{key, historyRef(o.OrderRef)}
+	lot := lots[k]
+	if lot == nil {
+		lots[k] = &reviewedLot{r, o, 1}
+		return
+	}
+	lot.all++
+	acts, kept := o.Act != llm.EffectPassed, lot.row.Act != llm.EffectPassed
+	if acts && !kept || acts == kept && (o.AtMS < lot.row.AtMS || o.AtMS == lot.row.AtMS && o.ID < lot.row.ID) {
+		lot.record, lot.row = r, o
+	}
+}
+
+// position judges what the review of a position would have done. A reduction or exit is taken at the price of the
+// time of the answer against the average exit of the order; the path a tighter stop would have met is not simulated.
+func (s *scoring) position(lot *reviewedLot) {
+	r, o := lot.record, lot.row
+	key, g := s.group(r)
+	g.Review.Repeated += lot.all - 1
+	g.Entries++
+	od := s.closed[historyRef(o.OrderRef)]
+	switch {
+	case o.OrderRef == (llm.OrderRef{}):
+		g.Unlinked++
+		return
+	case od == nil && s.open[o.OrderRef.ID]:
+		g.NotClosed++
+		return
+	case od == nil:
+		g.RefusedAfterGate++
+		return
+	}
+	confidence := answerOf(r).Confidence
+	// an order that had closed when the answer came is one nothing could be done about
+	usable := finite(od.Profit) && finite(od.ProfitRate) && od.ExitAt > o.AtMS
+	switch o.Act {
+	case llm.EffectStopMoved:
+		g.Review.WouldTighten++
+		return
+	case llm.EffectPassed:
+		if usable {
+			g.IfEnforced.Unchanged++
+			s.hypo[key].add(1, confidence, od, 0)
+			return
+		}
+	case llm.EffectReduced, llm.EffectExited:
+		if o.Act == llm.EffectExited {
+			g.Review.WouldExit++
+		} else {
+			g.Review.WouldReduce++
+		}
+		// an average exit that includes a part closed before the review would be no comparison
+		if usable && o.Held > 1-1e-9 && o.Quote > 0 && od.Enter != nil && od.Enter.Average > 0 && od.Exit != nil && od.Exit.Average > 0 {
+			dir := 1.0
+			if od.Short {
+				dir = -1
+			}
+			diff := o.Ratio * dir * (o.Quote - od.Exit.Average) / od.Enter.Average
+			s.hypo[key].addDiff(1-o.Ratio, confidence, od, diff, 0)
+			return
+		}
+	}
+	g.Unscored++
+}
+
 // scoreRecords links ok records to closed orders and groups them by model and prompt: a posture through the entries it
 // decided (outcomes), any other decision through its own order.
 func scoreRecords(records []llm.Record, outcomes []llm.Outcome, to links, share bool) []scoreGroup {
@@ -265,6 +385,7 @@ func scoreRecords(records []llm.Record, outcomes []llm.Outcome, to links, share 
 	for _, o := range outcomes {
 		byRecord[o.RecordID] = append(byRecord[o.RecordID], o)
 	}
+	lots := map[lotKey]*reviewedLot{}
 	for _, r := range records {
 		if r.Status != llm.StatusOK {
 			continue
@@ -273,17 +394,28 @@ func scoreRecords(records []llm.Record, outcomes []llm.Outcome, to links, share 
 		g.Decisions++
 		entries := byRecord[r.ID]
 		for _, o := range entries {
-			s.entry(r, o)
+			switch r.Kind {
+			case llm.KindEntry:
+				s.entryReview(r, o)
+			case llm.KindExit:
+				s.keepFirst(lots, r, o)
+			default:
+				s.entry(r, o)
+			}
 		}
+		review := r.Kind == llm.KindEntry || r.Kind == llm.KindExit
 		switch {
 		case len(entries) > 0:
-		case r.OrderID == "" && r.Kind == llm.KindPosture && r.ExpiresAtMS < to.keptSince:
+		case r.OrderID == "" && (r.Kind == llm.KindPosture || review) && r.ExpiresAtMS < to.keptSince:
 			g.Pruned++
 		case r.OrderID == "":
 			g.NoOrder++
 		default:
 			s.order(r, s.closed[r.OrderID], r.Mode == llm.ModeShadow, func(side string) (float64, bool) { return scaleOf(r, side) })
 		}
+	}
+	for _, lot := range lots {
+		s.position(lot)
 	}
 	return s.report(share)
 }
@@ -298,6 +430,9 @@ func (s *scoring) report(share bool) []scoreGroup {
 		g.Followed.MeanProfitRateDiff, g.Followed.ProfitDiff = f.mean(f.rateDiff, f.sizeDiff, share)
 		g.IfEnforced.Samples, g.IfEnforced.Judged, g.IfEnforced.rates = h.samples, len(h.judged), h.rates()
 		g.IfEnforced.MeanProfitRateDiff, g.IfEnforced.ProfitDiff = h.mean(h.rateDiff, h.sizeDiff, share)
+		if g.PromptID == string(llm.KindExit) { // an exit has no size to take an amount from
+			g.IfEnforced.ProfitDiff = nil
+		}
 		out = append(out, *g)
 	}
 	slices.SortFunc(out, func(a, b scoreGroup) int {
@@ -385,32 +520,44 @@ func (a *API) score(ctx context.Context, account string, in scoreIn) (scoreOut, 
 		return out, nil
 	}
 	out.Enabled, out.Note = true, scoreNote
-	found, err := records(ctx, svc, account, llm.Query{Kind: llm.Kind(in.Kind), Status: llm.StatusOK,
-		FromMS: in.FromMS, ToMS: in.ToMS, Newest: true, Limit: maxScored + 1})
-	if err != nil {
-		return out, err
-	}
-	if len(found) > maxScored {
-		found, out.Truncated = found[:maxScored], true
-	}
-	out.Decisions = len(found)
 	store, err := storeOf(svc)
 	if err != nil {
 		return out, err
 	}
-	outcomes, err := store.Outcomes(ctx, llm.Query{Kind: llm.Kind(in.Kind), Status: llm.StatusOK, Account: account, Identity: svc.Identity(),
-		FromMS: in.FromMS, ToMS: in.ToMS, Newest: true, Limit: maxScored}, maxOutcomes+1)
-	if err != nil {
-		return out, unavailable("the decision store cannot be read")
+	// each kind has limits of its own: reviews, which are many, must not push postures out of their score
+	kinds := []llm.Kind{llm.Kind(in.Kind)}
+	if in.Kind == "" {
+		kinds = []llm.Kind{llm.KindPosture, llm.KindEntry, llm.KindExit, llm.KindPropose}
 	}
-	if len(outcomes) > maxOutcomes {
-		outcomes, out.Truncated = outcomes[:maxOutcomes], true
+	var found []llm.Record
+	var outcomes []llm.Outcome
+	for _, kind := range kinds {
+		part, err := records(ctx, svc, account, llm.Query{Kind: kind, Status: llm.StatusOK, FromMS: in.FromMS, ToMS: in.ToMS, Newest: true, Limit: maxScored + 1})
+		if err != nil {
+			return out, err
+		}
+		if len(part) == 0 {
+			continue
+		}
+		if len(part) > maxScored {
+			part, out.Truncated = part[:maxScored], true
+		}
+		rows, err := store.Outcomes(ctx, llm.Query{Kind: kind, Status: llm.StatusOK, Account: account, Identity: svc.Identity(),
+			FromMS: in.FromMS, ToMS: in.ToMS, Newest: true, Limit: maxScored}, maxOutcomes+1)
+		if err != nil {
+			return out, unavailable("the decision store cannot be read")
+		}
+		if len(rows) > maxOutcomes {
+			rows, out.Truncated = rows[:maxOutcomes], true
+		}
+		found, outcomes = append(found, part...), append(outcomes, rows...)
 	}
+	out.Decisions = len(found)
 	to := links{keptSince: a.outcomesSince()}
 	// an order closes after the decision about it was asked, so older exits cannot be linked
 	if len(found) > 0 && (slices.ContainsFunc(found, func(r llm.Record) bool { return r.OrderID != "" }) ||
 		slices.ContainsFunc(outcomes, func(o llm.Outcome) bool { return o.OrderRef != (llm.OrderRef{}) })) {
-		since := found[len(found)-1].AskedMS
+		since := slices.MinFunc(found, func(x, y llm.Record) int { return cmp.Compare(x.AskedMS, y.AskedMS) }).AskedMS
 		// open ones first: an order that closes in between is then found closed
 		if to.open, err = a.openOrders(ctx, account); err != nil {
 			return out, err

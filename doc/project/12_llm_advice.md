@@ -1,6 +1,6 @@
 # 12 模型决策核心（llm/advice）
 
-`llm/advice/` 定义模型提议如何影响交易：**模型只提议，代码裁决**。裁决只能收紧风险（入场提议除外，它在代码给定的上限内开仓）；任何失败都没有动作。它是 L1 包，不依赖 `strat`、`biz`、`web` 与任何模型 SDK，模型调用经 `Backend` 接口注入。调用方是模拟盘的建议服务（`runtime/advice_supervisor.go`，见 [05](05_biz_orders_live.md)「AI 建议服务」）、回测回放（`opt/advice_replay.go`）与实盘 API 的决策读接口和姿态推送（`web/live/advice`，见 [08](08_entry_opt_web_rpc.md)），服务与回放经策略闸门（[04](04_strategy_runtime.md)「建议闸门」）生效；配置段为 `ai_advice`（[01](01_foundation.md)）。真实账户与测试网的进程从不提问。录制经看板 API 导出，没有导出命令。
+`llm/advice/` 定义模型提议如何影响交易：**模型只提议，代码裁决**。裁决只能收紧风险（入场提议除外，它在代码给定的上限内开仓）；任何失败都没有动作。它是 L1 包，不依赖 `strat`、`biz`、`web` 与任何模型 SDK，模型调用经 `Backend` 接口注入。调用方是模拟盘的建议服务（`runtime/advice_supervisor.go`，见 [05](05_biz_orders_live.md)「AI 建议服务」）、回测回放（`opt/advice_replay.go`）与实盘 API 的决策读接口和姿态推送（`web/live/advice`，见 [08](08_entry_opt_web_rpc.md)），服务与回放经策略闸门（[04](04_strategy_runtime.md)「建议闸门」）生效；逐单复核（`runtime/advice_review.go`）只记录与打分，从不生效；配置段为 `ai_advice`（[01](01_foundation.md)）。真实账户与测试网的进程从不提问。录制经看板 API 导出，没有导出命令。
 
 ## 文件地图
 
@@ -34,7 +34,7 @@
 | `entry_proposal` | `long` `short` | `ratio`∈(0,1]（最大仓位的比例）、`stop_price` | 与 `Bounds.Side` 不符；止损距离不在 `[MinStopDist, MaxStopDist]×RefPrice` 内；两个距离不满足 0<min≤max<1 | `Allow`、`Side`、`Ratio`、`StopPrice` |
 | | `none` | 无 | | 零值 |
 
-止损规则：`Bounds.Side` 与正的 `RefPrice` 已知，新止损在亏损一侧（多头低于现价、空头高于现价）。复核必须在 `Bounds.HasStop` 与 `Bounds.NoStop` 中恰好选一个：`HasStop` 要求 `StopPrice` 为现价亏损一侧的正数，`NoStop` 要求 `StopPrice` 为 0；两者都不设、都设或价格不符是输入错误（`error`、零裁决）。提议的止损由模型给出，三者都不得设置。有止损时，入场复核不得更远（相等允许），持仓收紧必须严格更近；`NoStop` 时允许新增。最小止损距离防止按“风险/止损距离”定量的调用方得到荒唐的仓位。品种、杠杆、最大仓位由代码给定。提前平仓算收紧（降低敞口），但可能放弃收益。
+止损规则：`Bounds.Side` 与正的 `RefPrice` 已知，新止损在亏损一侧（多头低于现价、空头高于现价）。复核必须在 `Bounds.HasStop` 与 `Bounds.NoStop` 中恰好选一个：`HasStop` 要求 `StopPrice` 为现价亏损一侧的正数，`NoStop` 要求 `StopPrice` 为 0；两者都不设、都设或价格不符是输入错误（`error`、零裁决）。提议的止损由模型给出，三者都不得设置。有止损时，入场复核不得更远（相等允许），持仓收紧必须严格更近；`NoStop` 时允许新增。最小止损距离防止按“风险/止损距离”定量的调用方得到荒唐的仓位。复核另有 `Bounds.MinGap`（[0,1)，0 不限）：与现有止损不同的新止损须与 `RefPrice` 相距至少 `MinGap×RefPrice`。`exit_review` 的 `reduce` 要求 `ratio`<1（全平用 `exit`）。品种、杠杆、最大仓位由代码给定。提前平仓算收紧（降低敞口），但可能放弃收益。
 
 读取裁决只用访问器（`Verdict.Ratio` 的含义随 `Kind` 变化）：`EntryScale()`（入场复核与提议）、`CloseFraction()`（持仓复核）、`Scale(side)`（姿态）。返回 `false` 时比例为 0，含义是不开/不平，绝不是“默认仓位”。零值 `Verdict` 表示不开仓、不平仓、不动止损。
 
@@ -43,7 +43,7 @@
 `Engine.Ask(ctx, point, prompt, snapshot, bounds, deadline)` 返回 `(Record, Verdict)`，不 panic、不重试，在截止时间前返回（失败记录另有 2s 的写入宽限）：
 
 1. 交叉检查输入：policy、instrument 非空且为合法 UTF-8；提示的 `ID` 等于 `Kind`；复核要求 `point.Side == bounds.Side` 且为 long/short。不符记 `error`，不调用模型。
-2. `Snapshot.Freeze` 生成规范化 JSON（叶子只能是 nil、布尔、字符串、有限数；nil 与空 map/slice 相同；≤256 KiB）。`MarketHash` 覆盖时间与行情，`AccountHash` 覆盖账户与上限。用户消息是 `{decision, bounds, data}`，整条是数据；账户名与 policy 不发给模型。
+2. `Snapshot.Freeze` 生成规范化 JSON（叶子只能是 nil、布尔、字符串、有限数；nil 与空 map/slice 相同；≤256 KiB）。`MarketHash` 覆盖时间与行情，`AccountHash` 覆盖账户与上限。用户消息是 `{decision, bounds, data}`，整条是数据；账户名与 policy 不发给模型，复核的 `tag` 只进记录、不进消息。
 3. `ctx` 已取消记 `abandoned`、截止已过记 `expired`，均不计费。`Store.Reserve` 检查预算并写 `pending`；写不进就不调用模型。占用完成后重新计算剩余时间。
 4. 调用 `Backend`，到截止停止等待（即使后端不理会 ctx）。只有 `StopReason=="stop"` 的回答才解析：`refusal`→`refused`，其他→`invalid`。
 5. `Store.Finish` 在写事务内取 `visible_at_ms`。裁决只有在 `visible_at_ms < 截止` 时有效；事务内或提交后发现迟了，返回零裁决并把记录置为 `expired`。写不进则丢弃裁决（记录停在 `pending`）。
@@ -52,11 +52,11 @@
 
 错误与日志文本先脱敏：先按原文删除 `Options.Secrets`（API 密钥等应在此列出），再按模式删除凭据样式的内容；后端 panic 在闭包内恢复后脱敏记录。`Model` 名与 `SourceRef` 有长度上限。
 
-预算按 UTC 日：调用次数、token 数、可选美元额度（需要单价）。发起前按“请求每字节一个 token + 1024 固定开销 + `MaxTokens`（默认 4096，推理模型的思考计入其中）”预占，拿到用量后换成实际值；用量未知或输入 token 为 0 时保留预占值；负数或单项超过 1000 万视为异常，记 `error`。实际用量超出预占即关闭当日。检查与占用在一个写事务内（`Store.Reserve` 是接口的一部分），多进程、多连接共用一个库文件也不超额。超限记 `over_budget` 且不计费。`NewEngine(ctx, …)` 把遗留 `pending` 改为 `abandoned`，占用保留。
+预算按 UTC 日：调用次数、token 数、可选美元额度（需要单价）。发起前按“请求每字节一个 token + 1024 固定开销 + `MaxTokens`（默认 4096，推理模型的思考计入其中）”预占，拿到用量后换成实际值；用量未知或输入 token 为 0 时保留预占值；负数或单项超过 1000 万视为异常，记 `error`。实际用量超出预占即关闭当日。检查与占用在一个写事务内（`Store.Reserve` 是接口的一部分），多进程、多连接共用一个库文件也不超额。超限记 `over_budget` 且不计费。预算分两类（`Kind.Class`）：`posture` 与 `review`（入场复核、持仓复核、提议），`Reserve` 只统计同类记录，两类互不占用；`Engine.AskWithin` 对单次提问再取一个更小的上限（逐字段取小）。`ClassUsage` 按类统计；`NewEngine(ctx, …)` 把遗留 `pending` 改为 `abandoned`，占用保留。
 
 `OpenStore(ctx, path)`（约定 `<datadir>/advice/advice.sqlite`）使用 WAL：一个写连接，读（`List`、`Export`、`Usage`）走独立连接，不阻塞写；忙等待随 ctx 结束。表 `decisions`（列名同 JSONL 字段，`charge_*` 对应 `charge`）与按哈希去重的 `prompts`。`identity` 列标明写入记录的运行（`Options.Identity`，查询用 `Query.Identity`），没有它的旧记录为空；同一个库可由多个机器人与账户共用。`Usage` 合计全部运行（预算以它为准），`RunUsage` 只计一个。`Mark` 只改 `ok` 记录，`passed`/`reduced`/`blocked` 之间只升不降（SQL 内比较，重启后同样成立），`effect` 限定枚举，`order_id` 只能配 `passed/reduced/exited/stop_moved` 且不会被空值覆盖；`Engine` 只写 `effect=none`。`Push` 把外部算好的姿态按同一校验落库（`mode=push`，影子引擎记 `shadow`），TTL 不得超过 `PostureTTL`（本身 ≤ `MaxPostureTTL`），不占预算；`model` 与 `source_ref` 须为不含换行与不可见字符的纯文本（`PlainText`），提供方返回的模型名去掉这类字符。时间戳接续本运行最新的记录；超前时钟 `MaxClockLeadMS`（60 秒）以上的不接续，由 `ClockLeadMS()` 报告。
 
-一条姿态决定许多开仓，所以它与订单的关联不在记录中，而在表 `outcomes`：每笔开仓一行 `{id, record_id, at_ms, last_ms, count, instrument, side, act, ratio, reason, hypothetical, order_id, history_key}`，`act` 为 `passed`/`reduced`/`blocked`。`AddOutcomes` 在一个事务内写入多行并补上订单（`OrderRef`：策略所见的订单 ID，与历史库中该订单的 `archive_key`）；已有的行与订单不会被改写。`Outcomes(query, limit)` 取所选记录的行，新的在前。已生效的拒绝不会有订单，故同一记录、品种、方向与原因的拒绝合为一行（`count` 与首末时间）；影子的“本会拒绝”仍会成为订单，每笔一行，行数随订单数增长，到保留期为止。`PruneOutcomes(identity, account, before)` 分批删除该运行（及该账户无身份记录）末次时间过早的行。它不进入导出，也不参与回放。
+一条姿态决定许多开仓，所以它与订单的关联不在记录中，而在表 `outcomes`：每笔开仓一行 `{id, record_id, at_ms, last_ms, count, instrument, side, act, ratio, reason, hypothetical, order_id, history_key}`，`act` 为 `passed`/`reduced`/`blocked`。复核的行另有 `trigger`（列 `trigger_kind`：`entry`/`cadence`/`adverse`）、`quote`（回答时的平仓价）与 `held`（当时仍持有的比例），`act` 还可为 `exited`/`stop_moved`（仅限带 `trigger` 且 `hypothetical` 的行）；持仓复核的 `ratio` 是会平掉的比例。旧库在打开时逐列补齐。`AddOutcomes` 在一个事务内写入多行并补上订单（`OrderRef`：策略所见的订单 ID，与历史库中该订单的 `archive_key`）；已有的行与订单不会被改写。`Outcomes(query, limit)` 取所选记录的行，新的在前。已生效的拒绝不会有订单，故同一记录、品种、方向与原因的拒绝合为一行（`count` 与首末时间）；影子的“本会拒绝”仍会成为订单，每笔一行，行数随订单数增长，到保留期为止。`PruneOutcomes(identity, account, before)` 分批删除该运行（及该账户无身份记录）末次时间过早的行。它不进入导出，也不参与回放。
 
 ## 姿态时间轴与回放
 
@@ -70,7 +70,7 @@
 
 ## 扩展与修改
 
-- 改提示文字必须改 `promptVersion` 并换版本文件，`TestPrompts` 固定文本哈希。
+- 改提示文字必须改该种类的 `promptVersions` 项并换版本文件，`TestPrompts` 固定文本哈希。
 - 答案 Schema 由 `schema_test.go` 的结构生成：`UPDATE_ADVICE_SCHEMA=1 go test ./llm/advice/ -run TestSchema`。Schema 不含数值与长度约束（并非所有提供方支持），由 `Validate` 执行。
 - 放宽任何校验前确认 `FuzzValidate` 的不变量仍成立。
 - 自定义 `Store` 必须在 ctx 结束时放弃、让读不阻塞写，并在写事务内执行 `Finish` 的 `stamp` 与 `Reserve` 的预算检查。

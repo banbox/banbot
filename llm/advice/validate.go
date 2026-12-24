@@ -41,6 +41,9 @@ type Bounds struct {
 	// RefPrice, 0 < min <= max < 1. Only entry proposals use them, and reject every proposal without them.
 	MinStopDist float64 `json:"min_stop_dist,omitempty"`
 	MaxStopDist float64 `json:"max_stop_dist,omitempty"`
+	// MinGap is the least distance of a new stop from RefPrice in a review, as a fraction of RefPrice in [0,1);
+	// 0 asks for none. A stop closer than that would be an exit under another name.
+	MinGap float64 `json:"min_gap,omitempty"`
 }
 
 // Verdict is what code allows after validation. Its zero value means no action: open nothing, close
@@ -198,6 +201,8 @@ func checkStopInput(kind Kind, b Bounds) error {
 	switch kind {
 	case KindEntry, KindExit:
 		switch {
+		case !(b.MinGap >= 0 && b.MinGap < 1):
+			return errors.New("bounds: min_gap must be in [0,1)")
 		case b.HasStop == b.NoStop:
 			return errors.New("bounds: exactly one of has_stop and no_stop is required")
 		case b.NoStop && b.StopPrice != 0:
@@ -453,6 +458,9 @@ func tighterStop(b Bounds, stop float64, strict bool) error {
 	if err := stopBehindPrice(b.Side, b.RefPrice, stop); err != nil {
 		return err
 	}
+	if (b.NoStop || stop != b.StopPrice) && math.Abs(b.RefPrice-stop) < b.MinGap*b.RefPrice {
+		return errors.New("stop is closer to the price than min_gap allows")
+	}
 	if b.NoStop {
 		return nil
 	}
@@ -491,6 +499,9 @@ func exitVerdict(a Answer, b Bounds) (v Verdict, err error) {
 		return Verdict{Kind: KindExit, Allow: true, Ratio: 1}, nil
 	case "reduce":
 		ratio, err := partialRatio(a)
+		if err == nil && ratio == 1 {
+			err = errors.New("a reduction of the whole position is an exit, ratio must be below 1")
+		}
 		if err != nil {
 			return Verdict{}, err
 		}

@@ -114,7 +114,22 @@ func TestValidateAdviceLive(t *testing.T) {
 		}},
 		{"shadow only warns", "", func(c *Config) { c.AIAdvice.Mode, c.AIAdvice.Budget.CallsPerDay = AdviceShadow, 1 }},
 		{"pushed postures need no calls", "", func(c *Config) { c.AIAdvice.Posture.Source, c.AIAdvice.Budget.CallsPerDay = PosturePush, 1 }},
-		{"review", "not supported yet", func(c *Config) { c.AIAdvice.Review.ExitsEvery = "4h" }},
+		{"review", "", func(c *Config) { c.AIAdvice.Review.Entries, c.AIAdvice.Review.ExitsEvery = true, "4h" }},
+		{"review in replay is for nothing but loads", "for backtests only", func(c *Config) { c.AIAdvice.Mode, c.AIAdvice.Review.Entries = AdviceReplay, true }},
+		{"review on prod", "env prod", func(c *Config) { c.Env, c.AIAdvice.Review.Entries = core.RunEnvProd, true }},
+		{"review on testnet", "env test", func(c *Config) { c.Env, c.AIAdvice.Review.Entries = core.RunEnvTest, true }},
+		{"review often", "review.exits_every", func(c *Config) { c.AIAdvice.Review.ExitsEvery = "10m" }},
+		{"review seldom", "review.exits_every", func(c *Config) { c.AIAdvice.Review.ExitsEvery = "25h" }},
+		{"review deadline short", "review.deadline", func(c *Config) { c.AIAdvice.Review.Entries, c.AIAdvice.Review.Deadline = true, "4s" }},
+		{"review deadline long", "review.deadline", func(c *Config) { c.AIAdvice.Review.Entries, c.AIAdvice.Review.Deadline = true, "2m" }},
+		{"review negative budget", "review.budget", func(c *Config) { c.AIAdvice.Review.Entries, c.AIAdvice.Review.Budget.CallsPerDay = true, -1 }},
+		{"review needs a model with pushed postures", "ai_advice.model", func(c *Config) {
+			c.AIAdvice.Model, c.AIAdvice.Posture.Source, c.AIAdvice.Review.Entries = "", PosturePush, true
+		}},
+		{"review cost limit without prices", "price_in", func(c *Config) {
+			c.AIAdvice.Model, c.AIAdvice.Review.Entries, c.AIAdvice.Review.Budget.USDPerDay = "local", true, 1
+		}},
+		{"review needs a name in shadow", "name", func(c *Config) { c.Name, c.AIAdvice.Mode, c.AIAdvice.Review.Entries = "", AdviceShadow, true }},
 	} {
 		c := adviceConfig(tc.change)
 		err := c.ValidateAdviceLive()
@@ -151,7 +166,7 @@ func TestAdviceSectionLoads(t *testing.T) {
 	for section, want := range map[string]string{
 		"ai_advice: {mode: on}\n":                                    "mode",
 		"ai_advice: {mode: replay}\n":                                "replay.file",
-		"ai_advice: {mode: paper, review: {entries: true}}\n":        "not supported yet",
+		"ai_advice: {mode: paper, review: {deadline: 1s}}\n":         "review.deadline",
 		"ai_advice: {mode: paper, posture: {every: 1m}}\n":           "posture.every",
 		"ai_advice: {mode: paper, sizing: big}\n":                    "sizing",
 		"ai_advice: {mode: replay, replay: {file: x, on_miss: y}}\n": "on_miss",

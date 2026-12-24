@@ -21,13 +21,16 @@ func TestDashboardAdviceStatus(t *testing.T) {
 		SharedUsage: advice.Usage{Calls: 7, Tokens: 8, USD: 9}, Failed: "f", ClockLeadMS: 12,
 		Limits: runtimepkg.AdviceLimits{CallsPerDay: 4, TokensPerDay: 5, USDPerDay: 6}, Breaker: "b", BreakerUntilMS: 7, SkippedTicks: 8, Failures: 9, LastError: "e",
 		Postures: []runtimepkg.AdvicePosture{{Policy: "p", Instrument: "*", State: "active", Applied: true, RecordID: "r", AllowLong: true, AllowShort: true,
-			Ratio: 0.1, Confidence: 0.2, Reason: "why", Model: "m", VisibleMS: 10, ExpiresMS: 11}}}
+			Ratio: 0.1, Confidence: 0.2, Reason: "why", Model: "m", VisibleMS: 10, ExpiresMS: 11}},
+		Review: &runtimepkg.AdviceReviewStatus{Entries: true, Positions: true, Usage: advice.Usage{Calls: 1}, SharedUsage: advice.Usage{Calls: 2}, UsageKnown: true,
+			Limits: runtimepkg.AdviceLimits{CallsPerDay: 3, TokensPerDay: 4, USDPerDay: 5}, Breaker: "b", BreakerUntilMS: 6, Eligible: 7, Asked: 8, OK: 9, Failed: 10,
+			Skipped: map[string]int64{"rate": 1}, LastError: "e"}}
 	out := dashboardAdvice{adviceStub{status: in}}.Status()
 	same := func(from, to reflect.Value) {
 		for i := range to.NumField() {
 			name := to.Type().Field(i).Name
 			want, got := from.FieldByName(name), to.Field(i)
-			if name == "Postures" || name == "Limits" {
+			if name == "Postures" || name == "Limits" || name == "Review" {
 				continue
 			}
 			if got.IsZero() || !want.IsValid() || !reflect.DeepEqual(want.Interface(), got.Interface()) {
@@ -37,6 +40,10 @@ func TestDashboardAdviceStatus(t *testing.T) {
 	}
 	same(reflect.ValueOf(in), reflect.ValueOf(out))
 	same(reflect.ValueOf(in.Postures[0]), reflect.ValueOf(out.Postures[0]))
+	same(reflect.ValueOf(*in.Review), reflect.ValueOf(*out.Review))
+	if out.Review.Limits != (advice.Budget{CallsPerDay: 3, TokensPerDay: 4, USDPerDay: 5}) {
+		t.Errorf("review limits %+v", out.Review.Limits)
+	}
 	if out.Limits != (advice.Budget{CallsPerDay: 4, TokensPerDay: 5, USDPerDay: 6}) {
 		t.Errorf("limits %+v", out.Limits)
 	}

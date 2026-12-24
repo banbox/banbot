@@ -422,29 +422,66 @@
             "null"
           ],
           "properties": {
+            "budget": {
+              "type": [
+                "object",
+                "null"
+              ],
+              "properties": {
+                "calls_per_day": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ],
+                  "description": "Review calls per day, for all accounts and bots of the data directory.",
+                  "default": 150,
+                  "minimum": 0
+                },
+                "tokens_per_day": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ],
+                  "description": "Input and output tokens of reviews per day.",
+                  "default": 400000,
+                  "minimum": 0
+                },
+                "usd_per_day": {
+                  "type": [
+                    "number",
+                    "null"
+                  ],
+                  "description": "Cost of reviews per day in USD, 0 = no limit; needs price_in and price_out of the model entry.",
+                  "minimum": 0
+                }
+              },
+              "description": "Limits of one UTC day for reviews only; ai_advice.budget and these never count against each other.",
+              "additionalProperties": false
+            },
             "deadline": {
               "type": [
                 "string",
                 "null"
               ],
-              "description": "Longest wait for an answer, at most 60s. Not supported yet."
+              "description": "Longest wait for an answer, 5s to 60s; for an entry never past the next close of its bar.",
+              "default": "20s"
             },
             "entries": {
               "type": [
                 "boolean",
                 "null"
               ],
-              "description": "Review every entry. Not supported yet."
+              "description": "true asks what it would do with every eligible new entry, after it became an order."
             },
             "exits_every": {
               "type": [
                 "string",
                 "null"
               ],
-              "description": "Interval of reviewing open positions, e.g. 4h. Not supported yet."
+              "description": "Interval of asking about each open position, 15m to 24h, e.g. 4h; empty asks about none. A position that moves half way to its stop is asked about once more."
             }
           },
-          "description": "Per-order review. Not supported yet: any value is refused.",
+          "description": "Review of single orders of a dry_run: recorded and scored as hypothetical, never applied, whatever mode says.",
           "additionalProperties": false
         },
         "share_account_data": {

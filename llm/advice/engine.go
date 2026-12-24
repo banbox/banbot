@@ -181,7 +181,22 @@ type userMessage struct {
 // panics and does not retry. Every failure returns the zero Verdict with a Status saying why. A verdict is
 // returned only if its record was stored before the deadline. Ask returns by the deadline, plus at most a
 // short grace for recording a failure.
-func (e *Engine) Ask(ctx context.Context, pt Point, p Prompt, s Snapshot, b Bounds, deadline time.Time) (rec Record, v Verdict) {
+func (e *Engine) Ask(ctx context.Context, pt Point, p Prompt, s Snapshot, b Bounds, deadline time.Time) (Record, Verdict) {
+	return e.ask(ctx, pt, p, s, b, deadline, e.o.Budget)
+}
+
+// AskWithin is Ask under a limit for this one question: of limit and Options.Budget the smaller counts, field by field
+// (a USDPerDay of 0 is no limit). The check stays atomic with the reservation.
+func (e *Engine) AskWithin(ctx context.Context, pt Point, p Prompt, s Snapshot, b Bounds, deadline time.Time, limit Budget) (Record, Verdict) {
+	limit.CallsPerDay = min(limit.CallsPerDay, e.o.Budget.CallsPerDay)
+	limit.TokensPerDay = min(limit.TokensPerDay, e.o.Budget.TokensPerDay)
+	if cap := e.o.Budget.USDPerDay; cap > 0 && (limit.USDPerDay <= 0 || limit.USDPerDay > cap) {
+		limit.USDPerDay = cap
+	}
+	return e.ask(ctx, pt, p, s, b, deadline, limit)
+}
+
+func (e *Engine) ask(ctx context.Context, pt Point, p Prompt, s Snapshot, b Bounds, deadline time.Time, budget Budget) (rec Record, v Verdict) {
 	defer func() {
 		if r := recover(); r != nil {
 			msg := e.panicked(r)
@@ -205,7 +220,7 @@ func (e *Engine) Ask(ctx context.Context, pt Point, p Prompt, s Snapshot, b Boun
 	if wait <= 0 {
 		return e.refuse(ctx, rec, StatusExpired, errors.New("deadline passed before the call")), Verdict{}
 	}
-	ok, err := e.reserve(ctx, &rec, e.reservation(p.System, user, schema), wait)
+	ok, err := e.reserve(ctx, &rec, e.reservation(p.System, user, schema), budget, wait)
 	if err != nil {
 		rec.Status, rec.Error, rec.Charge = StatusError, e.redact(err.Error()), Usage{}
 		log.Error("advice: cannot record a decision, not asking", zap.String("error", rec.Error))
@@ -253,11 +268,11 @@ func (e *Engine) until(deadlineMS int64) time.Duration {
 	return time.Duration(deadlineMS-e.nowMS()) * time.Millisecond
 }
 
-func (e *Engine) reserve(ctx context.Context, rec *Record, next Usage, wait time.Duration) (bool, error) {
+func (e *Engine) reserve(ctx context.Context, rec *Record, next Usage, budget Budget, wait time.Duration) (bool, error) {
 	ctx, cancel := context.WithTimeout(ctx, wait)
 	defer cancel()
 	rec.Charge = next
-	return e.o.Store.Reserve(ctx, *rec, e.o.Budget)
+	return e.o.Store.Reserve(ctx, *rec, budget)
 }
 
 // detach keeps a record writable after the caller cancelled: what happened must still be stored.
@@ -364,6 +379,9 @@ func (e *Engine) prepare(rec *Record, p Prompt, s Snapshot, b Bounds) (string, j
 	msg := userMessage{Bounds: b, Data: frozen.JSON}
 	d := &msg.Decision
 	d.Kind, d.Instrument, d.TimeFrame, d.Side, d.Tag = rec.Kind, rec.Instrument, rec.TimeFrame, rec.Side, rec.Tag
+	if rec.Kind == KindEntry || rec.Kind == KindExit { // a tag is free text of a strategy; it stays in the record
+		d.Tag = ""
+	}
 	data, err := canonical(msg)
 	if err != nil {
 		return "", nil, fmt.Errorf("encode request: %w", err)

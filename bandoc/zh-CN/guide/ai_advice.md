@@ -110,6 +110,42 @@ ai_advice:
 
 **时钟错误**：时钟曾经超前、被往回校正一分钟以上时，错误时间下的姿态会被丢弃，运行中与重启后都如此。下一次提问或推送带来新姿态，在此之前 `paper` 拒绝开仓，最长一个 `every`。校正时正在回答的提问作废。记录仍保留，状态中的 `clock_lead_ms` 显示它们超前多少，直到时钟追上。
 
+## 逐单复核 {#review}
+
+`ai_advice.review` 让模型对模拟盘的单个订单说出它**会**怎么做。**它不改变任何东西**：`shadow` 与 `paper` 下都不会动订单、数量、止损或平仓。每个回答都按假设记录并打分。
+
+- `entries: true`：新开仓成为订单后，它会保留、缩小还是拒绝，或收紧止损？
+- `exits_every`：对每个未平持仓，从开仓起按此间隔提问；持仓朝不利方向运行时（到止损距离一半；无止损时为三根 bar 的波动）再问一次：继续持有、收紧止损、减仓还是平仓？
+
+```yaml
+name: my-bot                 # 开启 review 时必填
+ai_advice:
+  mode: shadow               # 或 paper；复核行为相同
+  model: advisor
+  review:
+    entries: true
+    exits_every: 4h          # 15m 到 24h；省略则不问持仓
+    deadline: 20s            # 5s 到 60s
+    budget:
+      calls_per_day: 150     # 默认
+      tokens_per_day: 400000 # 默认
+      usd_per_day: 0         # 0 不限；需要 price_in 与 price_out
+```
+
+并非每个订单都会提问：短于 5 分钟的周期、带独立决策周期的作业、被姿态拒绝的开仓都不问；同一策略、品种、方向每根 bar 至多问一次开仓（且至少相隔 15 分钟）；同一持仓每天至多 12 次。未问的按原因计入状态的 `review.skipped`。来不及、没预算或没数据的提问直接丢弃，不会排队等以后再问。
+
+**费用。** 复核有自己的预算与熔断：用尽它不影响姿态提问，反之亦然。预算随 UTC 日逐步开放（零点时 15%），持仓提问至多用其中 60%。一天最多花到上限：默认 150 次调用、400,000 token，按每百万输入/输出 2.5/10 美元计，即使全是输出 token 也低于 4 美元。提供方不返回用量时按预留全额计，每次约 1 万 token，这些 token 约够 40 次。
+
+**模型看到什么**：已收盘 bar 的特征、订单或持仓的参数（比例形式）与账户比例（仅 `share_account_data: true` 时给金额）。不发送订单标签、策略名、账户名与以往的理由。
+
+**怎样看打分。** `/advice/score` 中 `entry_review` 与 `exit_review` 分组带 `if_enforced` 与 `review`。否决或缩小按该订单自己的已实现结果推算；减仓或平仓比较回答时的价格与持仓实际平仓价，不含手续费和滑点，每个持仓只计一次（第一个会采取行动的回答）；收紧止损只计数，因为不模拟价格走到它会怎样。限制只有在订单亏损时算命中，样本少于 30 只显示计数。
+
+:::caution
+这些数字是假设值：描述过去的模拟订单，没有包含换一个决定之后会发生什么，**不能作为复核能改善收益的证据**。
+:::
+
+回测既不提问也不回放复核；录制中的复核只在 `advice.json` 里计为 `reviews_ignored`。
+
 ## 在回测中回放
 
 回测不会调用模型。模型在历史时刻的回答无法重现，也可能已经“知道”后来的行情，因此回测只能重放**当时录下的**决策：
@@ -145,6 +181,7 @@ ai_advice:
 | `file`、`file_hash`、`records`、`models` | 录制文件名、哈希、记录数与作答模型 |
 | `recorded_ms`、`covered_ms` | 录制的起止时间；其中任一策略或品种有姿态的时段 |
 | `entries` | `hit`（有有效姿态）、`gap`（录制中的空档）、`miss`（范围外）；`passed`、`scaled`、`scaled_refused`（缩小后不足最小下单量而被拒）、`blocked`（含空档与范围外）与 `by_reason` |
+| `reviews_ignored` | 录制中的[复核](#review)记录数，回放不执行它们 |
 | `views`、`view_gaps`、`view_misses`、`first_miss_ms` | 策略读取姿态的次数：全部、落在空档中、在范围外；第一个缺失的时刻，0 为没有 |
 | `before_model_cutoff` | `true` 表示回放区间早于模型的知识截止日期，模型可能已知道结果，结论不可信，报告以 `ADVICE_BEFORE_MODEL_CUTOFF` 警告；仅当 `llm_models` 对应条目设置了 `knowledge_cutoff` 时出现 |
 | `latency_ms` | 录制时从提问到得到回答的耗时分布 |
@@ -163,4 +200,4 @@ if v, ok := s.Facts().Advice(); ok && !v.Active {
 
 `ok` 为 `false` 表示没有 AI 在起作用（关闭或预热期），照常交易。读取姿态不是必须的：闸门总会执行。
 
-全部配置项见[配置](./configuration.md)与 `doc/config.yml`。`review`（逐单复核）尚不支持，设置任何值都会报错。
+全部配置项见[配置](./configuration.md)与 `doc/config.yml`。[逐单复核](#review)在 `review` 下设置。

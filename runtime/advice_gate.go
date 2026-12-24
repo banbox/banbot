@@ -46,6 +46,7 @@ type adviceGate struct {
 	shadow bool
 	line   postureTimeline
 	notes  chan adviceNote
+	review *adviceReviewer // of single orders, nil when off; set before the gate is bound
 
 	dropped atomic.Int64
 	run     string // start of the entry IDs of this run
@@ -136,7 +137,7 @@ func (g *adviceGate) posture(policy, instrument, side string, nowMS int64) (stra
 }
 
 // GateEntry implements engine.AdvicePort.
-func (g *adviceGate) GateEntry(ask engine.AdviceAsk, _ *strat.EnterReq) strat.AdviceGate {
+func (g *adviceGate) GateEntry(ask engine.AdviceAsk, req *strat.EnterReq) strat.AdviceGate {
 	pass := strat.AdviceGate{Act: strat.AdvicePass, Ratio: 1}
 	if !g.cfg.AppliesTo(ask.Policy) {
 		return pass
@@ -148,6 +149,9 @@ func (g *adviceGate) GateEntry(ask engine.AdviceAsk, _ *strat.EnterReq) strat.Ad
 		gate.RecordID = rec.ID
 		gate.EntryID = g.noteEntry(ask, rec, gate, act)
 		pass.EntryID = gate.EntryID
+		if g.review != nil {
+			g.review.name(gate.EntryID, ask, req, gate)
+		}
 	}
 	if g.shadow {
 		return pass
@@ -165,7 +169,11 @@ func (g *adviceGate) noteEntry(ask engine.AdviceAsk, rec advice.Record, gate str
 
 // EntryOrdered notes the order an entry became. A lost note leaves the outcome without an order and nothing else.
 func (g *adviceGate) EntryOrdered(entryID string, orderID int64, historyKey string) {
-	g.note(adviceNote{entryID: entryID, order: advice.OrderRef{ID: strconv.FormatInt(orderID, 10), HistoryKey: historyKey}})
+	order := advice.OrderRef{ID: strconv.FormatInt(orderID, 10), HistoryKey: historyKey}
+	g.note(adviceNote{entryID: entryID, order: order})
+	if g.review != nil {
+		g.review.ordered(entryID, order)
+	}
 }
 
 func (g *adviceGate) countEntry(gate strat.AdviceGate) advice.Effect {

@@ -12,23 +12,30 @@ import (
 )
 
 // Outcome is what an ok posture did to one new entry, or in mode shadow would have done. A posture decides many
-// entries, so the link between a decision and its orders is kept here and not in the record.
+// entries, so the link between a decision and its orders is kept here and not in the record. A review of a single order
+// has one row too, always hypothetical: the order it was about and what it suggested.
 //
 // An entry has a row of its own, except that the entries an applied posture refused for one instrument, side and
 // reason share one: no order can follow from them, and a strategy may ask again at every bar. What mode shadow would
 // have refused still becomes an order, so it keeps its row. A row belongs to the run of its record.
 type Outcome struct {
-	ID           string  `json:"id"` // of the entry, given by the gate; made by the store for a shared row
-	RecordID     string  `json:"record_id"`
-	AtMS         int64   `json:"at_ms"`      // of the first entry
-	LastMS       int64   `json:"last_ms"`    // of the last entry; AddOutcomes takes AtMS for 0
-	Count        int64   `json:"count"`      // entries of the row; AddOutcomes takes 1 for 0
-	Instrument   string  `json:"instrument"` // <market>@<symbol>
-	Side         string  `json:"side"`       // long | short
-	Act          Effect  `json:"act"`        // passed | reduced | blocked
-	Ratio        float64 `json:"ratio"`      // fraction of the size left, 0 when blocked
-	Reason       string  `json:"reason"`     // code of a blocked entry
+	ID         string `json:"id"` // of the entry, given by the gate; made by the store for a shared row
+	RecordID   string `json:"record_id"`
+	AtMS       int64  `json:"at_ms"`      // of the first entry
+	LastMS     int64  `json:"last_ms"`    // of the last entry; AddOutcomes takes AtMS for 0
+	Count      int64  `json:"count"`      // entries of the row; AddOutcomes takes 1 for 0
+	Instrument string `json:"instrument"` // <market>@<symbol>
+	Side       string `json:"side"`       // long | short
+	Act        Effect `json:"act"`        // passed | reduced | blocked; an exit review also exited | stop_moved
+	// Ratio is the fraction of the size left to an entry, 0 when blocked. In the row of an exit review it is the
+	// fraction of the position that would be closed.
+	Ratio        float64 `json:"ratio"`
+	Reason       string  `json:"reason"` // code of a blocked entry
 	Hypothetical bool    `json:"hypothetical"`
+	// The fields below belong to the rows of reviews; AtMS is then when the answer became visible.
+	Trigger string  `json:"trigger,omitempty"` // entry | cadence | adverse; "" in the row of a posture
+	Quote   float64 `json:"quote,omitempty"`   // price an exit would have had when the question was asked, 0 = unknown
+	Held    float64 `json:"held,omitempty"`    // share of the position still held then
 	OrderRef
 }
 
@@ -44,7 +51,8 @@ CREATE TABLE IF NOT EXISTS outcomes (
  id TEXT PRIMARY KEY, record_id TEXT NOT NULL, at_ms INTEGER NOT NULL, last_ms INTEGER NOT NULL,
  count INTEGER NOT NULL, instrument TEXT NOT NULL, side TEXT NOT NULL,
  act TEXT NOT NULL, ratio REAL NOT NULL, reason TEXT NOT NULL, hypothetical INTEGER NOT NULL, order_id TEXT NOT NULL,
- history_key TEXT NOT NULL
+ history_key TEXT NOT NULL, trigger_kind TEXT NOT NULL DEFAULT '', quote REAL NOT NULL DEFAULT 0,
+ held REAL NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS outcomes_record ON outcomes(record_id, at_ms);
 CREATE INDEX IF NOT EXISTS outcomes_last ON outcomes(last_ms);`
@@ -53,7 +61,8 @@ func outcomeColumns(o *Outcome) []column {
 	return []column{{"id", &o.ID}, {"record_id", &o.RecordID}, {"at_ms", &o.AtMS}, {"last_ms", &o.LastMS},
 		{"count", &o.Count}, {"instrument", &o.Instrument},
 		{"side", &o.Side}, {"act", &o.Act}, {"ratio", &o.Ratio}, {"reason", &o.Reason},
-		{"hypothetical", &o.Hypothetical}, {"order_id", &o.OrderRef.ID}, {"history_key", &o.HistoryKey}}
+		{"hypothetical", &o.Hypothetical}, {"order_id", &o.OrderRef.ID}, {"history_key", &o.HistoryKey},
+		{"trigger_kind", &o.Trigger}, {"quote", &o.Quote}, {"held", &o.Held}}
 }
 
 func splitColumns(cols []column) (names []string, values []any) {
@@ -82,7 +91,11 @@ func (o Outcome) shared() bool { return o.Act == EffectBlocked && !o.Hypothetica
 // ignored.
 func (s *sqliteStore) AddOutcomes(ctx context.Context, rows []Outcome, orders map[string]OrderRef) error {
 	for _, o := range rows {
-		if o.ID == "" || o.RecordID == "" || !slices.Contains([]Effect{EffectPassed, EffectReduced, EffectBlocked}, o.Act) {
+		acts := []Effect{EffectPassed, EffectReduced, EffectBlocked}
+		if o.Trigger != "" && o.Hypothetical {
+			acts = append(acts, EffectExited, EffectStopMoved)
+		}
+		if o.ID == "" || o.RecordID == "" || !slices.Contains(acts, o.Act) {
 			return errors.New("advice: an outcome needs an ID, a record and what was done")
 		}
 	}
@@ -115,6 +128,9 @@ func upgradeTables(tx *sql.Tx) error {
 		{"outcomes", "count", `ALTER TABLE outcomes ADD COLUMN last_ms INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE outcomes ADD COLUMN count INTEGER NOT NULL DEFAULT 1;
 UPDATE outcomes SET last_ms=at_ms;`},
+		{"outcomes", "trigger_kind", "ALTER TABLE outcomes ADD COLUMN trigger_kind TEXT NOT NULL DEFAULT '';"},
+		{"outcomes", "quote", "ALTER TABLE outcomes ADD COLUMN quote REAL NOT NULL DEFAULT 0;"},
+		{"outcomes", "held", "ALTER TABLE outcomes ADD COLUMN held REAL NOT NULL DEFAULT 0;"},
 	} {
 		var columns, there int
 		err := tx.QueryRow("SELECT count(*), count(CASE WHEN name=? THEN 1 END) FROM pragma_table_info(?)", add.column, add.table).Scan(&columns, &there)

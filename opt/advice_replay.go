@@ -26,19 +26,21 @@ const AdviceFile = "advice.json"
 
 // AdviceReport is the content of AdviceFile.
 type AdviceReport struct {
-	Mode        string        `json:"mode"`
-	File        string        `json:"file"`
-	FileHash    string        `json:"file_hash"`
-	Records     int           `json:"records"`
-	Models      []string      `json:"models"`
-	OnMiss      string        `json:"on_miss"`
-	RecordedMS  [2]int64      `json:"recorded_ms"` // first and last time the postures of the recording cover
-	CoveredMS   [][2]int64    `json:"covered_ms"`  // the times in between with a posture of any policy and instrument
-	Entries     AdviceEntries `json:"entries"`
-	Views       int           `json:"views"`         // reads of JobFacts.Advice by covered policies
-	ViewGaps    int           `json:"view_gaps"`     // the ones in a hole of the recording
-	ViewMisses  int           `json:"view_misses"`   // reads of JobFacts.Advice at a time the recording does not cover
-	FirstMissMS int64         `json:"first_miss_ms"` // 0 = none
+	Mode       string        `json:"mode"`
+	File       string        `json:"file"`
+	FileHash   string        `json:"file_hash"`
+	Records    int           `json:"records"`
+	Models     []string      `json:"models"`
+	OnMiss     string        `json:"on_miss"`
+	RecordedMS [2]int64      `json:"recorded_ms"` // first and last time the postures of the recording cover
+	CoveredMS  [][2]int64    `json:"covered_ms"`  // the times in between with a posture of any policy and instrument
+	Entries    AdviceEntries `json:"entries"`
+	// ReviewsIgnored counts the reviews of single orders in the recording. A replay does not ask or apply them.
+	ReviewsIgnored int   `json:"reviews_ignored"`
+	Views          int   `json:"views"`         // reads of JobFacts.Advice by covered policies
+	ViewGaps       int   `json:"view_gaps"`     // the ones in a hole of the recording
+	ViewMisses     int   `json:"view_misses"`   // reads of JobFacts.Advice at a time the recording does not cover
+	FirstMissMS    int64 `json:"first_miss_ms"` // 0 = none
 	// BeforeModelCutoff is set when a model entry of the recording has a knowledge_cutoff: true means that replayed
 	// time lies before it, so the model may have known what happened next.
 	BeforeModelCutoff *bool         `json:"before_model_cutoff,omitempty"`
@@ -126,6 +128,9 @@ func loadAdviceReplay(path string, cfg *config.Config) (*adviceReplay, error) {
 		Models: []string{}, OnMiss: a.cfg.MissAction(), Entries: AdviceEntries{ByReason: map[string]int{}}}
 	var latency []int64
 	for _, rec := range a.records {
+		if rec.Kind == advice.KindEntry || rec.Kind == advice.KindExit {
+			a.report.ReviewsIgnored++
+		}
 		if rec.Kind != advice.KindPosture {
 			continue
 		}
@@ -348,7 +353,8 @@ func (b *BackTest) finishAdvice() {
 		rep.Entries.ScaledRefused += n
 	}
 	rep.Entries.Scaled -= rep.Entries.ScaledRefused
-	rep.BeforeModelCutoff = beforeCutoff(b.advice.records, cfg, max(b.StartMS, rep.RecordedMS[0]))
+	postures := slices.DeleteFunc(slices.Clone(b.advice.records), func(r advice.Record) bool { return r.Kind != advice.KindPosture })
+	rep.BeforeModelCutoff = beforeCutoff(postures, cfg, max(b.StartMS, rep.RecordedMS[0]))
 	if rep.BeforeModelCutoff != nil && *rep.BeforeModelCutoff {
 		b.addDistortion(DistortionWarning{Code: DistAdviceBeforeCutoff, Severity: SevHigh,
 			Message:   "the replayed time lies before the knowledge cutoff of a model that answered: it may have known what happened next, so the result says nothing about its judgement",
