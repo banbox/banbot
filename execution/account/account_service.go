@@ -430,7 +430,15 @@ func (b *SharedAccountBorrow) reconcile(id string, nowMS int64, finality *string
 				AtMS      int64
 			}{cash.String(), venue.Positions, nowMS})
 			snapshotID := fmt.Sprintf("%s/%x", id, sha256.Sum256(revision))
-			_, err = s.AccountStore.Reconcile(ctx, storepkg.AccountReconciliation{ID: snapshotID, AccountCash: cash, Positions: venue.Positions, Buckets: venue.Buckets, AtMS: nowMS})
+			record := storepkg.AccountReconciliation{ID: snapshotID, AccountCash: cash, Positions: venue.Positions, Buckets: venue.Buckets, AtMS: nowMS}
+			if late, ok := s.Executor.Adapter.(interface {
+				FeeAllowance(context.Context) dnum.Dec
+			}); ok {
+				if allowance := late.FeeAllowance(ctx); allowance.IsPositive() {
+					record.FeeAllowance = &allowance
+				}
+			}
+			_, err = s.AccountStore.Reconcile(ctx, record)
 			if err == nil {
 				s.Ready = true
 			}

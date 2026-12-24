@@ -478,7 +478,10 @@ type AccountReconciliation struct {
 	// Buckets is the venue's per-side detail (two-sided positions, today's quantity). For instruments whose
 	// market distinguishes them, the account book's buckets are restated from it; side totals must agree.
 	Buckets map[string]ledger.VenuePosition `json:",omitempty"`
-	AtMS    int64
+	// FeeAllowance is the most AccountCash may be below the ledger's cash for fees of booked fills that the
+	// venue has not stated yet (nil = none). The fees are booked when they are read.
+	FeeAllowance *dnum.Dec `json:",omitempty"`
+	AtMS         int64
 }
 
 // ErrReconciliationCashMismatch: venue cash differs from the settled ledger
@@ -601,7 +604,10 @@ func (s *Store) Reconcile(ctx context.Context, event AccountReconciliation) (boo
 		if err != nil {
 			return err
 		}
-		if !cash.Equal(event.AccountCash) {
+		if short := cash.Sub(event.AccountCash); event.FeeAllowance != nil && short.IsPositive() && !short.GreaterThan(*event.FeeAllowance) {
+			log.Warn("execution: venue cash is below the ledger while order fees are not read yet; they are booked when the venue states them",
+				zap.String("shortfall", short.String()), zap.String("allowance", event.FeeAllowance.String()))
+		} else if !cash.Equal(event.AccountCash) {
 			if cash, err = s.repairFundingRounding(tx, event, cash); err != nil {
 				return err
 			}

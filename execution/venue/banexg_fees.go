@@ -28,8 +28,13 @@ const (
 	feeRetryFirst = 30 * time.Second
 	feeRetryMax   = time.Hour
 	feeBatch      = 5
-	// feeGrace is how long a listed fee may explain a cash difference before it counts as unexplained.
+	// feeGrace is how long after a fill a listed fee explains any cash difference (the account waits, unready).
 	feeGrace = 15 * time.Minute
+	// feeLateWait is how long after a fill an unread fee still explains a shortfall of at most feeMaxRate of the
+	// filled value: the account keeps running and books the fee when the venue states it.
+	feeLateWait = 7 * 24 * time.Hour
+	// feeMaxRate is the highest fee rate assumed for that bound.
+	feeMaxRate = "0.01"
 	// feeWindowMS is the longest fill range one request asks for (venues bound it, KuCoin to 7 days).
 	feeWindowMS = int64(7 * 24 * time.Hour / time.Millisecond)
 )
@@ -40,7 +45,10 @@ func feeNow() time.Time { return time.Now() }
 type pendingFee struct {
 	ExchangeID string `json:"exchange_id"`
 	SinceMS    int64  `json:"since_ms"`
-	ListedMS   int64  `json:"listed_ms"`
+	ListedMS   int64  `json:"listed_ms"` // when the listed quantity last grew
+	// Filled is the venue's filled amount when listed; BookedSteps the quantity whose fee is booked.
+	Filled      float64 `json:"filled,omitempty"`
+	BookedSteps int64   `json:"booked_steps,omitempty"`
 }
 
 type feeRetry struct {
@@ -80,10 +88,17 @@ func (a *BanexgAdapter) deferFee(ctx context.Context, raw *banexg.Order, order l
 	if err != nil {
 		return err
 	}
-	if _, listed := list[order.Intent.ID]; listed {
+	pending, listed := list[order.Intent.ID]
+	if listed && raw.Filled <= pending.Filled {
 		return nil
 	}
-	list[order.Intent.ID] = pendingFee{ExchangeID: raw.ID, SinceMS: raw.Timestamp, ListedMS: feeNow().UnixMilli()}
+	if !listed {
+		pending = pendingFee{ExchangeID: raw.ID, SinceMS: raw.Timestamp}
+	}
+	// a further fill restarts the wait and reads the fills at once
+	pending.Filled, pending.ListedMS = raw.Filled, feeNow().UnixMilli()
+	delete(a.feeRetries, order.Intent.ID)
+	list[order.Intent.ID] = pending
 	return a.savePendingFees(ctx, list)
 }
 
@@ -123,11 +138,17 @@ func (a *BanexgAdapter) CompleteFees(ctx context.Context) ([]ledger.FillReport, 
 		}
 		reads++
 		fee, atMS, err := a.fillFees(ctx, order, list[id])
-		if err == nil && fee.Equal(order.ReportedFee) && ended {
-			delete(list, id)
-			delete(a.feeRetries, id)
-			changed = true
-			continue
+		if err == nil && fee.Equal(order.ReportedFee) {
+			if ended {
+				delete(list, id)
+				delete(a.feeRetries, id)
+				changed = true
+				continue
+			}
+			if pending := list[id]; pending.BookedSteps != order.FilledSteps {
+				pending.BookedSteps = order.FilledSteps
+				list[id], changed = pending, true
+			}
 		}
 		if err != nil {
 			failures = append(failures, fmt.Errorf("order %s: %w", id, err))
@@ -167,6 +188,32 @@ func (a *BanexgAdapter) FeesOutstanding(ctx context.Context) bool {
 		}
 	}
 	return false
+}
+
+// FeeAllowance is the most the venue's cash may be below the ledger's because of fees not read yet: feeMaxRate
+// of the filled value of each listed order with such a fill in the last feeLateWait.
+func (a *BanexgAdapter) FeeAllowance(ctx context.Context) dnum.Dec {
+	a.feeMu.Lock()
+	defer a.feeMu.Unlock()
+	total := dnum.Zero
+	list, err := a.pendingFees(ctx)
+	if err != nil {
+		return total
+	}
+	rate := dnum.RequireFromString(feeMaxRate)
+	for id, pending := range list {
+		if feeNow().Sub(time.UnixMilli(pending.ListedMS)) >= feeLateWait {
+			continue
+		}
+		order, err := a.store.Load().Order(ctx, id)
+		if err != nil || order.FilledSteps <= pending.BookedSteps {
+			continue
+		}
+		if bound := order.ReportedCost.Abs().Mul(rate).Sub(order.ReportedFee); bound.IsPositive() {
+			total = total.Add(bound)
+		}
+	}
+	return total
 }
 
 // fillFees sums the fees of the order's fills, which must cover the whole booked quantity.
