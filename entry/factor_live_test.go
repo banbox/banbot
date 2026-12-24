@@ -20,6 +20,7 @@ import (
 	"github.com/banbox/banbot/config"
 	datalive "github.com/banbox/banbot/data/live"
 	datasource "github.com/banbox/banbot/data/source"
+	"github.com/banbox/banbot/execution/account"
 	"github.com/banbox/banbot/execution/dnum"
 	"github.com/banbox/banbot/execution/ledger"
 	"github.com/banbox/banbot/execution/store"
@@ -561,8 +562,12 @@ func testFactorLiveBinding(t *testing.T, failure error, scoped bool, counts ...i
 	sessionctx, sessioncancel := context.WithCancel(context.Background())
 	session := &explicitEntrySession{process: runtime.NewProcess(), ctx: sessionctx, cancel: sessioncancel, live: fakeSoleVenue(exchange), hooks: LaunchHooks{Verify: skipAccountVerify}}
 	var output bytes.Buffer
+	started := time.Now()
 	err = session.runFactorsLive(ctx, snapshot, configs, binding, &output)
 	session.close()
+	// Assembly reads the venue account once. The report worker reads it again on its first periodic tick, which
+	// a slow run reaches; no more reads than elapsed ticks can follow.
+	maxSnapshots := 1 + int32(time.Since(started)/(account.ExecutionTiming{}).WithDefaults().ReportTick)
 	expected := failure
 	if expected == nil {
 		expected = context.Canceled
@@ -570,7 +575,7 @@ func testFactorLiveBinding(t *testing.T, failure error, scoped bool, counts ...i
 	if !errors.Is(err, expected) {
 		t.Fatalf("live result: %v (caller=%v emitted=%d mapped=%d)", err, ctx.Err(), emitted.Load(), mapped.Load())
 	}
-	if transport.verified.Load() != 1 || exchange.snapshots.Load() != 1 || emitted.Load() != expectedRows || mapped.Load() != expectedRows*int32(strategyCount) {
+	if n := exchange.snapshots.Load(); transport.verified.Load() != 1 || n < 1 || n > maxSnapshots || emitted.Load() != expectedRows || mapped.Load() != expectedRows*int32(strategyCount) {
 		t.Fatalf("incomplete assembly: proof=%d snapshots=%d emitted=%d mapped=%d", transport.verified.Load(), exchange.snapshots.Load(), emitted.Load(), mapped.Load())
 	}
 	if scoped && strings.Count(output.String(), `"Kind":"decision"`) != strategyCount {
