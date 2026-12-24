@@ -18,6 +18,7 @@ type cli/cmdkit.UsageError invalid_arguments
 type config.BadParamError bad_config
 type config.Issue =config_rule
 type config.IssueList =config_rule
+type config.MaskedValueError internal
 type config.RunPlanError bad_config
 type entry.AmbiguousPolicyError internal
 type entry.BoundsError internal
@@ -45,6 +46,8 @@ type factor/core.ExprError internal
 type factor/core.SnapshotIncompleteError internal
 type factor/expr.Diagnostic internal
 type internal/goroutine.PanicError internal
+type llm.CallError internal
+type llm/advice.CallError internal
 type orm.DBError =db_kind
 type orm.ErrKind =db_kind
 type orm.SeriesByteLimitError out_of_resource
@@ -193,6 +196,7 @@ var web/approval.ErrNotFound internal
 var web/dev/backtest.errPreflightUnavailable internal
 var web/live/access.errPowInvalid internal
 var web/live/access.errTurnstileUnavailable internal
+var web/live/calllog.ErrCursor internal
 var web/live/gwlink.errLinkAuth internal
 var web/live/portfolio.ErrNoLogFile internal
 var web/live/safeguard.errScriptPendingConflict internal

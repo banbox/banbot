@@ -35,7 +35,8 @@ func (s *Handlers) CollectBtResults() error {
 // localConfig is the effective configuration of the data directory: where queued tasks and re-runs find the
 // credentials their stored configuration omits.
 func (s *Handlers) localConfig() ([]byte, error) {
-	spec, err := config.LoadSpec(&config.LoadOptions{DataDir: s.DataDir()}, false)
+	spec, err := config.LoadSpec(&config.LoadOptions{DataDir: s.DataDir(), Configs: s.ConfigPaths,
+		Env: config.EnvExpandAll().TolerateMissing()}, false)
 	if err != nil {
 		return nil, err
 	}

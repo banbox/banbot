@@ -845,6 +845,37 @@
               "description": "Write-operation approval settings (rules, kill switch, slippage buffer).",
               "additionalProperties": false
             },
+            "call_log": {
+              "type": [
+                "object",
+                "null"
+              ],
+              "properties": {
+                "disable": {
+                  "type": [
+                    "boolean",
+                    "null"
+                  ],
+                  "description": "Stop recording tool calls of the live MCP endpoint; recording is on by default."
+                },
+                "max_rows": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ],
+                  "description": "Cap on records per account, oldest dropped first, 1-200000; 0 = 20000."
+                },
+                "retention_days": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ],
+                  "description": "Days a tool call record is kept, 1-365; 0 = 30."
+                }
+              },
+              "description": "Record of tool calls on the live MCP endpoint, shown to account administrators.",
+              "additionalProperties": false
+            },
             "enable": {
               "type": [
                 "boolean",
@@ -1502,14 +1533,14 @@
             "boolean",
             "null"
           ],
-          "description": "Create the database/schema when missing."
+          "description": "Create the schema and tables when missing; the database itself must already exist."
         },
         "db_type": {
           "type": [
             "string",
             "null"
           ],
-          "description": "questdb or timescale; when empty it is taken from the port (8812 questdb, 5432 timescale, otherwise QuestDB is assumed). Always set it: tool validate-config warns when it is unset. Neither value makes banbot install anything.",
+          "description": "questdb or timescale; when empty it is taken from the port (8812 questdb, 5432 timescale, otherwise QuestDB is assumed). Set it when the port is not one of these two: tool validate-config warns then. Neither value makes banbot install anything.",
           "enum": [
             "questdb",
             "timescale"

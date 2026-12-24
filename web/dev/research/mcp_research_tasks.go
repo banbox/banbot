@@ -2,6 +2,7 @@ package research
 
 import (
 	"context"
+	"errors"
 	"github.com/banbox/banbot/web/workspace/btops"
 	"github.com/banbox/banbot/web/workspace/devapi"
 	"strings"
@@ -35,7 +36,7 @@ func (s *Handlers) RegisterMCPResearchTasks(r *mcp.Registry) { op.MCP(r, s.resea
 // researchTaskOps are the MCP tools that compare backtests and queue optimizations.
 func (s *Handlers) researchTaskOps() []op.Op {
 	return []op.Op{
-		devapi.Bind(s, devapi.McpMeta("compare_backtest_results", "Compare two completed backtest results and return the first differing JSON Pointer", op.Read),
+		devapi.Bind(s, devapi.McpMeta("compare_backtest_results", "Check whether two completed backtests give identical results, returning the first differing JSON Pointer. To compare performance use compare_backtests", op.Read),
 			func(ctx context.Context, in btops.DeterminismArgs) (repro.Comparison, error) {
 				comparison, err := s.bt.Report.Determinism(ctx, in)
 				if err != nil {
@@ -43,7 +44,7 @@ func (s *Handlers) researchTaskOps() []op.Op {
 				}
 				return comparison, nil
 			}),
-		devapi.Bind(s, devapi.McpMeta("compare_backtests", "Compare backtest inputs and metrics, with deltas against the first task", op.Read),
+		devapi.Bind(s, devapi.McpMeta("compare_backtests", "Compare the performance metrics and inputs of 2 to 8 backtests, with deltas against the first task", op.Read),
 			func(ctx context.Context, in report.CompareIn) (report.DeltaComparison, error) {
 				comparison, err := s.bt.Report.Compare(ctx, in.TaskIDs)
 				if err != nil {
@@ -56,9 +57,26 @@ func (s *Handlers) researchTaskOps() []op.Op {
 				if err := s.bt.PrepareMCPTaskStatus(ctx); err != nil {
 					return nil, devapi.McpResearchTaskError(err, "submission", "configs")
 				}
+				scrub := func(text string) string { return text }
+				if len(in.Request.Configs) > 0 {
+					paths := in.Request.Paths
+					if len(paths) == 0 {
+						paths = artifact.DefaultPaths(in.Request.Configs)
+					}
+					var err error
+					in.Request.Configs, in.Request.Paths, scrub, err = s.Workspace().Under(s.ProjectPath, in.Request.Configs, paths, false)
+					if err != nil {
+						return nil, devapi.McpError("validation", "configs", err.Error())
+					}
+				}
 				id, err := s.SubmitOptimize(ctx, in.Request)
 				if err != nil {
-					return nil, devapi.McpResearchTaskError(err, "submission", "configs")
+					out := devapi.McpResearchTaskError(err, "submission", "configs")
+					var failure *mcp.ToolError
+					if errors.As(out, &failure) {
+						failure.Reason = scrub(failure.Reason)
+					}
+					return nil, out
 				}
 				view, err := s.bt.McpGetTask(ctx, backtest.McpTaskStatusArgs{TaskID: id}, op.SourceFrom(ctx))
 				out, _ := view.(map[string]any)

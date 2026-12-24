@@ -15,7 +15,8 @@ var _ advice.Service = dashboardAdvice{}
 func (d dashboardAdvice) Status() advice.Status {
 	s := d.AdviceService.Status()
 	out := advice.Status{Mode: s.Mode, Source: s.Source, Account: s.Account, Usage: s.Usage, SharedUsage: s.SharedUsage, UsageKnown: s.UsageKnown,
-		Failed: s.Failed, ClockLeadMS: s.ClockLeadMS,
+		Failed: s.Failed, ClockLeadMS: s.ClockLeadMS, EveryMS: s.EveryMS, TTLMS: s.TTLMS,
+		Entries: advice.EntryCounts{Passed: s.Entries.Passed, Scaled: s.Entries.Scaled, Blocked: s.Entries.Blocked, ByReason: s.Entries.ByReason},
 		Limits:  llmadvice.Budget{CallsPerDay: s.Limits.CallsPerDay, TokensPerDay: s.Limits.TokensPerDay, USDPerDay: s.Limits.USDPerDay},
 		Breaker: s.Breaker, BreakerUntilMS: s.BreakerUntilMS, SkippedTicks: s.SkippedTicks, Failures: s.Failures, LastError: s.LastError}
 	if r := s.Review; r != nil {

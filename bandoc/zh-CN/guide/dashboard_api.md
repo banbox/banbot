@@ -169,14 +169,18 @@ title: "Dashboard 与统计 API 载荷"
 
 `series` 的值是累计贡献而非净值：策略（市场）在当日结束前已平订单的净盈亏（含手续费与资金费）加上当日仍持有订单的浮动盈亏。每一天、每个维度都满足 `equity[i] = initial + Σ series[*][i] + unattributed[i]`，当日仍持有订单的浮动盈亏按每笔订单自己的策略与市场归属，不进 `unattributed`。`unattributed` 是余数，只含没有订单归属的部分：实盘/模拟盘（曲线是 bot 基数加订单净盈亏，充提不在其中）为浮点舍入、订单库里已不存在或事后被改写的订单，以及改动前写入且没有持仓拆分的快照里多个策略（市场）同时持仓那几天的持仓盈亏（每个权益快照现在都带持仓盈亏按策略、按市场的拆分，旧行没有）；回测（账户权益）另含入金、出金、转账、闲置资金利息、不在订单上的费用或资金费、汇率重估、缺汇率的币种、强平清零。JSON 形状不变。该曲线没有账户历史（无任务）时返回空数组而非错误。
 
+## AI 客户端调用
+
+`GET /api/bot/mcp_calls` 按时间倒序返回 AI 客户端在本账户实盘 MCP 入口上的工具调用，要求该账户的 `admin` 角色。查询参数：`from_ms`、`to_ms`、`tool`、`outcome`（`ok`、表示任意失败的 `error` 或错误码）、`key`（API 密钥 id）、`cursor`、`limit`（缺省 50，上限 200）。返回 `enabled`、`retention_days`、`dropped`、`next_cursor` 与 `calls[]`（`at_ms`、`tool`、`level`、`class`、`key_id`、`client`、`outcome`、`error`、`duration_ms`）。记录内容见[调用记录](../advanced/mcp.md)。
+
 ## AI 决策
 
 查看 [AI 建议](ai_advice.md) 做过的决定，一律限定在本机器人与请求账户，`read` 级。
 
 | 路由（`/api/bot` 下） | MCP 工具 | 内容 |
 | --- | --- | --- |
-| `GET /advice/status` | `get_advice_status` | `enabled`、`mode`、`posture_source`、`share_account_data`、`postures`（`policy`、`instrument`、`state`、`allow_long`、`allow_short`、`scale`、`confidence`、`reason`、`expires_at_ms`，影子姿态带 `hypothetical`）、当日 `usage`（本机器人与账户）、`shared_usage`（数据目录内全部机器人与账户）与针对后者的 `limits`、`breaker_reason`、`skipped_ticks`、`failures`、`last_error`、`failed`（影子建议未能启动的原因）、`clock_lead_ms`（已存记录超前时钟的量）；开启[复核](ai_advice.md#review)时另有 `review`（自己的 `usage`、`limits`、熔断、计数与 `skipped`，恒为 `hypothetical`；复核未能启动时给出 `unavailable`） |
-| `GET /advice/decisions` | `list_advice` | 新到旧的 `items` 与 `next_cursor`；按 `kind`、`instrument`、`status`、`from_ms`、`to_ms` 过滤；`limit` 最大 100（默认 20）。只有 `?id=` 返回含冻结输入与模型原文的 `detail` |
+| `GET /advice/status` | `get_advice_status` | `enabled`、`mode`、`posture_source`、`share_account_data`、`postures`（`policy`、`instrument`、`state`、`allow_long`、`allow_short`、`scale`、`confidence`、`reason`、`expires_at_ms`，影子姿态带 `hypothetical`）、当日 `usage`（本机器人与账户）、`shared_usage`（数据目录内全部机器人与账户）与针对后者的 `limits`、`breaker_reason`、`skipped_ticks`、`failures`、`last_error`、`failed`（影子建议未能启动的原因）、`clock_lead_ms`（已存记录超前时钟的量）；开启[复核](ai_advice.md#review)时另有 `review`（自己的 `usage`、`limits`、熔断、计数与 `skipped`，恒为 `hypothetical`）；另有 `acts_today`（当前 UTC 日已回答的复核按假设结果计数）；复核未能启动时给出 `unavailable`。`posture`（`source`、`every_ms`、`ttl_ms`、覆盖的 `policies`）；`entries`（本次运行闸门的回答：`passed`、`scaled`、`blocked`、`by_reason`）；`refused_today`（当前 UTC 日已生效姿态拒绝的开仓：`by_reason` 与最新 20 条带决策 `record_id` 的 `items`；`earlier` 表示计数含同一决策在该日之前的拒绝） |
+| `GET /advice/decisions` | `list_advice` | 新到旧的 `items` 与 `next_cursor`；按 `kind`、`instrument`、`status`、`from_ms`、`to_ms` 过滤；`limit` 最大 100（默认 20）。只有 `?id=` 返回含冻结输入与模型原文的 `detail`。`ok` 的姿态带 `entry_counts`（它决定的开仓中 `passed`、`scaled`、`blocked` 的数目，影子下为假设值），早于 `outcome_days` 后省略 |
 | `GET /advice/score` | `score_advice` | 按模型与提示词版本分组的 `groups`，含 `followed` 与 `if_enforced` |
 | `GET /advice/export` | | JSONL 下载，末行为 trailer，可作回放录制 |
 | `POST /advice/posture` | 从不提供 | 推送姿态 |

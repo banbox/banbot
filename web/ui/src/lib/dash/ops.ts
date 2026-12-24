@@ -61,11 +61,35 @@ export function getOps() {
 	return getAccApi('/ops');
 }
 
+export interface McpCall {
+	at_ms: number;
+	tool: string;
+	level: string;
+	class: string;
+	key_id?: string;
+	client: string;
+	outcome: string;
+	error?: string;
+	duration_ms: number;
+}
+
+export function mcpCalls(filters: {
+	from_ms?: number;
+	to_ms?: number;
+	limit?: number;
+	cursor?: string;
+}) {
+	return getAccApi('/mcp_calls', filters);
+}
+
 export function remoteAudit(filters: {
 	source: string;
 	actor: string;
 	action: string;
 	limit?: number;
+	from_ms?: number;
+	to_ms?: number;
+	cursor?: string;
 }) {
 	return getAccApi('/remote_audit', filters);
 }

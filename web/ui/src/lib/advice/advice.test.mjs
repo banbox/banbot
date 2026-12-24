@@ -11,6 +11,7 @@ import {
 	ENABLE_SNIPPET,
 	hasRates,
 	htmlText,
+	maxTtlMinutes,
 	postureState,
 	previewText,
 	pushBody,
@@ -122,6 +123,15 @@ test('push form mirrors the server bounds and derives the sides from the action'
 		{ policy: 'required', ratio: 'range', confidence: 'range', reason: 'text', ttlMinutes: 'ttl' }
 	);
 	assert.equal(validatePush({ ...form, reason: 'x'.repeat(301) }).reason, 'text');
+});
+
+test('the pushed validity is bounded by the posture.ttl the robot reports', () => {
+	const form = { ...emptyPushForm(), policy: 'trend', reason: 'calm' };
+	assert.equal(maxTtlMinutes(7_200_000), 120);
+	assert.equal(maxTtlMinutes(undefined), 1440);
+	assert.equal(validatePush({ ...form, ttlMinutes: '120' }, 7_200_000).ttlMinutes, undefined);
+	assert.equal(validatePush({ ...form, ttlMinutes: '121' }, 7_200_000).ttlMinutes, 'ttl');
+	assert.equal(validatePush({ ...form, ttlMinutes: '121' }).ttlMinutes, undefined);
 });
 
 test('enable snippet starts in shadow mode on dry_run', () => {

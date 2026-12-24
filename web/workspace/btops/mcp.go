@@ -109,7 +109,7 @@ func (h Host) MCPOps() []op.Op {
 			func(ctx context.Context, in artifact.BatchLookupArgs) (artifact.Receipt, error) {
 				return store.ReadBatch(ctx, in.BatchID)
 			}),
-		bindArtifact(run("rerun_backtest", "Queue a new backtest from a saved configuration snapshot"),
+		bindArtifact(run("rerun_backtest", "Queue a new backtest from a saved configuration snapshot; the database settings come from the workspace"),
 			func(ctx context.Context, in artifact.RerunArgs) (map[string]any, error) {
 				task, err := store.Rerun(ctx, in.Key, in.TaskID)
 				if err != nil {
@@ -122,7 +122,7 @@ func (h Host) MCPOps() []op.Op {
 			func(ctx context.Context, in report.PersistentTask) (artifact.ConfigView, error) {
 				return h.ConfigSnapshot(ctx, in.TaskID, op.SourceFrom(ctx))
 			}),
-		bindArtifact(read("get_backtest_report_snapshot", "Read the sanitized metrics of one backtest report"),
+		bindArtifact(read("get_backtest_report_snapshot", "Read one backtest report in a few KB: headline metrics, distortion warnings and the run card (robustness figures). Start here"),
 			func(ctx context.Context, in artifact.ResultArgs) (artifact.ReportView, error) {
 				return h.ReportSnapshot(ctx, in.TaskID, in.Result, op.SourceFrom(ctx))
 			}),
@@ -169,8 +169,8 @@ func (h Host) MCPOps() []op.Op {
 				}
 				return page, err
 			}),
-		devapi.Pure(devapi.McpMeta("get_backtest_summary", "Read the report summary and metrics for a backtest task", op.Read),
-			func(ctx context.Context, in devapi.McpTaskArgs) (map[string]any, error) {
+		devapi.Pure(devapi.McpMeta("get_backtest_summary", "Read the report of a backtest task: metrics, distortion warnings and run card, about 10 KB by default. include adds large sections: equity (equity and return series, can exceed 300 KB), groups (breakdown tables, about 30 KB), symbols, all (can exceed 500 KB). Orders are paged by get_backtest_orders", op.Read),
+			func(ctx context.Context, in summaryIn) (map[string]any, error) {
 				task, err := h.Task(ctx, in.TaskID, op.SourceFrom(ctx))
 				if err == nil {
 					err = ArtifactErr(artifact.SummaryReady(task))
@@ -184,7 +184,7 @@ func (h Host) MCPOps() []op.Op {
 				}
 				out["task"] = devapi.McpTaskView(task)
 				delete(out, "path")
-				return out, nil
+				return out, compactSummary(out, in.Include)
 			}),
 		devapi.Pure(WithPaging(devapi.McpMeta("search_backtest_logs", "Search a bounded page of backtest log lines with a literal substring; limit is the byte window scanned per page", op.Read), 32768, 8192),
 			func(ctx context.Context, in mcpSearchIn) (op.Page[string], error) {

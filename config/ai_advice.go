@@ -187,6 +187,15 @@ func (a *AIAdviceConfig) PostureTimes() (every, ttl time.Duration, err error) {
 	return every, ttl, nil
 }
 
+// ShortPosture tells what a posture.ttl below twice posture.every leads to, "" when it is long enough.
+func (a *AIAdviceConfig) ShortPosture() string {
+	every, ttl, err := a.PostureTimes()
+	if err != nil || ttl >= 2*every || a.PostureSource() != PostureBuiltin {
+		return ""
+	}
+	return fmt.Sprintf("posture.ttl %s is less than twice posture.every %s: when a question fails or is answered late, only %s are left to get another posture before mode paper refuses new entries", ttl, every, ttl-every)
+}
+
 // OutcomeKeep is outcome_days with its default.
 func (a *AIAdviceConfig) OutcomeKeep() time.Duration {
 	days := a.OutcomeDays

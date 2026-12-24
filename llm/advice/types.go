@@ -152,11 +152,13 @@ type Record struct {
 	ExpiresAtMS       int64    `json:"expires_at_ms"`
 	Status            Status   `json:"status"`
 	Error             string   `json:"error"`
-	Verdict           Verdict  `json:"verdict_json"`
-	Reason            string   `json:"reason"` // normalised reason of an ok answer, untrusted; show this one
-	Effect            Effect   `json:"effect"`
-	OrderID           string   `json:"order_id"`
-	SourceRef         string   `json:"source_ref"` // origin of a pushed posture
+	// ErrorCode is the CallError.Code of a failed call. Only the record Ask returns has it; Error starts with it.
+	ErrorCode string  `json:"-"`
+	Verdict   Verdict `json:"verdict_json"`
+	Reason    string  `json:"reason"` // normalised reason of an ok answer, untrusted; show this one
+	Effect    Effect  `json:"effect"`
+	OrderID   string  `json:"order_id"`
+	SourceRef string  `json:"source_ref"` // origin of a pushed posture
 	// Charge is what the record counts against the daily budget.
 	Charge Usage `json:"charge"`
 }
@@ -166,6 +168,9 @@ type Usage struct {
 	Calls  int     `json:"calls"`
 	Tokens int64   `json:"tokens"`
 	USD    float64 `json:"usd"`
+	// EstimatedUSD is the part of USD that is no reported cost: what is reserved for calls whose cost is unknown. Only
+	// totals have it; for one record it is Charge.USD without CostUSD.
+	EstimatedUSD float64 `json:"estimated_usd,omitempty"`
 }
 
 // Budget limits one UTC day. CallsPerDay and TokensPerDay must be positive; USDPerDay 0 means no money limit.

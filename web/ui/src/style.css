@@ -552,6 +552,38 @@ input[type='date'] {
 	gap: 0.75rem;
 	min-width: 0;
 }
+/* 窄屏把表格行堆成卡片：单元格用 data-label 标注列名，避免状态与撤销列需要横向滚动 */
+@media (max-width: 639px) {
+	.bb-cards,
+	.bb-cards tbody,
+	.bb-cards tr,
+	.bb-cards td {
+		display: block;
+		width: 100%;
+		max-width: none;
+		min-width: 0;
+	}
+	.bb-cards thead {
+		display: none;
+	}
+	.bb-cards tr {
+		padding: 0.5rem 0.75rem;
+	}
+	.bb-cards td {
+		padding: 0.125rem 0;
+		text-align: left;
+		white-space: normal;
+	}
+	.bb-cards td:empty {
+		display: none;
+	}
+	.bb-cards td[data-label]::before {
+		content: attr(data-label);
+		display: block;
+		font-size: 0.75rem;
+		opacity: 0.65;
+	}
+}
 .bb-row {
 	display: flex;
 	align-items: center;

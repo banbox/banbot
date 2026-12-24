@@ -16,6 +16,7 @@ import (
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/factor/runner"
 	"github.com/banbox/banbot/opt"
+	optreport "github.com/banbox/banbot/opt/report"
 	"github.com/banbox/banbot/orm/ormu"
 	"github.com/banbox/banbot/web/workspace/report"
 	"gopkg.in/yaml.v3"
@@ -321,6 +322,9 @@ type ReportView struct {
 	Result  int            `json:"result"`
 	Unified map[string]any `json:"unified,omitempty"`
 	Detail  map[string]any `json:"detail,omitempty"`
+	// Warnings are the report's distortion warnings; RunCard is run_card.json as written (robustness figures).
+	Warnings json.RawMessage `json:"warnings,omitempty"`
+	RunCard  json.RawMessage `json:"run_card,omitempty"`
 }
 
 // ReportSnapshot reads the sanitized metrics of result index `result` of a finished or failed task.
@@ -386,6 +390,10 @@ func (s *Store) ReportSnapshot(task *ormu.Task, result int) (ReportView, error) 
 		}
 	}
 	view.Detail = metrics
+	view.Warnings = fields["distortionWarnings"]
+	if card, err := ReadFile(sub, optreport.RunCardFile, ConfigLimit); err == nil && json.Valid(card) {
+		view.RunCard = card
+	}
 	return view, nil
 }
 

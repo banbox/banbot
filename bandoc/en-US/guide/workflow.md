@@ -14,7 +14,7 @@ This page walks the full path from installation to live trading and AI collabora
 ## 2. Initialize and first-run setup
 
 1. Run `./bot init --datadir /path/to/bandata` to create `config.yml` and `config.local.yml` in the data directory.
-2. Run `./bot web --datadir /path/to/bandata` to start the developer WebUI (default `127.0.0.1:8000`). If runtime configuration or storage is not ready, the server enters setup-only mode, where research routes, task scheduling and MCP stay unavailable. Use the settings page to enter the database, exchange, market, stake currencies and backtest start date, test the connections before saving, and restart when prompted.
+2. Run `./bot web --datadir /path/to/bandata` to start the developer WebUI (default `127.0.0.1:8000`). If runtime configuration or storage is not ready, the server enters setup-only mode, where research routes, task scheduling and MCP stay unavailable. Use the settings page to enter the database, exchange, market, stake currencies and backtest start date, test the connections before saving, and restart when prompted. The overview and settings pages show why the server is in this mode (for example a database that does not exist, with the `createdb` command, or a refused connection at host:port). MCP is not served in this mode; `bot mcp` exits with the same cause.
 3. The home-page onboarding checklist checks the data directory, database, local candles, compiled strategies and backtest history, and points to the next step. If the binary includes a time-series example and no strategy is configured, you can pick the example as your first backtest strategy.
 4. Binding to `0.0.0.0` or `::` requires `--password` (Basic Auth username `banbot`).
 

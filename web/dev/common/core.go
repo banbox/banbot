@@ -30,9 +30,11 @@ type Core struct {
 	SetupArgs   *config.LoadOptions
 	// RequestEnv is the ${VAR} policy of configuration a request supplies (inline editor files, drafts).
 	RequestEnv config.EnvPolicy
-	WebBasic   bool
-	McpURL     string
-	BtExecutor sched.Executor
+	// SetupReason says why a setup-only server could not start fully.
+	SetupReason string
+	WebBasic    bool
+	McpURL      string
+	BtExecutor  sched.Executor
 	// Scripts is the script store set shared with the process owner's other hosts; nil gives the server a set of its own.
 	Scripts *script.SharedSet
 

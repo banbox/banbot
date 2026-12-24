@@ -7,6 +7,7 @@ import (
 	"maps"
 	"math"
 	"slices"
+	"sync"
 	"time"
 
 	"github.com/banbox/banbot/biz/trader"
@@ -48,10 +49,19 @@ type adviceSnapshots struct {
 	limits map[string]map[string]any // by policy
 	// bars reads the newest stored bars that are closed at endMS, oldest first; replaced in tests.
 	bars func(ctx context.Context, ins *orm.Instrument, timeframe string, endMS int64, limit int) ([]*orm.DataSeries, error)
+
+	mu   sync.Mutex
+	seen map[string]int // by policy: the fewest bars an instrument was described with the last time
+}
+
+func (s *adviceSnapshots) barsSeen(policy string) int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.seen[policy]
 }
 
 func newAdviceSnapshots(rt *Runtime, cfg *config.AIAdviceConfig, policies []*config.RunPolicyConfig, every, ttl time.Duration) *adviceSnapshots {
-	s := &adviceSnapshots{rt: rt, cfg: cfg, limits: map[string]map[string]any{}}
+	s := &adviceSnapshots{rt: rt, cfg: cfg, limits: map[string]map[string]any{}, seen: map[string]int{}}
 	for _, p := range policies {
 		dirt := p.Clone().OdDirt() // it normalises its receiver
 		s.limits[p.ID()] = map[string]any{"may_open_long": dirt != core.OdDirtShort, "may_open_short": dirt != core.OdDirtLong,
@@ -78,6 +88,13 @@ func (s *adviceSnapshots) build(ctx context.Context, policy string, nowMS int64)
 	if market == nil {
 		return advice.Snapshot{}, errAdviceNoData
 	}
+	fewest := adviceBars
+	for _, row := range market["instruments"].([]any) {
+		fewest = min(fewest, row.(map[string]any)["bars"].(int))
+	}
+	s.mu.Lock()
+	s.seen[policy] = fewest
+	s.mu.Unlock()
 	return advice.Snapshot{AsOfMS: nowMS, Market: market, Account: account, Limits: s.limits[policy]}, nil
 }
 

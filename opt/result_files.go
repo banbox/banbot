@@ -37,6 +37,7 @@ func (r *BTResult) printBtResult(reset bool) *errs.Error {
 	}
 	r.logDistortions()
 	r.logger().Info("Saved", zap.String("at", r.OutDir))
+	r.logger().Info("To view reports and charts in the browser: bot web --datadir <your data directory>, then Backtest")
 	// Intermediate snapshots exclude open-position margin from available cash.
 	// Reconcile the final balance only after the backtest has closed positions.
 	if reset && r.CalcDiff > 0.01 {

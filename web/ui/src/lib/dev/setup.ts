@@ -10,7 +10,7 @@ export type SetupField = {
 	source?: string;
 	running?: SetupValue;
 };
-export type SetupConfig = { fields: SetupField[]; digest: string; setup_only?: boolean };
+export type SetupConfig = { fields: SetupField[]; digest: string; setup_only?: boolean; setup_reason?: string };
 export type SetupChanges = Record<string, SetupValue>;
 export type SetupErrors = Record<string, string>;
 

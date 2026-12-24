@@ -580,19 +580,19 @@ export type DevGetDataDerivedDiagnosticsOutput = null | { alignment?: null | { f
 export interface DevGetOnboardingStatusInput {
 }
 
-export type DevGetOnboardingStatusOutput = { backtest: string; code: number; data_dir: string; database: string; latest_backtest_id?: number; market_data: string; markets?: null | Array<{ data_venue: string; label: string; profile: string; trade_venue?: string; type?: string; }>; setup_only?: boolean; strategy: string; workspace_id: string; };
+export type DevGetOnboardingStatusOutput = { backtest: string; code: number; data_dir: string; database: string; latest_backtest_id?: number; market_data: string; markets?: null | Array<{ data_venue: string; label: string; profile: string; trade_venue?: string; type?: string; }>; setup_only?: boolean; setup_reason?: string; strategy: string; workspace_id: string; };
 
 export interface DevGetSetupModeInput {
 }
 
-export type DevGetSetupModeOutput = { setup_only: boolean; };
+export type DevGetSetupModeOutput = { setup_only: boolean; setup_reason?: string; };
 
 export interface DevGetSetupConfigInput {
 	account?: string;
 	market?: string;
 }
 
-export type DevGetSetupConfigOutput = null | { digest: string; fields: null | Array<{ effect: string; group: string; key: string; kind: string; options?: null | Array<string>; running?: unknown; source?: string; value?: unknown; }>; setup_only: boolean; };
+export type DevGetSetupConfigOutput = null | { digest: string; fields: null | Array<{ effect: string; group: string; key: string; kind: string; options?: null | Array<string>; running?: unknown; source?: string; value?: unknown; }>; setup_only: boolean; setup_reason?: string; };
 
 export interface DevSaveSetupConfigInput {
 	digest: string;
@@ -600,7 +600,7 @@ export interface DevSaveSetupConfigInput {
 	target?: "database" | "market";
 }
 
-export type DevSaveSetupConfigOutput = null | { digest: string; fields: null | Array<{ effect: string; group: string; key: string; kind: string; options?: null | Array<string>; running?: unknown; source?: string; value?: unknown; }>; setup_only: boolean; };
+export type DevSaveSetupConfigOutput = null | { digest: string; fields: null | Array<{ effect: string; group: string; key: string; kind: string; options?: null | Array<string>; running?: unknown; source?: string; value?: unknown; }>; setup_only: boolean; setup_reason?: string; };
 
 export interface DevCheckSetupConnectionInput {
 	digest: string;
@@ -1354,6 +1354,8 @@ export interface LiveQueryAuditInput {
 	source?: string;
 	action?: string;
 	actor?: string;
+	from_ms?: number;
+	to_ms?: number;
 }
 
 export type LiveQueryAuditOutput = { dropped: number; next_cursor?: string; records: null | Array<{ account: string; action: string; actor?: string; advice?: null | { decision_id?: string; instrument: string; looser: boolean; policy: string; replaced_id?: string; verdict?: null | { allow_long: boolean; allow_short: boolean; ratio: number; }; }; all?: boolean; approval_id?: string; close_num?: number; cost?: number; enabled?: null | boolean; error_code?: number; fail_num?: number; job?: null | { pair: string; sid?: number; strategy: string; tf: string; }; notification_failed?: number; notification_sent?: number; notification_skipped?: number; order_id?: number; parameters?: null | Array<string>; position_mode?: string; position_mode_before?: string; script?: string; script_command_id?: string; script_hash?: string; script_symbol?: string; side?: string; source: string; status: string; submitted?: boolean; time_ms: number; until_ms?: number; }>; };
@@ -1390,7 +1392,7 @@ export type LiveGetTradeDownloadOutput = null | Array<number>;
 export interface LiveGetAdviceStatusInput {
 }
 
-export type LiveGetAdviceStatusOutput = { breaker_reason?: string; breaker_until_ms?: number; clock_lead_ms?: number; enabled: boolean; failed?: string; failures: number; last_error?: string; limits: { calls_per_day: number; tokens_per_day: number; usd_per_day: number; }; mode?: string; posture_source?: string; postures: null | Array<{ allow_long: boolean; allow_short: boolean; confidence: number; expires_at_ms?: number; hypothetical?: boolean; instrument: string; model?: string; policy: string; reason?: string; record_id?: string; scale: number; state: string; visible_at_ms?: number; }>; review?: null | { asked: number; breaker_reason?: string; breaker_until_ms?: number; eligible: number; entries: boolean; failed: number; hypothetical: boolean; last_error?: string; limits: { calls_per_day: number; tokens_per_day: number; usd_per_day: number; }; positions: boolean; reviewed: number; shared_usage: { calls: number; known: boolean; tokens: number; usd: number; }; skipped: Record<string, number>; unavailable?: string; usage: { calls: number; known: boolean; tokens: number; usd: number; }; }; share_account_data: boolean; shared_usage: { calls: number; known: boolean; tokens: number; usd: number; }; skipped_ticks: number; usage: { calls: number; known: boolean; tokens: number; usd: number; }; };
+export type LiveGetAdviceStatusOutput = { breaker_reason?: string; breaker_until_ms?: number; clock_lead_ms?: number; enabled: boolean; entries?: null | { blocked: number; by_reason: Record<string, number>; hypothetical: boolean; passed: number; scaled: number; }; failed?: string; failures: number; last_error?: string; limits: { calls_per_day: number; tokens_per_day: number; usd_per_day: number; }; mode?: string; posture?: null | { every_ms: number; policies: null | Array<string>; source: string; ttl_ms: number; }; posture_source?: string; postures: null | Array<{ allow_long: boolean; allow_short: boolean; confidence: number; expires_at_ms?: number; hypothetical?: boolean; instrument: string; model?: string; policy: string; reason?: string; record_id?: string; scale: number; state: string; visible_at_ms?: number; }>; refused_today?: null | { by_reason: Record<string, number>; earlier: boolean; items: null | Array<{ count: number; first_ms: number; instrument: string; last_ms: number; reason: string; record_id: string; side: string; }>; more: boolean; since_ms: number; }; review?: null | { acts_today?: null | { blocked: number; exited: number; passed: number; reduced: number; stop_moved: number; }; asked: number; breaker_reason?: string; breaker_until_ms?: number; eligible: number; entries: boolean; failed: number; hypothetical: boolean; last_error?: string; limits: { calls_per_day: number; tokens_per_day: number; usd_per_day: number; }; positions: boolean; reviewed: number; shared_usage: { calls: number; known: boolean; tokens: number; usd: number; }; skipped: Record<string, number>; unavailable?: string; usage: { calls: number; known: boolean; tokens: number; usd: number; }; }; share_account_data: boolean; shared_usage: { calls: number; known: boolean; tokens: number; usd: number; }; skipped_ticks: number; usage: { calls: number; known: boolean; tokens: number; usd: number; }; };
 
 export interface LiveListAdviceInput {
 	cursor?: string;
@@ -1403,7 +1405,7 @@ export interface LiveListAdviceInput {
 	to_ms?: number;
 }
 
-export type LiveListAdviceOutput = { enabled: boolean; items: null | Array<{ action?: string; asked_ms: number; bar_end_ms: number; confidence: number; cost_usd?: null | number; detail?: null | { account_hash?: string; input_json: string; input_truncated: boolean; market_hash?: string; response_text: string; response_truncated: boolean; system_hash?: string; }; effect: string; error?: string; expires_at_ms: number; hypothetical: boolean; id: string; in_tokens?: null | number; instrument: string; kind: string; latency_ms: number; mode: string; model?: string; model_entry?: string; order_id?: string; out_tokens?: null | number; policy: string; prompt_id?: string; prompt_version?: string; reason?: string; side?: string; source_ref?: string; status: string; tag?: string; timeframe?: string; verdict: { allow: boolean; allow_long: boolean; allow_short: boolean; kind?: string; ratio: number; side?: string; stop_price: number; }; visible_at_ms: number; }>; next_cursor?: string; };
+export type LiveListAdviceOutput = { enabled: boolean; items: null | Array<{ action?: string; asked_ms: number; bar_end_ms: number; confidence: number; cost_usd?: null | number; detail?: null | { account_hash?: string; input_json: string; input_truncated: boolean; market_hash?: string; response_text: string; response_truncated: boolean; system_hash?: string; }; effect: string; entry_counts?: null | { blocked: number; passed: number; scaled: number; }; error?: string; expires_at_ms: number; hypothetical: boolean; id: string; in_tokens?: null | number; instrument: string; kind: string; latency_ms: number; mode: string; model?: string; model_entry?: string; order_id?: string; out_tokens?: null | number; policy: string; prompt_id?: string; prompt_version?: string; reason?: string; side?: string; source_ref?: string; status: string; tag?: string; timeframe?: string; verdict: { allow: boolean; allow_long: boolean; allow_short: boolean; kind?: string; ratio: number; side?: string; stop_price: number; }; visible_at_ms: number; }>; next_cursor?: string; };
 
 export interface LiveScoreAdviceInput {
 	kind?: "posture" | "entry_review" | "exit_review" | "entry_proposal";
@@ -1572,6 +1574,18 @@ export interface LiveTestNotificationsInput {
 }
 
 export type LiveTestNotificationsOutput = null | { idempotent: boolean; results: unknown; };
+
+export interface LiveListMcpCallsInput {
+	cursor?: string;
+	limit?: number;
+	tool?: string;
+	outcome?: string;
+	key?: string;
+	from_ms?: number;
+	to_ms?: number;
+}
+
+export type LiveListMcpCallsOutput = { calls: null | Array<{ at_ms: number; class: string; client: string; duration_ms: number; error?: string; key_id?: string; level: string; outcome: string; tool: string; }>; dropped: number; enabled: boolean; next_cursor?: string; retention_days: number; };
 
 export interface LiveScriptApiListInput {
 }
@@ -1811,6 +1825,7 @@ export const liveOperations = {
 	list_exchange_orders: { method: 'GET', path: '/api/bot/exchange_orders', level: 'read' },
 	list_incomes: { method: 'GET', path: '/api/bot/incomes', level: 'read' },
 	list_kline_symbols: { method: 'GET', path: '/api/kline/symbols', level: 'read' },
+	list_mcp_calls: { method: 'GET', path: '/api/bot/mcp_calls', level: 'read' },
 	list_orders: { method: 'GET', path: '/api/bot/orders', level: 'read' },
 	list_script_approvals: { method: 'GET', path: '/api/bot/script_approvals', level: 'read' },
 	list_script_preauth_rules: { method: 'GET', path: '/api/bot/script_preauth', level: 'read' },
@@ -1912,6 +1927,7 @@ export interface LiveOperationTypes {
 	list_exchange_orders: { input: LiveListExchangeOrdersInput; output: LiveListExchangeOrdersOutput };
 	list_incomes: { input: LiveListIncomesInput; output: LiveListIncomesOutput };
 	list_kline_symbols: { input: LiveListKlineSymbolsInput; output: LiveListKlineSymbolsOutput };
+	list_mcp_calls: { input: LiveListMcpCallsInput; output: LiveListMcpCallsOutput };
 	list_orders: { input: LiveListOrdersInput; output: LiveListOrdersOutput };
 	list_script_approvals: { input: LiveListScriptApprovalsInput; output: LiveListScriptApprovalsOutput };
 	list_script_preauth_rules: { input: LiveListScriptPreauthRulesInput; output: LiveListScriptPreauthRulesOutput };

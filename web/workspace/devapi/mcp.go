@@ -76,6 +76,11 @@ func McpTaskView(task *ormu.Task) map[string]any {
 	result := task.ToMap()
 	report.AppendMetadata(task, result)
 	OmitMCPTaskInternals(result)
+	if _, known := result["failure"]; !known && task.Status == ormu.BtStatusFail {
+		if reason := tasks.PublicFailure(task.Info); reason != "" {
+			result["failure"] = reason
+		}
+	}
 	return result
 }
 

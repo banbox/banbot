@@ -101,6 +101,25 @@ bot mcp skills install --client claude-code                          # 安装 sk
 
 本机没有 `bot` 时：`curl -fsSL https://raw.githubusercontent.com/banbox/banbot/main/scripts/install/install.sh | sh`（Windows 用 `install.ps1`，均支持 `--dry-run`/`-DryRun`，校验 `checksums.txt`）。需要 Release 附带 `banbot_<tag>_<os>_<arch>.tar.gz`（Windows 为 `.zip`）和 `checksums.txt`，由 `Release Binaries` 工作流（`.github/workflows/release-binaries.yml`）在推送 `v*` 标签时构建上传，也可手动触发补发；缺少这些资产时安装会 404。
 
+## 查看 AI 客户端做了什么（调用记录）
+
+启用 `api_server.mcp.enable` 后，机器人记录实盘 `/api/mcp` 入口上的每次工具调用，包括只读调用和被拒绝的调用。账户角色为 `admin` 的仪表盘用户在 **操作审计 → AI 客户端调用** 查看（`GET /api/bot/mcp_calls`）。它不是 MCP 工具，客户端无法读取。
+
+- **记录**：时间、账户、工具名、所需级别（读或写）、API 密钥 id 与标签（绝不记录密钥本身；登录令牌则为客户端自报名称）、结果（`ok` 或错误码）、耗时和简短错误文本。
+- **不记录**：参数与返回结果。错误文本仅拒绝类保留，且掩去参数值、引号内容、路径和数字；其他错误只保留出错字段名。到达工具前就被拒绝的请求（凭据错误、账户或 IP 不允许）不在列表中，仪表盘助手与多机器人网关的调用也不在其中。
+- **存储**：数据目录下的 `live-mcp-calls.sqlite`，每个账户最多 30 天、20000 条。记录不会拖慢调用；写不过来时丢弃记录并在页面显示丢失条数。
+
+```yaml
+api_server:
+  mcp:
+    call_log:
+      disable: false       # true 关闭记录
+      retention_days: 30   # 1-365
+      max_rows: 20000      # 每账户，1-200000
+```
+
+默认开启。关闭后已有文件保留，删除它即清除历史。
+
 ## 独立实盘只读网关
 
 用 `banbot mcp gateway --config /run/gateway/gateway.json` 启动独立进程。Streamable HTTP 的默认端点为 `http://127.0.0.1:8010/api/mcp`。非回环监听须显式配置 `"behind_trusted_proxy": true`，并在部署网络中限制为仅可信代理可达。客户端每次请求携带 `Authorization: Bearer <client-token>`。远程访问通过 HTTPS 反向代理接入。
@@ -181,14 +200,16 @@ api_server:
 
 1. 用 `get_kb` 和 `list_strategies` 了解引擎和可用策略。用 `get_config_schema` 查询配置字段类型。
 2. 用 `get_data_coverage` 检查数据。用 `query_series` 读取原始时序值，并将响应中的 `source.next_cursor` 作为下一页的 `after_ms`。查询时间使用 Unix 毫秒。K 线自定义列填在 `fields` 中。
-3. 将 YAML 以内联 `configs` 传给 `backtest_preflight`。用 `submit_backtest` 提交，随后按任务 ID 调 `get_task`。下载用 `submit_data_download`。重试同一次提交时保留同一个 `idempotency_key` 和原参数。
+3. 将 YAML 以内联 `configs` 传给 `backtest_preflight`。用 `submit_backtest` 提交，随后按任务 ID 调 `get_task`。下载用 `submit_data_download`。重试同一次提交时保留同一个 `idempotency_key` 和原参数。`configs` 叠加在工作区配置（`config.yml`、`config.local.yml`、服务端的 `--config` 文件）之上，只需写出有差异的部分，客户端无需任何凭据。`database.url` 由工作区提供且永不返回；自己写了 `database.url` 则以它为准，工作区的数据库连接串不再使用。省略、留空或掩码（`••••••••`）的 `database.url` 表示用工作区的；其他位置出现掩码会被拒绝，错误中指明键名。工作区的其他凭据不会进入回测：账户密钥、邮件、通知渠道、`api_server`、`llm_models`、市场与交易所 `options` 均不带入。`markets`、`accounts`、`wallet_amounts`、`pair_params`、`pairs`/`pairlists`、`stake_amount`/`stake_pct` 一旦填写即整体替换工作区的值，其他映射逐键合并。`backtest_preflight`、`submit_backtest`、批量与网格工具以及带内联 `configs` 的 `submit_optimize` 都按此处理，因此预检通过即可提交；`rerun_backtest` 只从工作区取数据库设置。文件按 `paths` 顺序生效、后者覆盖前者（默认 `config.yml`、其他文件、`config.local.yml`）。
 4. 用 `compare_backtests` 比较 2 至 8 个回测。用 `submit_optimize` 提交优化并通过 `get_optimize_trials` 查看试验和滚动窗口。读取下一页时，将 `source.next_cursor` 作为 `cursor` 传回工具。用 `cancel_task` 取消排队或本实例运行的回测和优化。 `list_backtests`、`list_tasks`、`search_backtest_logs` 等列表工具把结果中的 `source.next_cursor` 作为 `cursor` 传回即可翻页。
 
 使用 stdio 提交任务时，在任务结束前保持客户端的 Banbot 进程开启。`banbot web` 默认允许回环客户端编辑策略源码和触发构建（`--mcp-write` 默认开启，传 `--mcp-write=false` 改为只读/运行）；stdio 命令 `bot mcp` 默认不开启，需要时显式加 `--mcp-write`。保存源码时传 `get_strategy_source` 返回的 `digest`。旧版本策略可先用只读的 `migrate_strategy_source` 预览自动迁移到当前 API（返回迁移后的 `source`、原文件 `digest` 和 `applied`/`skipped`/`review` 清单，不写盘），确认后用该 `digest` 调 `save_strategy_source`；流程见 `banbot-migrate-strategy` skill。
 
 本机 stdio 和直连回环 HTTP 具有 `run` 权限，可使用全部 `read` 工具，并提交、重跑或取消任务。`edit` 由 `--mcp-write` 控制：`web` 默认开启，`bot mcp` stdio 默认关闭。经转发的 HTTP 请求须通过 Basic Auth，仅获得 `read` 权限。反向代理须保留 `Forwarded` 或 `X-Forwarded-For` 等转发头。
 
-保存 `submit_backtest`、`rerun_backtest` 或 `submit_optimize` 返回的任务 ID。重新连接后可用同一 ID 调用 `get_task`。响应包含阶段 `stage`、进度 `progress`、更新时间 `updated_at_ms`、终态标记 `terminal`、可用的产物 URI 和重试建议。支持进度通知的客户端可设置 `_meta.progressToken` 并传入最多 5000 毫秒的 `wait_ms`。断线后按 ID 轮询可恢复最新已保存状态。stdio 任务依赖宿主进程，异常中断的下载可能保留最后保存的状态。
+保存 `submit_backtest`、`rerun_backtest` 或 `submit_optimize` 返回的任务 ID。重新连接后可用同一 ID 调用 `get_task`。响应包含阶段 `stage`、进度 `progress`、更新时间 `updated_at_ms`、终态标记 `terminal`、可用的产物 URI 和重试建议；失败任务另有 `failure`：错误首行（不含密钥与服务器目录）。支持进度通知的客户端可设置 `_meta.progressToken` 并传入最多 5000 毫秒的 `wait_ms`。断线后按 ID 轮询可恢复最新已保存状态。stdio 任务依赖宿主进程，异常中断的下载可能保留最后保存的状态。
+
+结果用 `get_backtest_report_snapshot`（几 KB：核心指标、失真警告、运行卡片）或 `get_backtest_summary`（约 10 KB：全部标量指标、警告、运行卡片）读取。摘要把省略的部分列在 `omitted_bytes` 中，用 `include` 追加：`equity`（权益与收益序列，可超 300 KB）、`groups`（分组明细，约 30 KB）、`symbols` 或 `all`（可超 500 KB）。订单用 `get_backtest_orders` 分页读取。
 
 用 `submit_backtest_batch` 或 `submit_backtest_grid` 每批提交最多 64 个回测，再用 `get_backtest_batch` 查任务 ID。支持资源的客户端可发现版本化知识与配置 schema，通过 `banbot://reports/v1/backtests/{task_id}/config` 和 `/summary` 读取已授权的脱敏快照。原有知识和 schema 工具仍可用。开发端提供 `backtest_review`、`optimization_review` 提示。实盘端提供 `readonly_inspection` 提示及账户隔离的订单、成交、因子、停机和审计工具。
 

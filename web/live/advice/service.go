@@ -36,6 +36,9 @@ type Status struct {
 	Account  string // the account the service decides for
 	Postures []Posture
 
+	EveryMS, TTLMS int64       // posture.every and posture.ttl of the run
+	Entries        EntryCounts // answers of the gate since the start of the run
+
 	Failed string // why the service of mode shadow could not start, "" when it runs
 
 	Usage       llm.Usage // of the bot and account in the current UTC day
@@ -66,6 +69,12 @@ type Review struct {
 	Eligible, Asked, OK, Failed int64
 	Skipped                     map[string]int64
 	LastError                   string
+}
+
+// EntryCounts counts what the gate answered to new entries; in mode shadow, what it would have answered.
+type EntryCounts struct {
+	Passed, Scaled, Blocked int64
+	ByReason                map[string]int64 // refused ones by code
 }
 
 // Posture is the posture of one policy and instrument as the gate sees it now, or would see it in shadow mode.

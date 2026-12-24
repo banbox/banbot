@@ -209,7 +209,7 @@ pairs: [BTC/USDT, AAPL.US, 600519.SH]
 | `run_card.json` | 本次运行用了什么、假设了什么、结果有多敏感，见[运行卡](#run_card) |
 | `advice.json` | 仅 `ai_advice.mode: replay`：录制的来源与覆盖、放行/缩小/拒绝计数，见 [AI 建议](./ai_advice.md#replay_report) |
 | `assets.html`、`enters.html` | 资产曲线与入场分布图 |
-| `config.yml` | 本次回测使用的脱敏配置 |
+| `config.yml` | 本次回测的配置，不含凭据与 `llm_models` 的 `base_url` |
 | `out.log` | 运行日志与文本报告 |
 
 时区：`assets.html` 与 `detail.json` 的 `plots.labels` 是 UTC；`orders.csv`、按日期的分组和 `enters.html` 使用本次运行的 `display_timezone`（未配置时为服务器时区）。Web 回测详情与对比页把图表时间换算到浏览器时区偏好（不改动文件），日期分组仍按运行时区，两者不同时页面会注明。

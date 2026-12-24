@@ -113,6 +113,7 @@ func (h *Access) McpTokenAuth(jwtAuth fiber.Handler) fiber.Handler {
 		c.Locals("accounts", roles)
 		c.Locals("mcp_level", levelName(level))
 		c.Locals("mcp_token_id", tok.ID)
+		c.Locals("mcp_token_label", tok.Label)
 		return c.Next()
 	}
 }

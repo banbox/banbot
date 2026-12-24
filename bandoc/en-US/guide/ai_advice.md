@@ -58,50 +58,96 @@ Without the `ai_advice` section, or with `off`, orders and equity are exactly wh
 
 ## Use with a Paper Account {#paper}
 
-1. The bot must run with `env: dry_run`, and the bars of its instruments must be collected into the database: the model is shown stored closed bars, and is not asked when there are no recent ones.
-2. Add a model with its key to `llm_models` and enable `ai_advice`:
+This is a complete configuration for a dry run with public market data; it needs no exchange key. Every private value is a reference to an environment variable. In a configuration of your own, take over `name`, `llm_models` and `ai_advice`.
 
-```yaml
-name: my-bot            # required by paper; different for every bot
+```yaml title="advice.yml"
+name: my-bot                       # required by paper; different for every bot
 env: dry_run
+markets:
+  crypto: {venue: binance, type: linear}
+pairs: ['BTC/USDT:USDT', 'ETH/USDT:USDT']
+wallet_amounts: {USDT: 10000}
+stake_amount: 500
+leverage: 2
+run_policy:
+  - {name: 'examples:ma_cross', engine: time_series, run_timeframes: [1m]}   # built-in example
+accounts:
+  user1: {}
+database:
+  db_type: timescale
+  url: ${BOT_DATABASE_URL}
+  auto_create: true
+api_server:
+  enable: true
+  bind_ip: 127.0.0.1
+  port: 8001
+  jwt_secret_key: ${BOT_JWT_SECRET}
+  users:
+    - {user: user1, pwd: '${BOT_PASSWORD}', acc_roles: {user1: admin}}
 llm_models:
   advisor:
     name: your-model-id
     api_key: ${ADVISOR_API_KEY}
-    base_url: https://your-provider/v1
+    base_url: ${ADVISOR_BASE_URL}   # such as https://your-provider/v1
 ai_advice:
-  mode: shadow          # change to paper once you are satisfied
+  mode: shadow                     # change to paper once you are satisfied
   model: advisor
   posture:
     every: 1h
-    ttl: 2h             # at least twice every is recommended
+    ttl: 2h                        # at least twice every
   budget:
     calls_per_day: 100
 ```
 
-3. Follow it in `/advice/status`, `/advice/decisions` and `/advice/score` of the dashboard API or the matching MCP tools, see [Dashboard API](./dashboard_api.md#ai-advice). What `/advice/export` downloads can be replayed in a backtest.
+```sh
+export BOT_DATABASE_URL='postgresql://user:password@127.0.0.1:5432/banbot?sslmode=disable'
+export BOT_JWT_SECRET="$(openssl rand -base64 48)" BOT_PASSWORD='choose-one'
+export ADVISOR_API_KEY='...' ADVISOR_BASE_URL='https://your-provider/v1'
+./bot trade --datadir "$PWD/data" --no-default --config advice.yml
+```
+
+The bot collects the closed bars of its instruments into the database itself, there is nothing to download first. The model is shown only what was collected: up to 48 bars of an instrument, so **the first questions see fewer**, and with less than 5 recent bars nothing is asked (`no_data`). Bars you downloaded earlier for the same instrument and timeframe count too, as long as they reach up to now.
+
+Log in and look at the state; `X-Account` is the account name:
+
+```sh
+TOKEN=$(curl -sS http://127.0.0.1:8001/api/login -H 'Content-Type: application/json' \
+  -d "{\"username\":\"user1\",\"password\":\"$BOT_PASSWORD\"}" | python3 -c 'import json,sys; print(json.load(sys.stdin)["token"])')
+curl -sS http://127.0.0.1:8001/api/bot/advice/status -H "X-Authorization: Bearer $TOKEN" -H 'X-Account: user1'
+curl -sS 'http://127.0.0.1:8001/api/bot/advice/decisions?limit=5' -H "X-Authorization: Bearer $TOKEN" -H 'X-Account: user1'
+```
+
+`/advice/score` and `/advice/export` work the same way, and there are matching MCP tools, see [Dashboard API](./dashboard_api.md#ai-advice). What `/advice/export` downloads can be replayed in a backtest.
 
 ### Read the Dashboard Page {#dashboard}
 
 **AI decisions** in the live dashboard (`/dash/advice`) shows the same data for the selected account.
 
 - **Status**: mode, posture source, the posture of each strategy and instrument with the time it has left, today's calls, tokens and cost (the limits are shared by every bot that uses the data directory), the reason the model is not asked, skipped ticks, failures and clock lead. In `shadow` mode a label says that nothing is enforced. When advice is not enabled, the page shows the configuration to start with.
-- **Decisions**: newest first, with what each did (shadow ones are "not enforced"), latency and cost; filter by kind, instrument or status and open one for its frozen input, raw answer and validation result. The effect is the strongest recorded on any entry; per-entry counts are in the scoring.
+- **Decisions**: newest first, with what each did (shadow ones are "not enforced"), latency and cost; filter by kind, instrument or status and open one for its frozen input, raw answer and validation result. The effect is the strongest recorded on any entry; a posture row also shows how many of the entries it decided passed, were made smaller or were refused.
+- **Entries refused today**: in `paper` mode, the entries AI advice refused in the current UTC day by reason, each linked to the decision that caused it.
 - **Scoring**: per model and prompt version, the profit difference made by the restrictions first, then hit rate and Brier score, only from 30 judged samples. Enforced decisions are shown apart from "if enforced" ones, which are hypothetical. It describes past paper decisions and is no evidence of future benefit.
+- **Review (records only)**: whether it is on, its own usage and limits, breaker, counts, what was left out (including queue drops), today’s results and scores, all hypothetical.
 - **Reason codes**: the foot of the page lists the `advice_*` codes that name a refused entry in the log and in order events, with their meaning.
 - **Push a posture**: only for account administrators, on a `shadow` or `paper` bot with `posture.source: push`. A newer push replaces the previous one, also when it allows more.
 - **Export JSONL**: the recording a backtest replays.
 
 Everything a model wrote is shown as plain text.
 
-The model is asked once at start and then every `every`, once per strategy, waiting at most 2 minutes for an answer. An answer applies from the moment it arrives until `ttl` has passed; a failed question leaves the posture before it as it is. When a strategy is left without a valid posture, it is asked about again after 30 seconds, then 2 and 8 minutes. When `ttl` equals `every`, the time the answer takes leaves a short gap between two postures, in which `paper` refuses entries.
+The model is asked at start and then every `every`, once per strategy, waiting at most 2 minutes for an answer. **After a restart** it is not asked at start when the last posture of this bot is valid beyond the next regular question. An answer applies from the moment it arrives until `ttl` has passed; a failed question leaves the posture before it as it is.
+
+After **any** failed question the model is asked again after 30 seconds, then 2 and 8 minutes later. If that fails too while the last posture is still valid, it is asked once more about 2 minutes before that posture runs out and at the moment it does, with the same waits after that. These early questions stop where they would use up calls the regular ones of the day still need.
+
+Keep `ttl` at least twice `every`; with less, the start writes a warning. When a question fails or is answered late, only `ttl` − `every` is left to get another posture before `paper` refuses entries. When both are equal, already the time an answer takes leaves a gap.
+
+**When a question fails**, the log and `last_error` in the status say why, as `<code>: <text>`: `unauthorized` (the key of the named `llm_models` entry was rejected), `forbidden`, `payment_required`, `model_not_found`, `not_found` (check `base_url`), `bad_request`, `rate_limited`, `unreachable`, `timeout`, `provider_error`, `bad_response`, `invalid_answer` (the model answered something else than a posture), `refused`, `no_data`. Neither shows keys or URLs.
 
 **What the model sees**: instrument symbols and timeframes; returns, volatility, position in the range and the relative change of the other numeric columns over the last 48 closed bars; the share of rising instruments; side, exposure relative to equity and profit ratio of open positions; equity relative to its peak; the sides the strategy may open. **Amounts are not sent by default**; `share_account_data: true` adds equity, available funds and position cost. Keys, account names, strategy names, strategy source and news are not sent, and neither are the reasons the model gave earlier. The data goes to the model provider you configure.
 
 **Cost**: 24 hours / `every` calls a day **for each strategy and each account** it trades on, plus the early retries after failures. `budget` limits calls, tokens and (with prices) dollars per UTC day; once it is used up, nothing is asked for the rest of the day, and **`paper` then refuses entries until midnight UTC**. The defaults are 200 calls and 300,000 tokens and are not enough for everything:
 
 - `every: 5m` takes 288 calls a day for one strategy and account. `calls_per_day` must leave room for failures and restarts: a quarter more than the calls of a day, plus 3 for each strategy and account (33 instead of 24 with `every: 1h`). With less, `paper` refuses to start and `shadow` writes a warning. Each bot checks this for itself only: when several share a data directory, add up what they need.
-- A question about 20 instruments reserves about 17,000 tokens, of which only the actual use is charged. When the provider does not report the use, the whole reservation is, so that 300,000 tokens last for about 17 questions. A warning in the log tells when a day of such questions would exceed `tokens_per_day`.
+- A question about 20 instruments reserves about 17,000 tokens, of which only the actual use is charged. When the provider does not report the use, the whole reservation is, so that 300,000 tokens last for about 17 questions. A failed question is **free** when the provider cannot have processed it: no connection was made, or it was turned down (HTTP 4xx without reported use). After a timeout, a broken connection or an HTTP 5xx it may have been, so the reservation stays charged. Its cost is then unknown for the single decision, and the dollars of the day contain it as an estimate. A warning in the log tells when a day of such questions would exceed `tokens_per_day`.
 
 **Several bots in one data directory** share the store and this budget: one can use it up for all, see `shared_usage` in the status. Everything else is kept apart by the `name` of the bot and the account: no bot applies, shows, scores or exports the postures of another. So give them different names; two bots with the same `name` and account name cannot be told apart. Without a `name`, `paper` refuses to start, and `shadow` writes a warning because its records are mixed with those of other bots without one. Renaming a bot starts a new history, and records without a bot belong to none. After a restart, a bot takes up only its own postures of the same model.
 

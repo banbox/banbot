@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"strings"
 
 	"github.com/banbox/banbot/config"
@@ -107,7 +106,7 @@ func (c *chatCaller) CallStructured(ctx context.Context, r StructuredRequest) (S
 		return StructuredReply{}, err
 	}
 	if len(resp.Choices) == 0 || resp.Choices[0].FinishReason == "" && resp.Choices[0].Message.Refusal == "" {
-		return StructuredReply{}, fmt.Errorf("llm: malformed %s response: no choice or finish_reason", c.client.provider)
+		return StructuredReply{}, malformed(c.client.provider, "no choice or finish_reason")
 	}
 	choice := resp.Choices[0]
 	reply := StructuredReply{Text: choice.Message.Content, Model: resp.Model, StopReason: choice.FinishReason}

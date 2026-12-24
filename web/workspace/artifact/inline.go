@@ -2,8 +2,9 @@ package artifact
 
 import (
 	"path/filepath"
-	"sort"
 	"strings"
+
+	"github.com/banbox/banbot/config"
 
 	"github.com/banbox/banbot/web/workspace/report"
 )
@@ -28,14 +29,13 @@ func HasParentComponent(path string) bool {
 	return false
 }
 
-// DefaultPaths lists the inline configuration names in merge order.
+// DefaultPaths lists the inline configuration names in merge order: config.yml first, config.local.yml last.
 func DefaultPaths(configs map[string]string) []string {
 	paths := make([]string, 0, len(configs))
 	for path := range configs {
 		paths = append(paths, path)
 	}
-	sort.Strings(paths)
-	return paths
+	return config.OrderLayers(paths)
 }
 
 // ValidateConfigs checks that inline YAML is keyed by project-relative names and every path names a
@@ -67,7 +67,7 @@ func ValidateConfigs(configs map[string]string, paths []string) error {
 // Run is one inline backtest configuration of a batch.
 type Run struct {
 	Configs  map[string]string `json:"configs" validate:"required,min=1,max=16" jsonschema:"Inline YAML keyed by relative file name, at most 16 files"`
-	Paths    []string          `json:"paths,omitempty" validate:"max=16" jsonschema:"Merge order of the configs; defaults to sorted names"`
+	Paths    []string          `json:"paths,omitempty" validate:"max=16" jsonschema:"Merge order of the configs; defaults to config.yml, other names sorted, config.local.yml"`
 	Separate bool              `json:"separate,omitempty" jsonschema:"Report each policy separately"`
 }
 

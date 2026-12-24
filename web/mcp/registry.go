@@ -9,6 +9,7 @@ import (
 	"maps"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/google/jsonschema-go/jsonschema"
 	protocol "github.com/modelcontextprotocol/go-sdk/mcp"
@@ -118,6 +119,8 @@ type Registry struct {
 	restricted   bool
 	// keyLabel names the API key of a request.
 	keyLabel func(secret string) (string, bool)
+	// observe sees every finished call; nil by default.
+	observe CallObserver
 }
 
 // Protocol server names match the client configuration entry names.
@@ -272,6 +275,19 @@ func (r *Registry) List(level Level) []Tool {
 }
 
 func (r *Registry) Call(ctx context.Context, level Level, name string, args json.RawMessage) Result {
+	if r.observe == nil {
+		return r.dispatch(ctx, level, name, args)
+	}
+	start, done := time.Now(), false
+	var result Result
+	// deferred so a panicking handler is still observed; the panic itself passes on
+	defer func() { r.notify(ctx, name, args, result.Error, done, start) }()
+	result = r.dispatch(ctx, level, name, args)
+	done = true
+	return result
+}
+
+func (r *Registry) dispatch(ctx context.Context, level Level, name string, args json.RawMessage) Result {
 	result := Result{RequestID: rand.Text(), Source: r.defaults}
 	tool, ok := r.tools[name]
 	if !ok {
@@ -305,6 +321,9 @@ func (r *Registry) server(level Level, stdio bool) *protocol.Server {
 			if call, ok := req.(*protocol.CallToolRequest); ok && call.Params != nil {
 				tool, found := r.tools[call.Params.Name]
 				if !found || tool.Level > level {
+					if r.observe != nil {
+						ctx = WithCaller(ctx, r.callerOf(call))
+					}
 					return toolResponse(r.Call(ctx, level, call.Params.Name, nil)), nil
 				}
 			}
