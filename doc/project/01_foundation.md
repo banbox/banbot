@@ -219,7 +219,7 @@
 3. 组装源文件列表：未设 `NoDefault` 时依次加入 `$DATA/config.yml`、`$DATA/config.local.yml`（存在才加）；再追加 `args.Configs`，`$` 或 `@` 前缀相对 DataDir 解析；`ConfigData`（stdin/内联）作为 inline 层。
 4. `readRaw`（`config/raw.go`）读取文件，拒绝 `.json`；`parseRawLayers` 逐层处理：
    - `configDocument`：要求单个 YAML 文档、根为 mapping、不能有重复键、根上没有因子引擎键；`config_version` 只能是整数 1/2 且被忽略。
-   - `extractLLMSection`：单独抽出 `llm_models`（经 `SubstituteEnvValue`（`config/llm_models.go`））。模型的 `agent_share_trading_data` 缺省为 `false`，需在助手实际使用的模型上显式开启，模型继承不传递此权限。
+   - `extractLLMSection`：单独抽出 `llm_models`（经 `SubstituteEnvValue`（`config/llm_models.go`））。模型的 `agent_share_trading_data` 与 `agent_share_strategy_source` 缺省为 `false`，需在助手实际使用的模型上显式开启，模型继承不传递这两项权限。
    - `expandLayerEnv`（`config/envexpand.go`）：YAML 解码成 `yaml.Node` 后按 `LoadOptions.Env`（`EnvPolicy`）对每个字符串值展开 `${VAR}`，规则与问题码见 §1.1。问题先记下，各层合并后只保留字段仍由该层提供的（`fatalEnvIssues`：被后面的层覆盖的占位符不要求变量），一并报出。
    - 用户级层（`LoadOptions.UserLevel`，`tool validate-config --user-level`）：除数据目录默认文件外，所有 `--config` 文件与 `--config-data` 为用户级，`userLevelSecrets`（`config/user_level.go`）把其中的字面凭据（键名含 secret/password/token/api_key 等、`accounts.*.prod|test` 下除 `uid` 外的值、带内嵌凭据的 URL）报为警告 `secret_in_user_config`（`Spec.LayerIssues()`；来自 `${VAR}` 的值、`*_env`/`*_file` 键不报）。
    - `normalizeConfigLayer`（`config/shallow.go`）：去掉 `config_version`，展开 `factor` 块为扁平键，处理 `execution.accounts` 别名，规范密码为文本。

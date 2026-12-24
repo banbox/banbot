@@ -1988,6 +1988,13 @@
           "null"
         ],
         "properties": {
+          "agent_share_strategy_source": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "true lets the browser assistant send strategy source code read by its tools to the model; default false keeps it local. Independent of agent_share_trading_data and not inherited via extend."
+          },
           "agent_share_trading_data": {
             "type": [
               "boolean",

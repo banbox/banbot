@@ -43,6 +43,8 @@ runtime/order_notify.go 1  # notifier start outside a request
 runtime/shared_sources_update.go 1  # generation join during runtime swap, detached from callers
 script/signal/runner.go 1  # runner lifecycle root
 llm/model.go 1  # model construction, no I/O
+web/agent/background.go 1  # WithoutCancel: a note about a skipped check is still saved while the server stops
+web/agent/runs.go 2  # WithoutCancel: a conversation run must outlive the request that started it (bounded by its own deadline and the server ctx) and saves its final events after being cancelled
 web/dev/backtest/common.go 1  # WithoutCancel: collecting the results of a finished backtest task must survive the server ctx being canceled
 web/dev/common/core.go 1  # web server lifecycle root
 web/dev/common/task_build.go 1  # WithoutCancel: the final build status row must be written after the server ctx is canceled

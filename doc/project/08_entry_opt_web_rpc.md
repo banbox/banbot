@@ -426,7 +426,7 @@ banbot tool compare-backtests /path/to/left-run /path/to/right-run
 | `Telegram` | `notify/channel/telegram.go` | Telegram 渠道（通知、命令、仪表盘模式）。`notify.OrderManagerInterface` 与 `notify.WalletInfoProvider` 由 `runtime` 装配时绑定到 `Session`。 |
 | `ExcNotify` | `notify/channel/exc_notify.go` | zap core，把异常日志转为通知。 |
 | `CheckChannels` | `notify/channel/channel_check.go` | 函数：实盘静态预检（`validate-config --for live`），不调用渠道工厂，只检查 `rpc_channels` 类型已注册、账户渠道覆盖有 `name` 且引用存在的渠道，返回 `config.Issue`。 |
-| `LLMModelConfig` | `config/llm_models.go` | 模型配置：`Name`、`Extend`、`APIType`（如 `glm-plan`）、`APIKey`、`BaseURL`、`Timeout`、`Temperature`、`Concurrency`、`Payload`、`AgentShareTradingData`。 |
+| `LLMModelConfig` | `config/llm_models.go` | 模型配置：`Name`、`Extend`、`APIType`（如 `glm-plan`）、`APIKey`、`BaseURL`、`Timeout`、`Temperature`、`Concurrency`、`Payload`、`AgentShareTradingData`、`AgentShareStrategySource`。 |
 
 **实盘 API 包布局**。`web/live` 只保留组合根与服务生命周期：`main.go`（`ApiServer`、`StartApi`、`RegisterBotAPI`）、`handlers.go`（`apiHandlers` 内嵌共享核心与各领域处理器；`newAPIHandlers` 组合）、`api.go`（对外导出的转发：`CreateAuthToken`、`RegisterGatewayLink`、`RegisterGatewayReadAPI` 等）、`ops_read.go`（`OpMounts`）、`mcp_auth.go`（MCP 入口装配）以及驱动整套路由的端到端测试。领域逻辑拆在子包，每包非测试代码不超过 3000 行，每个包的处理器结构内嵌同一个 `*common.Core`（共享状态与跨领域辅助；行数上限由 `TestWebAdapterPackagesStaySmall` 守卫）。包间依赖（`go list` 实测）：`common` 无同级依赖；`access`、`portfolio` 依赖 `common`；`safeguard` 依赖 `access`、`common`；`orders` 依赖 `common`、`portfolio`；`dashboard` 依赖 `access`、`common`、`orders`、`portfolio`、`safeguard`；`gwlink` 依赖其余全部领域包。各包内容：
 
@@ -1590,33 +1590,44 @@ binance,BTC/USDT:USDT,2022-01-01,5,0.001,0.0004
 
 ### 浏览器助手
 
-**设置页**。开发端 `/agent` 与仪表盘 `/dash/agent` 提供 Agent 设置，从导航或助手面板进入。页面展示模型配置状态、交易数据外发状态、当前账户、可见工具及权限上限。仪表盘窄屏顶栏将机器人列表和添加入口显示为图标，截断过长的账户名称。开发端的浏览器工具目录在 HTTP MCP 关闭时仍可查看。设置 API 与 `mcp config/install` 共用 `web/mcp` 的 Go 配置生成器（`NewStdioConfig`、`HTTPConfigSnippet`），页面提供 Claude Code、Codex 与 Cursor 片段。开发 HTTP 使用已启用的回环监听地址，本机 stdio 示例默认使用 `--read-only`，须填写本机二进制、项目和数据目录的绝对路径。实盘 HTTP 在浏览器内将所选机器人地址（含代理路径前缀）填入服务端生成的片段。认证头通过客户端环境变量注入。
+**设置页**。开发端 `/agent` 与仪表盘 `/dash/agent` 提供 Agent 设置，从导航或助手面板进入。页面展示模型配置状态、各模型条目（默认条目、不可用原因）、交易数据与策略源码外发状态、当前账户、可见工具及权限上限。仪表盘窄屏顶栏将机器人列表和添加入口显示为图标，截断过长的账户名称。开发端的浏览器工具目录在 HTTP MCP 关闭时仍可查看。设置 API 与 `mcp config/install` 共用 `web/mcp` 的 Go 配置生成器（`NewStdioConfig`、`HTTPConfigSnippet`），页面提供 Claude Code、Claude Desktop（仅 stdio）、Codex、Cursor、VS Code、Gemini CLI、Windsurf 与通用客户端的片段。开发 HTTP 使用已启用的回环监听地址，本机 stdio 示例默认使用 `--read-only`，须填写本机二进制、项目和数据目录的绝对路径。实盘 HTTP 在浏览器内将所选机器人地址（含代理路径前缀）填入服务端生成的片段。认证头通过客户端环境变量注入。
 
-**路由**。`web/agent` 的 `Server.Mount` 在各自 API 前缀下注册 `GET /agent/status`、`POST /agent/chat`（SSE）、`POST /agent/ui_result`、`GET /agent/settings` 与无请求体的 `POST /agent/model_test`；实盘端另有 `GET /agent/order?id=`。开发端前缀为 `/api/dev`（`web/dev/api_dev.go`），实盘端为 `/api/bot`（`web/live/gwlink/agent_api.go`）。
+**路由**。`web/agent` 的 `Server.Mount` 在各自 API 前缀下注册 `GET /agent/status`、`POST /agent/chat`（SSE）、`POST /agent/ui_result`、`GET /agent/settings`、无请求体的 `POST /agent/model_test`，以及会话路由 `GET /agent/sessions`、`GET /agent/events?session_id=&after=`、`POST /agent/sessions/update`、`POST /agent/sessions/delete`、`POST /agent/cancel`（开发端经 `AgentLocalGuard`）；实盘端另有 `GET /agent/order?id=`。开发端前缀为 `/api/dev`（`web/dev/api_dev.go`），实盘端为 `/api/bot`（`web/live/gwlink/agent_api.go`）。
 
-- 设置响应包括 `model_configured`、`share_trading_data`、`account`、`level`、`tools`、`mcp` 与 `mcp_snippets`。
+- 设置响应包括 `model_configured`、`share_trading_data`、`share_strategy_source`、`default_model`、`models`、`account`、`level`、`tools`、`mcp` 与 `mcp_snippets`。
 - 开发端设置与连通性测试路由经 `AgentLocalGuard`：沿用 Web Basic Auth 或无密码的回环访问，并拒绝跨源浏览器请求；开发端助手工具的写权限随 `--mcp-write`（源码编辑与构建工具）。
 - 实盘请求沿用 JWT 和当前账户授权；助手工具的权限上限取 `api_server.mcp.level` 与用户 `mcp_level` 的较小者，`api_server.mcp.enable` 关闭时 `Access.Registry` 为空，状态为 `access_disabled`。
 - 连通性测试使用助手选中的服务端模型，发送一条固定消息，占用助手的并发配额，受模型超时和 10 秒上限约束，探测时不带 `payload` 覆盖。结果仅含 `ok` 和 `reason`；`reason` 为 `model_unconfigured`、`busy`、`timeout`、`authentication_failed`、`rate_limited`、`provider_unavailable` 或 `model_error`。
 
 **模型配置**（`config/llm_models.go` 的 `LLMModelConfig`，配置键 `llm_models.<名>`，示例见 `doc/config.yml`）：
 
-- `web/agent.NewServer` 按 `llm_models` 配置键排序使用第一项有效配置，并发配额取 4 与该项 `concurrency` 的较小者，请求超时取 90 秒与该项 `timeout`（秒）的较小者。
-- `extend` 继承按非零值合并；`agent_share_trading_data` 不继承，须在实际选用的模型项上显式设置。
-- `api_type: glm-plan` 走 GLM 适配器（`llm/glm.go`，流式工具调用；密钥与地址缺省时读 `ZAI_API_KEY`/`ZAI_CODING_API_KEY`/`GLM_API_KEY`、`ZAI_API_BASE_URL`）；`anthropic` 只支持结构化调用（§2.5），作为助手模型时调用失败；其它值走 eino-ext 的 OpenAI 兼容适配器（`temperature`、`payload` 作为额外字段透传）。`llm/model_dependency_test.go` 守护 eino 依赖的兼容性。
+- `web/agent`（`models.go`）读取全部 `llm_models` 条目，默认使用按配置键排序的第一个可对话条目；页面可在可对话条目间选择（聊天请求的 `model`）。每条并发配额取 4 与该项 `concurrency` 的较小者，单次模型调用超时取 90 秒与该项 `timeout`（秒）的较小者。
+- `api_type: anthropic` 与无法加载的条目列为不可用并带原因（`anthropic_chat_unsupported`、`invalid_entry`），不会被默认选中；显式选择返回状态 `model_unsupported`，没有可对话条目但存在条目时状态接口同样返回 `model_unsupported`。
+- `extend` 继承按非零值合并；`agent_share_trading_data` 与 `agent_share_strategy_source` 不继承，须在实际选用的模型项上显式设置。
+- `api_type: glm-plan` 走 GLM 适配器（`llm/glm.go`，流式工具调用；密钥与地址缺省时读 `ZAI_API_KEY`/`ZAI_CODING_API_KEY`/`GLM_API_KEY`、`ZAI_API_BASE_URL`）；`anthropic` 只支持结构化调用（§2.5），助手不使用；其它值走 eino-ext 的 OpenAI 兼容适配器（`temperature`、`payload` 作为额外字段透传）。`llm/model_dependency_test.go` 守护 eino 依赖的兼容性。
 - 无模型配置时，状态接口返回 `model_unconfigured` 配置引导。
 
-**对话循环**（`web/agent/agent.go`）。聊天请求体至多 128 KiB，`messages` 至多 24 条、每条至多 16 KiB 且最后一条为用户消息；`Server.run` 经 Eino 流式接口与 `web/mcp.Registry` 循环交互：把当前权限可见的 MCP 工具、页面 UI 工具和 `agent_result_page` 作为工具交给模型，单次回复至多 2048 个 token、64 KiB。单请求最多 8 轮模型调用、12 次工具调用，超出返回 `step_limit`；总超时返回 `timeout`；并发配额用尽返回 `busy`；其它失败为 `chat_failed`。SSE 事件为 `text`、`tool_call`、`tool_result`、`ui_cmd`、`status`、`error` 与 `done`。请求带 `share_trading_data` 且与服务端设定不一致时返回 409 `sharing_policy_changed`。
+**对话循环**（`web/agent/agent.go`）。聊天请求体至多 128 KiB，`messages` 至多 24 条、每条至多 16 KiB 且最后一条为用户消息；`Server.run` 经 Eino 流式接口与 `web/mcp.Registry` 循环交互：把当前权限可见的 MCP 工具、页面 UI 工具和 `agent_result_page` 作为工具交给模型，单次回复至多 2048 个 token、64 KiB。超出模型轮数或工具调用次数返回 `step_limit`；总超时返回 `timeout`；并发配额用尽返回 `busy`；其它失败为 `chat_failed`。SSE 事件为 `text`、`tool_call`、`tool_result`、`ui_cmd`、`sources`、`status`、`error` 与 `done`，会话模式另有 `session`、`user`、`notice` 与 `idle`。请求带 `share_trading_data`/`share_strategy_source` 且与服务端设定不一致时返回 409 `sharing_policy_changed`。
+
+- 无会话请求（不带 `session_id`/`new_session`）：请求自带历史，随请求结束而结束，不保存；最多 8 轮模型调用、12 次工具调用，总超时同单次模型调用超时。
+- 会话请求（`new_session:true` 或 `session_id`，`messages` 只含一条新问题）：运行脱离请求（`runs.go`），最多 16 轮、32 次工具调用、总计 5 分钟，断开浏览器不停止，`POST /agent/cancel` 或服务停止时结束（错误码 `cancelled`）。一个会话同时只有一个运行。事件按会话内递增的 `seq` 编号（文本按批合并），`GET /agent/events` 返回 `after` 之后的已存事件并跟随进行中的运行，结束时发 `idle`。
+
+**会话存储**（`web/agent/session`）。`<datadir>/agent/sessions.sqlite`，首个会话创建时生成，权限 0600。所有者为账户与登录用户（开发端单一所有者）；读取、续聊、修改、删除和停止都按所有者过滤，他人的会话返回 404。每个所有者最多 100 个会话、每会话最多 2000 个事件，30 天未使用的会话删除。保存用户问题、回复文本、工具调用与结果、来源回执和提示；不保存页面上下文与 `ui_cmd`。工具结果只保存模型收到的内容：被外发开关挡下的结果只存占位（事件带 `withheld`）。无数据目录或数据库打不开时会话请求返回 `sessions_unavailable`。
+
+**任务续跑与每日检查**（`background.go`）。会话开关 `follow_tasks`、`daily_check` 默认关闭。`submit_backtest`/`submit_optimize` 提交的任务被记入会话；`web/workspace/task.SubscribeFinished` 轮询任务表，任务结束且 `follow_tasks` 开启时运行一轮续跑并写入会话（重启后仍能发现，记录 7 天过期）。`daily_check` 每个会话每 24 小时一轮（每个所有者最多 5 个会话，超出返回 409 `daily_limit`）。两类运行使用 `Registry.ReadOnly()` 且级别为 `read`，不提供 UI 工具；沿用会话的模型与外发开关约束，无法运行时写入 `notice`（`access_disabled`、`sharing_policy_changed`、模型状态码）。开发端提供两者；实盘端只有每日检查，运行时按当前配置复核账户、用户角色与 `api_server.mcp`。
+
+**来源回执**（`receipt.go`）。每轮结束发 `sources`：本轮数据工具（MCP 工具）的名称、对象（参数中的品种、周期、名称、路径、ID）、数据时间与 `failed`/`withheld`/`truncated` 标记，由代码生成；没有查询数据时为空列表。`marks` 列出各段回复中 `pkg/cite` 在本轮模型所见结果里找不到的数字位置（UTF-16 偏移；超过 100 项的数组只取前 100 项参与匹配，用户自己说过的数不标）。标记仅为提示，不改回复文本，匹配到也不代表结论正确。
 
 **实盘写工具**。实盘 `/api/bot/agent/*` 的助手与直接 MCP 调用共用审批服务和当前登录用户身份。助手拒绝带 `confirm` 字段的写工具调用，通过 `tool_result` 事件将完整预览发给浏览器；即使开启交易数据外发，模型也只收到 `confirmation_required`、`approval_id` 和 `approval_url`。决定由仪表盘审批页提交。
 
-**交易数据外发**（`web/agent/privacy.go`）。默认关闭。关闭时，服务端将订单、余额、持仓、风险、日志、时序、报告及操作预览等工具结果保留在浏览器，模型只收到 `visible_in_browser_only` 占位。
+**数据外发**（`web/agent/privacy.go`）。两个开关按模型条目设置，默认都关闭。
 
-- 模型侧可接收已审核的配置、目录、知识、覆盖结果和任务状态等字段（研究端白名单工具）；实盘端额外放行 `get_config`、`get_bot_info`、`list_approval_rules` 这类只含限额的结果。
+- `agent_share_trading_data` 关闭时，订单、余额、持仓、风险、日志、时序、报告及操作预览等工具结果保留在浏览器，模型只收到 `visible_in_browser_only` 占位。模型侧可接收已审核的配置、目录、知识、覆盖结果和任务状态等字段（研究端白名单工具）；实盘端额外放行 `get_config`、`get_bot_info`、`list_approval_rules` 这类只含限额的结果。
+- `agent_share_strategy_source` 单独决定 `get_strategy_source`、`migrate_strategy_source`、`save_strategy_source` 的结果能否给模型，与交易数据开关无关。
 - 脚本工具：`script_run` 只向模型返回结构、摘要、错误与修复建议，输出、日志、通知与意图留在浏览器；`get_script_runs` 去除输出与日志（`scriptmcp.ModelView`）；契约、源码、版本与确认预览不含交易数据，原样外发。
 - 实盘页面上下文也留在浏览器；用户输入的聊天消息仍发送给模型。
-- 需共享时，在实际选用的 `llm_models.<模型>.agent_share_trading_data` 设为 `true` 并重启。状态接口和面板显示当前设定，浏览器在设定切换时分开保存对话；旧对话保留在开启外发的历史中。
-- 守护测试：`web/agent/privacy_test.go`（`TestAgentTradingDataSharing`、`TestAgentSharingRequiresExplicitModelConfig` 等）、`privacy_script_test.go`、`agent_test.go`（`TestAgentLimitsAndUnconfigured`、`TestAgentRejectsLiveConfirmBeforeRegistry`）。
+- 状态接口和面板显示当前设定。会话记录它向模型发送过哪类数据，当前模型的开关不覆盖时拒绝续聊（409），需新建会话。
+- 守护测试：`web/agent/privacy_test.go`、`privacy_script_test.go`、`sessions_test.go`（`TestSavedResultsFollowTheSharingSwitches`、会话隔离与续读）、`readonly_registry_test.go`（研究端与实盘端每个非读工具在续跑中失败）。
 
 **页面 UI 通道**。聊天请求可带 `ui:{v:1,ops:[...]}`，表示页面能执行 `ui_cmd`。
 
@@ -1632,7 +1643,7 @@ binance,BTC/USDT:USDT,2022-01-01,5,0.001,0.0004
 
 **页面上下文**。聊天请求的 `context` 除页面、任务、品种和时间窗外，还可带 `selection{kind,id}` 与 `draft{kind,summary}`。`selection.kind` 为 `opt_trial`、`factor_draft`、`order`、`approval`、`compare_batch`、`data_source`、`symbol`、`bt_task`、`bt_draft`，`id` 匹配 `[A-Za-z0-9_.:/@,+-]{1,128}`；`draft.kind` 为 `backtest_yaml`、`optimize`、`factor`、`deploy`，`summary` 不超过 2000 字节；非法值使整个请求返回 400 `invalid_messages`。未开启交易数据外发时，实盘端整个页面上下文（含选中项）不进入模型，研究端保留选中项但去掉 `draft.summary`（`TestPageContextSelectionAndDraftPrivacy`）。前端 `lib/agent/context.ts` 在上报前裁剪，优化页上报所选 trial，回测新建页上报 YAML 草稿摘要，因子页上报所选策略序号与配置摘要，对比页上报批次或任务 ID，实盘订单与审批页上报所选 ID。
 
-**对话保存与引用**。聊天文本按开发端地址或实盘机器人、账户与用户保存在浏览器。工具事件仅保存在打开的面板内，审批记录由服务器持久化。回测、优化和下载引用跳转到对应任务，实盘订单引用经 `GET /api/bot/agent/order?id=` 读取当前账户下的订单详情。`list_skills` 与 `get_skill` 通过开发 MCP 注册表提供嵌入工作流。
+**对话保存与引用**。面板使用服务端会话（可切换、删除、设置两个开关和选择模型），浏览器只记住当前会话 ID；服务端未报告 `sessions` 时（旧版机器人），历史按开发端地址或实盘机器人、账户与用户保存在浏览器。回测、优化和下载引用跳转到对应任务，实盘订单引用经 `GET /api/bot/agent/order?id=` 读取当前账户下的订单详情。`list_skills` 与 `get_skill` 通过开发 MCP 注册表提供嵌入工作流。
 
 ### 报表的交易日与基础货币
 

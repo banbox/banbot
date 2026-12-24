@@ -5,77 +5,80 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
-	"fmt"
 
 	"io"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/banbox/banbot/internal/goroutine"
 	agentmodel "github.com/banbox/banbot/llm"
 	"github.com/cloudwego/eino/components/model"
+	"github.com/cloudwego/eino/schema"
 	"github.com/gofiber/fiber/v2"
 )
 
 type Server struct {
-	parent           context.Context
-	factory          func() (model.ToolCallingChatModel, error)
-	probeFactory     func() (model.ToolCallingChatModel, error)
-	timeout          time.Duration
-	steps            int
-	shareTradingData bool
-	slots            chan struct{}
-	ui               uiHub
-	uiTimeout        time.Duration // tests only; 0 uses uiWait
+	parent context.Context
+	// The default model entry and its policy; others holds the remaining usable entries.
+	factory             func() (model.ToolCallingChatModel, error)
+	probeFactory        func() (model.ToolCallingChatModel, error)
+	timeout             time.Duration
+	steps               int
+	shareTradingData    bool
+	shareStrategySource bool
+	slots               chan struct{}
+	defaultName         string
+	others              map[string]*modelEntry
+	models              []modelInfo
+
+	hub            *hub // nil when conversations are not stored
+	sessionSteps   int
+	sessionCalls   int
+	sessionTimeout time.Duration
+	pollEvery      time.Duration
+
+	ui        uiHub
+	uiTimeout time.Duration // tests only; 0 uses uiWait
 }
+
+const (
+	defaultTimeout = 90 * time.Second
+	maxSlots       = 4
+	pollEvery      = 5 * time.Second
+)
 
 // NewServer binds one agent to the owning Web server and config snapshot.
 func NewServer(parent context.Context, cfg interface {
 	agentmodel.ModelConfigProvider
 	agentmodel.ModelNamesProvider
 }) *Server {
-	s := &Server{parent: parent, timeout: 90 * time.Second, steps: 8, slots: make(chan struct{}, 4)}
-	for _, name := range cfg.GetLLMModelNames() {
-		item, err := cfg.GetLLMModel(name)
-		if err != nil || item == nil {
-			continue
-		}
-		if item.Concurrency > 0 && item.Concurrency < cap(s.slots) {
-			s.slots = make(chan struct{}, item.Concurrency)
-		}
-		if item.Timeout > 0 && item.Timeout < int(s.timeout/time.Second) {
-			s.timeout = time.Duration(item.Timeout) * time.Second
-		}
-		s.factory = sync.OnceValues(func() (model.ToolCallingChatModel, error) {
-			return agentmodel.NewToolCallingChatModel(item)
-		})
-		s.probeFactory = s.factory
-		if len(item.Payload) > 0 {
-			// Provider overrides can replace messages or add tools.
-			probeConfig := *item
-			probeConfig.Payload = nil
-			s.probeFactory = sync.OnceValues(func() (model.ToolCallingChatModel, error) {
-				return agentmodel.NewToolCallingChatModel(&probeConfig)
-			})
-		}
-		s.shareTradingData = item.AgentShareTradingData
-		break
-	}
+	s := &Server{parent: parent, timeout: defaultTimeout, steps: 8, slots: make(chan struct{}, maxSlots),
+		sessionSteps: sessionSteps, sessionCalls: sessionCalls, sessionTimeout: sessionTimeout, pollEvery: pollEvery}
+	s.loadModels(cfg)
 	return s
 }
 
 func (s *Server) Status(c *fiber.Ctx, access Access) error {
 	code := ""
 	if s.factory == nil {
-		code = "model_unconfigured"
+		code = s.unconfigured()
 	} else if access.Registry == nil {
 		code = "access_disabled"
 	}
-	return c.JSON(fiber.Map{"ready": code == "", "status": code, "share_trading_data": s.shareTradingData})
+	return c.JSON(fiber.Map{"ready": code == "", "status": code, "share_trading_data": s.shareTradingData,
+		"share_strategy_source": s.shareStrategySource, "default_model": s.defaultName, "models": s.modelList(),
+		"sessions": s.hub != nil})
 }
 
+func (s *Server) modelList() []modelInfo {
+	if s.models == nil {
+		return []modelInfo{}
+	}
+	return s.models
+}
+
+// Chat runs one turn. With session_id or new_session the conversation is stored and the run continues when
+// the browser leaves; without them the request carries its history and ends with the request.
 func (s *Server) Chat(c *fiber.Ctx, access Access) error {
 	var req ChatRequest
 	if err := decode(c, &req, 128<<10); err != nil {
@@ -84,39 +87,31 @@ func (s *Server) Chat(c *fiber.Ctx, access Access) error {
 	if !req.valid() {
 		return fiber.NewError(fiber.StatusBadRequest, "invalid_messages")
 	}
-	if req.ShareTradingData != nil && *req.ShareTradingData != s.shareTradingData {
+	if req.SessionID != "" || req.NewSession {
+		return s.chatSession(c, access, req)
+	}
+	entry, code := s.pick(req.Model)
+	if code != "" {
+		return reply(c, event{Type: "status", Code: code})
+	}
+	if !echoes(req, entry.policy) {
 		return fiber.NewError(fiber.StatusConflict, "sharing_policy_changed")
 	}
-	c.Set(fiber.HeaderContentType, "text/event-stream")
-	c.Set(fiber.HeaderCacheControl, "no-cache, no-transform")
-	c.Set("X-Accel-Buffering", "no")
+	sseHeaders(c)
 	c.Context().SetBodyStreamWriter(func(w *bufio.Writer) {
-		s.stream(w, access, req)
+		s.stream(w, access, req, entry)
 	})
 	return nil
 }
 
-func (s *Server) stream(w *bufio.Writer, access Access, req ChatRequest) {
-	write := func(e event) error {
-		data, err := json.Marshal(e)
-		if err != nil {
-			return err
-		}
-		if _, err := fmt.Fprintf(w, "event: %s\ndata: %s\n\n", e.Type, data); err != nil {
-			return err
-		}
-		return w.Flush()
-	}
-	if s.factory == nil {
-		_ = write(event{Type: "status", Code: "model_unconfigured"})
-		return
-	}
+func (s *Server) stream(w *bufio.Writer, access Access, req ChatRequest, entry *modelEntry) {
+	write := func(e event) error { return writeEvent(w, e) }
 	if access.Registry == nil {
 		_ = write(event{Type: "status", Code: "access_disabled"})
 		return
 	}
 	select {
-	case s.slots <- struct{}{}:
+	case entry.slots <- struct{}{}:
 	default:
 		_ = write(event{Type: "error", Code: "busy"})
 		return
@@ -125,25 +120,25 @@ func (s *Server) stream(w *bufio.Writer, access Access, req ChatRequest) {
 	if parent == nil {
 		parent = s.parent
 	}
-	ctx, cancel := context.WithTimeout(parent, s.timeout)
+	ctx, cancel := context.WithTimeout(parent, entry.timeout)
 	defer cancel()
 	tick := time.NewTicker(2 * time.Second)
 	defer tick.Stop()
 	events := make(chan event)
 	result := make(chan error, 1)
-	goroutine.Detached("agent.Server.stream", func() {
-		defer func() { <-s.slots }()
-		defer func() {
-			if recover() != nil {
-				result <- errors.New("agent panic")
-			}
-		}()
-		chat, err := s.factory()
-		if err != nil {
-			result <- err
-			return
+	history := make([]*schema.Message, 0, len(req.Messages))
+	var exempt []string
+	for _, msg := range req.Messages {
+		history = append(history, &schema.Message{Role: msg.Role, Content: msg.Content})
+		if msg.Role == schema.User {
+			exempt = append(exempt, msg.Content)
 		}
-		result <- s.run(ctx, chat, access, req, func(e event) error {
+	}
+	t := turn{history: history, exempt: exempt, context: req.Context, ui: req.UI, policy: entry.policy,
+		steps: s.steps, calls: maxCalls}
+	goroutine.Detached("agent.Server.stream", func() {
+		defer func() { <-entry.slots }()
+		result <- s.runGuarded(ctx, entry, access, t, func(e event) error {
 			select {
 			case events <- e:
 				return nil
@@ -158,20 +153,12 @@ func (s *Server) stream(w *bufio.Writer, access Access, req ChatRequest) {
 	for {
 		select {
 		case e := <-events:
+			e.Withheld = false
 			if write(e) != nil {
 				return
 			}
 		case err := <-result:
-			switch {
-			case errors.Is(ctx.Err(), context.DeadlineExceeded):
-				_ = write(event{Type: "error", Code: "timeout"})
-			case errors.Is(err, errSteps):
-				_ = write(event{Type: "error", Code: "step_limit"})
-			case err != nil:
-				_ = write(event{Type: "error", Code: "chat_failed"})
-			default:
-				_ = write(event{Type: "done"})
-			}
+			_ = write(ending(false, ctx.Err(), err))
 			return
 		case <-ctx.Done():
 			_ = write(event{Type: "error", Code: "timeout"})
@@ -212,11 +199,19 @@ type Routes struct {
 	WrapModel func(fiber.Handler) fiber.Handler
 }
 
-// Mount registers the status, chat, ui_result, settings and model_test routes.
+// Mount registers the status, chat, ui_result, conversation, settings and model_test routes.
 func (s *Server) Mount(api fiber.Router, r Routes) {
 	api.Get("/agent/status", r.With(s.Status))
 	api.Post("/agent/chat", r.With(s.Chat))
 	api.Post("/agent/ui_result", r.With(s.UIResult))
+	guarded := func(handler func(*fiber.Ctx, Access) error) []fiber.Handler {
+		return append(append([]fiber.Handler(nil), r.Guard...), r.With(handler))
+	}
+	api.Get("/agent/sessions", guarded(s.Sessions)...)
+	api.Get("/agent/events", guarded(s.Events)...)
+	api.Post("/agent/sessions/update", guarded(s.UpdateSession)...)
+	api.Post("/agent/sessions/delete", guarded(s.DeleteSession)...)
+	api.Post("/agent/cancel", guarded(s.Cancel)...)
 	settings := r.With(func(c *fiber.Ctx, access Access) error { return s.Settings(c, access, r.Endpoint(access)) })
 	model := fiber.Handler(s.ModelTest)
 	if r.WrapModel != nil {

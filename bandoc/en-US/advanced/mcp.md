@@ -217,9 +217,18 @@ llm_models:
     api_key: ${BANBOT_ASSISTANT_API_KEY}
 ```
 
-The assistant selects the first model by configuration key. The developer assistant can use research tools. The live assistant requires `api_server.mcp.enable` and follows the server and user's permission limits for the selected account. The browser stores the conversation text locally.
+The assistant uses the first chat-capable model by configuration key; with several entries you can choose one in the drawer. The developer assistant can use research tools. The live assistant requires `api_server.mcp.enable` and follows the server and user's permission limits for the selected account. Entries with `api_type: anthropic` cannot serve the assistant and are listed as unavailable.
 
-Orders, balances, positions and related tool results stay in the browser by default. Chat messages are sent to the model. To share the trading results, explicitly set `agent_share_trading_data: true` on the selected model and restart the server. The assistant shows the active setting. Developer assistant download references open the task status, symbols and requested time window.
+Conversations are saved on the server in `<datadir>/agent/sessions.sqlite`, visible only to the account and login that created them, kept for 30 days after their last use and deletable in the drawer. A run keeps going when you close the page (at most 16 model rounds and 5 minutes); reopen the drawer to read it, or press Stop to end it. Two switches per conversation are off by default:
+
+- **Continue when a submitted task finishes** (research server): when a backtest or optimization the assistant submitted ends, it looks at the result and writes its conclusion into the conversation.
+- **Read-only check once a day** (at most 5 conversations): one review every 24 hours while the server runs.
+
+Both use read tools only and cannot submit, change or trade anything. Unless the model has `agent_share_trading_data: true`, it cannot read the results, so the conclusion only says that the task ended.
+
+Under each answer a line lists the tools queried for it, or says that no data was queried. A dashed underline marks a number that was not found in those tool results. It is a hint only: it does not mean the number is wrong, and a number without it is not proven right.
+
+Orders, balances, positions and related tool results stay in the browser by default, and so does strategy source read by the assistant. Chat messages are sent to the model. To share them, explicitly set `agent_share_trading_data: true` (trading results) or `agent_share_strategy_source: true` (strategy source) on the selected model and restart the server; each is independent. Saved conversations contain only what the model received, so a withheld result is not available after a reload. The assistant shows the active settings. Developer assistant download references open the task status, symbols and requested time window.
 
 ## Dry-run approvals
 
@@ -246,9 +255,9 @@ Allow exact symbol and strategy names through `pairs` and `strategies`. For acti
 To stop new requests and approvals, set `api_server.mcp.approvals.blocked: true` in the bot configuration. For a running bot, create `mcp-approvals.block` in its data directory to block them without restarting. Existing records remain available for review while the approval store is open.
 ## Agent settings
 
-Open **Agent settings** from the developer navigation, dashboard sidebar or assistant panel. The page shows the selected account, visible tools, permission levels, model configuration and trading data sharing status. **Test connection** sends a fixed message to the configured model and reports a failure category. External MCP clients manage their own use of tool results.
+Open **Agent settings** from the developer navigation, dashboard sidebar or assistant panel. The page shows the selected account, visible tools, permission levels, configured models with the reason any of them is unavailable, and both data sharing switches. **Test connection** sends a fixed message to the configured model and reports a failure category. External MCP clients manage their own use of tool results.
 
-Select Claude Code, Codex or Cursor and copy the configuration into the indicated file. Merge the entry into any existing client configuration. Developer Web offers stdio and, Streamable HTTP (on by default; disable with `--mcp=false`). For protected developer HTTP, supply `BANBOT_MCP_AUTHORIZATION` in the client environment as `Basic ` followed by the Base64 encoding of `banbot:<Web password>`. For live MCP, enable `api_server.mcp` on the bot and restart. Supply `BANBOT_MCP_AUTHORIZATION` as `Bearer ` followed by a valid JWT and set `BANBOT_MCP_ACCOUNT` to the selected account.
+Select the client (Claude Code, Claude Desktop for stdio, Codex, Cursor, VS Code, Gemini CLI, Windsurf or a generic one) and copy the configuration into the indicated file. Merge the entry into any existing client configuration. Developer Web offers stdio and, Streamable HTTP (on by default; disable with `--mcp=false`). For protected developer HTTP, supply `BANBOT_MCP_AUTHORIZATION` in the client environment as `Basic ` followed by the Base64 encoding of `banbot:<Web password>`. For live MCP, enable `api_server.mcp` on the bot and restart. Supply `BANBOT_MCP_AUTHORIZATION` as `Bearer ` followed by a valid JWT and set `BANBOT_MCP_ACCOUNT` to the selected account.
 
 ## Strategy project AGENTS.md
 

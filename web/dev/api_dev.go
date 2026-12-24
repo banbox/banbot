@@ -1,7 +1,10 @@
 package dev
 
 import (
+	"context"
+
 	"github.com/banbox/banbot/config"
+	"github.com/banbox/banbot/orm/ormu"
 	"github.com/banbox/banbot/web/agent"
 	"github.com/banbox/banbot/web/base"
 	ddata "github.com/banbox/banbot/web/dev/data"
@@ -42,6 +45,18 @@ func (s *DevServer) regAgentAPI(api fiber.Router) {
 	}
 	chat := agent.NewServer(s.Ctx, cfg)
 	access := agent.Access{Registry: s.MCPRegistry(), Level: devapi.McpLevel(s.AgentWrite)}
+	chat.EnableSessions(s.DataDir(), agent.Background{
+		// The development workspace has one owner, whose authorization is the server's.
+		Access: func(string, string) (agent.Access, bool) { return access, true },
+		Task: func(ctx context.Context, id int64) (*ormu.Task, error) {
+			qu, conn, err := s.Conn()
+			if err != nil {
+				return nil, err
+			}
+			defer conn.Close()
+			return qu.GetTask(ctx, id)
+		},
+	})
 	chat.Mount(api, agent.Routes{
 		With: func(handler func(*fiber.Ctx, agent.Access) error) fiber.Handler {
 			return func(c *fiber.Ctx) error { return handler(c, access) }

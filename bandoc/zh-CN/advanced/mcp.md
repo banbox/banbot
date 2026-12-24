@@ -217,9 +217,18 @@ llm_models:
     api_key: ${BANBOT_ASSISTANT_API_KEY}
 ```
 
-助手按配置键排序并选用首个模型。开发助手可使用研究工具。实盘助手要求启用 `api_server.mcp.enable`，并受服务器及当前账户登录用户的权限级别约束。聊天文本保存在当前浏览器中。
+助手默认使用按配置键排序的首个可对话模型，有多个条目时可在抽屉中选择。开发助手可使用研究工具。实盘助手要求启用 `api_server.mcp.enable`，并受服务器及当前账户登录用户的权限级别约束。`api_type: anthropic` 的条目不能用于助手，会显示为不可用。
 
-助手默认在浏览器内显示订单、余额、持仓等交易数据。聊天消息仍发送给模型。需要让模型读取相关工具结果时，在助手选用的模型下显式设置 `agent_share_trading_data: true` 并重启服务。抽屉显示当前设置。开发助手的下载任务引用可打开品种、时间窗和状态详情。
+会话保存在服务端的 `<datadir>/agent/sessions.sqlite`，仅创建它的账户与登录用户可见，最后一次使用后保留 30 天，可在抽屉中删除。关闭页面后运行仍会继续（最多 16 轮模型调用、5 分钟），重新打开抽屉即可阅读，点“停止”结束。每个会话有两个默认关闭的开关：
+
+- **提交的任务完成后继续**（研究端）：助手提交的回测或优化结束后，查看结果并把结论写入会话。
+- **每天一次只读检查**（最多 5 个会话）：服务运行时每 24 小时检查一次。
+
+两者只使用只读工具，不能提交、修改或交易任何内容。模型未设置 `agent_share_trading_data: true` 时读不到结果，结论只能说明任务已结束。
+
+每条回答下方列出本轮查询过的工具，或注明未查询任何数据。带虚线下划线的数字表示在这些工具结果中没有找到。它仅是提示：不代表该数字错误，没有下划线也不代表已被证实。
+
+助手默认在浏览器内显示订单、余额、持仓等交易数据，读取到的策略源码同样默认只在浏览器。聊天消息仍发送给模型。需要让模型读取时，在助手选用的模型下显式设置 `agent_share_trading_data: true`（交易数据）或 `agent_share_strategy_source: true`（策略源码）并重启服务，两者互不影响。保存的会话只含模型收到过的内容，被挡下的结果在刷新后不可查看。抽屉显示当前设置。开发助手的下载任务引用可打开品种、时间窗和状态详情。
 
 ## 模拟交易审批
 
@@ -246,9 +255,9 @@ llm_models:
 在机器人配置中设定 `api_server.mcp.approvals.blocked: true` 可阻止新申请和批准。机器人运行期间，可在数据目录创建 `mcp-approvals.block` 即时阻断，无须重启。审批库保持打开时仍可查看已有记录。
 ## Agent 设置
 
-从开发导航、仪表盘侧栏或助手面板中打开「Agent 设置」。页面显示所选账户、可见工具、权限级别、模型配置与交易数据外发状态。「测试连接」向已配置模型发送固定消息，并在失败时显示原因类别。外部 MCP 客户端自行决定如何使用工具结果。
+从开发导航、仪表盘侧栏或助手面板中打开「Agent 设置」。页面显示所选账户、可见工具、权限级别、已配置的模型（不可用时注明原因）与两个数据外发开关。「测试连接」向已配置模型发送固定消息，并在失败时显示原因类别。外部 MCP 客户端自行决定如何使用工具结果。
 
-选择 Claude Code、Codex 或 Cursor，将复制的条目合并到对应配置文件。开发端支持本机 stdio，默认启动的 Streamable HTTP 也可生成片段（`--mcp=false` 关闭）。开发 HTTP 启用密码时，在客户端环境中将 `BANBOT_MCP_AUTHORIZATION` 设为 `Basic ` 拼接 `banbot:<Web 密码>` 的 Base64 编码。实盘 MCP 需在机器人配置中启用 `api_server.mcp` 并重启。将 `BANBOT_MCP_AUTHORIZATION` 设为 `Bearer ` 拼接有效的 JWT，并将 `BANBOT_MCP_ACCOUNT` 设为所选账户。
+选择客户端（Claude Code、仅 stdio 的 Claude Desktop、Codex、Cursor、VS Code、Gemini CLI、Windsurf 或通用客户端），将复制的条目合并到对应配置文件。开发端支持本机 stdio，默认启动的 Streamable HTTP 也可生成片段（`--mcp=false` 关闭）。开发 HTTP 启用密码时，在客户端环境中将 `BANBOT_MCP_AUTHORIZATION` 设为 `Basic ` 拼接 `banbot:<Web 密码>` 的 Base64 编码。实盘 MCP 需在机器人配置中启用 `api_server.mcp` 并重启。将 `BANBOT_MCP_AUTHORIZATION` 设为 `Bearer ` 拼接有效的 JWT，并将 `BANBOT_MCP_ACCOUNT` 设为所选账户。
 
 ## 策略项目 AGENTS.md
 

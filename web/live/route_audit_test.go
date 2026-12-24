@@ -91,6 +91,9 @@ var liveRouteTable = map[string]routeClass{
 	"POST /api/bot/agent/chat":                  classAccountSelf, // the Agent acts through the MCP registry at the login's level (agent_api_test.go)
 	"POST /api/bot/agent/model_test":            classAccount,
 	"POST /api/bot/agent/ui_result":             classAccountSelf,
+	"POST /api/bot/agent/cancel":                classAccountSelf, // acts only on the caller's own conversations (web/agent sessions_test.go)
+	"POST /api/bot/agent/sessions/update":       classAccountSelf,
+	"POST /api/bot/agent/sessions/delete":       classAccountSelf,
 }
 
 // readAccountPrefix routes (GET under /api/bot) default to classAccount.

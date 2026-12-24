@@ -52,15 +52,21 @@ func (s *Server) Settings(c *fiber.Ctx, access Access, endpoint MCPSettings) err
 	}
 	c.Set(fiber.HeaderCacheControl, "no-store")
 	return c.JSON(fiber.Map{
-		"model_configured":   s.factory != nil,
-		"share_trading_data": s.shareTradingData,
-		"account":            access.Account,
-		"level":              level,
-		"tools":              tools,
-		"mcp":                endpoint,
-		"mcp_snippets":       snippets,
+		"model_configured":      s.factory != nil,
+		"share_trading_data":    s.shareTradingData,
+		"share_strategy_source": s.shareStrategySource,
+		"default_model":         s.defaultName,
+		"models":                s.modelList(),
+		"account":               access.Account,
+		"level":                 level,
+		"tools":                 tools,
+		"mcp":                   endpoint,
+		"mcp_snippets":          snippets,
 	})
 }
+
+// mcpClients are the clients web/mcp renders configuration for.
+var mcpClients = []string{"claude-code", "claude-desktop", "codex", "cursor", "vscode", "gemini-cli", "windsurf", "generic"}
 
 func settingsMCPSnippets(live bool, endpoint MCPSettings) (mcpSnippets, error) {
 	var result mcpSnippets
@@ -71,7 +77,7 @@ func settingsMCPSnippets(live bool, endpoint MCPSettings) (mcpSnippets, error) {
 		result.HTTP = make(map[string]string)
 	}
 	stdio := mcp.NewStdioConfig("/path/to/banbot", "/path/to/project", "/path/to/data", false, nil)
-	for _, client := range []string{"claude-code", "codex", "cursor"} {
+	for _, client := range mcpClients {
 		if result.Stdio != nil {
 			snippet, err := stdio.Snippet(client)
 			if err != nil {
@@ -79,7 +85,8 @@ func settingsMCPSnippets(live bool, endpoint MCPSettings) (mcpSnippets, error) {
 			}
 			result.Stdio[client] = string(snippet)
 		}
-		if result.HTTP != nil {
+		// Claude Desktop reaches HTTP servers only with a literal token, which the page never holds.
+		if result.HTTP != nil && client != "claude-desktop" {
 			snippet, err := mcp.HTTPConfigSnippet(client, endpoint.URL, endpoint.Auth)
 			if err != nil {
 				return result, err

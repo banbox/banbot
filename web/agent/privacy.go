@@ -2,6 +2,7 @@ package agent
 
 import (
 	"encoding/json"
+	"slices"
 
 	"github.com/banbox/banbot/web/mcp"
 	"github.com/banbox/banbot/web/scriptmcp"
@@ -10,11 +11,27 @@ import (
 // Only reviewed results are forwarded by default. Logs, arbitrary series,
 // reports and raw orders can contain trading data.
 func (s *Server) modelToolResult(live bool, tool mcp.Tool, result mcp.Result, full json.RawMessage) string {
+	return s.policy().modelToolResult(live, tool, result, full)
+}
+
+// sourceTools return strategy source code; their results follow the strategy source switch alone.
+var sourceTools = []string{"get_strategy_source", "migrate_strategy_source", "save_strategy_source"}
+
+func (p policy) modelToolResult(live bool, tool mcp.Tool, result mcp.Result, full json.RawMessage) string {
+	if slices.Contains(sourceTools, tool.Name) {
+		switch {
+		case p.source:
+			return string(full)
+		case result.Error != nil:
+			return `{"status":"failed","details":"visible_in_browser_only"}`
+		}
+		return `{"status":"visible_in_browser_only"}`
+	}
 	if scriptmcp.IsTool(tool.Name) {
 		// Script tools return their own structured failures and approval
 		// previews. Contracts, sources and errors are not trading data, but
 		// run outputs, logs and effects are withheld unless sharing is on.
-		if result.Error != nil || s.shareTradingData {
+		if result.Error != nil || p.trading {
 			return string(full)
 		}
 		return scriptmcp.ModelView(tool.Name, result.Data, full)
@@ -33,7 +50,7 @@ func (s *Server) modelToolResult(live bool, tool mcp.Tool, result mcp.Result, fu
 		})
 		return string(raw)
 	}
-	if s.shareTradingData {
+	if p.trading {
 		return string(full)
 	}
 	const withheld = `{"status":"visible_in_browser_only"}`

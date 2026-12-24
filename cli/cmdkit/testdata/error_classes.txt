@@ -179,6 +179,7 @@ var script/signal.ErrDataNotReady internal
 var scripts/mcp-smoke.errSkip internal
 var strat.openDisabledErr internal
 var web/agent.errSteps internal
+var web/agent/session.ErrNotFound internal
 var web/approval.ErrConflict internal
 var web/approval.ErrDaily internal
 var web/approval.ErrExpired internal

@@ -425,6 +425,7 @@ llm_models:  # 浏览器助手使用的模型，按键排序选用首个；仅�
   gpt4:
     name: gpt-4  # 发给提供方的模型 id；映射键只是本地条目名
     agent_share_trading_data: false # 浏览器助手默认仅在本地显示交易类工具结果。仅在助手使用的模型上显式设 true 才可外发。
+    agent_share_strategy_source: false # 浏览器助手默认不把策略源码发给模型。仅在助手使用的模型上显式设 true 才可外发。
     extend: base  # 继承的条目名或列表；本条目的非零字段覆盖父条目，payload 按键合并
     api_type: openai
     api_key: ${OPENAI_API_KEY}  # 提供方 API key

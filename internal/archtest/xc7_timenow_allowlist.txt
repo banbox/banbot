@@ -57,6 +57,8 @@ script/engine.go 2  # call start instant: becomes the call deadline (start+timeo
 script/events.go 1  # AtMS audit stamp of an auto-rollback event written to the script store (live registry operation)
 script/store.go 2  # CreatedMS/ActivatedMS audit stamps of script versions in the on-disk script store
 strat/base.go 1  # wall-clock: output date stamp of a strategy with no bound runtime clock (a bound job always stamps with the runtime clock)
+web/agent/background.go 2  # assistant conversation retention, watch expiry and the daily check: operator-facing wall-clock time
+web/agent/session/store.go 4  # assistant conversation timestamps (retention, daily check, watch age): wall-clock time of the operator
 web/approval/dispatch.go 4  # approval expiry, completion stamps and dispatch pause: approvals are an operator workflow in real time
 web/approval/flow.go 5  # approval verify/expiry/completion stamps: operator workflow in real time
 web/approval/reconcile.go 2  # approval reconcile cursor and expiry sweep at real time

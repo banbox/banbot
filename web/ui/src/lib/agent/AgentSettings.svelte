@@ -31,6 +31,11 @@
 	const snippet = $derived(
 		settings ? mcpSnippet(settings, client, useHTTP ? 'http' : 'stdio', botURL) : ''
 	);
+	// The client picker stays when one client has no snippet for the selected transport.
+	const anySnippet = $derived(
+		!!settings &&
+			mcpClients.some((c) => mcpSnippet(settings!, c.id, useHTTP ? 'http' : 'stdio', botURL))
+	);
 
 	onMount(load);
 
@@ -187,6 +192,36 @@
 							{settings.share_trading_data ? m.agent_setting_on() : m.agent_setting_off()}
 						</span>
 					</dd>
+					<dt>{m.agt_source_sharing()}<Tip text={m.agt_source_sharing_tip()} /></dt>
+					<dd>
+						<span
+							class="badge badge-soft badge-sm {settings.share_strategy_source
+								? 'badge-warning'
+								: ''}"
+						>
+							{settings.share_strategy_source ? m.agent_setting_on() : m.agent_setting_off()}
+						</span>
+					</dd>
+					{#if settings.models?.length}
+						<dt>{m.agt_models()}</dt>
+						<dd>
+							<ul class="space-y-1">
+								{#each settings.models as item (item.name)}
+									<li class="flex flex-wrap items-baseline gap-x-2 wrap-anywhere">
+										<code class="text-xs">{item.name}</code>
+										{#if item.name === settings.default_model}<span
+												class="badge badge-soft badge-xs">{m.agt_model_default()}</span
+											>{/if}
+										{#if !item.available}<span class="text-xs text-warning"
+												>{item.reason === 'anthropic_chat_unsupported'
+													? m.agt_model_anthropic()
+													: m.agt_model_invalid()}</span
+											>{/if}
+									</li>
+								{/each}
+							</ul>
+						</dd>
+					{/if}
 				</dl>
 				<div class="max-w-[72ch] space-y-1 text-[0.8125rem] bb-muted">
 					<p>
@@ -228,7 +263,7 @@
 						{live ? m.agent_live_mcp_disabled() : m.agent_dev_mcp_disabled()}
 					</p>
 				{/if}
-				{#if snippet}
+				{#if anySnippet}
 					<div class="space-y-3 border-t border-base-300 pt-3">
 						<div class="flex flex-wrap items-end gap-x-3 gap-y-2">
 							{#if endpoint && !live}
@@ -259,14 +294,22 @@
 									{/each}
 								</select>
 							</label>
-							<button type="button" class="btn btn-sm" onclick={(e) => copy(e.currentTarget)}>
+							<button
+								type="button"
+								class="btn btn-sm"
+								disabled={!snippet}
+								onclick={(e) => copy(e.currentTarget)}
+							>
 								<Icon name="doc-copy" class="size-4" />{m.copy()}
 							</button>
 							{#if clipboard}<p role="status" class="pb-1.5 text-[0.8125rem] bb-muted">
 									{clipboard}
 								</p>{/if}
 						</div>
-						<label class="block">
+						{#if !snippet}
+							<p class="text-[0.8125rem] bb-muted">{m.agt_snippet_unavailable()}</p>
+						{/if}
+						<label class="block" class:hidden={!snippet}>
 							<code class="mb-1 block wrap-anywhere text-xs bb-muted"
 								>{mcpClients.find((entry) => entry.id === client)?.file}</code
 							>
