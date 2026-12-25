@@ -27,7 +27,7 @@ import (
 // strategyLeases are the leases bound for strategies whose processes are not this one (an external Hub's
 // robots), stored so that a restarted owner still enforces them.
 // ErrLeaseBound refuses removing or weakening the lease binding of a strategy by a caller that does not hold it.
-var ErrLeaseBound = startfail.Sentinel("lease_bound", "execution: these strategies are bound to the placement lease of another run of a bot: start with that lease, or wait until the binding is released (lease invalid for 24 hours and the strategies hold nothing)")
+var ErrLeaseBound = startfail.Sentinel("lease_bound", "execution: these strategies are bound to the placement lease of another run of a bot: start with that lease; or, for a robot no supervisor runs any more, stop it and run `banbot tool release-lease <data dir> --name <robot>`")
 
 type strategyLeases struct {
 	mu     sync.Mutex
@@ -351,4 +351,33 @@ func (w *reportWorker) enforceLease() {
 	if err := w.borrow.Use(func(s *SharedAccount) error { return s.CancelLeaseEntries(w.ctx, w.timing.Clock.NowMS()) }); err != nil {
 		log.Warn("lease: resting entries not cancelled yet", zap.Error(err))
 	}
+}
+
+// StoredLease is one stored lease binding of a strategy.
+type StoredLease struct {
+	Strategy ledger.StrategyID `json:"strategy"`
+	Path     string            `json:"path"`
+	Epoch    int64             `json:"epoch"`
+	// Valid reports that the bound lease file still grants the placement: its bot counts as alive.
+	Valid bool `json:"valid"`
+}
+
+// StoredLeases reads the lease bindings of an account ledger, by strategy.
+func StoredLeases(ctx context.Context, st *store.Store) ([]StoredLease, error) {
+	l := &strategyLeases{}
+	if err := l.load(ctx, st); err != nil {
+		return nil, err
+	}
+	var out []StoredLease
+	for _, strategy := range slices.Sorted(maps.Keys(l.bound)) {
+		b := l.bound[strategy]
+		out = append(out, StoredLease{Strategy: strategy, Path: b.Path, Epoch: b.Epoch, Valid: l.guards[strategy].Check().State == botlease.Valid})
+	}
+	return out, nil
+}
+
+// ReleaseStoredLeases removes every lease binding of an account ledger. It is the operator's path (tool
+// release-lease) for a ledger no process owns; the caller holds the ledger's locks.
+func ReleaseStoredLeases(ctx context.Context, st *store.Store) error {
+	return st.SaveStrategyCheckpoint(ctx, leaseCheckpointOwner, leaseCheckpointName, []byte("{}"))
 }

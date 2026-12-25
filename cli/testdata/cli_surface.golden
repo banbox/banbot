@@ -1308,6 +1308,12 @@ args=ok,no,no,no
   --source short="" type=string default="" hidden=false noopt="" usage="series source; kline selects every bar table"
   --table short="" type=string default="" hidden=false noopt="" usage="physical table, for example bar_stock_1d"
   --timeframe short="" type=string default="" hidden=false noopt="" usage="stored timeframe"
+## banbot tool release-lease
+use="release-lease <data dir> --name <robot name>" short="remove the placement lease bindings of a stopped robot that no supervisor runs any more" aliases=[] hidden=false runnable=true
+args=no,ok,no,no
+  --dry-run short="" type=bool default="false" hidden=false noopt="true" usage="only list the bindings"
+  --json short="" type=bool default="false" hidden=false noopt="true" usage="emit a versioned JSON result on stdout"
+  --name short="" type=string default="" hidden=false noopt="" usage="the robot's name in its configuration (its accounts are <name> and <name>_*)"
 ## banbot tool sdk-imports
 use="sdk-imports" short="list the stable import set of strategy projects" aliases=[] hidden=false runnable=true
 args=ok,no,no,no

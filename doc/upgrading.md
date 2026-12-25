@@ -49,6 +49,17 @@ scripts/check_ledger_scales.sh /path/to/copy/execution ../banexg /path/to/report
 
 参数是账本目录、要升级到的 banexg 源码目录、报告目录。脚本用 `go.mod` 的版本和给定的 banexg 各检查一遍（`entry/ledger_copy_check_test.go`），比较每个账本的余额、持仓、成本与登记校验结果；`diff.txt` 为空且每个账户 `result = "OK"` 才算通过。只读公开市场数据，不使用凭据；`dry_run` 账户会按 Hub 的方式实际启动（模拟场所），真实账户只做品种与数字检查。只有账本旁带 `host-declaration-v1.json` 的 Hub 账户会做品种校验。本机时钟须已同步（场所行情时间超前本机 1 秒以上且场所没有时钟接口时启动会失败）。
 
+## 脱离托管运行：解除下单租约绑定
+
+Hub 账户把实盘机器人的下单租约文件绑定到它的策略并持久化（见 [06](project/06_execution.md)「下单租约」）。没有租约启动、而账本里还留着别的运行的绑定时，启动以 `lease_bound` 失败。仍由站点托管的机器人，从站点启动即带着租约。把机器人从站点搬走、改为手工运行时：
+
+```bash
+banbot tool release-lease <数据目录> --name <机器人名> --dry-run --json   # 列出绑定
+banbot tool release-lease <数据目录> --name <机器人名>                    # 解除
+```
+
+先停掉机器人和拥有该账户的 `bot hub`。任一账本锁被持有时拒绝（`robot_running`），任一绑定的租约仍有效时拒绝（`lease_valid`：原来的机器人视为还活着，先让续写租约的一方停下并等它过期），两种情况都什么都不改。只删除绑定，持仓、订单与保护单不动；每次解除向账本旁的 `lease-release.jsonl` 追加一行。解除后手工运行的进程不受任何租约约束，须确认站点上没有同一机器人还能被启动。
+
 ## 线性合约的合约乘数
 
 banexg 对线性加密合约的数量一律用标的币，适配器自行换算张数。banbot 旧版本又把场所的合约乘数乘了一次：OKX、Gate、KuCoin、HTX、MEXC 上合约乘数不为 1 的线性合约（BTC 合约乘数小于 1，部分小币大于 1），真实账户与模拟盘的时序账本里成本、名义金额、保证金、风险额度和盈亏按该倍数出错；按资金定仓的订单实际下单量是预期的 1/乘数 倍（OKX BTC 为 100 倍，Gate BTC 为 10000 倍），`MaxNotional` 等上限用同一错误单位，拦不住。显式给 `Amount` 的订单数量正确，只有金额类数字错。反向合约的真实账本把面值当作标的币金额、成交价记为 1。
