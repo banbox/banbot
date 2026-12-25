@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"math"
 	"os"
+	"regexp"
 	"strings"
 
 	utils2 "github.com/banbox/banexg/utils"
@@ -102,6 +103,13 @@ func withPolicy(page string) string {
 	const charset = `<meta charset="UTF-8">`
 	return strings.Replace(page, charset, charset+"\n    <meta http-equiv=\"Content-Security-Policy\" content=\""+policy+"\">", 1)
 }
+
+// WithoutPolicy is a report page without the policy of the built-in template, for a host that serves the page with
+// its own Content-Security-Policy response header and adds scripts or moves the chart library: a policy in the
+// document cannot be relaxed by a header.
+func WithoutPolicy(page string) string { return policyMeta.ReplaceAllString(page, "") }
+
+var policyMeta = regexp.MustCompile(`[ \t]*<meta http-equiv="Content-Security-Policy" content="[^"]*">\r?\n?`)
 
 func (g *Chart) DumpFile(path string) *errs.Error {
 	data, err := g.Dump()

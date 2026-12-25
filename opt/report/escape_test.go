@@ -80,6 +80,9 @@ func TestReportPagesEscapeHostileStrings(t *testing.T) {
 			t.Fatal(err)
 		}
 		checkPage(t, string(out))
+		if bare := report.WithoutPolicy(string(out)); strings.Contains(bare, "Content-Security-Policy") || !strings.Contains(bare, `<meta charset="UTF-8">`) {
+			t.Fatal("the policy was not removed cleanly")
+		}
 	}
 }
 
