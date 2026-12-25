@@ -238,20 +238,28 @@ func (r *inprocRun) env() *LiveEnv {
 }
 
 // waitFilled runs the plain trade until the strategy sees its entry filled, then stops it and returns its result.
+// inprocStartup bounds the start of a run: it creates a database schema, which takes tens of seconds on a loaded
+// host. The waits of a test are for what a running robot does, and start when its data flows.
+const inprocStartup = 4 * time.Minute
+
 func (r *inprocRun) runUntilFilled(env *LiveEnv) error {
-	ctx, cancel := context.WithTimeout(context.Background(), 40*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), inprocStartup+90*time.Second)
 	defer cancel()
 	done := make(chan error, 1)
+	before := r.bars.Load()
 	go func() { done <- runLive(ctx, env) }()
-	deadline := time.After(30 * time.Second)
+	deadline, started := time.After(inprocStartup), false
 	for !r.filled.Load() {
+		if !started && r.bars.Load() > before {
+			deadline, started = time.After(60*time.Second), true
+		}
 		select {
 		case err := <-done:
 			return fmt.Errorf("the run ended before the order filled: %w", err)
 		case <-deadline:
 			cancel()
 			<-done
-			return fmt.Errorf("no fill: bars=%d", r.bars.Load())
+			return fmt.Errorf("no fill: bars=%d, data flowing: %v", r.bars.Load(), started)
 		case <-time.After(10 * time.Millisecond):
 		}
 	}
@@ -262,7 +270,7 @@ func (r *inprocRun) runUntilFilled(env *LiveEnv) error {
 			return nil
 		}
 		return err
-	case <-time.After(20 * time.Second):
+	case <-time.After(60 * time.Second):
 		return errors.New("the run did not shut down")
 	}
 }

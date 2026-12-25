@@ -73,7 +73,7 @@ func TestBorrowApplyTradePropagatesBorrowerCancellation(t *testing.T) {
 		select {
 		case <-c.Done():
 			queryErr = c.Err()
-		case <-time.After(2 * time.Second):
+		case <-time.After(30 * time.Second):
 		}
 		return ledger.QueryResult{}, queryErr
 	}

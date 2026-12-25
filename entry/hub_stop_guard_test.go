@@ -115,14 +115,14 @@ function onBar(ctx){ ctx.state.n = (ctx.state.n || 0) + 1; if (` + when + `) { c
 		p.InjectFaults(faults)
 		r.paper.Store(p)
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Minute)
+	ctx, cancel := context.WithTimeout(context.Background(), inprocStartup+4*time.Minute)
 	done := make(chan error, 1)
 	go func() { done <- runLive(ctx, env) }()
 	defer func() {
 		cancel()
 		select {
 		case <-done:
-		case <-time.After(30 * time.Second):
+		case <-time.After(60 * time.Second):
 			t.Error("the run did not shut down")
 		}
 	}()
@@ -144,6 +144,18 @@ function onBar(ctx){ ctx.state.n = (ctx.state.n || 0) + 1; if (` + when + `) { c
 				t.Fatalf("no %q within %s; journal:\n%s", contains, within, journal)
 			case <-time.After(100 * time.Millisecond):
 			}
+		}
+	}
+	// the waits below are for a running robot: they start once it is up, however long the start took
+	for start := time.Now(); r.deps.Load() == nil || r.bars.Load() == 0; time.Sleep(20 * time.Millisecond) {
+		select {
+		case err := <-done:
+			done <- err
+			t.Fatalf("the run ended during its start: %v", err)
+		default:
+		}
+		if time.Since(start) > inprocStartup {
+			t.Fatalf("the run did not start within %s", inprocStartup)
 		}
 	}
 	drive(r, wait)

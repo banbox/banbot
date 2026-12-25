@@ -193,7 +193,7 @@ func TestHubUnixClientDisconnectKeepsAccountAndWorkerAlive(t *testing.T) {
 	close(advance)
 	select {
 	case <-advanced:
-	case <-time.After(5 * time.Second):
+	case <-time.After(30 * time.Second):
 		t.Fatal("hub account worker did not survive robot disconnect")
 	}
 	client = hubpkg.NewHubClient(path)

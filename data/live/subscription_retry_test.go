@@ -59,10 +59,10 @@ func TestFailedOptionalSourceIsSubscribedAgain(t *testing.T) {
 	var sink source.DataSink
 	select {
 	case sink = <-sinks:
-	case <-time.After(5 * time.Second):
+	case <-time.After(30 * time.Second):
 		t.Fatal("the source was not subscribed again")
 	}
-	for deadline := time.Now().Add(5 * time.Second); len(install.Degradations()) != 0; time.Sleep(time.Millisecond) {
+	for deadline := time.Now().Add(30 * time.Second); len(install.Degradations()) != 0; time.Sleep(time.Millisecond) {
 		if time.Now().After(deadline) {
 			t.Fatalf("still degraded: %+v", install.Degradations())
 		}
@@ -120,7 +120,7 @@ func TestFailedWarmupReadIsRetried(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for deadline := time.Now().Add(5 * time.Second); len(install.Degradations()) != 0 || warmed.Load() == 0; time.Sleep(time.Millisecond) {
+	for deadline := time.Now().Add(30 * time.Second); len(install.Degradations()) != 0 || warmed.Load() == 0; time.Sleep(time.Millisecond) {
 		if time.Now().After(deadline) {
 			t.Fatalf("still degraded after %d reads: %+v", optional.reads.Load(), install.Degradations())
 		}

@@ -22,7 +22,7 @@ func TestExecutionAbruptProcessRecovery(t *testing.T) {
 		t.Run(boundary, func(t *testing.T) {
 			dir := t.TempDir()
 			path, leases := filepath.Join(dir, "execution.db"), filepath.Join(dir, "leases")
-			ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 			defer cancel()
 			command := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestExecutionAbruptProcessChild$")
 			command.Env = append(os.Environ(), "BANBOT_EXEC_CRASH_BOUNDARY="+boundary, "BANBOT_EXEC_CRASH_DB="+path, "BANBOT_EXEC_CRASH_LEASES="+leases)

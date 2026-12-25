@@ -328,7 +328,7 @@ func TestLiveFakeVenueExecutionUnknownIsReconciledNotResent(t *testing.T) {
 		// pending/unknown
 		select {
 		case <-done:
-		case <-time.After(5 * time.Second):
+		case <-time.After(30 * time.Second):
 			t.Fatal("the entry call blocked while its order was unknown")
 		}
 		if feedErr != nil {

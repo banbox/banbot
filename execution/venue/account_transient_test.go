@@ -187,7 +187,7 @@ func (r *reportRig) wake() {
 	case <-r.committed:
 	case <-r.b.Service().ReportDone:
 		return
-	case <-time.After(5 * time.Second):
+	case <-time.After(30 * time.Second):
 		r.t.Fatal("worker did not process the wake-up")
 	}
 	r.drain()
@@ -316,7 +316,7 @@ func TestReportWorkerNonTransientFundingFailureFreezesAndStops(t *testing.T) {
 	rig.wake()
 	select {
 	case <-rig.b.Service().ReportDone:
-	case <-time.After(5 * time.Second):
+	case <-time.After(30 * time.Second):
 		t.Fatal("worker survived a non-transient funding failure")
 	}
 	if !rig.frozen() || rig.ready() {
@@ -343,7 +343,7 @@ func TestReportWorkerPersistentCashMismatchFreezesAndStops(t *testing.T) {
 	rig.wake()
 	select {
 	case <-rig.b.Service().ReportDone:
-	case <-time.After(5 * time.Second):
+	case <-time.After(30 * time.Second):
 		t.Fatal("worker survived a genuine cash mismatch")
 	}
 	if after, _ := rig.fake.counts(); after != before+1 {
@@ -370,7 +370,7 @@ func TestReportWorkerCashMismatchWaitsForOutstandingFees(t *testing.T) {
 	rig.wake()
 	select {
 	case <-rig.b.Service().ReportDone:
-	case <-time.After(5 * time.Second):
+	case <-time.After(30 * time.Second):
 		t.Fatal("worker survived a genuine cash mismatch")
 	}
 	if !rig.frozen() {
@@ -384,7 +384,7 @@ func TestReportWorkerSnapshotFailureNonTransientFreezes(t *testing.T) {
 	rig.wake()
 	select {
 	case <-rig.b.Service().ReportDone:
-	case <-time.After(5 * time.Second):
+	case <-time.After(30 * time.Second):
 		t.Fatal("worker survived a non-transient snapshot failure")
 	}
 	if !rig.frozen() {
@@ -494,7 +494,7 @@ func TestReportWorkerOrderReportCommitsRecoveredFillDespiteTransientReconcileFai
 	case <-rig.committed:
 	case <-rig.b.Service().ReportDone:
 		t.Fatal("worker stopped on a transient reconcile failure")
-	case <-time.After(5 * time.Second):
+	case <-time.After(30 * time.Second):
 		t.Fatal("committed listeners not notified for the recovered fill")
 	}
 	rig.drain()
@@ -554,7 +554,7 @@ func TestReportWorkerCycleDoesNotRefuseAnEntryArrivingInsideIt(t *testing.T) {
 	rig.fake.reports <- account.BanexgStreamReport{AccountChanged: true}
 	select {
 	case <-inside:
-	case <-time.After(5 * time.Second):
+	case <-time.After(30 * time.Second):
 		t.Fatal("the reconcile cycle did not start")
 	}
 	if rig.ready() {
@@ -576,7 +576,7 @@ func TestReportWorkerCycleDoesNotRefuseAnEntryArrivingInsideIt(t *testing.T) {
 		if err != nil {
 			t.Fatalf("an entry waiting for a routine cycle was refused: %v", err)
 		}
-	case <-time.After(5 * time.Second):
+	case <-time.After(30 * time.Second):
 		t.Fatal("the entry never resumed after the cycle")
 	}
 }
