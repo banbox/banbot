@@ -13,6 +13,7 @@ import (
 	"runtime"
 	"strings"
 
+	"github.com/banbox/banbot/internal/filelock"
 	"github.com/pelletier/go-toml/v2"
 	"github.com/spf13/cobra"
 )
@@ -205,17 +206,11 @@ func (target mcpConfigTarget) updateWith(edit func(existing []byte) ([]byte, err
 		if !install && existing == nil {
 			return "", false, nil
 		}
-		lock := name + ".banbot.lock"
-		file, err := root.OpenFile(lock, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
-		if errors.Is(err, os.ErrExist) {
-			// A crashed installation leaves the lock behind. Name it so it can be removed.
-			return "", false, fmt.Errorf("client config is locked by a Banbot installation; if none is running, remove %s", filepath.Join(target.root, filepath.Dir(target.name), lock))
-		}
+		release, err := lockMCPConfig(root, name+".banbot.lock")
 		if err != nil {
 			return "", false, err
 		}
-		_ = file.Close()
-		defer root.Remove(lock)
+		defer release()
 		existing, err = readMCPConfig(root, dir, name)
 		if err != nil {
 			return "", false, err
@@ -319,6 +314,30 @@ func readMCPConfig(root *os.Root, dir *os.File, name string) ([]byte, error) {
 		err = fmt.Errorf("client config exceeds 16 MiB")
 	}
 	return raw, err
+}
+
+// lockMCPConfig serializes installations into one client config. A killed installation leaves the file behind but not
+// the lock.
+func lockMCPConfig(root *os.Root, name string) (func(), error) {
+	file, err := root.OpenFile(name, os.O_WRONLY|os.O_CREATE, 0600)
+	if err != nil {
+		return nil, err
+	}
+	if err = filelock.TryLock(file); err != nil {
+		_ = file.Close()
+		return nil, fmt.Errorf("client config is locked by another Banbot installation: %w", err)
+	}
+	// the holder removes the file before it lets go: a lock on a removed file holds nothing
+	held, herr := file.Stat()
+	current, cerr := root.Stat(name)
+	if herr != nil || cerr != nil || !os.SameFile(held, current) {
+		_ = file.Close()
+		return nil, errors.New("client config is locked by another Banbot installation")
+	}
+	return func() {
+		_ = root.Remove(name)
+		_ = file.Close()
+	}, nil
 }
 
 func writeMCPConfig(root *os.Root, name string, data []byte) error {

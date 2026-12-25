@@ -157,6 +157,7 @@ func writeDeployRecord(root *os.Root, record Record) bool {
 	}
 	path := filepath.Join(runDir, "result.json")
 	tmp := filepath.Join(runDir, ".result.tmp")
+	_ = root.Remove(tmp) // left by a killed supervisor
 	file, err := root.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
 	if err != nil {
 		return false
