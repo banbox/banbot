@@ -50,6 +50,7 @@ type HubServer struct {
 	listener  *net.UnixListener
 	Path      string `json:"-"`
 	identity  os.FileInfo
+	lock      *os.File // held while the socket is this server's
 	done      chan struct{}
 	closeOnce sync.Once
 	closeErr  error
@@ -66,9 +67,14 @@ func ListenHubUnix(path string, hub *Hub) (*HubServer, error) {
 	if !parent.IsDir() || parent.Mode().Perm()&0022 != 0 {
 		return nil, errors.New("execution: hub socket directory must not be group/world writable")
 	}
+	lock, err := claimHubSocket(path)
+	if err != nil {
+		return nil, err
+	}
 	listener, err := net.ListenUnix("unix", &net.UnixAddr{Name: path, Net: "unix"})
 	if err != nil {
-		return nil, err // Never remove an existing socket to take ownership.
+		_ = lock.Close()
+		return nil, err
 	}
 	listener.SetUnlinkOnClose(false)
 	identity, err := os.Lstat(path)
@@ -77,12 +83,13 @@ func ListenHubUnix(path string, hub *Hub) (*HubServer, error) {
 	}
 	if err != nil {
 		_ = listener.Close()
+		defer lock.Close()
 		if current, statErr := os.Lstat(path); statErr == nil && identity != nil && os.SameFile(identity, current) {
 			_ = os.Remove(path)
 		}
 		return nil, err
 	}
-	result := &HubServer{HubCore: HubCore{hub: hub}, routes: HubRouteTable(), listener: listener, Path: path, identity: identity, done: make(chan struct{})}
+	result := &HubServer{HubCore: HubCore{hub: hub}, routes: HubRouteTable(), listener: listener, Path: path, identity: identity, lock: lock, done: make(chan struct{})}
 	result.server = &http.Server{Handler: http.HandlerFunc(result.serveHTTP), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 15 * time.Second, WriteTimeout: 30 * time.Second, IdleTimeout: 30 * time.Second}
 	goroutine.Detached("hub.ListenHubUnix", func() {
 		defer close(result.done)
@@ -148,6 +155,7 @@ func (s *HubServer) Close() error {
 		if current, err := os.Lstat(s.Path); err == nil && os.SameFile(s.identity, current) {
 			s.closeErr = errors.Join(s.closeErr, os.Remove(s.Path))
 		}
+		s.closeErr = errors.Join(s.closeErr, s.lock.Close())
 	})
 	return s.closeErr
 }
