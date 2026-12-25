@@ -172,6 +172,9 @@ type ReplayResult struct {
 	// Incomplete says what the replay did not see: missing bars, evaluations without data, the time limit. A replay
 	// with any entry has not tested the rule.
 	Incomplete []string `json:"incomplete,omitempty"`
+	// StarvedEvaluations counts the calls that ran out of time without using it (script.ScriptError.Starved): the host,
+	// not the script. They are not in Evaluations or Errors; Incomplete says so.
+	StarvedEvaluations int `json:"starved_evaluations,omitempty"`
 	// Position is the synthetic position used, with the price and time filled in.
 	Position *SyntheticPosition `json:"position,omitempty"`
 }

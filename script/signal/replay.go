@@ -468,6 +468,8 @@ func (s *simulation) call(j job) {
 	var se *script.ScriptError
 	if err != nil && errors.As(err, &se) && se.Kind == "data_missing" {
 		s.noData++ // nothing was evaluated
+	} else if se != nil && se.Starved {
+		res.StarvedEvaluations++ // nothing was evaluated, and not by the script's fault
 	} else {
 		res.Evaluations++
 		if err != nil && s.ctx.Err() == nil {
@@ -492,6 +494,9 @@ func (s *simulation) call(j job) {
 func (s *simulation) finish() {
 	if s.noData*20 > s.noData+s.res.Evaluations {
 		s.res.Incomplete = append(s.res.Incomplete, fmt.Sprintf("%d evaluations had no data", s.noData))
+	}
+	if n := s.res.StarvedEvaluations; n > 0 {
+		s.res.Incomplete = append(s.res.Incomplete, fmt.Sprintf("%d evaluations could not run: the host was too busy or a data read too slow", n))
 	}
 	if s.rp.notFunds {
 		s.res.Notes = append(s.res.Notes, "funding rates have no history: ctx.data.funding returned null")
