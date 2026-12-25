@@ -7,11 +7,13 @@ import (
 	"fmt"
 	"time"
 
+	"go.uber.org/zap"
+
+	"github.com/banbox/banbot/execution/dnum"
 	"github.com/banbox/banbot/execution/ledger"
 	"github.com/banbox/banbot/execution/store"
 	"github.com/banbox/banbot/internal/botlease"
 	"github.com/banbox/banexg/log"
-	"go.uber.org/zap"
 )
 
 type OwnerExecutor struct {
@@ -633,6 +635,18 @@ func (e *OwnerExecutor) Cancel(id string, nowMS int64) error {
 			return e.Store.RecordAttemptResult(tx, id, -1, string(ledger.OrderCanceled))
 		})
 	})
+}
+
+// LateFees is what an adapter's unread order fees may take from the venue's cash before the ledger knows.
+type LateFees struct {
+	Allowance dnum.Dec
+	Orders    int
+	SinceMS   int64 // when the oldest of those fills was listed
+}
+
+// LateFeeReporter is an adapter of a venue that states fees after the fill.
+type LateFeeReporter interface {
+	LateFees(context.Context) LateFees
 }
 
 // FeeCompleter is an adapter whose order snapshots may lack a fee that arrives later, on the fills: CompleteFees

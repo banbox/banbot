@@ -10,6 +10,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/banbox/banbot/execution/account"
 	"github.com/banbox/banbot/execution/dnum"
 	"github.com/banbox/banbot/execution/ledger"
 	storepkg "github.com/banbox/banbot/execution/store"
@@ -30,14 +31,17 @@ const (
 	feeBatch      = 5
 	// feeGrace is how long after a fill a listed fee explains any cash difference (the account waits, unready).
 	feeGrace = 15 * time.Minute
-	// feeLateWait is how long after a fill an unread fee still explains a shortfall of at most feeMaxRate of the
-	// filled value: the account keeps running and books the fee when the venue states it.
+	// feeLateWait is how long after a fill an unread fee of a venue that states fees late (lateFeeRates) still
+	// explains a shortfall of at most its highest fee: the account keeps running and books the fee when stated.
 	feeLateWait = 7 * 24 * time.Hour
-	// feeMaxRate is the highest fee rate assumed for that bound.
-	feeMaxRate = "0.01"
 	// feeWindowMS is the longest fill range one request asks for (venues bound it, KuCoin to 7 days).
 	feeWindowMS = int64(7 * 24 * time.Hour / time.Millisecond)
 )
+
+// lateFeeRates are the venues whose contract orders state no fee until it shows on the fills, with the highest
+// documented futures fee rate of each (the base-tier taker rate; higher VIP tiers pay less). A market that states
+// a higher rate of its own uses that. No other venue or market gets an allowance.
+var lateFeeRates = map[string]float64{"gate": 0.00075, "kucoin": 0.0006}
 
 // feeNow is the wall clock: fills are asked for, retried and aged in real time (real accounts only).
 func feeNow() time.Time { return time.Now() }
@@ -190,17 +194,30 @@ func (a *BanexgAdapter) FeesOutstanding(ctx context.Context) bool {
 	return false
 }
 
-// FeeAllowance is the most the venue's cash may be below the ledger's because of fees not read yet: feeMaxRate
-// of the filled value of each listed order with such a fill in the last feeLateWait.
-func (a *BanexgAdapter) FeeAllowance(ctx context.Context) dnum.Dec {
+// lateFeeRate is the highest fee rate a fill of symbol can carry, false where no fee arrives late.
+func (a *BanexgAdapter) lateFeeRate(symbol string) (dnum.Dec, bool) {
+	rate, ok := lateFeeRates[a.exchange.Info().ID]
+	if !ok {
+		return dnum.Zero, false
+	}
+	market, err := a.exchange.GetMarket(symbol)
+	if err != nil || !market.Contract {
+		return dnum.Zero, false
+	}
+	return dnum.NewFromFloat(max(rate, market.Taker, market.Maker)), true
+}
+
+// LateFees is the most the venue's cash may be below the ledger's because of fees not read yet: for each listed
+// order of a late-fee venue with such a fill in the last feeLateWait, the highest fee of its filled value less
+// what is booked.
+func (a *BanexgAdapter) LateFees(ctx context.Context) account.LateFees {
 	a.feeMu.Lock()
 	defer a.feeMu.Unlock()
-	total := dnum.Zero
+	out := account.LateFees{Allowance: dnum.Zero}
 	list, err := a.pendingFees(ctx)
 	if err != nil {
-		return total
+		return out
 	}
-	rate := dnum.RequireFromString(feeMaxRate)
 	for id, pending := range list {
 		if feeNow().Sub(time.UnixMilli(pending.ListedMS)) >= feeLateWait {
 			continue
@@ -209,11 +226,23 @@ func (a *BanexgAdapter) FeeAllowance(ctx context.Context) dnum.Dec {
 		if err != nil || order.FilledSteps <= pending.BookedSteps {
 			continue
 		}
+		entry, ok := a.byID[order.Intent.Instrument.ID]
+		if !ok {
+			continue
+		}
+		rate, late := a.lateFeeRate(entry.Symbol)
+		if !late {
+			continue
+		}
 		if bound := order.ReportedCost.Abs().Mul(rate).Sub(order.ReportedFee); bound.IsPositive() {
-			total = total.Add(bound)
+			out.Allowance = out.Allowance.Add(bound)
+			out.Orders++
+			if out.SinceMS == 0 || pending.ListedMS < out.SinceMS {
+				out.SinceMS = pending.ListedMS
+			}
 		}
 	}
-	return total
+	return out
 }
 
 // fillFees sums the fees of the order's fills, which must cover the whole booked quantity.

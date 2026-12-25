@@ -120,7 +120,7 @@ func lateFillFee(t *testing.T, wait time.Duration) {
 		}
 	}
 	age(wait)
-	if got := adapter.FeeAllowance(ctx); !got.IsZero() {
+	if got := adapter.LateFees(ctx).Allowance; !got.IsZero() {
 		t.Fatalf("allowance with every fee booked = %s", got)
 	}
 	v.replies[path] = answer("0", "finished")
@@ -139,7 +139,24 @@ func lateFillFee(t *testing.T, wait time.Duration) {
 	if _, err := adapter.CompleteFees(ctx); err == nil {
 		t.Fatal("expected the incomplete fill list to be reported")
 	}
-	if got := adapter.FeeAllowance(ctx); !got.GreaterThan(intentPrice("0.9")) {
+	// the bound is the venue's highest futures fee of the filled value (3000 * 0.00075) less the fee booked
+	if got := adapter.LateFees(ctx); !got.Allowance.Equal(intentPrice("1.65")) || got.Orders != 1 || got.SinceMS == 0 {
+		t.Fatalf("late fees = %+v", got)
+	}
+	// a venue that states its fees on the order gets no allowance
+	rate := lateFeeRates["gate"]
+	delete(lateFeeRates, "gate")
+	if got := adapter.LateFees(ctx); !got.Allowance.IsZero() {
+		t.Fatalf("allowance outside the late-fee venues: %+v", got)
+	}
+	lateFeeRates["gate"] = rate
+	// past the window nothing explains the difference any more: the normal mismatch follows
+	age(feeLateWait)
+	if got := adapter.LateFees(ctx); !got.Allowance.IsZero() {
+		t.Fatalf("allowance after the window: %+v", got)
+	}
+	age(-feeLateWait)
+	if got := adapter.LateFees(ctx).Allowance; !got.GreaterThan(intentPrice("0.9")) {
 		t.Fatalf("allowance %s does not cover the unread fee", got)
 	}
 	v.replies[c.path] = "[" + trade("71", "200", "0.6") + "," + trade("72", "300", "0.9") + "]"
@@ -161,8 +178,8 @@ func lateFillFee(t *testing.T, wait time.Duration) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if booked != 1 || !stored.ReportedFee.Equal(intentPrice("1.5")) || !adapter.FeeAllowance(ctx).IsZero() {
-		t.Fatalf("booked=%d fee=%s allowance=%s", booked, stored.ReportedFee, adapter.FeeAllowance(ctx))
+	if booked != 1 || !stored.ReportedFee.Equal(intentPrice("1.5")) || !adapter.LateFees(ctx).Allowance.IsZero() {
+		t.Fatalf("booked=%d fee=%s allowance=%s", booked, stored.ReportedFee, adapter.LateFees(ctx).Allowance)
 	}
 	// an unstated fee stops explaining anything after feeLateWait
 	list, _ := adapter.pendingFees(ctx)

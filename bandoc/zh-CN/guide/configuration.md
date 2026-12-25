@@ -1010,6 +1010,7 @@ accounts:
 | `protection_retry_secs` | integer |  |  | 被拒绝的止损/止盈退出再次触发前的等待秒数（默认60） |
 | `protection_attempts` | integer |  |  | 止损/止盈退出放弃前的发送次数（默认3） |
 | `unknown_deadline_secs` | integer |  |  | 结果未知超过该秒数的订单按失败上报（默认900） |
+| `late_fee_cap` | number |  |  | Gate、KuCoin 合约在成交之后才给出手续费：未读到期间场所现金允许低于账本的上限，占账户现金的比例（默认 0.002；负数为不允许） |
 
 #### `entry_gate`
 

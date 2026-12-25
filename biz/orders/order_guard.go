@@ -32,6 +32,14 @@ func SubmitGuardOf(cfg *config.Config) account.SubmitGuardConfig {
 	}
 }
 
+// LateFeeCapOf is order_guard.late_fee_cap of the config, 0 for the default.
+func LateFeeCapOf(cfg *config.Config) float64 {
+	if cfg == nil || cfg.OrderGuard == nil {
+		return 0
+	}
+	return cfg.OrderGuard.LateFeeCap
+}
+
 // UnknownDeadlineOf is the unknown-outcome deadline of the config.
 func UnknownDeadlineOf(cfg *config.Config) time.Duration {
 	if cfg != nil && cfg.OrderGuard != nil && cfg.OrderGuard.UnknownDeadlineSecs > 0 {

@@ -47,6 +47,9 @@ type SharedExecutionOptions struct {
 	// EntryGate is the startup state of the operator entry gate (entry_gate.go): false closes it (stored before the
 	// first order is planned), true opens an earlier closure, nil keeps the stored state.
 	EntryGate *bool
+	// LateFeeCap bounds the sum of the allowances for order fees not stated yet (late_fees.go) as a fraction of
+	// the account's cash; zero is DefaultLateFeeCap, negative allows none.
+	LateFeeCap float64
 	// Timing is the report worker cadence (zero fields = defaults); not part of the borrower identity.
 	Timing ExecutionTiming
 	// Lease fences the sends of a live bot's account (lease.go); nil applies none.
@@ -431,14 +434,19 @@ func (b *SharedAccountBorrow) reconcile(id string, nowMS int64, finality *string
 			}{cash.String(), venue.Positions, nowMS})
 			snapshotID := fmt.Sprintf("%s/%x", id, sha256.Sum256(revision))
 			record := storepkg.AccountReconciliation{ID: snapshotID, AccountCash: cash, Positions: venue.Positions, Buckets: venue.Buckets, AtMS: nowMS}
-			if late, ok := s.Executor.Adapter.(interface {
-				FeeAllowance(context.Context) dnum.Dec
-			}); ok {
-				if allowance := late.FeeAllowance(ctx); allowance.IsPositive() {
-					record.FeeAllowance = &allowance
-				}
+			fees, limit, err := s.lateFeeAllowance(ctx, cash)
+			if err != nil {
+				return err
+			}
+			if fees.Allowance.IsPositive() {
+				record.FeeAllowance = &fees.Allowance
+			}
+			ledgerCash, err := s.AccountStore.Snapshot(ctx)
+			if err != nil {
+				return err
 			}
 			_, err = s.AccountStore.Reconcile(ctx, record)
+			s.reportLateFees(fees, limit, ledgerCash.AccountSettledCash.Sub(cash), err == nil)
 			if err == nil {
 				s.Ready = true
 			}

@@ -222,7 +222,7 @@ func (s *explicitEntrySession) assembleFactorLive(ctx context.Context, snapshot 
 		return nil, err
 	}
 	asm.cfg = s.liveAccountConfig(snapshot, plan.c.AccountID)
-	opts := exacct.SharedExecutionOptions{StorePath: e.StorePath, SenderLeaseDir: e.SenderLeaseDir, Adapter: asm.adapter, AuthoritativeSnapshot: true, Instruments: ruleBoundUnits(plan.units), SubmitGuard: orders.SubmitGuardOf(asm.cfg), EntryGate: orders.EntryGateOf(asm.cfg), Lease: botlease.Process()}
+	opts := exacct.SharedExecutionOptions{StorePath: e.StorePath, SenderLeaseDir: e.SenderLeaseDir, Adapter: asm.adapter, AuthoritativeSnapshot: true, Instruments: ruleBoundUnits(plan.units), SubmitGuard: orders.SubmitGuardOf(asm.cfg), EntryGate: orders.EntryGateOf(asm.cfg), LateFeeCap: orders.LateFeeCapOf(asm.cfg), Lease: botlease.Process()}
 	if binding.TS != nil {
 		if asm.bridge, err = asm.tsBridge(binding, plan); err != nil {
 			return nil, err

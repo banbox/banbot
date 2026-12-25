@@ -35,6 +35,7 @@ const (
 	SourceDown         = "source_down"         // an optional data source is down and being retried
 	StopEditFailed     = "stop_edit_failed"    // a stop or protection change was not applied
 	StopsUnwatched     = "stops_unwatched"     // a stop was crossed while no data arrived: it did not fire
+	FeePending         = "fee_pending"         // order fees the venue has not stated yet may lower its cash
 	RoundSkipped       = "round_skipped"       // a factor decision round was skipped and will not be replayed
 	StartRefused       = "start_refused"       // the run was refused for a reason with a stable code (internal/startfail)
 )

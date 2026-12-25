@@ -2559,6 +2559,13 @@
         "null"
       ],
       "properties": {
+        "late_fee_cap": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "description": "Gate and KuCoin futures state order fees after the fill: the most venue cash may be below the ledger while they are unread, as a fraction of account cash (default 0.002; negative allows nothing)."
+        },
         "max_orders": {
           "type": [
             "integer",
