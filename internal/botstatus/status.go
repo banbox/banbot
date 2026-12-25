@@ -15,8 +15,11 @@ import (
 	"sync"
 	"time"
 
-	"github.com/banbox/banexg/log"
+	"github.com/banbox/banbot/internal/publictext"
+
 	"go.uber.org/zap"
+
+	"github.com/banbox/banexg/log"
 )
 
 // EnvFile names the status file.
@@ -106,6 +109,8 @@ func New(path string, now func() time.Time) *Board {
 
 // Set opens the condition or updates the message and params of the open one.
 func (b *Board) Set(code, key, message string, params map[string]any) {
+	// the file is shown to the bot's users: no stack or host path reaches it (the logs keep the full text)
+	message, params = publictext.Text(message), publictext.Map(params)
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	at := b.now().UnixMilli()

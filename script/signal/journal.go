@@ -9,6 +9,8 @@ import (
 	"os"
 	"path/filepath"
 	"sync"
+
+	"github.com/banbox/banbot/internal/publictext"
 )
 
 const (
@@ -94,6 +96,7 @@ func readSegment(path string) ([]Event, error) {
 
 // Append assigns the next sequence and writes e.
 func (j *FileJournal) Append(e Event) (int64, error) {
+	e = publicEvent(e)
 	j.mu.Lock()
 	defer j.mu.Unlock()
 	if j.last == 0 {
@@ -180,6 +183,7 @@ type MemJournal struct {
 }
 
 func (j *MemJournal) Append(e Event) (int64, error) {
+	e = publicEvent(e)
 	j.mu.Lock()
 	defer j.mu.Unlock()
 	e.Seq = int64(len(j.events) + 1)
@@ -198,4 +202,11 @@ func (j *MemJournal) All() []Event {
 	j.mu.Lock()
 	defer j.mu.Unlock()
 	return append([]Event(nil), j.events...)
+}
+
+// publicEvent is e as the rule's owner may read it: without stacks and host paths. The script's own notices keep
+// their text; only a stack or path in it goes.
+func publicEvent(e Event) Event {
+	e.Message, e.Detail = publictext.Text(e.Message), publictext.Map(e.Detail)
+	return e
 }

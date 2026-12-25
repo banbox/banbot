@@ -9,6 +9,8 @@ import (
 	"os"
 	"strings"
 
+	"github.com/banbox/banbot/internal/publictext"
+
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/execution/account"
@@ -204,6 +206,8 @@ func typedCode(err error) (code, detail string) {
 func ClassifyError(err error) (FatalError, int) {
 	res, status := classifyError(err)
 	res.Reason, res.Params = startfail.Of(err)
+	// a host shows the line to its users: no stack or host path in it
+	res.Message, res.Params = publictext.Text(res.Message), publictext.Map(res.Params)
 	if res.Reason == "" && res.Detail == config.CodeVenueNoTestnet {
 		res.Reason, res.Params = config.CodeVenueNoTestnet, map[string]any{"field": res.Field}
 	}

@@ -9,11 +9,14 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/banbox/banbot/internal/publictext"
+
+	"go.uber.org/zap"
+
 	"github.com/banbox/banbot/core"
 	exacct "github.com/banbox/banbot/execution/account"
 	"github.com/banbox/banbot/script"
 	"github.com/banbox/banexg/log"
-	"go.uber.org/zap"
 )
 
 // tradeAllowed decides whether the intents of spec may leave the runner. The
@@ -664,7 +667,7 @@ func (r *Runner) record(spec *Spec, ev Event) {
 		return
 	}
 	ev.TS, ev.Rule, ev.Version, ev.Hash, ev.Account = r.opt.Clock(), spec.ID, spec.Meta.Version, spec.Hash, spec.Act.Account
-	if _, err := r.opt.Journal.Append(ev); err != nil {
+	if _, err := r.opt.Journal.Append(publicEvent(ev)); err != nil {
 		log.Error("script signal: append event fail", zap.String("script", spec.ID), zap.String("kind", ev.Kind), zap.Error(err))
 	}
 }
@@ -698,6 +701,7 @@ func contains(list []string, s string) bool { return slices.Contains(list, s) }
 
 func (r *Runner) deliver(m Message) {
 	if r.opt.Notify != nil {
+		m.Text, m.Fields = publictext.Text(m.Text), publictext.Map(m.Fields)
 		r.opt.Notify(m)
 	}
 }

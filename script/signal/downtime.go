@@ -10,9 +10,10 @@ import (
 	"strings"
 	"time"
 
+	"go.uber.org/zap"
+
 	"github.com/banbox/banbot/script"
 	"github.com/banbox/banexg/log"
-	"go.uber.org/zap"
 )
 
 // Stops of rules run inside the bot process: nothing protects a position while the bot is down. A RuleHost says so
@@ -208,7 +209,7 @@ func (h *RuleHost) priceRange(ctx context.Context, symbol string, from, to int64
 
 // announce journals a host state change and sends it over the bot's channels.
 func (h *RuleHost) announce(now int64, level, text string, detail map[string]any) {
-	if _, err := h.journal.Append(Event{TS: now, Kind: EventState, Account: h.account, Level: level, Message: text, Detail: detail}); err != nil {
+	if _, err := h.journal.Append(publicEvent(Event{TS: now, Kind: EventState, Account: h.account, Level: level, Message: text, Detail: detail})); err != nil {
 		log.Error("script rules: append event fail", zap.String("account", h.account), zap.Error(err))
 	}
 	h.runner.deliver(Message{Account: h.account, Script: RuleSource, Level: level, Text: text, TimeMS: now})

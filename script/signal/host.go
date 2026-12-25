@@ -12,10 +12,11 @@ import (
 	"sync"
 	"sync/atomic"
 
+	"go.uber.org/zap"
+
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/script"
 	"github.com/banbox/banexg/log"
-	"go.uber.org/zap"
 )
 
 // A RuleHost runs the rules a managing site has synced for one account. It has its own Runner and keeps everything
@@ -371,8 +372,8 @@ func (h *RuleHost) Kill(by string) (RulesState, error) {
 	h.st.Killed, h.st.KilledBy = true, by
 	h.mu.Unlock()
 	err := h.save()
-	_, jerr := h.journal.Append(Event{TS: h.clock(), Kind: EventState, Account: h.account, Level: "warn",
-		Message: "rule kill switch on", Detail: map[string]any{"state": "killed", "by": by}})
+	_, jerr := h.journal.Append(publicEvent(Event{TS: h.clock(), Kind: EventState, Account: h.account, Level: "warn",
+		Message: "rule kill switch on", Detail: map[string]any{"state": "killed", "by": by}}))
 	return h.State(), errors.Join(err, jerr)
 }
 
@@ -430,9 +431,9 @@ func (h *RuleHost) ReportFailure(id, hash string, cause error) bool {
 	if err := h.save(); err != nil {
 		log.Error("script rules: save auto-disable fail", zap.String("rule", id), zap.Error(err))
 	}
-	if _, err := h.journal.Append(Event{TS: h.clock(), Rule: id, Version: spec.Version, Hash: hash, Account: h.account,
+	if _, err := h.journal.Append(publicEvent(Event{TS: h.clock(), Rule: id, Version: spec.Version, Hash: hash, Account: h.account,
 		Kind: EventAutoDisabled, Level: "error", Message: autoDisabledText + ": " + cause.Error(),
-		Detail: failureDetail(causeCode(cause), cause)}); err != nil {
+		Detail: failureDetail(causeCode(cause), cause)})); err != nil {
 		log.Error("script rules: append event fail", zap.String("rule", id), zap.Error(err))
 	}
 	if running, ok := h.runner.running(id); ok && protects(running) {

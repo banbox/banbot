@@ -10,6 +10,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/banbox/banbot/internal/publictext"
+
 	"github.com/banbox/banbot/btime"
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
@@ -148,6 +150,7 @@ func (s *Session) Notify(ctx context.Context, msg notify.Message) error {
 	if len(s.channels) == 0 {
 		return nil
 	}
+	msg.Fields = publictext.Map(msg.Fields)
 	payload, ok := s.render(msg)
 	if !ok {
 		log.Error(fmt.Sprintf("webhook for %v not found!", msg.Type))
