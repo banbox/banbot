@@ -179,7 +179,7 @@
 
 ### 5. 平仓意图（`Exit` → `strat/base.go:submitExit` → `closeOrders`）
 1. 同向无订单直接返回 nil；`Tag` 必填。
-2. 限价退出在有利侧（平多 `Limit<现价`、平空 `Limit>现价`）转为该订单的限价止损（`SetStopLoss`），不入队（`base.go`）。
+2. 限价退出在有利侧（平多 `Limit<现价`、平空 `Limit>现价`）转为该订单的限价止损（`SetStopLoss`），不入队（`base.go`）。现价取不到（超过 5 分钟且当前 K 线过期）时不做任何转换，原样作为只做 maker 的退出入队：按过期价格判断会把空单的止盈变成覆盖保护性止损的市价平仓。
 3. 其余 `enqueueExit`（`execution_state.go`）。
 
 ### 6. 订单事件与回调

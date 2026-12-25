@@ -861,12 +861,16 @@ func (s *StratJob) closeOrders(req *ExitReq) *errs.Error {
 			} else {
 				curPrice = s.currentPrice(odSide)
 			}
+			// Without a current price (-1) nothing says which side of the market the limit is on: it stays the
+			// post-only exit that was asked for. Reading it as a stop would replace the protective one with the
+			// take profit of a short.
+			known := curPrice > 0
 			sl := &ormo.ExitTrigger{
 				Price: req.Limit,
 				Limit: req.Limit,
 				Tag:   req.Tag,
 			}
-			if req.Dirt == core.OdDirtShort {
+			if known && req.Dirt == core.OdDirtShort {
 				if req.Limit > curPrice {
 					// 平空买入，价格更高，立刻成交，maker改为限价止损
 					for _, od := range snapshot.ShortOrders {
@@ -878,7 +882,7 @@ func (s *StratJob) closeOrders(req *ExitReq) *errs.Error {
 					s.observeOrderRequest(nil, req, snapshot.ShortOrders, "")
 					return nil
 				}
-			} else if req.Limit < curPrice {
+			} else if known && req.Dirt != core.OdDirtShort && req.Limit < curPrice {
 				// 平多卖出，价格更低，立刻成交，maker改为限价止损
 				for _, od := range snapshot.LongOrders {
 					err := od.SetStopLoss(sl)
