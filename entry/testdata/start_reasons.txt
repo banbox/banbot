@@ -75,6 +75,7 @@ var biz/orders.errInvalidFeeCorrection -
 var biz/orders.errMissingFeeCorrection -
 var biz/orders.errTSEntryRejected -
 var cli/mcp.errNoToken -
+var entry.ErrLeaseStillValid -
 var entry.ErrNewLedgerOpen -
 var entry.ErrNewLedgerRunning -
 var entry.ErrNoDecision -

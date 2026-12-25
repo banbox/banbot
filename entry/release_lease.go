@@ -7,8 +7,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"slices"
-	"strings"
 	"time"
 
 	"github.com/banbox/banbot/btime"
@@ -40,34 +38,11 @@ var ErrLeaseStillValid = errors.New("a bound placement lease is still valid: the
 // ledgers (ErrNewLedgerRunning) or a bound lease is valid (ErrLeaseStillValid), changes nothing then, and appends
 // one line per ledger to its lease-release.jsonl. Positions, orders and protections are left as they are.
 func ReleaseLease(ctx context.Context, dataDir, name string, dryRun bool) (*ReleaseLeaseReport, error) {
-	if name == "" || strings.ContainsAny(name, `/\`) {
-		return nil, errors.New("a robot name is required")
-	}
-	dataDir, err := filepath.Abs(dataDir)
+	dataDir, files, locks, err := robotLedgers(dataDir, name)
 	if err != nil {
 		return nil, err
 	}
-	var releases []func() error
-	defer func() {
-		for _, release := range slices.Backward(releases) {
-			_ = release()
-		}
-	}()
-	hold := func(dir, id string) error {
-		release, err := store.AcquireStoreLease(id, dir)
-		if errors.Is(err, store.ErrLeaseHeld) {
-			return fmt.Errorf("%w (%s)", ErrNewLedgerRunning, filepath.Join(dir, id+".lock"))
-		}
-		if err != nil {
-			return err
-		}
-		releases = append(releases, release)
-		return nil
-	}
-	files, err := ledgerFiles(filepath.Join(dataDir, "execution"))
-	if err != nil && !errors.Is(err, os.ErrNotExist) {
-		return nil, err
-	}
+	defer locks.release()
 	// every ledger of the robot is locked and read before any is changed
 	private, err := os.MkdirTemp("", "banbot-release-lease-")
 	if err != nil {
@@ -87,7 +62,7 @@ func ReleaseLease(ctx context.Context, dataDir, name string, dryRun bool) (*Rele
 			return nil, fmt.Errorf("cannot tell whose ledger %s is: %w", file, err)
 		}
 		plan := &NewLedgerReport{}
-		if err := holdLedger(ctx, dataDir, name, file, hold, &releases, plan); err != nil {
+		if err := holdLedger(ctx, dataDir, name, file, locks, plan); err != nil {
 			return nil, err
 		}
 		if len(plan.Moved) == 0 {
@@ -97,7 +72,7 @@ func ReleaseLease(ctx context.Context, dataDir, name string, dryRun bool) (*Rele
 		if err != nil {
 			return nil, err
 		}
-		releases = append(releases, st.Close)
+		locks.releases = append(locks.releases, st.Close)
 		leases, err := account.StoredLeases(ctx, st)
 		if err != nil {
 			return nil, err

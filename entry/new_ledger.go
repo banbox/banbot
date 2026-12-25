@@ -62,38 +62,14 @@ var ErrNewLedgerRunning = errors.New("the robot is running: stop it first")
 // A ledger with open lots or orders on the venue is refused with ErrNewLedgerOpen (the report lists them) unless
 // force is set; a dry run lists them.
 func StartNewLedger(ctx context.Context, dataDir, name string, dryRun, force bool) (*NewLedgerReport, error) {
-	if name == "" || strings.ContainsAny(name, `/\`) {
-		return nil, errors.New("a robot name is required")
-	}
-	dataDir, err := filepath.Abs(dataDir)
+	dataDir, files, locks, err := robotLedgers(dataDir, name)
 	if err != nil {
 		return nil, err
 	}
+	defer locks.release()
 	report := &NewLedgerReport{Name: name, Moved: []string{}, DryRun: dryRun}
-	var releases []func() error
-	defer func() {
-		for _, release := range slices.Backward(releases) {
-			_ = release()
-		}
-	}()
-	// hold takes the lock a running process would hold, at <path without .lock>.lock
-	hold := func(dir, id string) error {
-		release, err := store.AcquireStoreLease(id, dir)
-		if errors.Is(err, store.ErrLeaseHeld) {
-			return fmt.Errorf("%w (%s)", ErrNewLedgerRunning, filepath.Join(dir, id+".lock"))
-		}
-		if err != nil {
-			return err
-		}
-		releases = append(releases, release)
-		return nil
-	}
-	files, err := ledgerFiles(filepath.Join(dataDir, "execution"))
-	if err != nil && !errors.Is(err, os.ErrNotExist) {
-		return nil, err
-	}
 	for _, file := range files {
-		if err := holdLedger(ctx, dataDir, name, file, hold, &releases, report); err != nil {
+		if err := holdLedger(ctx, dataDir, name, file, locks, report); err != nil {
 			return nil, err
 		}
 	}
@@ -113,7 +89,7 @@ func StartNewLedger(ctx context.Context, dataDir, name string, dryRun, force boo
 			journal.Account.Account != name && fileExists(filepath.Join(dataDir, "orders_"+journal.Account.Account+".db")) {
 			continue
 		}
-		if err := hold(filepath.Dir(path), filepath.Base(path)); err != nil {
+		if err := locks.hold(filepath.Dir(path), filepath.Base(path)); err != nil {
 			return nil, err
 		}
 		report.Moved = append(report.Moved, path)
@@ -187,13 +163,50 @@ func holdings(account string, lots []ledger.VirtualLot, orders []ledger.StoredOr
 	return out
 }
 
+// robotLocks are the locks taken on a stopped robot's state; release gives them back.
+type robotLocks struct{ releases []func() error }
+
+func (l *robotLocks) release() {
+	for _, release := range slices.Backward(l.releases) {
+		_ = release()
+	}
+}
+
+// hold takes the lock a running process would hold, at <path without .lock>.lock.
+func (l *robotLocks) hold(dir, id string) error {
+	release, err := store.AcquireStoreLease(id, dir)
+	if errors.Is(err, store.ErrLeaseHeld) {
+		return fmt.Errorf("%w (%s)", ErrNewLedgerRunning, filepath.Join(dir, id+".lock"))
+	}
+	if err != nil {
+		return err
+	}
+	l.releases = append(l.releases, release)
+	return nil
+}
+
+// robotLedgers checks a robot name and lists the ledgers under the data directory, whoever owns them; dir is the
+// absolute data directory.
+func robotLedgers(dataDir, name string) (dir string, files []string, locks *robotLocks, err error) {
+	if name == "" || strings.ContainsAny(name, `/\`) {
+		return "", nil, nil, errors.New("a robot name is required")
+	}
+	if dir, err = filepath.Abs(dataDir); err != nil {
+		return "", nil, nil, err
+	}
+	if files, err = ledgerFiles(filepath.Join(dir, "execution")); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return "", nil, nil, err
+	}
+	return dir, files, &robotLocks{}, nil
+}
+
 // ownsAccount reports an account of the robot name: its own or a sub-account of it.
 func ownsAccount(name, account string) bool {
 	return account == name || strings.HasPrefix(account, name+"_")
 }
 
 // holdLedger takes the locks of the ledger at file when it is the robot's, lists what it holds and plans its move.
-func holdLedger(ctx context.Context, dataDir, name, file string, hold func(dir, id string) error, releases *[]func() error, report *NewLedgerReport) error {
+func holdLedger(ctx context.Context, dataDir, name, file string, locks *robotLocks, report *NewLedgerReport) error {
 	key, err := readLedgerKey(ctx, file)
 	if err != nil {
 		return fmt.Errorf("cannot tell whose ledger %s is: %w", file, err)
@@ -203,12 +216,12 @@ func holdLedger(ctx context.Context, dataDir, name, file string, hold func(dir, 
 		return nil
 	}
 	dir := filepath.Dir(file)
-	locks, err := filepath.Glob(filepath.Join(dir, "*.lock"))
+	held, err := filepath.Glob(filepath.Join(dir, "*.lock"))
 	if err != nil {
 		return err
 	}
-	for _, lock := range locks {
-		if err := hold(dir, strings.TrimSuffix(filepath.Base(lock), ".lock")); err != nil {
+	for _, lock := range held {
+		if err := locks.hold(dir, strings.TrimSuffix(filepath.Base(lock), ".lock")); err != nil {
 			return err
 		}
 	}
@@ -223,7 +236,7 @@ func holdLedger(ctx context.Context, dataDir, name, file string, hold func(dir, 
 		if err != nil {
 			return err
 		}
-		*releases = append(*releases, release)
+		locks.releases = append(locks.releases, release)
 	}
 	report.Moved = append(report.Moved, dir)
 	lots, orders, err := store.ReadHoldings(ctx, file)
