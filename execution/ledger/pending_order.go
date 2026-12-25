@@ -43,6 +43,16 @@ type PendingOrder struct {
 	// order of the member (tie-break, see resolvePendingOCO).
 	OCOGroup string `json:",omitempty"`
 	OCOSeq   int64  `json:",omitempty"`
+	// ExitHeld is set while the placement lease holds (part of) this order's protective exit; it is saved with
+	// the pending book, so a restart keeps it.
+	ExitHeld *HeldExit `json:",omitempty"`
+}
+
+// HeldExit is what was seen of the price while a protective exit was held: since when, its range, and the last
+// time it was still beyond the trigger.
+type HeldExit struct {
+	SinceMS, CrossedMS int64
+	Low, High          dnum.Dec
 }
 
 // AdvanceProtection selects at most one reduction. Selection is deterministic
@@ -180,4 +190,34 @@ func (o *PendingOrder) AdvanceEntry(price dnum.Dec, now, bar, filled int64, poli
 		o.Desired = filled
 	}
 	return nil
+}
+
+// ProtectionExit reports the protection whose trigger is the pending exit, "" when the exit is a close the
+// strategy or an operator asked for.
+func (o *PendingOrder) ProtectionExit() ProtectionKind {
+	if trigger, ok := o.Protections[string(o.LastProtection)]; ok && o.Exit != nil && o.Exit.ID == trigger.ID {
+		return o.LastProtection
+	}
+	return ""
+}
+
+// StillCrossed reports whether the trigger of the protection fires at price, judged afresh: the latch of the
+// firing that is pending does not count. The order is not changed.
+func (o *PendingOrder) StillCrossed(kind ProtectionKind, price dnum.Dec, now, bar int64) (bool, error) {
+	trigger := o.Protections[string(kind)]
+	trigger.Triggered, trigger.State, trigger.FilledSteps, trigger.ReservedSteps = false, PendingCondition, 0, 0
+	steps, err := EvaluatePositionProtection(kind, &trigger, o.ProtectionLevels[string(kind)], price, now, bar)
+	return steps > 0, err
+}
+
+// RearmProtection withdraws the pending exit of a fired protection and arms it again for what it still had to
+// close of the lot, which now holds filled.
+func (o *PendingOrder) RearmProtection(filled int64) {
+	key := string(o.LastProtection)
+	trigger := o.Protections[key]
+	trigger.QuantitySteps = AbsSteps(filled - o.Desired)
+	trigger.Triggered, trigger.State, trigger.FilledSteps, trigger.ReservedSteps = false, PendingCondition, 0, 0
+	o.Protections[key] = trigger
+	delete(o.ProtectionDone, key)
+	o.Exit, o.ExitHeld, o.Desired = nil, nil, filled
 }

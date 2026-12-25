@@ -2,6 +2,7 @@ package venue
 
 import (
 	"context"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -160,4 +161,269 @@ func TestVenueRefusedSoftwareStopIsRetried(t *testing.T) {
 	if got := lotsOf(t, b, "a"); got != 0 {
 		t.Fatalf("refused stop was not retried: %d", got)
 	}
+}
+
+// splitBook is a long 10 of "a" (stop 95) against a short 6 of "b": the venue holds long 4.
+func splitBook(t *testing.T, price *string) (*account.SharedAccountBorrow, *PaperAdapter) {
+	t.Helper()
+	botstatus.Clear(botstatus.StopsUnwatched, "rearmed:BTC:a") // the board outlives a test
+	b, venue := strategyService(t, true)
+	quoteAt(b.Service(), price)
+	b.Service().Executor.Lease = leaseGuard(t, leaseBody(7, time.Minute))
+	openSplit(t, b)
+	return b, venue
+}
+
+func quoteAt(svc *account.SharedAccount, price *string) {
+	market := svc.Markets["BTC"]
+	market.Quote = func(_ context.Context, _ string, now int64) (ledger.VisibleQuote, error) {
+		return ledger.VisibleQuote{Bid: intentPrice(*price), Ask: intentPrice(*price), AtMS: now, ReceivedMS: now, ValidUntilMS: now + 1000, Bar: now}, nil
+	}
+	svc.Markets["BTC"] = market
+}
+
+func openSplit(t *testing.T, b *account.SharedAccountBorrow) {
+	t.Helper()
+	ctx := context.Background()
+	a := pendingCreate("create-a", "a")
+	a.Create.Conditions = ledger.IntentConditions{}
+	a.Create.Protections = []ledger.PositionProtection{{Kind: ledger.StopLossProtection, Level: intentPrice("95")}}
+	sb := pendingCreate("create-b", "b")
+	sb.Create.Side, sb.Create.Conditions, sb.Create.QuantitySteps = ledger.Sell, ledger.IntentConditions{}, 6
+	for i, command := range []account.PendingCommand{a, sb} {
+		if _, err := b.ApplyPendingCommand(ctx, command, int64(12+i)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	advance(t, b, 20)
+}
+
+func ticks(t *testing.T, b *account.SharedAccountBorrow, from, n int64) {
+	t.Helper()
+	for i := from; i < from+n; i++ {
+		advance(t, b, i*61_000)
+	}
+}
+
+func wantLots(t *testing.T, b *account.SharedAccountBorrow, a, other int64) {
+	t.Helper()
+	if gotA, gotB := lotsOf(t, b, "a"), lotsOf(t, b, "b"); gotA != a || gotB != other {
+		t.Fatalf("lots a=%d b=%d, want %d and %d", gotA, gotB, a, other)
+	}
+}
+
+func orderCount(t *testing.T, b *account.SharedAccountBorrow) int {
+	t.Helper()
+	snap, err := b.Snapshot(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return len(snap.Orders)
+}
+
+func rearmedCondition() map[string]any {
+	for _, c := range botstatus.Conditions() {
+		if c.Code == botstatus.StopsUnwatched && c.Key == "rearmed:BTC:a" && c.ResolvedMS == 0 {
+			return c.Params
+		}
+	}
+	return nil
+}
+
+// A lapsed lease splits a netted stop: what only reduces the venue position is sent at once, the rest is held,
+// and the held part goes out when the lease is renewed with the price still beyond the stop.
+func TestLeaseSplitsNettedStop(t *testing.T) {
+	price := "100"
+	b, _ := splitBook(t, &price)
+	b.Service().Executor.Lease = leaseGuard(t, leaseBody(7, -time.Minute))
+	price = "90"
+	ticks(t, b, 1, 2)
+	wantLots(t, b, 6, -6)
+	sent := orderCount(t, b)
+	price = "50"
+	ticks(t, b, 3, 5)
+	wantLots(t, b, 6, -6)
+	if got := orderCount(t, b); got != sent {
+		t.Fatalf("the held part made %d more orders", got-sent)
+	}
+	if open, params := heldCondition(); !open || params["exit_count"] != 1 {
+		t.Fatalf("condition = %v %v", open, params)
+	}
+	b.Service().Executor.Lease = leaseGuard(t, leaseBody(7, time.Minute))
+	ticks(t, b, 10, 2)
+	wantLots(t, b, 0, -6)
+	if open, _ := heldCondition(); open {
+		t.Fatal("condition still open")
+	}
+}
+
+// The part that reduces fills in pieces: what is still working is not sent again and the held part stays held.
+func TestLeaseSplitStopFillsInParts(t *testing.T) {
+	price := "100"
+	b, venue := splitBook(t, &price)
+	if err := venue.SetLiquidity(context.Background(), "BTC", 1); err != nil {
+		t.Fatal(err)
+	}
+	b.Service().Executor.Lease = leaseGuard(t, leaseBody(7, -time.Minute))
+	price = "90"
+	ticks(t, b, 1, 1)
+	if got := lotsOf(t, b, "a"); got <= 6 || got >= 10 {
+		t.Fatalf("first part: a=%d", got)
+	}
+	sent := orderCount(t, b)
+	ticks(t, b, 2, 8)
+	wantLots(t, b, 6, -6)
+	if got := orderCount(t, b); got > sent {
+		t.Fatalf("%d orders for the part already working", got-sent)
+	}
+}
+
+// The other strategy closes while the rest is held: the held part became a reduction and goes out, while lapsed.
+func TestLeaseHeldStopSentWhenPositionsMakeItReducing(t *testing.T) {
+	price := "100"
+	b, _ := splitBook(t, &price)
+	b.Service().Executor.Lease = leaseGuard(t, leaseBody(7, -time.Minute))
+	price = "90"
+	ticks(t, b, 1, 2)
+	wantLots(t, b, 6, -6)
+	exit := account.PendingCommand{ID: "exit-b", Strategy: "b", Lot: "lot-b", ExpectedRevision: revisionOf(t, b, "b"), Action: account.PendingSetExit, Exit: &account.PendingExitSpec{}}
+	if _, err := b.ApplyPendingCommand(context.Background(), exit, 200_000); err != nil {
+		t.Fatal(err)
+	}
+	ticks(t, b, 4, 3)
+	wantLots(t, b, 0, 0)
+}
+
+// The price recovers while the rest is held: nothing is fired late, also not once it became a reduction; at
+// renewal the stop is armed again, the window is reported, and a later cross fires it.
+func TestLeaseHeldStopIsRearmedWhenThePriceRecovered(t *testing.T) {
+	price := "100"
+	b, _ := splitBook(t, &price)
+	b.Service().Executor.Lease = leaseGuard(t, leaseBody(7, -time.Minute))
+	price = "90"
+	ticks(t, b, 1, 2)
+	price = "99"
+	ticks(t, b, 3, 3)
+	wantLots(t, b, 6, -6)
+	if rearmedCondition() != nil {
+		t.Fatal("re-armed while the lease is still lapsed")
+	}
+	b.Service().Executor.Lease = leaseGuard(t, leaseBody(7, time.Minute))
+	ticks(t, b, 6, 3)
+	wantLots(t, b, 6, -6)
+	params := rearmedCondition()
+	if params == nil || params["reason"] != "lease_lapsed_stop_rearmed" || params["low"] != 90.0 || params["high"] != 99.0 || params["stop_price"] != 95.0 {
+		t.Fatalf("rearmed condition = %v", params)
+	}
+	if open, _ := heldCondition(); open {
+		t.Fatal("held condition still open")
+	}
+	price = "94"
+	ticks(t, b, 9, 2)
+	wantLots(t, b, 0, -6)
+}
+
+// A held remainder whose price left the stop stays unsent when the other strategy asks to close during the lapse:
+// the two would cross and complete the stop that the price no longer justifies.
+func TestLeaseRecoveredPriceIsNotFiredLateByAReduction(t *testing.T) {
+	price := "100"
+	b, _ := splitBook(t, &price)
+	b.Service().Executor.Lease = leaseGuard(t, leaseBody(7, -time.Minute))
+	price = "90"
+	ticks(t, b, 1, 2)
+	price = "99"
+	ticks(t, b, 3, 1)
+	exit := account.PendingCommand{ID: "exit-b", Strategy: "b", Lot: "lot-b", ExpectedRevision: revisionOf(t, b, "b"), Action: account.PendingSetExit, Exit: &account.PendingExitSpec{}}
+	if _, err := b.ApplyPendingCommand(context.Background(), exit, 250_000); err != nil {
+		t.Fatal(err)
+	}
+	ticks(t, b, 5, 3)
+	wantLots(t, b, 6, -6)
+}
+
+func revisionOf(t *testing.T, b *account.SharedAccountBorrow, strategy ledger.StrategyID) int64 {
+	t.Helper()
+	book, err := b.PendingOrders(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, d := range book {
+		if d.Order.Strategy == strategy {
+			return d.CommandRevision
+		}
+	}
+	t.Fatal("no order of", strategy)
+	return 0
+}
+
+// The held remainder is in the durable book: a restarted owner still holds it and sends it at renewal.
+func TestLeaseHeldStopSurvivesRestart(t *testing.T) {
+	price := "100"
+	dir, locks := t.TempDir(), t.TempDir()
+	open := func(left time.Duration) (*account.SharedAccountBorrow, func()) {
+		registry := &account.AccountRegistry{}
+		owner, err := registry.Acquire(testIntent(ledger.Buy).Account)
+		if err != nil {
+			t.Fatal(err)
+		}
+		adapter, err := NewDurablePaperAdapter(intentPrice("1000"), intentPrice("0"), intentPrice("0"), PaperBidAsk)
+		if err != nil {
+			t.Fatal(err)
+		}
+		svc, err := account.NewSharedAccount(owner, account.SharedExecutionOptions{Adapter: adapter, AuthoritativeSnapshot: true, StorePath: filepath.Join(dir, "execution.db"), SenderLeaseDir: locks})
+		if err != nil {
+			t.Fatal(err)
+		}
+		svc.Executor.Lease = leaseGuard(t, leaseBody(7, left))
+		b := svc.Borrow()
+		if len(mustPending(t, b)) == 0 {
+			fundStrategies(t, svc.AccountStore)
+		}
+		if err := b.Reconcile("ready-"+left.String(), 0); err != nil {
+			t.Fatal(err)
+		}
+		if err := b.RegisterRiskPolicy("v1", domainRisk()); err != nil {
+			t.Fatal(err)
+		}
+		if err := b.RegisterAccountQuotes([]ledger.Instrument{ledgerInstrument()}, func(context.Context, string, int64) (ledger.VisibleQuote, error) {
+			return ledger.VisibleQuote{}, nil
+		}, nil); err != nil {
+			t.Fatal(err)
+		}
+		quoteAt(svc, &price)
+		return b, func() { b.Release(); registry.Close(); svc.Close() }
+	}
+	b, stop := open(time.Minute)
+	openSplit(t, b)
+	b.Service().Executor.Lease = leaseGuard(t, leaseBody(7, -time.Minute))
+	price = "90"
+	ticks(t, b, 1, 2)
+	wantLots(t, b, 6, -6)
+	stop()
+
+	b, stop = open(-time.Minute)
+	held := 0
+	for _, d := range mustPending(t, b) {
+		if d.Order.Strategy == "a" && d.Order.ExitHeld != nil && d.Order.Exit != nil && d.Order.Desired == 0 {
+			held++
+		}
+	}
+	if held != 1 {
+		t.Fatalf("held exit not in the book: %+v", mustPending(t, b))
+	}
+	ticks(t, b, 3, 2)
+	wantLots(t, b, 6, -6)
+	b.Service().Executor.Lease = leaseGuard(t, leaseBody(7, time.Minute))
+	ticks(t, b, 6, 2)
+	wantLots(t, b, 0, -6)
+	stop()
+}
+
+func mustPending(t *testing.T, b *account.SharedAccountBorrow) []ledger.PendingDefinition {
+	t.Helper()
+	book, err := b.PendingOrders(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return book
 }
