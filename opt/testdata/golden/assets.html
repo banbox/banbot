@@ -1,5 +1,6 @@
 <head>
     <meta charset="UTF-8">
+    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src https://cdn.jsdelivr.net/npm/chart.js 'sha256-6p1T+IlIf9/ILFDOtsyQnUcVoz/rPOtAWiil3uaVMB8='; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <style>
         html, body{
@@ -33,7 +34,7 @@
         const ctx = document.getElementById("banct");
 
         // title, labels, datasets[]{label, data, color, borderColor, backgroundColor, yAxisID}
-        var chartData = {"title":"Real-time Assets/Balances/Unrealized P&L/Withdrawals/Concurrent Orders","labels":["2023-11-14 22:13","2023-11-15 02:13","2023-11-15 06:13","2023-11-15 10:13"],"datasets":[{"label":"Real","data":[1000,1012.5,1008.3,1021.1],"hidden":false},{"label":"Available","data":[1000,990,985.5,1021.1],"hidden":false},{"label":"Profit","data":[0,12.5,8.25,21.125],"hidden":true},{"label":"UnPOL","data":[0,1.5,-2.25,0],"hidden":true},{"label":"Withdraw","data":[0,0,0,0],"hidden":true},{"label":"OrderNum","data":[0,1,2,1],"yAxisID":"yRight","hidden":true},{"label":"JobNum","data":[3,3,3,3],"yAxisID":"yRight","hidden":true}],"texts":{"toggleAll":"Toggle All","xAxis":"Time","yAxis":"Amount","yRight":"Orders / jobs"},"labelNames":{"Available":"Available","JobNum":"Jobs","OrderNum":"Open orders","Profit":"Realized profit","Real":"Total assets","UnPOL":"Unrealized P\u0026L","Withdraw":"Withdrawn"}}
+        var chartData = {"title":"Real-time Assets/Balances/Unrealized P\u0026L/Withdrawals/Concurrent Orders","labels":["2023-11-14 22:13","2023-11-15 02:13","2023-11-15 06:13","2023-11-15 10:13"],"datasets":[{"label":"Real","data":[1000,1012.5,1008.3,1021.1],"hidden":false},{"label":"Available","data":[1000,990,985.5,1021.1],"hidden":false},{"label":"Profit","data":[0,12.5,8.25,21.125],"hidden":true},{"label":"UnPOL","data":[0,1.5,-2.25,0],"hidden":true},{"label":"Withdraw","data":[0,0,0,0],"hidden":true},{"label":"OrderNum","data":[0,1,2,1],"yAxisID":"yRight","hidden":true},{"label":"JobNum","data":[3,3,3,3],"yAxisID":"yRight","hidden":true}],"texts":{"toggleAll":"Toggle All","xAxis":"Time","yAxis":"Amount","yRight":"Orders / jobs"},"labelNames":{"Available":"Available","JobNum":"Jobs","OrderNum":"Open orders","Profit":"Realized profit","Real":"Total assets","UnPOL":"Unrealized P\u0026L","Withdraw":"Withdrawn"}}
         var chart;
         var texts = chartData['texts'] || {};
         var names = chartData['labelNames'] || {};

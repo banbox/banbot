@@ -1,7 +1,10 @@
 package report
 
 import (
+	"bytes"
+	"crypto/sha256"
 	_ "embed"
+	"encoding/base64"
 	"encoding/json"
 	"math"
 	"os"
@@ -62,8 +65,42 @@ func (g *Chart) Dump() ([]byte, *errs.Error) {
 	if err_ != nil {
 		return nil, errs.New(errs.CodeMarshalFail, err_)
 	}
-	content = strings.Replace(content, "{'inject': 1}", string(data), 1)
+	// The data sits inside a <script> element: <, >, &, U+2028 and U+2029 are written as JSON escapes, so no
+	// string of it can end the element or the statement.
+	var safe bytes.Buffer
+	json.HTMLEscape(&safe, data)
+	builtin := bytes.Equal(g.TplData, LineChartData)
+	content = strings.Replace(content, "{'inject': 1}", safe.String(), 1)
+	if builtin {
+		content = withPolicy(content)
+	}
 	return []byte(content), nil
+}
+
+// chartLibrary is the only external script of the built-in page.
+const chartLibrary = "https://cdn.jsdelivr.net/npm/chart.js"
+
+// withPolicy adds a Content-Security-Policy to the built-in page: only the chart library and the page's own inline
+// script (by hash) run, and nothing else is loaded or submitted. A user's own template (lines.html in the data
+// directory) is left as written: its scripts are not known here.
+func withPolicy(page string) string {
+	const open = `<script type="text/javascript">`
+	start := strings.Index(page, open)
+	if start < 0 {
+		return page
+	}
+	start += len(open)
+	end := strings.Index(page[start:], "</script>")
+	if end < 0 {
+		return page
+	}
+	// browsers hash the script text after turning CR and CRLF into LF
+	text := strings.ReplaceAll(strings.ReplaceAll(page[start:start+end], "\r\n", "\n"), "\r", "\n")
+	sum := sha256.Sum256([]byte(text))
+	policy := "default-src 'none'; script-src " + chartLibrary + " 'sha256-" + base64.StdEncoding.EncodeToString(sum[:]) +
+		"'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'"
+	const charset = `<meta charset="UTF-8">`
+	return strings.Replace(page, charset, charset+"\n    <meta http-equiv=\"Content-Security-Policy\" content=\""+policy+"\">", 1)
 }
 
 func (g *Chart) DumpFile(path string) *errs.Error {

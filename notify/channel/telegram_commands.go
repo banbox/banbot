@@ -3,15 +3,19 @@ package channel
 import (
 	"context"
 	"fmt"
+	"html"
 	"regexp"
 	"strconv"
 	"strings"
 	"time"
 
-	"github.com/banbox/banexg/log"
+	"github.com/banbox/banbot/internal/publictext"
+
 	"github.com/go-telegram/bot"
 	"github.com/go-telegram/bot/models"
 	"go.uber.org/zap"
+
+	"github.com/banbox/banexg/log"
 )
 
 // updateHandler 消息处理器
@@ -387,7 +391,7 @@ func (t *Telegram) handleCallbackQuery(ctx context.Context, b *bot.Bot, update *
 			response := t.langMsg("account_switched", "✅ 已切换到账户: <code>%s</code>")
 			t.enqueueSend(&bot.SendMessageParams{
 				ChatID:    update.Message.Chat.ID,
-				Text:      fmt.Sprintf(response, account),
+				Text:      fmt.Sprintf(response, html.EscapeString(account)),
 				ParseMode: models.ParseModeHTML,
 			})
 		}
@@ -450,7 +454,7 @@ func (t *Telegram) getOrdersList() string {
 
 	// 显示当前激活账户
 	activeAccountLabel := t.langMsg("active_account_label", "🎯 当前账户:")
-	response.WriteString(fmt.Sprintf("<b>%s</b> <code>%s</code>\n\n", activeAccountLabel, account))
+	response.WriteString(fmt.Sprintf("<b>%s</b> <code>%s</code>\n\n", activeAccountLabel, html.EscapeString(account)))
 
 	if t.orders() == nil {
 		notInitialized := t.langMsg("order_manager_not_initialized", "❌ 订单管理器未初始化")
@@ -473,7 +477,7 @@ func (t *Telegram) getOrdersList() string {
 	if err != nil {
 		log.Error("Failed to get orders", zap.String("account", account), zap.Error(err))
 		errorMsg := t.langMsg("get_orders_failed", "❌ 获取订单失败:")
-		response.WriteString(fmt.Sprintf("%s %s\n", errorMsg, err.Error()))
+		response.WriteString(fmt.Sprintf("%s %s\n", errorMsg, htmlError(err)))
 		response.WriteString(separatorLine)
 		return response.String()
 	}
@@ -498,9 +502,9 @@ func (t *Telegram) getOrdersList() string {
 					"  %s <code>%s</code> | %s <code>%s</code>\n\n",
 				order.ID,
 				direction,
-				order.Symbol,
+				html.EscapeString(order.Symbol),
 				priceLabel, order.Price, quantityLabel, order.Amount,
-				pnlLabel, pnl, tagLabel, order.EnterTag,
+				pnlLabel, pnl, tagLabel, html.EscapeString(order.EnterTag),
 			))
 		}
 
@@ -604,7 +608,7 @@ func (t *Telegram) closeAllOrders() string {
 
 	// 显示当前激活账户
 	activeAccountLabel := t.langMsg("active_account_label", "🎯 当前账户:")
-	response.WriteString(fmt.Sprintf("<b>%s</b> <code>%s</code>\n\n", activeAccountLabel, account))
+	response.WriteString(fmt.Sprintf("<b>%s</b> <code>%s</code>\n\n", activeAccountLabel, html.EscapeString(account)))
 
 	if t.orders() == nil {
 		notInitialized := t.langMsg("order_manager_not_initialized", "❌ 订单管理器未初始化")
@@ -620,7 +624,7 @@ func (t *Telegram) closeAllOrders() string {
 	// 只平仓当前激活账户的订单
 	successCount, failedCount, err := t.orders().CloseAllOrders(account)
 	if err != nil {
-		response.WriteString(fmt.Sprintf("%s %s\n", getOrdersFailed, err.Error()))
+		response.WriteString(fmt.Sprintf("%s %s\n", getOrdersFailed, htmlError(err)))
 		response.WriteString(separatorLine)
 		return response.String()
 	}
@@ -641,7 +645,7 @@ func (t *Telegram) getTradingStatus() string {
 
 	// 显示当前激活账户
 	activeAccountLabel := t.langMsg("active_account_label", "🎯 当前账户:")
-	response.WriteString(fmt.Sprintf("<b>%s</b> <code>%s</code>\n\n", activeAccountLabel, account))
+	response.WriteString(fmt.Sprintf("<b>%s</b> <code>%s</code>\n\n", activeAccountLabel, html.EscapeString(account)))
 
 	nowMS := t.nowMS()
 
@@ -701,7 +705,7 @@ func (t *Telegram) disableTrading(hours int) string {
 	untilMS, err := t.orders().DisableTrading(account, hours)
 	if err != nil {
 		errorLabel := t.langMsg("error_label", "❌ 错误")
-		return fmt.Sprintf("%s: %s", errorLabel, err.Error())
+		return fmt.Sprintf("%s: %s", errorLabel, htmlError(err))
 	}
 
 	format := t.langMsg("trading_disabled_format", "🚫 <b>开单已禁用</b>\n\n🎯 <b>账户:</b> <code>%s</code>\n⏰ <b>禁用时长:</b> %d 小时\n📅 <b>恢复时间:</b> %s\n\n使用 <code>/enable</code> 可提前恢复开单")
@@ -722,7 +726,7 @@ func (t *Telegram) enableTrading() string {
 	account := t.activeAccountSnapshot()
 	if err := t.orders().EnableTrading(account); err != nil {
 		errorLabel := t.langMsg("error_label", "❌ 错误")
-		return fmt.Sprintf("%s: %s", errorLabel, err.Error())
+		return fmt.Sprintf("%s: %s", errorLabel, htmlError(err))
 	}
 
 	format := t.langMsg("trading_enabled_message", "✅ <b>开单已恢复</b>\n\n🎯 <b>账户:</b> <code>%s</code>\n\n该账户的交易功能已重新启用")
@@ -757,7 +761,7 @@ func (t *Telegram) getWalletSummary() string {
 
 	// 显示当前激活账户
 	activeAccountLabel := t.langMsg("active_account_label", "🎯 当前账户:")
-	bld.WriteString(fmt.Sprintf("<b>%s</b> <code>%s</code>\n\n", activeAccountLabel, account))
+	bld.WriteString(fmt.Sprintf("<b>%s</b> <code>%s</code>\n\n", activeAccountLabel, html.EscapeString(account)))
 
 	// 提前获取所有语言标签
 	totalAmount := t.langMsg("total_amount", "💼 总额:")
@@ -832,7 +836,7 @@ func (t *Telegram) getAccountList() string {
 	response.WriteString(separatorLine + "\n\n")
 
 	activeAccountLabel := t.langMsg("active_account_label", "🎯 当前账户:")
-	response.WriteString(fmt.Sprintf("<b>%s</b> <code>%s</code>\n\n", activeAccountLabel, activeAccount))
+	response.WriteString(fmt.Sprintf("<b>%s</b> <code>%s</code>\n\n", activeAccountLabel, html.EscapeString(activeAccount)))
 
 	availableAccountsLabel := t.langMsg("available_accounts_label", "可用账户:")
 	response.WriteString(fmt.Sprintf("<b>%s</b>\n", availableAccountsLabel))
@@ -842,9 +846,9 @@ func (t *Telegram) getAccountList() string {
 			continue
 		}
 		if account == activeAccount {
-			response.WriteString(fmt.Sprintf("  ✅ <code>%s</code> (当前)\n", account))
+			response.WriteString(fmt.Sprintf("  ✅ <code>%s</code> (当前)\n", html.EscapeString(account)))
 		} else {
-			response.WriteString(fmt.Sprintf("  • <code>%s</code>\n", account))
+			response.WriteString(fmt.Sprintf("  • <code>%s</code>\n", html.EscapeString(account)))
 		}
 	}
 
@@ -890,3 +894,6 @@ func (t *Telegram) switchAccount(account string) {
 		log.Info("Telegram bot switched account", zap.String("account", account))
 	}
 }
+
+// htmlError is an error as a chat message may show it: without stacks and host paths, escaped for HTML mode.
+func htmlError(err error) string { return html.EscapeString(publictext.Error(err)) }

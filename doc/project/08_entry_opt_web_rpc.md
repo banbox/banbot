@@ -153,6 +153,10 @@
 
 `opt/metrics`、`opt/report`、`opt/tools` 的层级由 `internal/archtest` 的 `TestLayerRules` 检查。
 
+#### 报告页与其它 HTML 的转义
+
+策略/用户可控字符串（标签、策略名、品种、标题、横幅、系列名）进入 `<script>` 前经 `json.HTMLEscape`（`<`、`>`、`&`、U+2028/2029 写成 `\u` 转义）；页面脚本只经 canvas 与 `textContent` 显示它们。内置 `lines.html` 生成的页带 CSP `<meta>`（`default-src 'none'`，脚本只允许 chart.js 与按 sha256 放行的内联脚本）；数据目录里的自定义 `lines.html` 不加。没有该 `<meta>` 的旧页面可能含未转义字符串：嵌入方须用不带 `allow-same-origin` 的 sandbox iframe 或响应头 CSP，或重新生成。Web 端弹窗文本按纯文本渲染；Telegram HTML 回复对账户名、品种、标签与错误做 `html.EscapeString`。回归：`opt/report/escape_test.go`。
+
 #### 回测结果与破产契约
 
 **结果文件**

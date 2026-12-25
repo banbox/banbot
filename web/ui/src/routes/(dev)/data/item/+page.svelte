@@ -124,7 +124,7 @@
 			let response = await postApi('/dev/data_tools', args);
 			if (response.code === 409) {
 				if (
-					!(await modals.confirm(m.confirm_run() + (response.msg || '').replaceAll('\n', '<br>')))
+					!(await modals.confirm(m.confirm_run() + (response.msg || '')))
 				)
 					return;
 				response = await postApi('/dev/data_tools', { ...args, force: true });

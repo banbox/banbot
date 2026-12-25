@@ -350,3 +350,14 @@ func TestTelegramQueuedNotificationsSendArbitraryContentAsPlainText(t *testing.T
 		t.Fatalf("arbitrary notification content must not use parse mode, got %q", gotParseMode)
 	}
 }
+
+// Chat replies are sent in HTML mode: strategy tags and symbols are text there, never markup.
+func TestTelegramOrdersEscapeHostileStrings(t *testing.T) {
+	evil := `</code><a href="https://evil.example">x</a>`
+	tg := newTelegramTestInstance(42)
+	tg.session.Orders = &telegramOrderManagerStub{orders: []*OrderInfo{{ID: 13, Symbol: evil, EnterTag: evil}}}
+	tg.activeAccount = evil
+	if text := tg.getOrdersList(); strings.Contains(text, "<a ") || !strings.Contains(text, "&lt;a ") {
+		t.Fatalf("unescaped markup: %s", text)
+	}
+}

@@ -46,8 +46,8 @@
 		center={true}
 		click={(tag) => modal.resolve(tag)}
 	>
-		<!-- eslint-disable-next-line svelte/no-at-html-tags -- modal text is app-supplied markup, rendered as-is by design -->
-		{@html modal.text}
+		<!-- modal text holds file names and server messages: it is text, never markup -->
+		<p class="whitespace-pre-line wrap-anywhere">{modal.text}</p>
 	</Modal>
 {/each}
 {@render children()}
