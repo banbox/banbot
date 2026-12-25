@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"math"
 	"slices"
+	"strconv"
 	"time"
 
 	"github.com/banbox/banbot/rtenv"
@@ -14,15 +15,17 @@ import (
 
 	utils2 "github.com/banbox/banexg/utils"
 
+	"go.uber.org/zap"
+
 	"github.com/banbox/banbot/btime"
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
+	"github.com/banbox/banbot/internal/botstatus"
 	"github.com/banbox/banbot/market/rule"
 	"github.com/banbox/banbot/orm/ormo"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
 	ta "github.com/banbox/banta"
-	"go.uber.org/zap"
 )
 
 /*
@@ -870,28 +873,15 @@ func (s *StratJob) closeOrders(req *ExitReq) *errs.Error {
 				Limit: req.Limit,
 				Tag:   req.Tag,
 			}
-			if known && req.Dirt == core.OdDirtShort {
-				if req.Limit > curPrice {
-					// 平空买入，价格更高，立刻成交，maker改为限价止损
-					for _, od := range snapshot.ShortOrders {
-						err := od.SetStopLoss(sl)
-						if err != nil {
-							return err
-						}
-					}
-					s.observeOrderRequest(nil, req, snapshot.ShortOrders, "")
-					return nil
-				}
+			var crossing []*ormo.InOutOrder
+			if known && req.Dirt == core.OdDirtShort && req.Limit > curPrice {
+				crossing = snapshot.ShortOrders // 平空买入，价格更高，立刻成交
 			} else if known && req.Dirt != core.OdDirtShort && req.Limit < curPrice {
-				// 平多卖出，价格更低，立刻成交，maker改为限价止损
-				for _, od := range snapshot.LongOrders {
-					err := od.SetStopLoss(sl)
-					if err != nil {
-						return err
-					}
-				}
-				s.observeOrderRequest(nil, req, snapshot.LongOrders, "")
-				return nil
+				crossing = snapshot.LongOrders // 平多卖出，价格更低，立刻成交
+			}
+			if known && (req.Dirt == core.OdDirtShort && req.Limit > curPrice || req.Dirt != core.OdDirtShort && req.Limit < curPrice) {
+				// maker 改为限价止损
+				return s.exitAsStop(req, sl, crossing)
 			}
 		}
 	}
@@ -901,6 +891,42 @@ func (s *StratJob) closeOrders(req *ExitReq) *errs.Error {
 		}
 	}
 	return nil
+}
+
+// exitAsStop turns a maker exit that would fill at once into a limit stop of each order. It never loosens
+// protection: an order that already holds a stop at a level at least as protective keeps it, and that is reported.
+func (s *StratJob) exitAsStop(req *ExitReq, stop *ormo.ExitTrigger, orders []*ormo.InOutOrder) *errs.Error {
+	var set, kept []*ormo.InOutOrder
+	for _, od := range orders {
+		if cur := od.GetStopLoss(); cur != nil && cur.ExitTrigger != nil && cur.Price > 0 &&
+			(od.Short && cur.Price <= stop.Price || !od.Short && cur.Price >= stop.Price) {
+			kept = append(kept, od)
+			s.reportStopKept(od, cur.Price, stop.Price)
+			continue
+		}
+		if err := od.SetStopLoss(stop); err != nil {
+			return err
+		}
+		set = append(set, od)
+	}
+	if len(kept) > 0 {
+		s.observeOrderRequest(nil, req, kept, "tighter_stop_kept")
+	}
+	if len(set) > 0 || len(kept) == 0 {
+		s.observeOrderRequest(nil, req, set, "")
+	}
+	return nil
+}
+
+func (s *StratJob) reportStopKept(od *ormo.InOutOrder, current, requested float64) {
+	if !s.IsLive() {
+		return
+	}
+	s.rtCore().Log().Warn("maker exit would loosen the stop; the current one stays", zap.Int64("order_id", od.ID),
+		zap.Float64("stop", current), zap.Float64("requested", requested))
+	id := strconv.FormatInt(od.ID, 10)
+	botstatus.Set(botstatus.StopEditFailed, id, fmt.Sprintf("order %d: an exit would have loosened the stop loss; the current one stays", od.ID),
+		map[string]any{"order_id": id, "action": "stop_loss", "protective": true, "reason": "looser_than_current", "stop_price": current, "requested_price": requested})
 }
 
 /*
