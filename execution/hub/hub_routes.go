@@ -155,7 +155,7 @@ var (
 		return HubNone{}, h.BindStrategyLeases(ctx, r.Account, r.Strategies, r.Path, r.Epoch, r.AllExits)
 	})
 	routeUnbindLease = NewHubRoute("unbind-lease", func(ctx context.Context, h *Hub, r hubLeaseReq) (HubNone, error) {
-		return HubNone{}, h.UnbindStrategyLeases(ctx, r.Account, r.Strategies)
+		return HubNone{}, h.UnbindStrategyLeases(ctx, r.Account, r.Strategies, r.Path, r.Epoch)
 	})
 	routeLossStop = NewHubRoute("loss-stop", func(ctx context.Context, h *Hub, r hubAccountReq) (store.LossStopStatus, error) {
 		return h.LossStopStatus(ctx, r.Account)

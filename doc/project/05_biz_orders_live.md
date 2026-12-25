@@ -209,7 +209,7 @@
     | `capital_exceeds_balance` | `declared`,`settled_cash`（字符串） |
     | `leverage_tiers_not_loaded` | `account`,`venue` |
     | `inverse_real_trading` | `instrument` |
-    | `lease_superseded`、`account_in_use`、`paper_not_flat`、`policy_cancellation_recovery_required`、`clock_skew`、`unsupported_by_ledger` | 无 |
+    | `lease_superseded`、`lease_bound`、`account_in_use`、`paper_not_flat`、`policy_cancellation_recovery_required`、`clock_skew`、`unsupported_by_ledger` | 无 |
 
     新增错误类型/哨兵须在 `entry/testdata/start_reasons.txt` 声明是否为启动拒绝（`TestEveryErrorDeclaresItsStartReason`）。
 - **`SimBroker`**（`biz/orders/odmgr_local.go`）：回测/模拟订单管理器，不服务实盘或 dry_run 账户（后者由 `TSOrderMgr` 负责）。没有未绑定模式：价格、时钟、品种、钱包、订单状态与配置快照在绑定时由 `RuntimeDeps` 注入；运行模式在绑定时一次读出为 `Backtest` 字段，撮合路径不逐次读 `Core` 的运行模式。附 `simMu`（仅在 `Core.ParallelOnBar` 时由 `simParallel` 启用）、`stopBacktest`。回测撮合与 dry_run 的 `PaperAdapter` 保持分离（输入模型不同：bar 路径 vs 实时盘口），OHLC 撮合核在 `execution/sim`。

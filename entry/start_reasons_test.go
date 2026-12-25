@@ -20,6 +20,7 @@ import (
 // reason on the fatal line, also when it is wrapped.
 func TestEveryErrorDeclaresItsStartReason(t *testing.T) {
 	values := map[string]error{
+		"var execution/account.ErrLeaseBound":                       exacct.ErrLeaseBound,
 		"var execution/account.ErrCapitalExceedsBalance":            exacct.ErrCapitalExceedsBalance,
 		"var execution/account.ErrPaperNotFlat":                     exacct.ErrPaperNotFlat,
 		"var execution/account.ErrReconciliationOrderAbsent":        exacct.ErrReconciliationOrderAbsent,

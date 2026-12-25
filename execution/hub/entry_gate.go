@@ -37,9 +37,9 @@ func (h *Hub) BindStrategyLeases(ctx context.Context, key ledger.AccountKey, str
 	})
 }
 
-// UnbindStrategyLeases removes the lease bindings of strategies.
-func (h *Hub) UnbindStrategyLeases(ctx context.Context, key ledger.AccountKey, strategies []ledger.StrategyID) error {
+// UnbindStrategyLeases removes the lease bindings of strategies for the run that holds them (path and epoch).
+func (h *Hub) UnbindStrategyLeases(ctx context.Context, key ledger.AccountKey, strategies []ledger.StrategyID, path string, epoch int64) error {
 	return h.Use(ctx, key, func(b *account.SharedAccountBorrow) error {
-		return b.Service().UnbindStrategyLeases(ctx, strategies)
+		return b.Service().UnbindStrategyLeases(ctx, strategies, path, epoch)
 	})
 }

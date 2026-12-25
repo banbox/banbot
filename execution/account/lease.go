@@ -14,6 +14,7 @@ import (
 	"github.com/banbox/banbot/execution/ledger"
 	"github.com/banbox/banbot/execution/store"
 	"github.com/banbox/banbot/internal/botlease"
+	"github.com/banbox/banbot/internal/startfail"
 	"github.com/banbox/banexg/log"
 	"go.uber.org/zap"
 )
@@ -25,6 +26,9 @@ import (
 
 // strategyLeases are the leases bound for strategies whose processes are not this one (an external Hub's
 // robots), stored so that a restarted owner still enforces them.
+// ErrLeaseBound refuses removing or weakening the lease binding of a strategy by a caller that does not hold it.
+var ErrLeaseBound = startfail.Sentinel("lease_bound", "execution: these strategies are bound to the placement lease of another run of a bot: start with that lease, or wait until the binding is released (lease invalid for 24 hours and the strategies hold nothing)")
+
 type strategyLeases struct {
 	mu     sync.Mutex
 	bound  map[ledger.StrategyID]leaseBinding
@@ -86,7 +90,8 @@ func (l *strategyLeases) load(ctx context.Context, st *store.Store) error {
 
 // BindStrategyLeases makes this owner enforce the placement lease file of a robot for its strategies. The newest
 // placement of a lease file wins; binding an older one of the same file than is bound is refused with
-// botlease.ErrSuperseded. Another file (another bot using the strategy ids) replaces the binding.
+// botlease.ErrSuperseded. Another file (another bot using the strategy ids) replaces the binding, but while the
+// bound lease is valid only a lease that is valid itself does (else ErrLeaseBound).
 func (s *SharedAccount) BindStrategyLeases(ctx context.Context, strategies []ledger.StrategyID, path string, epoch int64, allExits bool) error {
 	if path == "" || epoch <= 0 || len(strategies) == 0 {
 		return errors.New("execution: a lease binding needs strategies, an absolute path and a run epoch")
@@ -98,8 +103,13 @@ func (s *SharedAccount) BindStrategyLeases(ctx context.Context, strategies []led
 	leases.mu.Lock()
 	defer leases.mu.Unlock()
 	for _, strategy := range strategies {
-		if bound := leases.bound[strategy]; bound.Path == path && bound.Epoch > epoch {
+		bound := leases.bound[strategy]
+		if bound.Path == path && bound.Epoch > epoch {
 			return botlease.ErrSuperseded
+		}
+		if bound.Path != "" && bound.Path != path && leases.guards[strategy].Check().State == botlease.Valid &&
+			botlease.NewBound(path, epoch, allExits, string(strategy)).Check().State != botlease.Valid {
+			return ErrLeaseBound
 		}
 	}
 	next := maps.Clone(leases.bound)
@@ -123,14 +133,26 @@ func (s *SharedAccount) BindStrategyLeases(ctx context.Context, strategies []led
 	return nil
 }
 
-// UnbindStrategyLeases stops enforcing any lease for strategies: a robot without a lease took them over.
-func (s *SharedAccount) UnbindStrategyLeases(ctx context.Context, strategies []ledger.StrategyID) error {
+// UnbindStrategyLeases stops enforcing the leases of strategies for the run that holds them: path and epoch must be
+// those bound, else ErrLeaseBound and nothing is removed. A caller without a lease (path "") removes nothing that
+// is bound. The owner's own expiry path is releaseStaleLeases.
+func (s *SharedAccount) UnbindStrategyLeases(ctx context.Context, strategies []ledger.StrategyID, path string, epoch int64) error {
 	leases := s.Executor.Leases
 	if leases == nil {
 		return nil
 	}
 	leases.mu.Lock()
 	defer leases.mu.Unlock()
+	for _, strategy := range strategies {
+		if bound, ok := leases.bound[strategy]; ok && (bound.Path != path || bound.Epoch != epoch) {
+			return ErrLeaseBound
+		}
+	}
+	return s.removeLeases(ctx, leases, strategies)
+}
+
+// removeLeases stores and drops the bindings of strategies (leases.mu held).
+func (s *SharedAccount) removeLeases(ctx context.Context, leases *strategyLeases, strategies []ledger.StrategyID) error {
 	next := maps.Clone(leases.bound)
 	for _, strategy := range strategies {
 		delete(next, strategy)
@@ -212,7 +234,9 @@ func (s *SharedAccount) releaseStaleLeases(ctx context.Context, snapshot ledger.
 		return nil
 	}
 	log.Info("lease: released the bindings of strategies that hold nothing", zap.Int("strategies", len(stale)))
-	return s.UnbindStrategyLeases(ctx, stale)
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return s.removeLeases(ctx, l, stale)
 }
 
 // leaseVerdict is the worst lease state over the process's own lease and those bound for the strategies of an

@@ -71,6 +71,8 @@ type HubFault struct {
 	EvidenceChanged bool `json:",omitempty"`
 	// SendFailed: the command committed but its send failed; the account needs recovery.
 	SendFailed bool `json:",omitempty"`
+	// LeaseBound: the lease binding belongs to another run (account.ErrLeaseBound).
+	LeaseBound bool `json:",omitempty"`
 	// SettleHub/SettleClient accompany a settle_protocol rejection.
 	SettleHub    int `json:",omitempty"`
 	SettleClient int `json:",omitempty"`
@@ -125,6 +127,9 @@ func (r hubRoute[Req, Resp]) Execute(ctx context.Context, c *HubCore, req Req) (
 	case errors.Is(err, store.ErrPolicyCancellationRecoveryRequired):
 		reply.Fault = &HubFault{CancellationRecovery: true}
 		return reply, true
+	case errors.Is(err, account.ErrLeaseBound):
+		reply.Fault = &HubFault{LeaseBound: true}
+		return reply, true
 	case errors.Is(err, account.ErrPolicyEvidenceChanged):
 		reply.Fault = &HubFault{EvidenceChanged: true}
 		return reply, true
@@ -159,6 +164,8 @@ func (f *HubFault) Err() error {
 	switch {
 	case f == nil:
 		return nil
+	case f.LeaseBound:
+		return account.ErrLeaseBound
 	case f.CancellationRecovery:
 		return store.ErrPolicyCancellationRecoveryRequired
 	case f.Rejected == hubRejectedSettleProto:

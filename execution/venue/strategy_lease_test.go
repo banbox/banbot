@@ -14,6 +14,7 @@ import (
 
 	"github.com/banbox/banbot/execution/account"
 	"github.com/banbox/banbot/execution/ledger"
+	"github.com/banbox/banbot/execution/store"
 	"github.com/banbox/banbot/internal/botlease"
 )
 
@@ -109,8 +110,9 @@ func TestStrategyLeaseBindingsAreRemoved(t *testing.T) {
 	if err := svc.BindStrategyLeases(ctx, []ledger.StrategyID{"a"}, leaseFileOf(t, leaseBody(2, time.Minute)), 2, false); err != nil {
 		t.Fatal(err)
 	}
-	if err := svc.BindStrategyLeases(ctx, []ledger.StrategyID{"a"}, expired, 9, false); err != nil {
-		t.Fatal(err)
+	// a lapsed lease does not replace a binding that is valid
+	if err := svc.BindStrategyLeases(ctx, []ledger.StrategyID{"a"}, expired, 9, false); !errors.Is(err, account.ErrLeaseBound) {
+		t.Fatalf("replaced a live binding: %v", err)
 	}
 	planOrder(t, st, "working", 1, ledger.Sell, ledger.ExitIntent, map[string]int64{"a": 5})
 	bound := func() []string {
@@ -139,10 +141,44 @@ func TestStrategyLeaseBindingsAreRemoved(t *testing.T) {
 	if got := bound(); !slices.Equal(got, []string{"a"}) {
 		t.Fatalf("bound = %v", got)
 	}
-	if err := svc.UnbindStrategyLeases(ctx, []ledger.StrategyID{"a"}); err != nil {
+	// only the run that holds the binding removes it
+	current := bindingOf(t, st, "a")
+	for _, other := range []struct {
+		path  string
+		epoch int64
+	}{{"", 0}, {current.Path, current.Epoch + 1}, {expired, current.Epoch}} {
+		if err := svc.UnbindStrategyLeases(ctx, []ledger.StrategyID{"a"}, other.path, other.epoch); !errors.Is(err, account.ErrLeaseBound) {
+			t.Fatalf("unbound by %+v: %v", other, err)
+		}
+	}
+	if got := bound(); !slices.Equal(got, []string{"a"}) {
+		t.Fatalf("bound = %v", got)
+	}
+	if err := svc.UnbindStrategyLeases(ctx, []ledger.StrategyID{"a"}, current.Path, current.Epoch); err != nil {
 		t.Fatal(err)
 	}
 	if got := bound(); len(got) != 0 {
 		t.Fatalf("bound = %v", got)
 	}
+}
+
+// bindingOf reads the stored lease binding of a strategy.
+func bindingOf(t *testing.T, st *store.Store, strategy string) (b struct {
+	Path  string
+	Epoch int64
+}) {
+	t.Helper()
+	body, err := st.StrategyCheckpoint(context.Background(), "account-risk", "strategy-leases-v1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var m map[string]struct {
+		Path  string `json:"path"`
+		Epoch int64  `json:"epoch"`
+	}
+	if err := json.Unmarshal(body, &m); err != nil {
+		t.Fatal(err)
+	}
+	b.Path, b.Epoch = m[strategy].Path, m[strategy].Epoch
+	return b
 }

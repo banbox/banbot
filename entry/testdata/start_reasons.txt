@@ -90,6 +90,7 @@ var execution/account.ErrAccountQuoteNotVisible -
 var execution/account.ErrCapitalExceedsBalance capital_exceeds_balance
 var execution/account.ErrHubOperationFailed -
 var execution/account.ErrHubRequestFailed -
+var execution/account.ErrLeaseBound lease_bound
 var execution/account.ErrOrderLifecycleLimit -
 var execution/account.ErrOrderLifecycleUnavailable -
 var execution/account.ErrOrderRateHalted -

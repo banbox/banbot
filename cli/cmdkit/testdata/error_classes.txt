@@ -97,6 +97,7 @@ var execution/account.ErrAccountQuoteNotVisible internal
 var execution/account.ErrCapitalExceedsBalance low_funds
 var execution/account.ErrHubOperationFailed internal
 var execution/account.ErrHubRequestFailed internal
+var execution/account.ErrLeaseBound internal
 var execution/account.ErrOrderLifecycleLimit internal
 var execution/account.ErrOrderLifecycleUnavailable internal
 var execution/account.ErrOrderRateHalted internal
