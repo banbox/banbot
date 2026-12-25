@@ -3928,11 +3928,15 @@
 	"ux24_reject_ladder_unsupported": "Take-profit ladder or OCO cannot be expressed",
 	"ux24_reject_venue_minimum": "Below the exchange minimum",
 	"ux24_refused_title": "Refused entries",
-	"ux24_refused_hint": "Entries a strategy asked for and the engine refused: why it did not trade.",
+	"ux24_refused_hint": "Entries a strategy asked for and the engine refused: why it did not trade. Definite refusals only: orders whose outcome is still unknown are not listed, so check positions before entering again.",
 	"ux24_refused_since": "Kept in memory only: since {time} (this start), at most the latest {capacity}.",
 	"ux24_refused_dropped": "{count} were not recorded because the log was busy.",
 	"ux24_refused_none": "No refused entries match.",
 	"ux24_refused_all_codes": "All reasons",
 	"ux24_refused_advice": "Decision {id}",
-	"ux24_refused_more": "Load more"
+	"ux24_refused_more": "Load more",
+	"ux24_reject_invalid_request": "Invalid entry request",
+	"ux24_reject_instrument_not_traded": "The account does not trade this instrument",
+	"ux24_reject_entry_failed": "Failed before anything was sent",
+	"ux24_reject_not_processed": "Dropped: queued behind a failed request"
 }

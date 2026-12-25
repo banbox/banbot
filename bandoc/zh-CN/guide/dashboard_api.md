@@ -64,7 +64,7 @@ title: "Dashboard 与统计 API 载荷"
 | `env` | 运行环境 |
 | `allowTradeAt` | 账户暂停开仓至该毫秒时间戳，0 为未暂停 |
 
-`GET /api/bot/exec_status` 还返回 `feed`，即该账户行情数据的新鲜度，用于识别“接口正常但数据源已停滞”的机器人：`now_ms`、`start_ms`、`last_bar_ms` / `last_bar_age_ms`（最细周期最新已收盘 K 线）、`expected_bar_ms`（日历预计的下一根开盘）、`heartbeat_ms` / `heartbeat_age_ms`（最近一次收数）、`min_timeframe_ms`（任务最小周期）。未知项省略。当 `now_ms - expected_bar_ms`（尚无 K 线时为 `now_ms - start_ms`）超过 `min_timeframe_ms` 的 3 倍时，DashBoard 提示行情可能停滞；休市时间不计。
+`GET /api/bot/exec_status` 还返回 `feed`，即该账户行情数据的新鲜度，用于识别“接口正常但数据源已停滞”的机器人：`now_ms`、`start_ms`、`heartbeat_ms` / `heartbeat_age_ms`（最近一次收数），以及（在任务交易的品种中、按自身最细周期计）落后交易日历最多的品种的 `pair`、`last_bar_ms` / `last_bar_age_ms`、`expected_bar_ms`（日历预计的下一根开盘，休市时在未来）和 `min_timeframe_ms`（该品种最细周期；尚无 K 线时为任务最小周期）。未知项省略。当 `now_ms - expected_bar_ms`（尚无 K 线时为 `now_ms - start_ms`）超过 `min_timeframe_ms` 的 3 倍时，DashBoard 提示行情可能停滞。
 
 ## 余额
 
@@ -166,7 +166,7 @@ title: "Dashboard 与统计 API 载荷"
 
 ## 被拒绝的开仓
 
-`GET /api/bot/refused_entries` 回答“为什么没有交易”：按账户列出引擎拒绝的策略开仓，新在前（`time_ms`、`pair`、`strategy`、`timeframe`、`side`、`tag`、`code`，AI 建议拒绝另带 `advice_record_id`）。过滤 `from_ms`、`to_ms`（不含）、`code`、`pair`、`strategy`；用 `cursor` 与 `limit` 分页（默认 50，最大 200）。记录只保存在内存中：`since_ms` 是开始记录的时间（机器人启动），每账户最多保留 `capacity`（500）条，`dropped` 是未能记录的条数，重启后清空。手动开仓不列入。订单页在机器人订单下方显示。
+`GET /api/bot/refused_entries` 回答“为什么没有交易”：按账户列出确定被拒绝、没有下单的策略开仓（结果未知的订单不列，重新开仓前请先核对持仓），新在前（`time_ms`、`pair`、`strategy`、`timeframe`、`side`、`tag`、`code`、简短说明 `detail`（不可信文本），AI 建议拒绝另带 `advice_record_id`）。过滤 `from_ms`、`to_ms`（不含）、`code`、`pair`、`strategy`；用 `cursor` 与 `limit` 分页（默认 50，最大 200）。记录只保存在内存中：`since_ms` 是开始记录的时间（机器人启动），每账户最多保留 `capacity`（500）条，`dropped` 是未能记录的条数，重启后清空。手动开仓不列入。订单页在机器人订单下方显示。
 
 ## 分策略分市场日净值
 

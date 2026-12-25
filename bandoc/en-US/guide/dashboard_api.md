@@ -64,7 +64,7 @@ In a `dry_run` bot the accounts share one order history. History reads of an acc
 | `env` | Run environment |
 | `allowTradeAt` | Millisecond timestamp until which the account may not open positions; 0 when not paused |
 
-`GET /api/bot/exec_status` also reports `feed`, the age of the account's market data, so a bot whose feed stalled while its API still answers can be told apart: `now_ms`, `start_ms`, `last_bar_ms` / `last_bar_age_ms` (the newest closed bar of the finest period), `expected_bar_ms` (open of the next bar the calendar expects), `heartbeat_ms` / `heartbeat_age_ms` (last data received) and `min_timeframe_ms` (smallest job timeframe). Unknown values are omitted. The Dashboard warns that data is stale when `now_ms - expected_bar_ms` (without any bar yet, `now_ms - start_ms`) exceeds 3 times `min_timeframe_ms`; closed market time does not count.
+`GET /api/bot/exec_status` also reports `feed`, the age of the account's market data, so a bot whose feed stalled while its API still answers can be told apart: `now_ms`, `start_ms`, `heartbeat_ms` / `heartbeat_age_ms` (last data received), and for the instrument furthest behind its trading calendar (measured in its own finest period, among those the jobs trade) `pair`, `last_bar_ms` / `last_bar_age_ms`, `expected_bar_ms` (open of the next bar the calendar expects, in the future while its market is closed) and `min_timeframe_ms` (its finest period; before any bar, the smallest job timeframe). Unknown values are omitted. The Dashboard warns that data is stale when `now_ms - expected_bar_ms` (without any bar yet, `now_ms - start_ms`) exceeds 3 times `min_timeframe_ms`.
 
 ## Balance
 
@@ -166,7 +166,7 @@ Each order returned by `GET /api/bot/orders` (`list_orders`), `GET /api/bot/orde
 
 ## Refused entries
 
-`GET /api/bot/refused_entries` answers "why did it not trade": the strategy entries the engine refused for the account, newest first (`time_ms`, `pair`, `strategy`, `timeframe`, `side`, `tag`, `code`, and `advice_record_id` for an advice refusal). Filters: `from_ms`, `to_ms` (exclusive), `code`, `pair`, `strategy`; paging by `cursor` and `limit` (default 50, at most 200). The list is kept in memory only: `since_ms` is when recording started (the bot start), at most `capacity` (500) refusals per account are kept and `dropped` counts those not recorded. A restart empties it. Manual openings are not listed. The Orders page shows it below the bot orders.
+`GET /api/bot/refused_entries` answers "why did it not trade": the strategy entries that were definitely refused for the account (no order was placed; an order whose outcome is still unknown is not listed, so check positions before entering again), newest first (`time_ms`, `pair`, `strategy`, `timeframe`, `side`, `tag`, `code`, a short `detail` that is untrusted text, and `advice_record_id` for an advice refusal). Filters: `from_ms`, `to_ms` (exclusive), `code`, `pair`, `strategy`; paging by `cursor` and `limit` (default 50, at most 200). The list is kept in memory only: `since_ms` is when recording started (the bot start), at most `capacity` (500) refusals per account are kept and `dropped` counts those not recorded. A restart empties it. Manual openings are not listed. The Orders page shows it below the bot orders.
 
 ## Daily equity by strategy and market
 

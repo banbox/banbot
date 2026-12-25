@@ -2,6 +2,7 @@ package orders
 
 import (
 	exacct "github.com/banbox/banbot/execution/account"
+	"github.com/banbox/banbot/strat/refusal"
 
 	"github.com/banbox/banbot/strat/engine"
 
@@ -1278,6 +1279,7 @@ func (m *TSOrderMgr) ProcessOrders(job *strat.StratJob) ([]*ormo.InOutOrder, []*
 		}
 		if exs == nil {
 			// a continuous instrument without a contract in effect cannot trade; the requests are dropped
+			m.noteUnprocessed(job, job.Ins, ent)
 			return entries, exits, errs.NewMsg(core.ErrInvalidSymbol, "continuous instrument %s has no contract in effect", job.Ins.Symbol)
 		}
 		for i, r := range ent {
@@ -1310,6 +1312,27 @@ func (m *TSOrderMgr) ProcessOrders(job *strat.StratJob) ([]*ormo.InOutOrder, []*
 	return entries, exits, nil
 }
 
+// noteUnprocessed records the queued entries that are dropped unsent.
+func (m *TSOrderMgr) noteUnprocessed(job *strat.StratJob, exs *orm.Instrument, ent []*strat.EnterReq) {
+	state := m.Deps.Strategies
+	if state == nil || !state.RecordsRefusals() {
+		return
+	}
+	if exs == nil {
+		exs = job.Ins
+	}
+	for _, r := range ent {
+		if r == nil {
+			continue
+		}
+		req := *r
+		if req.StratName == "" && job.Strat != nil {
+			req.StratName = job.Strat.Name
+		}
+		m.noteDroppedEntry(state, exs, job.TimeFrame, &req, refusal.NotProcessed, "an earlier request of the job failed")
+	}
+}
+
 // salvageQueued runs when ProcessOrders fails. The request that failed is
 // already journaled (or never was and is the caller's error); every other
 // request the strategy queued (the unprocessed rest of the drained batch plus
@@ -1319,6 +1342,8 @@ func (m *TSOrderMgr) ProcessOrders(job *strat.StratJob) ([]*ormo.InOutOrder, []*
 func (m *TSOrderMgr) salvageQueued(job *strat.StratJob, ent []*strat.EnterReq, ext []*strat.ExitReq) {
 	qe, qx := engine.Of(job).DrainOrderRequests()
 	ent, ext = append(ent, qe...), append(ext, qx...)
+	exs, _, _ := hubJobTarget(job)
+	m.noteUnprocessed(job, exs, ent)
 	for _, r := range ent {
 		if r == nil {
 			continue

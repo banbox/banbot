@@ -8,6 +8,7 @@ export type FeedStatus = {
 	heartbeat_ms?: number;
 	heartbeat_age_ms?: number;
 	min_timeframe_ms?: number;
+	pair?: string;
 };
 
 /** Data is stale when the newest closed bar is older than this many of the smallest job timeframe. */
@@ -20,11 +21,12 @@ export const STALE_BARS = 3;
  */
 export function feedStale(
 	feed?: FeedStatus | null
-): { ageMs: number; tfMs: number; noBar: boolean } | null {
+): { ageMs: number; tfMs: number; noBar: boolean; pair: string } | null {
 	const tfMs = feed?.min_timeframe_ms ?? 0;
 	if (!feed || tfMs <= 0) return null;
 	const noBar = !feed.last_bar_ms;
 	const since = noBar ? feed.start_ms : (feed.expected_bar_ms ?? feed.last_bar_ms);
 	if (!since || feed.now_ms - since <= STALE_BARS * tfMs) return null;
-	return { ageMs: feed.now_ms - (noBar ? since : feed.last_bar_ms!), tfMs, noBar };
+	const ageMs = feed.now_ms - (noBar ? since : feed.last_bar_ms!);
+	return { ageMs, tfMs, noBar, pair: feed.pair ?? '' };
 }

@@ -63,7 +63,11 @@ const labels: Record<(typeof rejectCodes)[number], () => string> = {
 	open_disabled: m.ux24_reject_open_disabled,
 	size_rejected: m.ux24_reject_size_rejected,
 	ladder_unsupported: m.ux24_reject_ladder_unsupported,
-	venue_minimum: m.ux24_reject_venue_minimum
+	venue_minimum: m.ux24_reject_venue_minimum,
+	invalid_request: m.ux24_reject_invalid_request,
+	instrument_not_traded: m.ux24_reject_instrument_not_traded,
+	entry_failed: m.ux24_reject_entry_failed,
+	not_processed: m.ux24_reject_not_processed
 };
 
 /** The translated label of a typed rejection code; an unknown code is shown as it is. */

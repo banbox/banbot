@@ -7,8 +7,6 @@ import (
 	"slices"
 	"time"
 
-	"github.com/banbox/banbot/strat/refusal"
-
 	"github.com/banbox/banbot/orm/odvalue"
 	"github.com/banbox/banbot/rtenv"
 
@@ -321,6 +319,7 @@ func (s *StratJob) submitEntryFrom(req *EnterReq, manual bool) *errs.Error {
 	err := s.openOrder(req, manual)
 	if err != nil {
 		s.countFunnel(FunnelEnterErr)
+		s.noteOpenError(req, err)
 	}
 	if err != nil && req != nil && s.observesRequests() {
 		s.observeOrderRequest(req, nil, nil, err.Short())
@@ -416,9 +415,6 @@ func (s *StratJob) gateEntryDirection(req *EnterReq, dirType int) (done bool, er
 				zap.Int("dir", dirType))
 		}
 		s.addFailOpen(FailOpenBadDirtOrLimit)
-		if !s.IsWarmUp() {
-			s.noteRefusal(req, refusal.OpenDisabled, "")
-		}
 		return true, errOpenDisabled()
 	}
 	return false, nil

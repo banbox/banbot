@@ -1,9 +1,13 @@
 package orders
 
 import (
+	"errors"
+
 	dashboardpkg "github.com/banbox/banbot/biz/dashboard"
 	"github.com/banbox/banbot/execution/account"
 	exacct "github.com/banbox/banbot/execution/account"
+	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/strat/engine"
 	"github.com/banbox/banbot/strat/refusal"
 
 	"encoding/json"
@@ -247,8 +251,41 @@ func (m *TSOrderMgr) noteAdmissionRefusal(command *HubFrozenCommand, code string
 	if json.Unmarshal(md.Payload, &payload) != nil || payload.Request.Tag == core.EnterTagUserOpen {
 		return
 	}
-	state.NoteRefusal(refusal.Refusal{TimeMS: m.Deps.Clock.TimeMS(), Account: m.Deps.DefaultAccount, Pair: md.Symbol,
+	state.NoteRefusal(refusal.Refusal{TimeMS: m.refusalTimeMS(), Account: m.Deps.DefaultAccount, Pair: md.Symbol,
 		Strategy: md.StrategyName, TimeFrame: md.TimeFrame, Short: payload.Request.Short, Tag: payload.Request.Tag, Code: code})
+}
+
+func (m *TSOrderMgr) refusalTimeMS() int64 {
+	if m.Deps.Clock == nil {
+		return 0
+	}
+	return m.Deps.Clock.TimeMS()
+}
+
+// noteEntryFailure records an entry that failed before anything was sent. A gate or owner refusal is already
+// recorded where it was decided.
+func (m *TSOrderMgr) noteEntryFailure(exs *orm.Instrument, tf string, req *strat.EnterReq, err error) {
+	state := m.Deps.Strategies
+	if state == nil || !state.RecordsRefusals() || errors.Is(err, errTSEntryRejected) {
+		return
+	}
+	code := refusal.EntryFailed
+	if hubRouteRefusal(err) != nil {
+		code = refusal.InstrumentNotTraded
+	}
+	m.noteDroppedEntry(state, exs, tf, req, code, err.Error())
+}
+
+func (m *TSOrderMgr) noteDroppedEntry(state *engine.State, exs *orm.Instrument, tf string, req *strat.EnterReq, code, msg string) {
+	if req.Tag == core.EnterTagUserOpen {
+		return
+	}
+	r := refusal.Refusal{TimeMS: m.refusalTimeMS(), Account: m.Deps.DefaultAccount, Strategy: req.StratName, TimeFrame: tf,
+		Short: req.Short, Tag: req.Tag, Code: code, Msg: refusal.Bounded(msg, 200)}
+	if exs != nil {
+		r.Pair = exs.Symbol
+	}
+	state.NoteRefusal(r)
 }
 
 // deliverDrops delivers queued dropped-entry callbacks outside m.mu, oldest

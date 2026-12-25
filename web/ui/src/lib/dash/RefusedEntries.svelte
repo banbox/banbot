@@ -120,6 +120,7 @@
 								: ''}</span
 						>
 						<span>{rejectLabel(row.code)} <code class="bb-subtle text-xs">{row.code}</code></span>
+						{#if row.detail}<span class="bb-muted break-all">{row.detail}</span>{/if}
 						{#if row.advice_record_id}
 							<a class="link link-primary text-xs break-all" href={localizeHref('/dash/advice')}
 								>{m.ux24_refused_advice({ id: row.advice_record_id })}</a

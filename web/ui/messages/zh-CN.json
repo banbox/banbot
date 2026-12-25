@@ -3928,11 +3928,15 @@
 	"ux24_reject_ladder_unsupported": "分批止盈/OCO 无法表达",
 	"ux24_reject_venue_minimum": "低于交易所最小下单量",
 	"ux24_refused_title": "被拒绝的开仓",
-	"ux24_refused_hint": "策略请求开仓但引擎拒绝的记录，回答“为什么没有交易”。",
+	"ux24_refused_hint": "策略请求开仓但引擎拒绝的记录，回答“为什么没有交易”。只列出确定被拒绝的请求：结果未知的订单不在此列，重新开仓前请先核对持仓。",
 	"ux24_refused_since": "仅保存在内存中：自 {time}（本次启动）起，最多保留最近 {capacity} 条。",
 	"ux24_refused_dropped": "有 {count} 条因记录繁忙未能保存。",
 	"ux24_refused_none": "没有匹配的被拒开仓。",
 	"ux24_refused_all_codes": "全部原因",
 	"ux24_refused_advice": "决策 {id}",
-	"ux24_refused_more": "加载更多"
+	"ux24_refused_more": "加载更多",
+	"ux24_reject_invalid_request": "开仓请求无效",
+	"ux24_reject_instrument_not_traded": "该账户不交易此品种",
+	"ux24_reject_entry_failed": "下单前处理失败",
+	"ux24_reject_not_processed": "排在失败请求之后，未处理"
 }

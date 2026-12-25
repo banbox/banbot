@@ -103,23 +103,41 @@ type ExecutionStatus struct {
 type feedStatus struct {
 	NowMS   int64 `json:"now_ms"`
 	StartMS int64 `json:"start_ms,omitempty"`
-	// LastBarMS is the close of the newest bar of the finest period fed to the strategies; ExpectedBarMS is the
-	// open of the next bar its calendar expects (LastBarMS around the clock).
+	// LastBarMS, ExpectedBarMS and MinTimeframeMS describe the instrument furthest behind its calendar: the close of
+	// its newest bar, the open of the next bar its calendar expects (LastBarMS around the clock) and its finest
+	// period. Pair names it.
+	Pair           string `json:"pair,omitempty"`
 	LastBarMS      int64  `json:"last_bar_ms,omitempty"`
 	LastBarAgeMS   *int64 `json:"last_bar_age_ms,omitempty"`
 	ExpectedBarMS  int64  `json:"expected_bar_ms,omitempty"`
 	HeartbeatMS    int64  `json:"heartbeat_ms,omitempty"`
 	HeartbeatAgeMS *int64 `json:"heartbeat_age_ms,omitempty"`
-	// MinTimeframeMS is the smallest timeframe of the account's strategy jobs.
+	// Before the first bar MinTimeframeMS is the smallest timeframe of the account's strategy jobs.
 	MinTimeframeMS int64 `json:"min_timeframe_ms,omitempty"`
 }
 
-func (h *Dashboard) feedStatus(now int64, market *common.DashboardMarket, jobs []common.StrategyJobStatus) *feedStatus {
+func (h *Dashboard) feedStatus(account string, now int64, market *common.DashboardMarket, jobs []common.StrategyJobStatus) *feedStatus {
 	if market == nil {
 		return nil
 	}
-	feed := &feedStatus{NowMS: now, StartMS: h.StartAt(), LastBarMS: market.BarMS.Load(),
-		ExpectedBarMS: market.ExpectedMS.Load(), HeartbeatMS: market.LastMS.Load()}
+	feed := &feedStatus{NowMS: now, StartMS: h.StartAt(), HeartbeatMS: market.LastMS.Load()}
+	// instruments no job trades any more are not waited for; a continuous job trades the contract in effect
+	tracked := map[string]bool{}
+	for _, byStrategy := range h.Jobs(account) {
+		for _, job := range byStrategy {
+			if job == nil || job.Ins == nil {
+				continue
+			}
+			tracked[job.Ins.Symbol] = true
+			if mapped := job.Facts().Mapped(); mapped != nil {
+				tracked[mapped.Symbol] = true
+			}
+		}
+	}
+	bar, seen := market.Lagging(now, tracked)
+	if seen {
+		feed.Pair, feed.LastBarMS, feed.ExpectedBarMS, feed.MinTimeframeMS = bar.Symbol, bar.BarMS, bar.ExpectedMS, bar.PeriodMS
+	}
 	age := func(at int64) *int64 {
 		if at <= 0 {
 			return nil
@@ -129,6 +147,9 @@ func (h *Dashboard) feedStatus(now int64, market *common.DashboardMarket, jobs [
 	}
 	feed.LastBarAgeMS, feed.HeartbeatAgeMS = age(feed.LastBarMS), age(feed.HeartbeatMS)
 	for _, job := range jobs {
+		if seen {
+			break
+		}
 		if secs, err := utils.TFToSecSafe(job.TF); err == nil && secs > 0 {
 			if ms := int64(secs) * 1000; feed.MinTimeframeMS == 0 || ms < feed.MinTimeframeMS {
 				feed.MinTimeframeMS = ms
@@ -243,7 +264,7 @@ func (h *Dashboard) readExecutionStatusWithContext(ctx context.Context, account 
 	now := h.NowMS()
 	result := ExecutionStatus{Health: h.DashboardRuntimeHealth(now, market), Mode: "legacy", Environment: h.RunEnv()}
 	result.StrategyJobs = h.ReadStrategyStatus(account, now)
-	result.Feed = h.feedStatus(now, market, result.StrategyJobs)
+	result.Feed = h.feedStatus(account, now, market, result.StrategyJobs)
 	if cfg := h.Deps.AccountConfigs()[account]; cfg != nil {
 		result.NoTrade = cfg.NoTrade
 	}

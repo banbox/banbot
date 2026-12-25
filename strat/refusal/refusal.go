@@ -3,6 +3,18 @@
 // strat, the codes below are every code a Refusal can carry.
 package refusal
 
+import (
+	"strings"
+	"unicode/utf8"
+)
+
+// UnknownOutcome is the engine's report of a sent order whose outcome is still unknown. It is not a refusal (the
+// order may have filled) and is never recorded.
+const UnknownOutcome = "venue_unknown_outcome"
+
+// OCOExitTag is the exit tag of the entry cancelled because its OCO sibling filled: not a refusal either.
+const OCOExitTag = "oco_cancel"
+
 // Codes of refusals raised by the engine's entry gates and order manager rather than by a rule set or the
 // account owner.
 const (
@@ -17,11 +29,16 @@ const (
 	SizeRejected         = "size_rejected"           // the size cannot be traded or exceeds the allowance
 	LadderUnsupported    = "ladder_unsupported"      // the take-profit ladder cannot be expressed
 	VenueMinimum         = "venue_minimum"           // below the venue minimum
+	InvalidRequest       = "invalid_request"         // OpenOrder rejected the request with an error
+	InstrumentNotTraded  = "instrument_not_traded"   // the account does not trade the instrument
+	EntryFailed          = "entry_failed"            // the order manager failed before anything was sent
+	NotProcessed         = "not_processed"           // queued behind a failed request and dropped
 )
 
 // Codes lists the codes above.
 var Codes = []string{PairBanned, NoOrderMode, EntryDisabled, MaxOpenOrders, MaxSimulOpen, StrategyMaxOpen,
-	StrategyMaxSimulOpen, OpenDisabled, SizeRejected, LadderUnsupported, VenueMinimum}
+	StrategyMaxSimulOpen, OpenDisabled, SizeRejected, LadderUnsupported, VenueMinimum, InvalidRequest,
+	InstrumentNotTraded, EntryFailed, NotProcessed}
 
 // Refusal is one strategy entry the engine refused. It is a value: recording copies it and shares nothing with
 // the trading goroutine.
@@ -34,8 +51,22 @@ type Refusal struct {
 	Short     bool
 	Tag       string
 	Code      string
-	// Msg is the engine's short detail of the refusal, "advice record <id>" for an advice refusal.
+	// Msg is a short detail of the refusal. It can quote values of the request: untrusted text.
 	Msg string
+	// AdviceRecordID is the decision behind an advice refusal, from the gate's answer only.
+	AdviceRecordID string
+}
+
+// Bounded is s cut to at most n bytes at a rune boundary. A cut string is copied, so a kept record does not hold
+// the long original.
+func Bounded(s string, n int) string {
+	if len(s) <= n {
+		return s
+	}
+	for n > 0 && !utf8.RuneStart(s[n]) {
+		n--
+	}
+	return strings.Clone(s[:n])
 }
 
 // Recorder is an optional extension of strat.Host that keeps the refusals a dashboard can list. NoteRefusal

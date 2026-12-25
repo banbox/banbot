@@ -52,21 +52,26 @@ type hubEntry struct {
 	orderID   int64
 	lot       ledger.VirtualLotID
 	command   exacct.PendingCommand
+	dropped   bool // the refusal was already reported through a queued drop
 }
 
 func (m *TSOrderMgr) enterLocked(exs *orm.Instrument, tf string, req *strat.EnterReq, source map[string]any, relay bool) (int64, error) {
 	e := &hubEntry{exs: exs, tf: tf, req: req, source: source, relay: relay}
 	if id, replayed, err := m.validateEntryLocked(e); replayed || err != nil {
+		// without a body hash the request was refused by the declarations or the route, not replayed
+		if err != nil && e.hash == "" {
+			m.noteEntryFailure(e.exs, e.tf, e.req, err)
+		}
 		return id, err
 	}
-	if err := m.normalizeEntryLocked(e); err != nil {
-		return 0, err
-	}
-	if err := m.admitEntryLocked(e); err != nil {
-		return 0, err
-	}
-	if err := m.buildEntryLocked(e); err != nil {
-		return 0, err
+	// the stages before the command is frozen: a failure here sends nothing
+	for _, stage := range []func(*hubEntry) error{m.normalizeEntryLocked, m.admitEntryLocked, m.buildEntryLocked} {
+		if err := stage(e); err != nil {
+			if !e.dropped {
+				m.noteEntryFailure(e.exs, e.tf, e.req, err)
+			}
+			return 0, err
+		}
 	}
 	return m.submitEntryLocked(e)
 }
@@ -234,6 +239,7 @@ func (m *TSOrderMgr) admitEntryLocked(e *hubEntry) error {
 	// Ladder / OCO are orchestrated by the robot from the first rung and the
 	// group id; a request that cannot be expressed is refused, never dropped.
 	if e.plan, err = newHubLotPlan(&e.req2, e.mid.InexactFloat64()); err != nil {
+		e.dropped = true // recorded by the drop below
 		rejected := hubRejectLadderPlan(m, e.name, e.exs.Symbol, e.req.Tag, err)
 		if saveErr := m.queueRequestDropLocked(e.name, e.exs.Symbol, e.tf, int32(e.exs.ID), &e.req2, 0, hubDropLadder, "entry rejected: take-profit ladder / OCO group cannot be expressed on the Hub path: "+err.Error()); saveErr != nil {
 			return saveErr

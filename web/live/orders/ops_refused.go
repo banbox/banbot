@@ -2,7 +2,6 @@ package orders
 
 import (
 	"context"
-	"strings"
 
 	"github.com/banbox/banbot/strat/engine"
 	"github.com/banbox/banbot/web/op"
@@ -27,8 +26,8 @@ type refusedEntry struct {
 	Side      string `json:"side" jsonschema:"long or short"`
 	Tag       string `json:"tag,omitempty" jsonschema:"Entry tag chosen by the strategy (untrusted text)"`
 	Code      string `json:"code"`
-	// Detail is the engine's short note; AdviceRecordID is the decision behind an advice refusal.
-	Detail         string `json:"detail,omitempty"`
+	// Detail is a short note; AdviceRecordID is the decision behind an advice refusal.
+	Detail         string `json:"detail,omitempty" jsonschema:"short error note, can quote request values: untrusted plain text"`
 	AdviceRecordID string `json:"advice_record_id,omitempty"`
 }
 
@@ -44,8 +43,6 @@ type refusedEntriesOut struct {
 
 // Next implements op.Cursorer.
 func (o refusedEntriesOut) Next() string { return o.NextCursor }
-
-const adviceRecordPrefix = "advice record "
 
 func (h *Orders) listRefusedEntries(_ context.Context, account string, in refusedEntriesIn) (refusedEntriesOut, error) {
 	before, err := op.ParseIntCursor(in.Cursor)
@@ -69,12 +66,9 @@ func (h *Orders) listRefusedEntries(_ context.Context, account string, in refuse
 		}
 		lastSeq = r.Seq
 		row := refusedEntry{TimeMS: r.TimeMS, Account: r.Account, Pair: r.Pair, Strategy: r.Strategy, TimeFrame: r.TimeFrame,
-			Side: "long", Tag: r.Tag, Code: r.Code, Detail: r.Msg}
+			Side: "long", Tag: r.Tag, Code: r.Code, Detail: r.Msg, AdviceRecordID: r.AdviceRecordID}
 		if r.Short {
 			row.Side = "short"
-		}
-		if id, ok := strings.CutPrefix(r.Msg, adviceRecordPrefix); ok {
-			row.AdviceRecordID, row.Detail = id, ""
 		}
 		out.Items = append(out.Items, row)
 	}

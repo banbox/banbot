@@ -113,10 +113,12 @@ func (s *State) NotifyOrderRejected(account string, od *ormo.InOutOrder, code st
 	}
 	s.rejects.add(od.Symbol, code)
 	s.observeReject(account, od, code, enter)
-	if enter && s.RecordsRefusals() && od.EnterTag != core.EnterTagUserOpen {
-		msg, _ := od.Info[ormo.KeyStatusMsg].(string)
+	// only a definite refusal of an entry that filled nothing is listed as refused; order info is writable by the
+	// strategy and is not quoted
+	if enter && s.RecordsRefusals() && od.EnterTag != core.EnterTagUserOpen && code != refusal.UnknownOutcome &&
+		od.ExitTag != refusal.OCOExitTag && (od.Enter == nil || od.Enter.Filled == 0) {
 		s.NoteRefusal(refusal.Refusal{TimeMS: s.nowMS(), Account: account, Pair: od.Symbol, Strategy: od.Strategy,
-			TimeFrame: od.Timeframe, Short: od.Short, Tag: od.EnterTag, Code: code, Msg: msg})
+			TimeFrame: od.Timeframe, Short: od.Short, Tag: od.EnterTag, Code: code})
 	}
 	job := s.jobFor(jobIndexKey{account: account, strategy: od.Strategy, tf: od.Timeframe, sid: od.SignalSid()})
 	if job == nil || !Of(job).Eng().WantsEvents() {

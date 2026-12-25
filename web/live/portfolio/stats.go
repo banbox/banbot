@@ -411,35 +411,19 @@ func (h *Portfolio) taskPairsCore(ctx context.Context, acc string, data taskPair
 	if data.Stop == 0 {
 		data.Stop = math.MaxInt64
 	}
+	query := ormo.GetTaskPairsParams{TaskID: taskId, EnterAt: data.Start, EnterAt_2: data.Stop}
 	if account := h.HistoryAccount(acc); account != "" {
-		return h.accountTaskPairs(ctx, sess, taskId, account, data)
+		pairs, unattributed, err := sess.AccountTaskPairs(ctx, query, account)
+		if err != nil {
+			return nil, err
+		}
+		return &taskPairsOut{SchemaVersion: common.SchemaTaskPairs, Pairs: pairs, HistoryShared: unattributed}, nil
 	}
-	pairs, pairsErr := sess.GetTaskPairs(ctx, ormo.GetTaskPairsParams{
-		TaskID:    taskId,
-		EnterAt:   data.Start,
-		EnterAt_2: data.Stop,
-	})
+	pairs, pairsErr := sess.GetTaskPairs(ctx, query)
 	if pairsErr != nil {
 		return nil, pairsErr
 	}
 	return &taskPairsOut{SchemaVersion: common.SchemaTaskPairs, Pairs: pairs}, nil
-}
-
-// accountTaskPairs is GetTaskPairs of one account of a shared history.
-func (h *Portfolio) accountTaskPairs(ctx context.Context, sess *ormo.Queries, taskID int64, account string, data taskPairsArgs) (*taskPairsOut, error) {
-	out := &taskPairsOut{SchemaVersion: common.SchemaTaskPairs, Pairs: []string{}}
-	orders, err := sess.GetOrders(ctx, ormo.GetOrdersArgs{TaskID: taskID, Account: account})
-	if err != nil {
-		return nil, err
-	}
-	for _, od := range orders {
-		if od.EnterAt >= data.Start && od.EnterAt <= data.Stop && !slices.Contains(out.Pairs, od.Symbol) {
-			out.Pairs = append(out.Pairs, od.Symbol)
-		}
-	}
-	slices.Sort(out.Pairs)
-	out.HistoryShared = h.Unattributed(orders...)
-	return out, nil
 }
 
 type GroupItem struct {

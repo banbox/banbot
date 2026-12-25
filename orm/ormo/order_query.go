@@ -138,6 +138,39 @@ type GetOrdersArgs struct {
 
 var ErrOrderReadLimit = errors.New("order history exceeds the row limit")
 
+// accountCondition leaves out the rows whose archive key ("venue|account|settlement|strategy|lot", see
+// ArchiveKeyAccount) names another account than parameter n; rows without a key are kept.
+func accountCondition(n int) string {
+	key := "case when json_valid(info) then json_extract(info,'$." + OdInfoArchiveKey + "') end"
+	return fmt.Sprintf(" and coalesce(substr(%[1]s, instr(%[1]s,'|')+1, length($%[2]v)+1), $%[2]v||'|') = $%[2]v||'|' ", key, n)
+}
+
+// AccountTaskPairs is GetTaskPairs of one account of a shared history. unattributed reports that a matching closed
+// row names no account.
+func (q *Queries) AccountTaskPairs(ctx context.Context, arg GetTaskPairsParams, account string) (pairs []string, unattributed bool, err_ *errs.Error) {
+	key := "case when json_valid(info) then json_extract(info,'$." + OdInfoArchiveKey + "') end"
+	text := fmt.Sprintf("select symbol, max(status>=%d and %s is null) from iorder where task_id=$1 and enter_at>=$2 and enter_at<=$3 %s group by symbol order by symbol",
+		InOutStatusFullExit, key, accountCondition(4))
+	rows, err := q.db.QueryContext(ctx, text, arg.TaskID, arg.EnterAt, arg.EnterAt_2, account)
+	if err != nil {
+		return nil, false, errs.New(core.ErrDbReadFail, err)
+	}
+	defer rows.Close()
+	pairs = []string{}
+	for rows.Next() {
+		var symbol string
+		var keyless bool
+		if err = rows.Scan(&symbol, &keyless); err != nil {
+			return nil, false, errs.New(core.ErrDbReadFail, err)
+		}
+		pairs, unattributed = append(pairs, symbol), unattributed || keyless
+	}
+	if err = rows.Err(); err != nil {
+		return nil, false, errs.New(core.ErrDbReadFail, err)
+	}
+	return pairs, unattributed, nil
+}
+
 // iorderQuery plans the read of the order rows matching args: the statement and its parameters. Pure.
 func iorderQuery(args GetOrdersArgs) (string, []interface{}) {
 	var b strings.Builder
@@ -221,10 +254,7 @@ func iorderQuery(args GetOrdersArgs) (string, []interface{}) {
 		sqlParams = append(sqlParams, args.ExitTag)
 	}
 	if args.Account != "" {
-		// the key is "venue|account|settlement|strategy|lot" (see ArchiveKeyAccount)
-		n := len(sqlParams) + 1
-		key := "case when json_valid(info) then json_extract(info,'$." + OdInfoArchiveKey + "') end"
-		b.WriteString(fmt.Sprintf(" and coalesce(substr(%[1]s, instr(%[1]s,'|')+1, length($%[2]v)+1), $%[2]v||'|') = $%[2]v||'|' ", key, n))
+		b.WriteString(accountCondition(len(sqlParams) + 1))
 		sqlParams = append(sqlParams, args.Account)
 	}
 	if args.OrderBy == "" {

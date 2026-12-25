@@ -131,7 +131,9 @@ func (s *StratJob) passAdvice(req *EnterReq, price float64) bool {
 	if gate.RecordID != "" {
 		msg = "advice record " + gate.RecordID
 	}
+	req.adviceRecord = gate.RecordID
 	s.rejectEntry(req, reason, qty, price, msg)
+	req.adviceRecord = ""
 	return false
 }
 

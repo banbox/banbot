@@ -70,7 +70,7 @@ func TestRefusedEntriesArePerAccount(t *testing.T) {
 	}
 
 	// an advice refusal keeps the id of the decision behind it
-	alpha.deps.Strategies.NoteRefusal(refusal.Refusal{TimeMS: 200, Account: "alpha", Code: strat.RejectAdviceDirection, Msg: "advice record rec-1"})
+	alpha.deps.Strategies.NoteRefusal(refusal.Refusal{TimeMS: 200, Account: "alpha", Code: strat.RejectAdviceDirection, AdviceRecordID: "rec-1"})
 	if got, _ := list("alice", "alpha", "?code="+strat.RejectAdviceDirection); len(got) != 1 || got[0]["advice_record_id"] != "rec-1" || got[0]["detail"] != nil {
 		t.Errorf("advice refusal = %v", got)
 	}

@@ -18,7 +18,8 @@ test('stale when the newest closed bar is older than three of the smallest timef
 	assert.deepEqual(feedStale(feed(now - 3 * min - 1)), {
 		ageMs: 3 * min + 1,
 		tfMs: min,
-		noBar: false
+		noBar: false,
+		pair: ''
 	});
 });
 

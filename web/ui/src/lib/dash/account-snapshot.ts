@@ -365,7 +365,11 @@ export const rejectCodes = [
 	'open_disabled',
 	'size_rejected',
 	'ladder_unsupported',
-	'venue_minimum'
+	'venue_minimum',
+	'invalid_request',
+	'instrument_not_traded',
+	'entry_failed',
+	'not_processed'
 ] as const;
 
 /** Rejection counts sorted by count (descending), then code; invalid counts are dropped. */

@@ -69,6 +69,11 @@ func (s *State) NoteRefusal(r refusal.Refusal) {
 		return
 	}
 	defer log.mu.Unlock()
+	// every string is bounded: the ring and its replies stay small whatever a strategy passes
+	r.Pair, r.TimeFrame = refusal.Bounded(r.Pair, 64), refusal.Bounded(r.TimeFrame, 16)
+	r.Strategy, r.Tag = refusal.Bounded(r.Strategy, 100), refusal.Bounded(r.Tag, 64)
+	r.Code, r.Msg = refusal.Bounded(r.Code, 64), refusal.Bounded(r.Msg, 200)
+	r.AdviceRecordID = refusal.Bounded(r.AdviceRecordID, 64)
 	ring := log.rings[r.Account]
 	if ring == nil {
 		ring = &refusalRing{rows: make([]RefusalRecord, 0, refusalRingSize)}

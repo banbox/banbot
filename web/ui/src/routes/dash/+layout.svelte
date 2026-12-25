@@ -419,6 +419,7 @@
 							minutes: Math.floor(stale.ageMs / 60_000),
 							tf: +(stale.tfMs / 60_000).toFixed(2)
 						})}
+						<span class="break-all">{stale.pair}</span>
 					</div>
 				{/if}
 				{#if accountsLoaded && scopeReady && !$acc.token}

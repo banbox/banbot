@@ -321,6 +321,24 @@ func TestLiveFakeVenueExecutionUnknownIsReconciledNotResent(t *testing.T) {
 	t.Run("landed at the venue: reconciled to filled", func(t *testing.T) {
 		rt, v, a, done := run(t, fvUnknownLanded, true)
 		spin(t, rt, v, done)
+		// past the deadline the strategy hears of the unknown outcome once; that is not a refusal
+		a.mgr.Deps.Strategies.EnableRefusalLog()
+		a.mgr.Mu.Lock()
+		for id := range a.mgr.UnknownSince {
+			a.mgr.UnknownSince[id] -= int64(time.Hour / time.Millisecond)
+		}
+		a.mgr.Mu.Unlock()
+		fvEventually(t, "the unknown outcome to be reported", func() bool {
+			_ = a.mgr.Poll(false)
+			a.mgr.Mu.Lock()
+			defer a.mgr.Mu.Unlock()
+			return len(a.mgr.UnknownNotified) == 1
+		})
+		defer func() {
+			if rows := a.mgr.Deps.Strategies.Refusals(a.mgr.Deps.DefaultAccount).Records; len(rows) != 0 {
+				t.Errorf("an order that filled is listed as refused: %+v", rows)
+			}
+		}()
 		if len(v.queryLog()) != 0 {
 			t.Fatalf("the venue was queried before any recovery: %v", v.queryLog())
 		}

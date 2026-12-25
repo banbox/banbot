@@ -7,7 +7,9 @@ import (
 	"fmt"
 	"net/http"
 	"testing"
+	"time"
 
+	"github.com/banbox/banbot/core"
 	"github.com/gofiber/fiber/v2"
 )
 
@@ -117,5 +119,46 @@ func TestSingleAccountHistoryIsNotFlagged(t *testing.T) {
 	_, out := getAs(t, f, "acc", "/statistics")
 	if out["doneOrderNum"].(float64) != 1 || shared(out) {
 		t.Errorf("statistics = %v", out)
+	}
+}
+
+// Real accounts keep their own tasks: nothing of a real bot's history is filtered or flagged.
+func TestRealBotHistoryIsNotScoped(t *testing.T) {
+	f := newHistoryFixture(t, "acc", "other")
+	f.deps.Core.SetMode(core.ModeLive)
+	f.deps.Core.SetEnv(core.EnvProd)
+	f.archive(t, "acc", "ts/a/1", 1, f.deps.Clock.TimeMS()-1000)
+	f.archive(t, "moved", "ts/b/1", 2, f.deps.Clock.TimeMS()-1000)
+	_, out := getAs(t, f, "acc", "/statistics")
+	if out["doneOrderNum"].(float64) != 2 || shared(out) {
+		t.Errorf("statistics = %v", out)
+	}
+}
+
+// The traded pairs of one account of a large shared history are one query, not a load of every order.
+func TestTaskPairsOfLargeSharedHistory(t *testing.T) {
+	f := newHistoryFixture(t, "acc", "other")
+	_, conn, openErr := f.deps.Orders.Conn(context.Background(), true)
+	if openErr != nil {
+		t.Fatal(openErr)
+	}
+	_, err := conn.ExecContext(context.Background(), `with recursive c(x) as (select 1 union all select x+1 from c where x<50000)
+insert into iorder(task_id,symbol,sid,timeframe,short,status,enter_tag,stop,init_price,quote_cost,exit_tag,leverage,enter_at,exit_at,strategy,stg_ver,max_pft_rate,max_draw_down,profit_rate,profit,info)
+select 1,case when x%2=0 then 'A/USDT' else 'B/USDT' end,1,'1m',0,4,'t',0,1,1,'x',1,x,x,'s',1,0,0,0,0,
+json_object('archive_key','venue|'||case when x%2=0 then 'acc' else 'other' end||'|USDT|s|'||x) from c`)
+	conn.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	start := time.Now()
+	code, out := getAs(t, f, "acc", "/task_pairs")
+	if code != http.StatusOK || fmt.Sprint(out["pairs"]) != "[A/USDT]" || shared(out) {
+		t.Fatalf("task_pairs = %d %v", code, out)
+	}
+	if took := time.Since(start); took > 10*time.Second {
+		t.Errorf("task_pairs took %v", took)
+	}
+	if _, out = getAs(t, f, "acc", "/task_pairs?start_ms=100000&end_ms=200000"); fmt.Sprint(out["pairs"]) != "[]" {
+		t.Errorf("window: %v", out)
 	}
 }
