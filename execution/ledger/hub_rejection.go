@@ -72,7 +72,14 @@ func RejectedAt(code string, message string, scope RejectionScope) error {
 
 // venueMinimumError is ErrVenueMinimum with the instrument whose real leg was
 // too small. errors.Is(err, ErrVenueMinimum) holds; the text is unchanged.
-type VenueMinimumError struct{ Instrument string }
+type VenueMinimumError struct {
+	Instrument string
+	// The leg that is too small; Reducing is the quantity of a reduce-only leg planned before an increasing one.
+	Side       OrderSide
+	Steps      int64
+	ReduceOnly bool
+	Reducing   int64
+}
 
 func (e *VenueMinimumError) Error() string { return ErrVenueMinimum.Error() }
 

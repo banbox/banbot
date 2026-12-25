@@ -250,6 +250,16 @@ func (t *pendingTick) prepare(requests []ledger.InstrumentRebalance, records []s
 		}
 		prepared, err := t.prepareOnce(applied, records)
 		var held *heldExitsError
+		var small *ledger.VenueMinimumError
+		if errors.As(err, &small) {
+			if lots := t.belowMinimum(applied, small); len(lots) > 0 && t.hold(lots) {
+				t.markHeld()
+				if err := t.refreshBook(); err != nil {
+					return PreparedRebalance{}, err
+				}
+				continue
+			}
+		}
 		if !errors.As(err, &held) {
 			return prepared, err
 		}

@@ -3,6 +3,7 @@ package venue
 import (
 	"context"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -59,7 +60,7 @@ func lotsOf(t *testing.T, b *account.SharedAccountBorrow, strategy ledger.Strate
 
 func heldCondition() (open bool, params map[string]any) {
 	for _, c := range botstatus.Conditions() {
-		if c.Code == botstatus.StopsUnwatched && c.Key == "lease:BTC" && c.ResolvedMS == 0 {
+		if c.Code == botstatus.StopsUnwatched && strings.HasPrefix(c.Key, "lease:") && strings.HasSuffix(c.Key, ":BTC") && c.ResolvedMS == 0 {
 			return true, c.Params
 		}
 	}
@@ -166,7 +167,9 @@ func TestVenueRefusedSoftwareStopIsRetried(t *testing.T) {
 // splitBook is a long 10 of "a" (stop 95) against a short 6 of "b": the venue holds long 4.
 func splitBook(t *testing.T, price *string) (*account.SharedAccountBorrow, *PaperAdapter) {
 	t.Helper()
-	botstatus.Clear(botstatus.StopsUnwatched, "rearmed:BTC:a") // the board outlives a test
+	for _, c := range botstatus.Conditions() { // the board outlives a test
+		botstatus.Clear(c.Code, c.Key)
+	}
 	b, venue := strategyService(t, true)
 	quoteAt(b.Service(), price)
 	b.Service().Executor.Lease = leaseGuard(t, leaseBody(7, time.Minute))
@@ -223,7 +226,7 @@ func orderCount(t *testing.T, b *account.SharedAccountBorrow) int {
 
 func rearmedCondition() map[string]any {
 	for _, c := range botstatus.Conditions() {
-		if c.Code == botstatus.StopsUnwatched && c.Key == "rearmed:BTC:a" && c.ResolvedMS == 0 {
+		if c.Code == botstatus.StopsUnwatched && strings.HasSuffix(c.Key, ":BTC:a") && strings.HasPrefix(c.Key, "rearmed:") && c.ResolvedMS == 0 {
 			return c.Params
 		}
 	}
@@ -426,4 +429,93 @@ func mustPending(t *testing.T, b *account.SharedAccountBorrow) []ledger.PendingD
 		t.Fatal(err)
 	}
 	return book
+}
+
+// splitBookWithMinimum is splitBook on an instrument with a minimum order.
+func splitBookWithMinimum(t *testing.T, price *string, minSteps int64, minNotional string) *account.SharedAccountBorrow {
+	t.Helper()
+	for _, c := range botstatus.Conditions() {
+		botstatus.Clear(c.Code, c.Key)
+	}
+	b, _ := strategyService(t, true)
+	quoteAt(b.Service(), price)
+	market := b.Service().Markets["BTC"]
+	market.Instrument.MinSteps = minSteps
+	if minNotional != "" {
+		market.Instrument.MinNotional = intentPrice(minNotional)
+	}
+	b.Service().Markets["BTC"] = market
+	b.Service().Executor.Lease = leaseGuard(t, leaseBody(7, time.Minute))
+	openSplit(t, b)
+	wantLots(t, b, 10, -6)
+	return b
+}
+
+// The held remainder is worth less than the minimum notional: the reducing part still goes out, at a lapsed lease
+// and after its renewal; the remainder is held with that reason and sent once it is large enough.
+func TestSplitRemainderBelowTheMinimumDoesNotBlockTheReducingPart(t *testing.T) {
+	for _, lapsed := range []bool{true, false} {
+		t.Run(map[bool]string{true: "lapsed", false: "valid"}[lapsed], func(t *testing.T) {
+			price := "100"
+			b := splitBookWithMinimum(t, &price, 0, "54.5") // 6 steps of 0.1 are worth 54 at 90
+			if lapsed {
+				b.Service().Executor.Lease = leaseGuard(t, leaseBody(7, -time.Minute))
+			}
+			price = "90"
+			ticks(t, b, 1, 3)
+			wantLots(t, b, 6, -6)
+			b.Service().Executor.Lease = leaseGuard(t, leaseBody(7, time.Minute))
+			ticks(t, b, 4, 2)
+			wantLots(t, b, 6, -6)
+			if open, params := heldCondition(); !open || params["reason"] != "exit_below_venue_minimum" {
+				t.Fatalf("condition = %v %v", open, params)
+			}
+			price = "91" // 6 steps are now worth 54.6
+			ticks(t, b, 6, 2)
+			wantLots(t, b, 0, -6)
+			if open, _ := heldCondition(); open {
+				t.Fatal("condition still open")
+			}
+		})
+	}
+}
+
+// The reducing part is itself below the minimum quantity: nothing can be sent, and that is reported instead of
+// failing the tick.
+func TestSplitReducingPartBelowTheMinimumIsReported(t *testing.T) {
+	price := "100"
+	b := splitBookWithMinimum(t, &price, 5, "")
+	b.Service().Executor.Lease = leaseGuard(t, leaseBody(7, -time.Minute))
+	price = "90"
+	sent := orderCount(t, b)
+	ticks(t, b, 1, 3)
+	wantLots(t, b, 10, -6)
+	if got := orderCount(t, b); got != sent {
+		t.Fatalf("%d orders below the minimum", got-sent)
+	}
+	open, params := heldCondition()
+	if !open || params["reason"] != "exit_below_venue_minimum" || params["account"] == "" {
+		t.Fatalf("condition = %v %v", open, params)
+	}
+}
+
+// The price left the stop while the rest was held; once the other strategy asks to close, the two net to a pure
+// reduction, which is sent as soon as the stop is crossed again - without waiting for the renewal.
+func TestLeaseHeldStopCrossedAgainIsSentWhenItBecameAReduction(t *testing.T) {
+	price := "100"
+	b, _ := splitBook(t, &price)
+	b.Service().Executor.Lease = leaseGuard(t, leaseBody(7, -time.Minute))
+	price = "90"
+	ticks(t, b, 1, 2)
+	price = "99"
+	ticks(t, b, 3, 1)
+	exit := account.PendingCommand{ID: "exit-b", Strategy: "b", Lot: "lot-b", ExpectedRevision: revisionOf(t, b, "b"), Action: account.PendingSetExit, Exit: &account.PendingExitSpec{}}
+	if _, err := b.ApplyPendingCommand(context.Background(), exit, 250_000); err != nil {
+		t.Fatal(err)
+	}
+	ticks(t, b, 5, 3)
+	wantLots(t, b, 6, -6)
+	price = "94"
+	ticks(t, b, 8, 2)
+	wantLots(t, b, 0, 0)
 }

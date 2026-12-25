@@ -53,6 +53,8 @@ type PendingOrder struct {
 type HeldExit struct {
 	SinceMS, CrossedMS int64
 	Low, High          dnum.Dec
+	// BelowMinimum: held because the venue would refuse an order of that size, not (only) by the lease.
+	BelowMinimum bool `json:",omitempty"`
 }
 
 // AdvanceProtection selects at most one reduction. Selection is deterministic

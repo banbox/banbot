@@ -45,7 +45,7 @@ func TestLateFeeAllowanceIsCappedAndReported(t *testing.T) {
 	}
 	open := func() map[string]any {
 		for _, c := range botstatus.Conditions() {
-			if c.Code == botstatus.FeePending && c.Key == "fees:USDT" && c.ResolvedMS == 0 {
+			if c.Code == botstatus.FeePending && c.Key == "fees@v/USDT" && c.ResolvedMS == 0 {
 				return c.Params
 			}
 		}

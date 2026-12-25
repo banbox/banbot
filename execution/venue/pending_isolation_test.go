@@ -4,7 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"github.com/banbox/banbot/internal/botstatus"
 	"reflect"
+	"strings"
 	"testing"
 
 	accountpkg "github.com/banbox/banbot/execution/account"
@@ -179,12 +181,9 @@ func TestSequenceOppositeReductionsRule(t *testing.T) {
 	}
 }
 
-// Only a reduction can trip the refusal: nothing is excludable, so the tick
-// still fails exactly as before and nothing is written. The refusal is the
-// minimum quantity, which applies to reductions (the minimum notional does not):
-// a long's take-profit and another strategy's short stop fire together and net
-// to a 4-step reduce-only sell, below the 5-step minimum.
-func TestIsolationNeverExcludesReduction(t *testing.T) {
+// Only a reduction is below the venue minimum: nothing is excludable. The two exits cross as far as they net, the
+// too small remainder (4 steps, minimum 5) is held and reported, and the account keeps running.
+func TestReductionBelowTheMinimumIsHeldAndReported(t *testing.T) {
 	eachStore(t, func(t *testing.T, memory bool) {
 		f := newSequenceFixture(t, memory)
 		market := f.b.Service().Markets["BTC"]
@@ -196,24 +195,38 @@ func TestIsolationNeverExcludesReduction(t *testing.T) {
 		if _, err := f.b.ApplyPendingCommand(context.Background(), short, 13); err != nil {
 			t.Fatal(err)
 		}
-		want := map[string]int64{"a/lot-1": 10, "b/lot-2": -6}
-		if got := f.lots(t); !reflect.DeepEqual(got, want) {
+		if got := f.lots(t); !reflect.DeepEqual(got, map[string]int64{"a/lot-1": 10, "b/lot-2": -6}) {
 			t.Fatal("setup", got)
 		}
+		fills := f.venue.Metrics().Fills
 		*f.price = "110"
-		err := f.b.AdvancePendingExecution(context.Background(), 14)
-		if !errors.Is(err, ledger.ErrVenueMinimum) {
-			t.Fatal("reduction refusal must still fail the tick", err)
-		}
-		if got := f.lots(t); !reflect.DeepEqual(got, want) {
-			t.Fatal("reduction state changed", got)
-		}
-		for _, id := range []string{"lot-1", "lot-2"} {
-			if d := f.book(t, id); d.Order.Canceled {
-				t.Fatal("durable book changed", id)
+		for _, now := range []int64{14, 15, 16} {
+			if err := f.b.AdvancePendingExecution(context.Background(), now); err != nil {
+				t.Fatal(err)
 			}
 		}
+		if got := f.lots(t); !reflect.DeepEqual(got, map[string]int64{"a/lot-1": 4}) {
+			t.Fatal("lots", got)
+		}
+		if f.venue.Metrics().Fills != fills {
+			t.Fatal("an order below the minimum was sent")
+		}
+		params := exitCondition()
+		if params == nil || params["reason"] != "exit_below_venue_minimum" {
+			t.Fatalf("condition = %v", params)
+		}
+		requireNotFrozen(t, f)
 	})
+}
+
+// exitCondition is the open stops_unwatched condition of the held exits of BTC.
+func exitCondition() map[string]any {
+	for _, c := range botstatus.Conditions() {
+		if c.Code == botstatus.StopsUnwatched && strings.HasPrefix(c.Key, "lease:") && strings.HasSuffix(c.Key, ":BTC") && c.ResolvedMS == 0 {
+			return c.Params
+		}
+	}
+	return nil
 }
 
 // A stop whose closing sell is worth less than the minimum notional is a

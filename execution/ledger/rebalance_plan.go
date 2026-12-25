@@ -118,9 +118,16 @@ func planInstrument(request CombinedRebalance, r InstrumentRebalance, facts Reba
 	if err != nil {
 		return p, err
 	}
+	reducing := int64(0)
 	for _, leg := range coordination.Legs {
+		if leg.ReduceOnly {
+			reducing = leg.Steps
+		}
 		if leg.Steps < r.Instrument.MinSteps || !leg.ReduceOnly && r.Instrument.Notional(leg.Steps, price).LessThan(r.Instrument.MinNotional) {
-			return p, &VenueMinimumError{Instrument: r.Instrument.ID}
+			if leg.ReduceOnly {
+				reducing = 0
+			}
+			return p, &VenueMinimumError{Instrument: r.Instrument.ID, Side: leg.Side, Steps: leg.Steps, ReduceOnly: leg.ReduceOnly, Reducing: reducing}
 		}
 	}
 	p = PendingRebalance{Request: r, Coordination: coordination, Observation: observation}

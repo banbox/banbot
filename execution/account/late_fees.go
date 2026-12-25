@@ -35,7 +35,7 @@ const feeNoticeAge = 15 * time.Minute
 // reportLateFees opens the fee_pending condition while unread fees explain a cash shortfall or stay unread for
 // long, and clears it once they are read. A refused reconciliation is reported by its own error.
 func (s *SharedAccount) reportLateFees(fees LateFees, limit, shortfall dnum.Dec, accepted bool) {
-	key := s.AccountKey().Account + ":" + s.AccountKey().SettlementDomain
+	key := s.conditionScope()
 	age := time.Since(time.UnixMilli(fees.SinceMS))
 	if fees.Orders == 0 || !accepted || !shortfall.IsPositive() && age < feeNoticeAge {
 		if fees.Orders == 0 || accepted {
