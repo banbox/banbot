@@ -37,6 +37,17 @@ const (
 	maxPoolInstances = 8
 )
 
+// TopLevelBudget is the CPU time the top level of a script may use when it is loaded.
+const TopLevelBudget = topLevelBudget
+
+// topLevelWalls are the wall limits of the attempts to run a top level: a longer one only follows an attempt in which
+// the thread got less than half the budget, so a script is not refused for the load of its host. topLevelClock is the
+// CPU clock that tells (ok=false: none, and every timeout is the script's).
+var (
+	topLevelWalls = []time.Duration{topLevelBudget, time.Second, 2 * time.Second}
+	topLevelClock = threadCPU
+)
+
 var nameRe = regexp.MustCompile(`^[a-z0-9_\-]{1,64}$`)
 
 // programImpl is the immutable compiled state plus the runtime pool.
@@ -295,8 +306,14 @@ func syntaxError(err error, src string) *ScriptError {
 
 func topLevelError(err error, impl *programImpl, src string) *ScriptError {
 	se := convertErr(err, impl, nil)
+	if se.Kind == "timeout" && se.Starved {
+		se.Message = "the host was too busy to run the top level of the script within " + topLevelBudget.String() + "; try again"
+		se.Hint = ""
+		return se
+	}
 	if se.Kind == "timeout" {
 		se.Message = "top level of the script did not finish within " + topLevelBudget.String()
+		se.Retry = false
 		se.Hint = "顶层只能定义 const meta 和函数，不要在顶层做循环/计算，把逻辑放进入口函数"
 		return se
 	}
@@ -373,7 +390,29 @@ type instance struct {
 	tmTimedOut bool
 }
 
+// newInstance loads a runtime of the script. A top level that does not finish is a *ScriptError of kind timeout,
+// Starved when the host did not give it the CPU time of its budget in any attempt.
 func (p *programImpl) newInstance() (*instance, error) {
+	var used time.Duration
+	for attempt := 0; ; attempt++ {
+		inst, cpu, timed, err := p.loadInstance(topLevelWalls[attempt])
+		var stop *goja.InterruptedError
+		if !errors.As(err, &stop) {
+			return inst, err
+		}
+		used += cpu
+		starved := timed && cpu < topLevelBudget/2 && used < 2*topLevelBudget
+		if starved && attempt+1 < len(topLevelWalls) {
+			continue
+		}
+		se := convertErr(err, p, nil)
+		se.Starved, se.CPU, se.Budget = starved, used, topLevelBudget
+		return nil, se
+	}
+}
+
+// loadInstance is one attempt: a new runtime whose top level runs within wall. cpu is what it used on its thread.
+func (p *programImpl) loadInstance(wall time.Duration) (_ *instance, cpu time.Duration, timed bool, _ error) {
 	rt := goja.New()
 	inst := &instance{rt: rt, impl: p, defRng: rand.New(rand.NewSource(0))}
 	rt.SetMaxCallStackSize(maxCallStack)
@@ -401,14 +440,22 @@ func (p *programImpl) newInstance() (*instance, error) {
 		return inst.defRng.Float64()
 	})
 	if err := sandboxRuntime(rt); err != nil {
-		return nil, err
+		return nil, 0, false, err
 	}
 	inst.installConsole()
-	if err := runBudget(rt, topLevelBudget, func() error {
+	runtime.LockOSThread()
+	before, ok := topLevelClock()
+	err := runBudget(rt, wall, func() error {
 		_, err := rt.RunProgram(p.prog)
 		return err
-	}); err != nil {
-		return nil, err
+	})
+	after, ok2 := topLevelClock()
+	runtime.UnlockOSThread()
+	if ok && ok2 {
+		cpu, timed = after-before, true
+	}
+	if err != nil {
+		return nil, cpu, timed, err
 	}
 	inst.fns = map[string]goja.Callable{}
 	g := rt.GlobalObject()
@@ -422,7 +469,7 @@ func (p *programImpl) newInstance() (*instance, error) {
 	inst.metaVal = g.Get("__meta")
 	_ = g.Delete("__fns")
 	_ = g.Delete("__meta")
-	return inst, nil
+	return inst, cpu, timed, nil
 }
 
 // runBudget runs f with an Interrupt-based wall-clock budget.
