@@ -404,6 +404,11 @@ cli.App ── entry.Root ──┬─ core.KillSwitch          （经 Process �
 - ctx 由所有者创建、向下传递：根 ctx 只在组合根（`main.go`、`cli/`、`entry/`、`cmd/`、`scripts/`、测试支撑包）创建；Runtime 内取 `Env.Context()`；自带生命周期的组件（连接、会话、服务器）在自己的构造/Start 处派生根并在 allowlist 说明原因；必须在取消后完成的收尾用 `context.WithoutCancel`（关停钩子的 ctx 即 `State.ExitContext()`，保留值、脱离取消）。
 - 机械守卫是 `internal/archtest/xc7_test.go` 的 `TestXC7`（规则 `errorf`、`ctxbg`、`timenow`、`logfacade`，allowlist 见 §「横切约定」），无 ctx 的便捷包装一律删除。
 
+### 测试隔离（testguard）
+
+- 每个含测试的目录都要 `import _ "github.com/banbox/banbot/testguard"`（`testguard/hermetic_test.go:TestEveryTestDirIsHermetic` 强制）。测试进程启动时移除提供方凭据、代理与 `SSH_AUTH_SOCK`，把 `BanDataDir` 指向临时目录；对非回环地址的域名解析或默认 transport 拨号直接结束进程。
+- `BAN_TEST_LIVE=1` 整体关闭；`BAN_TEST_ALLOW_HOSTS=binance.com,binance.vision` 保留清理但放行这些域名（公共行情类测试，仍受各自开关控制）。自带 transport 直连公网 IP 的情况进程内看不到，需用只放行回环的沙箱运行。
+
 ### internal/archtest 守卫一览
 
 `go test ./internal/archtest/` 是本节全部守卫的入口（CI 的架构护栏步骤同时跑 `./scripts/`）。每个测试函数都在下表，新增测试须同时登记到这里。
