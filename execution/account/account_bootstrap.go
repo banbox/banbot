@@ -80,7 +80,7 @@ func (b *SharedAccountBorrow) bootstrapDeclared(caller context.Context, capital 
 				total = total.Add(amount)
 			}
 			if total.GreaterThan(cash) {
-				return startfail.Refuse(errors.New("execution: strategy capital exceeds actual settled cash"), "capital_exceeds_balance",
+				return startfail.Refuse(fmt.Errorf("%w: the strategies declare %s, settled cash %s", ErrCapitalExceedsBalance, total, cash), "capital_exceeds_balance",
 					map[string]any{"declared": total.String(), "settled_cash": cash.String()})
 			}
 			if declared.IsPositive() && declared.GreaterThan(cash) {

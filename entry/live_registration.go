@@ -130,7 +130,13 @@ func staticHubDeclaration(spec *config.Spec, d *tsExecutionDecl, registered HubA
 	declared.AccountCapital = dnum.NewFromFloat(d.Capital)
 	declared.Risk.MarginRate, declared.Risk.MaxAccountMargin, declared.Risk.MaxVirtualGross = e.MarginRate, e.MaxAccountMargin, e.MaxVirtualGross
 	// strategies: one per time-series policy of the account, the account capital split by capital_weight
-	declared.Capital = map[ledger.StrategyID]dnum.Dec{}
+	declared.Capital, declared.DefaultSplit = map[ledger.StrategyID]dnum.Dec{}, false
+	shares, defaulted, err := timeSeriesCapital(u, account, d.Capital)
+	if err != nil {
+		notes = append(notes, LiveNotCompared{Field: "capital", Reason: err.Error()})
+		shares = registered.Capital
+	}
+	declared.DefaultSplit = defaulted
 	declared.Risk.StrategyGrossLimits = map[ledger.StrategyID]dnum.Dec{}
 	var takeover ledger.StrategyID
 	for _, p := range u.Policies {
@@ -141,7 +147,7 @@ func staticHubDeclaration(spec *config.Spec, d *tsExecutionDecl, registered HubA
 		if id == "" {
 			id = p.ID()
 		}
-		declared.Capital[ledger.StrategyID(id)] = dnum.NewFromFloat(d.Capital * policyCapitalWeight(u, p, account))
+		declared.Capital[ledger.StrategyID(id)] = shares[ledger.StrategyID(id)]
 		declared.Risk.StrategyGrossLimits[ledger.StrategyID(id)] = e.StrategyGrossLimit
 		if u.TakeOverStrat != "" && (u.TakeOverStrat == p.ID() || u.TakeOverStrat == id) {
 			takeover = ledger.StrategyID(id)

@@ -66,6 +66,7 @@ type FactorTSLiveBinding struct {
 	Subscriptions []*series.DataSub
 	automatic     bool
 	capital       map[ledger.StrategyID]dnum.Dec
+	defaultSplit  bool // capital is the equal split of several strategies (timeSeriesCapital)
 }
 
 type FactorLiveBindingFactory func(context.Context, banexg.Venue, *config.Spec, runner.Config) (FactorLiveBinding, error)

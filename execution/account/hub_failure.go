@@ -21,10 +21,17 @@ func (f HubFailure) Unwrap() []error {
 	return []error{ErrHubOperationFailed, &errs.Error{Code: f.Code}}
 }
 
+// hubFailureCapital is the code of the Hub's refusal to open an account whose declared capital exceeds its cash
+// (ErrCapitalExceedsBalance), outside the banexg and core code ranges.
+const hubFailureCapital = 1 << 20
+
 // NewHubFailure is the failure of a Hub operation whose owner saw code; 0 is an unclassified failure.
 func NewHubFailure(code int) error {
 	if code == 0 {
 		return ErrHubOperationFailed
+	}
+	if code == hubFailureCapital {
+		return fmt.Errorf("%w (cause: %w)", ErrHubOperationFailed, ErrCapitalExceedsBalance)
 	}
 	return HubFailure{Code: code}
 }
@@ -32,6 +39,9 @@ func NewHubFailure(code int) error {
 // HubFailureCode is the class a Hub reports for err: the banexg code of a venue error, a network failure for the
 // other transient ones, 0 when the error has no class that means the same outside the Hub.
 func HubFailureCode(err error) int {
+	if errors.Is(err, ErrCapitalExceedsBalance) {
+		return hubFailureCapital
+	}
 	var typed *errs.Error
 	if errors.As(err, &typed) && typed != nil {
 		return typed.Code

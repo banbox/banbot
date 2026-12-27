@@ -47,11 +47,14 @@ type HubAccountConfig struct {
 	// AccountCapital is the capital the robot declares for the whole account (zero = none): the real settled cash
 	// must cover it when the account's capital is bootstrapped.
 	AccountCapital dnum.Dec `json:",omitempty"`
-	Risk           ledger.PortfolioRisk
-	Takeover       ledger.StrategyID
-	PaperCash      dnum.Dec
-	PaperFee       dnum.Dec
-	PaperSlippage  dnum.Dec
+	// DefaultSplit says that Capital is the equal split of several strategies without a capital_weight
+	// (timeSeriesCapital).
+	DefaultSplit  bool `json:",omitempty"`
+	Risk          ledger.PortfolioRisk
+	Takeover      ledger.StrategyID
+	PaperCash     dnum.Dec
+	PaperFee      dnum.Dec
+	PaperSlippage dnum.Dec
 	// PositionMode is the account's position-mode policy (accounts.<name>.position_mode: oneway, hedge or auto; ""
 	// = oneway). The Hub holds the venue session: it checks the exchange account against it before it registers
 	// the account, with the same preflight.EvaluatePositionMode as an embedded start.

@@ -157,10 +157,11 @@ func (s *explicitEntrySession) prepareMixedLiveBinding(snapshot *config.Spec, c 
 			return nil, err
 		}
 	}
-	if err := bindMixedStrategies(u, cfg, c, bridge, capital); err != nil {
+	defaulted, err := bindMixedStrategies(u, cfg, c, bridge, capital)
+	if err != nil {
 		return nil, err
 	}
-	binding.TS = &FactorTSLiveBinding{Bridge: bridge, automatic: true, capital: capital}
+	binding.TS = &FactorTSLiveBinding{Bridge: bridge, automatic: true, capital: capital, defaultSplit: defaulted}
 	return capital, nil
 }
 
@@ -177,6 +178,11 @@ func (s *explicitEntrySession) verifyCustomTS(u *config.Config, c runner.Config,
 	if binding.TS.Bridge == nil {
 		return nil, fmt.Errorf("mixed live: custom TS bridge is missing")
 	}
+	shares, defaulted, err := timeSeriesCapital(u, c.AccountID, mixedPolicyNAV(c))
+	if err != nil {
+		return nil, err
+	}
+	binding.TS.defaultSplit = defaulted
 	for _, policy := range u.Policies {
 		if policy.Engine != config.EngineTimeSeries || !mixedLivePolicyAccount(u, policy, c.AccountID) {
 			continue
@@ -195,7 +201,7 @@ func (s *explicitEntrySession) verifyCustomTS(u *config.Config, c runner.Config,
 		if !ok || bound.ID != ledger.StrategyID(id) || !found {
 			return nil, fmt.Errorf("mixed live: custom TS binding omits configured TS policy %s", id)
 		}
-		capital[bound.ID] = dnum.NewFromFloat(mixedPolicyNAV(c) * policyCapitalWeight(u, policy, c.AccountID))
+		capital[bound.ID] = shares[bound.ID]
 	}
 	return capital, nil
 }
@@ -246,22 +252,26 @@ func (s *explicitEntrySession) bindMixedPair(snapshot *config.Spec, c runner.Con
 }
 
 // bindMixedStrategies registers each TS policy of the account on the bridge and fills its capital.
-func bindMixedStrategies(u, cfg *config.Config, c runner.Config, bridge *biz.SharedOrderBridgeConfig, capital map[ledger.StrategyID]dnum.Dec) error {
+func bindMixedStrategies(u, cfg *config.Config, c runner.Config, bridge *biz.SharedOrderBridgeConfig, capital map[ledger.StrategyID]dnum.Dec) (bool, error) {
 	e := c.Execution
+	shares, defaulted, err := timeSeriesCapital(u, c.AccountID, mixedPolicyNAV(c))
+	if err != nil {
+		return false, err
+	}
 	for _, p := range u.Policies {
 		if p.Engine != config.EngineTimeSeries || !mixedLivePolicyAccount(u, p, c.AccountID) {
 			continue
 		}
 		if _, ok := strat.GetStrategyFactory(p.Name); !ok {
-			return fmt.Errorf("mixed live: TS strategy %s is not registered", p.Name)
+			return false, fmt.Errorf("mixed live: TS strategy %s is not registered", p.Name)
 		}
 		id := p.StrategyID
 		if id == "" {
 			id = p.ID()
 		}
-		amount := dnum.NewFromFloat(mixedPolicyNAV(c) * policyCapitalWeight(u, p, c.AccountID))
+		amount := shares[ledger.StrategyID(id)]
 		if !amount.IsPositive() {
-			return fmt.Errorf("mixed live: TS strategy %s requires positive capital", id)
+			return false, fmt.Errorf("mixed live: TS strategy %s requires positive capital", id)
 		}
 		stake := dnum.NewFromFloat(cfg.StakePct / 100)
 		if stake.IsZero() && cfg.StakeAmount > 0 {
@@ -272,7 +282,7 @@ func bindMixedStrategies(u, cfg *config.Config, c runner.Config, bridge *biz.Sha
 		bridge.Risk.StrategyGrossLimits[sid] = e.StrategyGrossLimit
 		capital[sid] = amount
 	}
-	return nil
+	return defaulted, nil
 }
 
 func loadMixedLiveJobs(rt *runtimepkg.Runtime, binding *FactorLiveBinding) error {

@@ -275,6 +275,9 @@ func (d *registrationDiff) strategies() {
 	for _, id := range d.plan.Declared {
 		capital, limit := d.dec.Capital[id], d.dec.Risk.StrategyGrossLimits[id]
 		oldCapital, known := d.reg.Capital[id]
+		if known && d.declaredWithWholeAccount(id) {
+			capital = oldCapital
+		}
 		oldLimit := d.reg.Risk.StrategyGrossLimits[id]
 		amend := account.StrategyAmendment{Strategy: id, Capital: capital, OldCapital: oldCapital, GrossLimit: limit, CapitalChange: -1}
 		if universeChanged {
@@ -322,6 +325,23 @@ func (d *registrationDiff) strategies() {
 			d.plan.strategies = append(d.plan.strategies, amend)
 		}
 	}
+}
+
+// declaredWithWholeAccount reports a strategy of an account registered before several strategies split its capital by
+// default, when each of them was declared with all of it: it keeps that while no capital_weight is configured and the
+// account capital is the same, so that an upgrade changes no running account. An account registered with one strategy
+// is split like any other when strategies join it.
+func (d *registrationDiff) declaredWithWholeAccount(id ledger.StrategyID) bool {
+	if !d.dec.DefaultSplit || len(d.reg.Capital) < 2 || !d.reg.AccountCapital.IsPositive() || !d.reg.AccountCapital.Equal(d.dec.AccountCapital) {
+		return false
+	}
+	for _, capital := range d.reg.Capital {
+		if !capital.Equal(d.reg.AccountCapital) {
+			return false
+		}
+	}
+	_, registered := d.reg.Capital[id]
+	return registered
 }
 
 func (d *registrationDiff) instrumentIDs() []string {

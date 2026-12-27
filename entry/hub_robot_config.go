@@ -216,6 +216,7 @@ func collectHubUnits(request *HubAccountConfig, configs []runner.Config, key led
 		request.Markets[resolved.Symbol.Symbol] = HubInstrumentMarket{Profile: resolved.Market.Profile, DataVenue: resolved.Market.DataVenueID(), DataType: marketTypeOf(resolved.Market), Override: marketRuleOverride(resolved.Market, resolved.Symbol, binding.venue.positionLayer(resolved.Symbol)).String()}
 	}
 	if binding.TS != nil {
+		request.DefaultSplit = binding.TS.defaultSplit
 		for id, capital := range binding.TS.capital {
 			request.Capital[id] = capital
 			request.Risk.StrategyGrossLimits[id] = binding.TS.Bridge.Risk.StrategyGrossLimits[id]

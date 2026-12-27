@@ -72,7 +72,7 @@ accounts:
 
 `wallet_amounts[结算币种]` 是**分配给这个账户上机器人的额度**，不是账户余额，也不从交易所读取。它决定：
 
-- 策略本金 = 资本 × `capital_weight`（只有一个策略时为全部资本）；`stake_amount` / `stake_pct` 的单笔金额相对策略本金（`StakeNAVFraction`），盈亏百分比以它为基数。
+- 策略本金 = 资本 × `capital_weight`（只有一个策略且未设置时为全部资本）。同账户有多个时序策略时资本在它们之间划分：设置了 `capital_weight` 的策略取其份额，未设置的平分剩余部分（都未设置则平分全部资本），合计超过 1 时拒绝启动；多策略时省略 `engine` 的 `capital_weight` 同样生效。已按“每个策略都是全部资本”登记过的多策略账户，在未设置权重且账户资本不变时保持原本金；`stake_amount` / `stake_pct` 的单笔金额相对策略本金（`StakeNAVFraction`），盈亏百分比以它为基数。
 - 风控上限的默认值：`max_account_margin` = 资本，`max_virtual_gross` = `strategy_gross_limit` = 资本 × 杠杆；账户保证金的上限是 `min(max_account_margin, 账户权益)`。
 - `dry_run`：模拟账户的现金就是这个金额，不涉及交易所余额。
 
@@ -82,7 +82,7 @@ accounts:
 
 | 情况 | 结果 |
 |---|---|
-| 余额少于资本（账本首次建立） | 启动被拒：`execution: declared account capital exceeds actual settled cash: declared <资本>, settled cash <余额>: fund the account or lower wallet_amounts`（命令行错误码 `low_funds`，`detail` 为 `capital_exceeds_balance`；`tool check-account` 事先以 `capital_exceeds_balance` 问题报告同一情况）（策略本金之和超出余额时为 `execution: strategy capital exceeds actual settled cash`）。不会按余额缩小下单量，也不会“照声明下单、被交易所拒绝” |
+| 余额少于资本（账本首次建立） | 启动被拒：`execution: declared account capital exceeds actual settled cash: declared <资本>, settled cash <余额>: fund the account or lower wallet_amounts`（命令行错误码 `low_funds`，`detail` 为 `capital_exceeds_balance`；`tool check-account` 事先以 `capital_exceeds_balance` 问题报告同一情况）（策略本金之和超出余额时，同一错误后接 `the strategies declare <合计>, settled cash <余额>`）。不会按余额缩小下单量，也不会“照声明下单、被交易所拒绝” |
 | 余额少于资本的 1/3 | 每次启动的账户检查与 `tool check-account` 报 `Balance below 1/3 of wallet_amounts`（只比较该账户自己的结算币种和资本） |
 | 余额大于资本 | 接受：这是大账户的子额度。多出的现金保持未分配，下单量只由策略本金决定，保证金不会超过 `max_account_margin`；同一交易所账户上别的程序用掉的部分机器人不知道，同一物理账户只应有一个写入者，多个机器人共用一个账户请用 Hub |
 | 运行中余额因亏损低于资本 | 照常运行；保证金受 `min(max_account_margin, 账户权益)` 约束，账本与交易所现金不符时冻结 |
