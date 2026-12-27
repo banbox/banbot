@@ -240,15 +240,14 @@ func (t *pendingTick) refreshBook() error {
 // prepare commits the combined plan of the requests (with extra records of a retry) in one transaction. Exits the
 // placement lease holds are planned as unchanged positions; their definitions stay pending.
 func (t *pendingTick) prepare(requests []ledger.InstrumentRebalance, records []store.StrategyCheckpoint) (PreparedRebalance, error) {
-	t.s.holdExits = true
-	defer func() { t.s.holdExits = false }()
 	t.held = nil
+	hold := context.WithValue(t.ctx, holdExitsKey{}, true)
 	for {
 		applied := requests
 		if len(t.held) > 0 || len(t.frozen) > 0 {
 			applied = holdRequests(t.snapshot, requests, t.held, t.frozen)
 		}
-		prepared, err := t.prepareOnce(applied, records)
+		prepared, err := t.prepareOnce(hold, applied, records)
 		var held *heldExitsError
 		var small *ledger.VenueMinimumError
 		if errors.As(err, &small) {
@@ -265,8 +264,7 @@ func (t *pendingTick) prepare(requests []ledger.InstrumentRebalance, records []s
 		}
 		if !t.hold(held.lots) {
 			// an exit this tick has no definition for (a carried target): prepare it, the send refuses it
-			t.s.holdExits = false
-			return t.prepareOnce(applied, records)
+			return t.prepareOnce(t.ctx, applied, records)
 		}
 		t.markHeld()
 		if err := t.refreshBook(); err != nil {
@@ -275,7 +273,7 @@ func (t *pendingTick) prepare(requests []ledger.InstrumentRebalance, records []s
 	}
 }
 
-func (t *pendingTick) prepareOnce(requests []ledger.InstrumentRebalance, records []store.StrategyCheckpoint) (PreparedRebalance, error) {
+func (t *pendingTick) prepareOnce(ctx context.Context, requests []ledger.InstrumentRebalance, records []store.StrategyCheckpoint) (PreparedRebalance, error) {
 	if len(records) > 0 {
 		if err := t.refreshBook(); err != nil {
 			return PreparedRebalance{}, err
@@ -288,9 +286,9 @@ func (t *pendingTick) prepareOnce(requests []ledger.InstrumentRebalance, records
 	updates := StrategyUpdates(t.defs, requests, planID, t.now, t.expires)
 	checkpoints := append(append([]store.StrategyCheckpoint(nil), t.checkpoints...), records...)
 	if t.commandPlanID == "" {
-		return t.s.PrepareTickStrategies(updates, t.ctx, checkpoints)
+		return t.s.PrepareTickStrategies(updates, ctx, checkpoints)
 	}
-	return t.s.PrepareStrategiesWithCheckpoints(updates, t.ctx, checkpoints)
+	return t.s.PrepareStrategiesWithCheckpoints(updates, ctx, checkpoints)
 }
 
 // commit prepares and sends the plan. A self-cross refusal rolled preparation back atomically; the opposite

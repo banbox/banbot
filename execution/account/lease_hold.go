@@ -64,9 +64,13 @@ func (e *OwnerExecutor) lapsed(strategy ledger.StrategyID) bool {
 	return g != nil && g.Check().State != botlease.Valid
 }
 
+// holdExitsKey marks the context of a pending tick's preparation: it is rolled back when the lease would refuse an
+// order carrying strategy exits. It travels with the call, so that the report worker's executor never reads it.
+type holdExitsKey struct{}
+
 // checkHeldExits reports the exit quantities of the prepared orders that the lease would refuse to send.
 func (e *OwnerExecutor) checkHeldExits(ctx context.Context, orderIDs []string) error {
-	if !e.holdExits {
+	if e.Context == nil || e.Context.Value(holdExitsKey{}) == nil {
 		return nil
 	}
 	held := map[LotRef]heldQty{}
