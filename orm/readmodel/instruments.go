@@ -197,7 +197,7 @@ type InstrumentQuery struct {
 	Assets  []string
 	Kinds   []string
 	Market  *MarketFilter
-	Keyword string // case-insensitive substring of symbol, base, product, raw alias id or a display name (any language or source)
+	Keyword string // substring of symbol, base, product, raw alias id or a display name (any language or source), ignoring case and "/", ":", "-"
 	// Rank orders the matches by relevance instead of by sid (see rankInstruments), for searches a person reads.
 	// A ranked cursor belongs to ranked searches only.
 	Rank   bool
@@ -268,7 +268,7 @@ func (r *Reader) SearchInstruments(ctx context.Context, q InstrumentQuery) (*Ins
 	if err != nil {
 		return nil, err
 	}
-	keyword := strings.ToLower(strings.TrimSpace(q.Keyword))
+	keyword := searchKey(q.Keyword)
 	var raw map[int32][]string
 	var names map[int32][]catalog.InstrumentName
 	if keyword != "" {
@@ -408,12 +408,12 @@ func matchInstrument(ins *orm.Instrument, q InstrumentQuery, keyword string, lis
 		return true
 	}
 	for _, text := range append([]string{ins.Symbol, ins.Base, ins.Product}, raw[ins.ID]...) {
-		if strings.Contains(strings.ToLower(text), keyword) {
+		if strings.Contains(searchKey(text), keyword) {
 			return true
 		}
 	}
 	for _, n := range names[ins.ID] {
-		if strings.Contains(strings.ToLower(n.Name), keyword) {
+		if strings.Contains(searchKey(n.Name), keyword) {
 			return true
 		}
 	}

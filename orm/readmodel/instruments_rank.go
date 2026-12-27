@@ -29,8 +29,20 @@ func parseRankCursor(cursor string) (int, error) {
 var quoteOrder = []string{"USDT", "USDC", "USD", "CNY", "HKD", "FDUSD", "BTC", "ETH"}
 
 type rankKey struct {
-	match, state, dated, quote, inverse, breadth, length int
+	match, state, dated, quote, inverse, repeat, breadth, length int
 }
+
+// searchKey is a search text as it is compared: lower case without the separators of a symbol, so that "btcusdt",
+// "BTC-USDT" and "btc/usdt" are one query. A text of separators only stays as it is.
+func searchKey(text string) string {
+	lower := strings.ToLower(strings.TrimSpace(text))
+	if key := symbolSeparators.Replace(lower); key != "" {
+		return key
+	}
+	return lower
+}
+
+var symbolSeparators = strings.NewReplacer("/", "", ":", "", "-", "")
 
 // rankInstruments sorts matches by relevance:
 //
@@ -38,6 +50,7 @@ type rankKey struct {
 //  2. tradable before suspended (any non-empty status) before delisted or expired;
 //  3. spot and perpetual before dated contracts;
 //  4. major quote currencies first (quoteOrder), then linear before inverse;
+//     the same symbol and kind listed on further venues follows the others (so a spot pair and its perpetual both lead);
 //  5. the base more of the queried instruments share first (a stand-in for liquidity: the catalog stores no volume);
 //  6. shorter symbol, symbol, sid.
 //
@@ -61,7 +74,7 @@ func rankInstruments(matches, all []*orm.Instrument, keyword string, raw map[int
 				texts = append(texts, n.Name)
 			}
 			for _, text := range texts {
-				text = strings.ToLower(text)
+				text = searchKey(text)
 				if text == keyword {
 					k.match = 0
 					break
@@ -71,7 +84,7 @@ func rankInstruments(matches, all []*orm.Instrument, keyword string, raw map[int
 				}
 			}
 			// "BTC/USDT" is the whole pair of its perpetual "BTC/USDT:USDT", not of the dated "…-261225"
-			if pair, _, _ := strings.Cut(strings.ToLower(ins.Symbol), ":"); pair == keyword && ins.Expiry == 0 {
+			if pair, _, _ := strings.Cut(ins.Symbol, ":"); searchKey(pair) == keyword && ins.Expiry == 0 {
 				k.match = 0
 			}
 		}
@@ -92,7 +105,7 @@ func rankInstruments(matches, all []*orm.Instrument, keyword string, raw map[int
 		}
 		keys[ins.ID] = k
 	}
-	slices.SortFunc(matches, func(a, b *orm.Instrument) int {
+	order := func(a, b *orm.Instrument) int {
 		x, y := keys[a.ID], keys[b.ID]
 		return cmp.Or(
 			cmp.Compare(x.match, y.match),
@@ -100,10 +113,21 @@ func rankInstruments(matches, all []*orm.Instrument, keyword string, raw map[int
 			cmp.Compare(x.dated, y.dated),
 			cmp.Compare(x.quote, y.quote),
 			cmp.Compare(x.inverse, y.inverse),
+			cmp.Compare(x.repeat, y.repeat),
 			cmp.Compare(y.breadth, x.breadth),
 			cmp.Compare(x.length, y.length),
 			cmp.Compare(a.Symbol, b.Symbol),
 			cmp.Compare(a.ID, b.ID),
 		)
-	})
+	}
+	slices.SortFunc(matches, order)
+	seen := map[[2]string]int{}
+	for _, ins := range matches {
+		listing := [2]string{ins.Symbol, ins.Kind}
+		k := keys[ins.ID]
+		k.repeat = seen[listing]
+		keys[ins.ID] = k
+		seen[listing]++
+	}
+	slices.SortFunc(matches, order)
 }

@@ -59,6 +59,33 @@ func TestRankInstruments(t *testing.T) {
 	}
 }
 
+// A pair typed without separators finds it, and the perpetual of the main pair is not pushed out by the same spot
+// pair listed on several venues.
+func TestSearchKeywordAndVenueRepeats(t *testing.T) {
+	ins := func(id int32, scope, symbol, kind string) *orm.Instrument {
+		return &orm.Instrument{ID: id, Scope: scope, Symbol: symbol, Base: "BTC", Quote: "USDT", Kind: kind}
+	}
+	var rows []*orm.Instrument
+	for i, scope := range []string{"a", "b", "c", "d", "e"} {
+		rows = append(rows, ins(int32(i+1), scope, "BTC/USDT", "spot"), ins(int32(i+11), scope, "BTC/USDT:USDT", "linear"))
+	}
+	for _, typed := range []string{"btcusdt", "BTC-USDT", "btc/usdt", " Btc:Usdt "} {
+		if !matchInstrument(rows[0], InstrumentQuery{}, searchKey(typed), nil, nil, nil, nil) {
+			t.Errorf("%q finds nothing", typed)
+		}
+	}
+	for _, typed := range []string{"btc", "btcusdt"} {
+		got := slices.Clone(rows)
+		rankInstruments(got, rows, searchKey(typed), nil, nil, time.UnixMilli(1))
+		if got[0].Kind != "spot" || got[1].Kind != "linear" || got[0].Scope != got[1].Scope {
+			t.Errorf("%q: top two %s %s %s %s", typed, got[0].Scope, got[0].Symbol, got[1].Scope, got[1].Symbol)
+		}
+	}
+	if searchKey("/") != "/" {
+		t.Error("a keyword of separators only must not match everything")
+	}
+}
+
 func TestRankCursor(t *testing.T) {
 	if n, err := parseRankCursor("r1.20"); err != nil || n != 20 {
 		t.Fatal(n, err)
