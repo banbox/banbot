@@ -45,6 +45,7 @@ type explicitEntrySession struct {
 	// root is the process owner the session belongs to; a session built without one gets a Root of its own
 	// (sessionRoot).
 	root        *Root
+	rootOnce    sync.Once
 	process     *runtime.Process
 	runSpec     *config.Spec
 	ctx         context.Context
@@ -90,11 +91,14 @@ type explicitEntrySession struct {
 	profileStop    func()
 }
 
-// sessionRoot is the session's Root, created on first use for a session assembled without one.
+// sessionRoot is the session's Root, created on first use for a session assembled without one. The robots of one
+// session start concurrently and must share it: it holds their kill switch and script host.
 func (s *explicitEntrySession) sessionRoot() *Root {
-	if s.root == nil {
-		s.root = NewRoot()
-	}
+	s.rootOnce.Do(func() {
+		if s.root == nil {
+			s.root = NewRoot()
+		}
+	})
 	return s.root
 }
 

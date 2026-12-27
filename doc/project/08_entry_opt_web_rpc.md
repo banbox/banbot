@@ -359,7 +359,7 @@ banbot tool compare-backtests /path/to/left-run /path/to/right-run
 
 | 名称 | 位置 | 要点 |
 | --- | --- | --- |
-| `explicitEntrySession` | `entry/runtime_entry.go` | 一次 CLI 执行的会话（`process` 是 `Root.NewProcess` 创建的 `runtime.Process`；会话关闭时先 `Process.Close`，再关存储与场所会话）：`process`、`runSpec`、`markets`（按配置指纹缓存的场所会话集）、`live`（实盘/dry_run 装配经 `ensureVenues` 建立的全部市场会话；各账户经 `accountVenue` 取自己 broker 的会话，见 `account_venue.go`）、`storage`、日志、profile。所有配置型命令的装配入口。 |
+| `explicitEntrySession` | `entry/runtime_entry.go` | 一次 CLI 执行的会话（`process` 是 `Root.NewProcess` 创建的 `runtime.Process`；会话关闭时先 `Process.Close`，再关存储与场所会话）：`process`、`runSpec`、`markets`（按配置指纹缓存的场所会话集）、`live`（实盘/dry_run 装配经 `ensureVenues` 建立的全部市场会话；各账户经 `accountVenue` 取自己 broker 的会话，见 `account_venue.go`）、`storage`、日志、profile。所有配置型命令的装配入口。；同一会话的多个账户并发启动，`Root`（kill switch、脚本宿主）经 `sessionRoot` 只建一次（`rootOnce`） |
 | `FactorLiveBinding` | `entry/engine_factor_live.go` | 账户绑定：`Account`、`Transport`、`Symbols`、`AccountInstruments`、`TS`（时序桥 `FactorTSLiveBinding`：`Bridge`/`Jobs`/`Subscriptions`）、`Absence`、`Record`、`VerifyFunding`、`Sources`、`BootstrapCapital`、`Close`。`FactorLiveBindingFactory`按名称注册于 `factorLiveBindings`（`RegisterFactorLiveBinding` 注册）。 |
 | `FactorSinkFactory` | `entry/factor.go` | 自定义因子输出 sink 的工厂，`runFactorReplayCommand` 使用。 |
 | `HubAccountConfig` | `entry/hub_account.go` | Hub 内账户的声明配置，由 `hub.HubAccountRegistration` 解码。 |
