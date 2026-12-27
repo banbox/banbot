@@ -116,15 +116,17 @@ func TestBanexgExternalRecoveryRejectsKnownClientAndHonorsCancellation(t *testin
 	if events, err := adapter.RecoverExternal(context.Background(), report); err == nil || len(events) != 0 {
 		t.Fatal("locally owned client was adopted", events, err)
 	}
+	// the caller gives up while the venue query is in flight
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
 	called := false
 	transport.invoke = func(ctx context.Context, _ func() error) error {
 		called = true
+		cancel()
 		<-ctx.Done()
 		return ctx.Err()
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Millisecond)
-	defer cancel()
-	if events, err := adapter.RecoverExternal(ctx, externalHint()); !errors.Is(err, context.DeadlineExceeded) || len(events) != 0 || !called {
+	if events, err := adapter.RecoverExternal(ctx, externalHint()); !errors.Is(err, context.Canceled) || len(events) != 0 || !called {
 		t.Fatal("external query escaped cancellation", events, err, called)
 	}
 }
