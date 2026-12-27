@@ -6,8 +6,10 @@ import (
 	"net/http"
 	"os"
 	"os/exec"
+	"runtime"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/banbox/banbot/testguard"
 )
@@ -73,6 +75,48 @@ func TestLoopbackAndReservedNames(t *testing.T) {
 		t.Fatal(err)
 	}
 	resp.Body.Close()
+}
+
+func TestDataDirIsFreshAndRemoved(t *testing.T) {
+	if os.Getenv(testguard.LiveEnv) == "1" {
+		t.Skip("live run")
+	}
+	for _, inherited := range []string{"/nonsense/ban-data", ""} {
+		cmd := exec.Command(os.Args[0], "-test.run=TestHelperDataDir$", "-test.v")
+		cmd.Env = []string{"TESTGUARD_HELPER=1", "BanDataDir=" + inherited, "BanStratDir=/nonsense/strats",
+			"TMPDIR=" + t.TempDir()}
+		out, err := cmd.CombinedOutput()
+		_, rest, ok := strings.Cut(string(out), "datadir=")
+		if err != nil || !ok {
+			t.Fatalf("err=%v out=%s", err, out)
+		}
+		dir, _, _ := strings.Cut(rest, ";")
+		if !strings.HasPrefix(dir, strings.TrimPrefix(cmd.Env[3], "TMPDIR=")) || !strings.Contains(rest, "strat=;") {
+			t.Fatalf("inherited %q: %s", inherited, out)
+		}
+		if runtime.GOOS == "windows" {
+			continue
+		}
+		for deadline := time.Now().Add(30 * time.Second); ; time.Sleep(100 * time.Millisecond) {
+			if _, err := os.Stat(dir); os.IsNotExist(err) {
+				break
+			}
+			if time.Now().After(deadline) {
+				t.Fatalf("%s was not removed", dir)
+			}
+		}
+	}
+}
+
+func TestHelperDataDir(t *testing.T) {
+	if os.Getenv("TESTGUARD_HELPER") != "1" {
+		t.Skip("helper")
+	}
+	dir := os.Getenv("BanDataDir")
+	if st, err := os.Stat(dir); err != nil || !st.IsDir() {
+		t.Fatalf("data dir %q: %v", dir, err)
+	}
+	t.Logf("datadir=%s;strat=%s;", dir, os.Getenv("BanStratDir"))
 }
 
 // The crash cannot be recovered from, so it is observed from a child process.

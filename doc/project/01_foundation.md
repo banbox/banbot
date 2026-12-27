@@ -406,7 +406,7 @@ cli.App ── entry.Root ──┬─ core.KillSwitch          （经 Process �
 
 ### 测试隔离（testguard）
 
-- 每个含测试的目录都要 `import _ "github.com/banbox/banbot/testguard"`（`testguard/hermetic_test.go:TestEveryTestDirIsHermetic` 强制）。测试进程启动时移除提供方凭据、代理与 `SSH_AUTH_SOCK`，把 `BanDataDir` 指向临时目录；对非回环地址的域名解析或默认 transport 拨号直接结束进程。
+- 每个含测试的目录都要 `import _ "github.com/banbox/banbot/testguard"`（`testguard/hermetic_test.go:TestEveryTestDirIsHermetic` 强制）。测试进程启动时移除提供方凭据、代理与 `SSH_AUTH_SOCK`，丢弃 `BanStratDir`，把 `BanDataDir` 设为该测试进程专用的新建空临时目录（进程结束后删除），不读取继承值；对非回环地址的域名解析或默认 transport 拨号直接结束进程。
 - `BAN_TEST_LIVE=1` 整体关闭；`BAN_TEST_ALLOW_HOSTS=binance.com,binance.vision` 保留清理但放行这些域名（公共行情类测试，仍受各自开关控制）。自带 transport 直连公网 IP 的情况进程内看不到，需用只放行回环的沙箱运行。
 
 ### internal/archtest 守卫一览

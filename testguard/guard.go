@@ -3,8 +3,9 @@
 //	import _ "github.com/banbox/banbot/testguard"
 //
 // At process start of a test binary it
-//   - removes provider credentials, proxies and the operator's data directory from the environment, so neither the
-//     tests nor the processes they start can use them;
+//   - removes provider credentials and proxies from the environment, and replaces BanDataDir with a fresh empty
+//     directory (removed when the binary ends) and drops BanStratDir, so neither the tests nor the processes they
+//     start can use the operator's;
 //   - ends the binary on a name lookup of, or an HTTP dial to, anything but loopback, so the test that tried
 //     fails even when it ignores the error. Names that cannot exist (.invalid, .test, .example, single labels) and
 //     private or documentation addresses only get an error.
@@ -27,9 +28,10 @@ import (
 	"net"
 	"net/http"
 	"os"
-	"path/filepath"
+	"os/exec"
 	"regexp"
 	"runtime"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -76,10 +78,26 @@ func scrubEnv() {
 			_ = os.Unsetenv(name)
 		}
 	}
-	// the operator's data directory holds real exchange and database credentials in its config files
-	if os.Getenv("BanDataDir") != "" && os.Getenv("BANBOT_TEST_INTEGRATION") != "1" {
-		_ = os.Setenv("BanDataDir", filepath.Join(os.TempDir(), "ban-test-datadir"))
-		_ = os.Unsetenv("BanStratDir")
+	// The operator's directories hold real exchange and database credentials in their config files. Neither value is
+	// read: whatever the shell has, every test binary gets an empty data directory of its own and no strategy one.
+	_ = os.Unsetenv("BanStratDir")
+	_ = os.Unsetenv("BanDataDir")
+	if dir, err := os.MkdirTemp("", "ban-test-datadir-"); err == nil {
+		_ = os.Setenv("BanDataDir", dir)
+		removeAtExit(dir)
+	}
+}
+
+// removeAtExit deletes dir once this process is gone. Go has no exit hook and a test binary may end through os.Exit
+// or a crash, so a small detached shell watches for that. Where there is no shell the directory stays in the
+// temporary directory.
+func removeAtExit(dir string) {
+	cmd := exec.Command("/bin/sh", "-c", `while kill -0 "$1" 2>/dev/null; do sleep 1; done; exec rm -rf -- "$2"`,
+		"testguard-cleanup", strconv.Itoa(os.Getpid()), dir)
+	cmd.Env = []string{"PATH=/usr/bin:/bin"}
+	cmd.Dir = os.TempDir() // it must not keep a test's directory busy
+	if cmd.Start() == nil {
+		_ = cmd.Process.Release()
 	}
 }
 
