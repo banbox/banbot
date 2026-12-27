@@ -5,7 +5,7 @@
 // At process start of a test binary it
 //   - removes provider credentials, proxies and the operator's data directory from the environment, so neither the
 //     tests nor the processes they start can use them;
-//   - crashes the binary on a name lookup of, or an HTTP dial to, anything but loopback, so the test that tried
+//   - ends the binary on a name lookup of, or an HTTP dial to, anything but loopback, so the test that tried
 //     fails even when it ignores the error. Names that cannot exist (.invalid, .test, .example, single labels) and
 //     private or documentation addresses only get an error.
 //
@@ -23,12 +23,13 @@ package testguard
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net"
 	"net/http"
 	"os"
 	"path/filepath"
 	"regexp"
-	"runtime/debug"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -97,10 +98,10 @@ type verdict int
 const (
 	pass    verdict = iota // loopback or allow-listed
 	nowhere                // cannot leave this machine or cannot exist: an ordinary error
-	outward                // a real remote: crash
+	outward                // a real remote: end the binary
 )
 
-var errBlocked = errors.New("testguard: offline test may not leave loopback")
+func blocked() error { return errors.New("testguard: offline test may not leave loopback") }
 
 func judge(host string, allow []string) verdict {
 	host = strings.ToLower(strings.TrimSuffix(host, "."))
@@ -163,7 +164,7 @@ func guardNetwork(allow []string) {
 				case outward:
 					refuse("dial " + addr)
 				case nowhere:
-					return nil, errBlocked
+					return nil, blocked()
 				}
 			}
 			return dialer.DialContext(ctx, network, addr)
@@ -171,12 +172,12 @@ func guardNetwork(allow []string) {
 	}
 }
 
-// refuse panics on a new goroutine so that no recover can swallow it.
+// refuse ends the test binary. It exits instead of panicking so that no recover can swallow it.
 func refuse(what string) {
-	debug.SetTraceback("all")
-	stack := string(debug.Stack())
-	go panic("testguard: offline test tried to leave loopback: " + what + "\n" + stack)
-	select {}
+	stacks := make([]byte, 1<<20)
+	stacks = stacks[:runtime.Stack(stacks, true)]
+	fmt.Fprintf(os.Stderr, "testguard: offline test tried to leave loopback: %s\n%s\n", what, stacks)
+	os.Exit(2)
 }
 
 // dnsConn stands in for the connection to the DNS server. It is not a PacketConn, so the resolver writes one
@@ -194,7 +195,7 @@ func (c *dnsConn) Write(b []byte) (int, error) {
 		case outward:
 			refuse("DNS lookup of " + name)
 		case nowhere:
-			return 0, errBlocked
+			return 0, blocked()
 		}
 		up, err := (&net.Dialer{}).DialContext(c.ctx, "tcp", c.server)
 		if err != nil {
@@ -243,7 +244,7 @@ func queryName(b []byte) string {
 
 func (c *dnsConn) Read(b []byte) (int, error) {
 	if c.up == nil {
-		return 0, errBlocked
+		return 0, blocked()
 	}
 	return c.up.Read(b)
 }
