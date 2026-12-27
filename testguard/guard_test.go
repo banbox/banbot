@@ -1,0 +1,95 @@
+package testguard_test
+
+import (
+	"context"
+	"net"
+	"net/http"
+	"os"
+	"os/exec"
+	"strings"
+	"testing"
+
+	"github.com/banbox/banbot/testguard"
+)
+
+func TestProviderEnvNames(t *testing.T) {
+	for _, name := range []string{"PERPLEXITY_API_KEY", "BBX_LLM_URL", "BBX_CLAUDE_KEY", "ALI_AYJ_ID", "BNB_AYJ_SECRET",
+		"EXA_API_KEY", "X_KEY", "OPENAI_API_KEY", "SMTP_HOST", "GH_TOKEN", "SSH_AUTH_SOCK", "https_proxy",
+		"BANSITE_PAYMENT_API_KEY", "BANBOT_PLAIN_TOKEN"} {
+		if !testguard.IsProviderEnv(name) {
+			t.Errorf("%s is kept", name)
+		}
+	}
+	for _, name := range []string{"PATH", "HOME", "GOCACHE", "PGPASSWORD", "BANSITE_TEST_DATABASE_URL",
+		"BANBOT_TEST_PG_URL", "BB_E2E_PG", "MONKEY"} {
+		if testguard.IsProviderEnv(name) {
+			t.Errorf("%s is removed", name)
+		}
+	}
+}
+
+func TestEnvironmentIsScrubbed(t *testing.T) {
+	if os.Getenv(testguard.LiveEnv) == "1" {
+		t.Skip("live run")
+	}
+	cmd := exec.Command(os.Args[0], "-test.run=TestHelperPrintEnv", "-test.v")
+	cmd.Env = []string{"PERPLEXITY_API_KEY=fake", "https_proxy=http://127.0.0.1:1", "TESTGUARD_HELPER=1", "HOME=" + t.TempDir()}
+	out, err := cmd.CombinedOutput()
+	if err != nil || !strings.Contains(string(out), "kept=[]") {
+		t.Fatalf("err=%v out=%s", err, out)
+	}
+}
+
+func TestHelperPrintEnv(t *testing.T) {
+	if os.Getenv("TESTGUARD_HELPER") != "1" {
+		t.Skip("helper")
+	}
+	var kept []string
+	for _, n := range []string{"PERPLEXITY_API_KEY", "https_proxy"} {
+		if os.Getenv(n) != "" {
+			kept = append(kept, n)
+		}
+	}
+	t.Logf("kept=%v", kept)
+}
+
+func TestLoopbackAndReservedNames(t *testing.T) {
+	if _, err := net.DefaultResolver.LookupHost(context.Background(), "nothing.invalid"); err == nil {
+		t.Fatal("a reserved name resolved")
+	}
+	for _, url := range []string{"http://10.255.255.1/", "http://203.0.113.5/", "http://nohost/"} {
+		if _, err := http.Get(url); err == nil {
+			t.Fatalf("%s was reachable", url)
+		}
+	}
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Close()
+	go http.Serve(l, http.NotFoundHandler())
+	resp, err := http.Get("http://" + l.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+}
+
+// The crash cannot be recovered from, so it is observed from a child process.
+func TestLeavingLoopbackCrashes(t *testing.T) {
+	if os.Getenv(testguard.LiveEnv) == "1" {
+		t.Skip("live run")
+	}
+	if url := os.Getenv("TESTGUARD_DIAL"); url != "" {
+		_, _ = http.Get(url)
+		return
+	}
+	for _, url := range []string{"https://api.perplexity.ai/v1/decisions", "https://1.1.1.1/"} {
+		cmd := exec.Command(os.Args[0], "-test.run=TestLeavingLoopbackCrashes$")
+		cmd.Env = append(os.Environ(), "TESTGUARD_DIAL="+url, testguard.AllowEnv+"=")
+		out, err := cmd.CombinedOutput()
+		if err == nil || !strings.Contains(string(out), "offline test tried to leave loopback") {
+			t.Fatalf("%s: err=%v out=%.400s", url, err, out)
+		}
+	}
+}
