@@ -21,7 +21,7 @@ import (
 // back-test path in biz/scenario_examples_*_test.go; this file covers the registration and the parts that need no
 // trader (parameters, pushed data, derived series).
 func TestExamplesAreRegisteredInTheExamplesGroup(t *testing.T) {
-	for _, name := range []string{"ma_cross", "quality_stock", "multi_tf", "session_breakout", "rank_pick", "ws_flow", "derived_spread"} {
+	for _, name := range []string{"ma_cross", "quality_stock", "multi_tf", "session_breakout", "rank_pick", "ws_flow", "derived_spread", "ai_entry"} {
 		factory, ok := strat.GetStrategyFactory("examples:" + name)
 		if !ok {
 			t.Fatalf("examples:%s is not registered", name)
