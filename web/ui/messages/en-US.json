@@ -4007,5 +4007,7 @@
 	"advice_propose_code_entries_paused": "Entries paused",
 	"advice_propose_code_input_too_large": "Question too large",
 	"advice_propose_code_abandoned": "Cancelled",
+	"advice_propose_code_no_time": "Too little time left",
+	"advice_propose_breaker_questions_failing": "Proposal questions keep failing",
 	"advice_propose_score": "Closed orders {samples}, of them won {wins}, mean profit rate {rate}"
 }

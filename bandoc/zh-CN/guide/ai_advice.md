@@ -229,10 +229,11 @@ return &strat.TradeStrat{
 - `EnterProposal` 下一张当前收盘价的限价单，只挂一根 bar。规模为策略通常的开仓金额 × `SizeRate` × 模型比例，不会超过一笔普通开仓。价格已走到止损不再合规时拒绝（`stale_price`）。
 - 只需要平仓规则时照常用策略自己的止盈和平仓；`ProposalTakeProfit` 可附加止盈价。
 - 配置了姿态来源时，姿态同样约束提议开仓；只用提议时可设 `posture.source: off`。
+- AI 提议的开仓**不会**再交给逐单复核（`review`）。
 
 ### 在模拟盘中试用 {#propose_paper}
 
-内置示例 `examples:ai_entry` 已按上面的方式编写：空仓时提问（止损距离 0.5%～3%，规模最多为普通开仓的一半），拿到回答后挂一根 bar 的限价单，持有 `hold`（默认 12）根 bar 后平仓。在[模拟盘配置](#paper)上改两处即可：把 `run_policy` 的策略换成 `{name: 'examples:ai_entry', engine: time_series, run_timeframes: [15m]}`，并把 `ai_advice` 换成下面这段（`review.budget` 是每日上限）：
+内置示例 `examples:ai_entry` 已按上面的方式编写：空仓时提问（止损距离 0.5%～3%，规模最多为普通开仓的一半），拿到回答后挂一根 bar 的限价单，持有 `hold`（默认 12）根 bar 后平仓。在[模拟盘配置](#paper)上改两处即可：把 `run_policy` 的策略换成 `{name: 'examples:ai_entry', engine: time_series, run_timeframes: [15m]}`，并把 `ai_advice` 换成下面这段（`propose.budget` 是每日上限）：
 
 ```yaml
 ai_advice:
@@ -243,17 +244,16 @@ ai_advice:
     enabled: true
     model: advisor                 # 省略沿用 ai_advice.model
     deadline: 20s                  # 5s～60s，且不超过下一次收盘
-    calls_per_run: 200             # 本次运行最多提问次数，0 不限
+    calls_per_run: 200             # 本次运行最多向模型提问次数，0 不限
     # usd_per_run: 1               # 本次运行费用上限，需配置 price_in / price_out
-  review:
-    budget:                        # 每日上限，提议与逐单复核合用
-      calls_per_day: 150
-      tokens_per_day: 400000
+    budget:                        # 提议自己的每日上限（默认值）
+      calls_per_day: 100
+      tokens_per_day: 200000
 ```
 
 模型能影响的只有**方向、比例（至多策略给定规模）和止损价**；品种、杠杆、订单类型、有效期、平仓规则都不受它影响。提问只包含价格比例、成交量相对值、策略的 `Facts` 与账户比例；`share_account_data: true` 才发送金额。仅 `ai_advice` 覆盖的策略、且仅默认账户可以提问（其他账户返回 `not_covered`）。
 
-提问从不阻塞 K 线处理：答案最迟在下一根 bar 使用。没有按时回答、调用失败、回答不合规、预算用尽或队列已满都只是**不开仓**；连续 5 次失败后暂停提问（10 分钟起倍增，最长 2 小时）。
+提问从不阻塞 K 线处理：答案最迟在下一根 bar 使用。没有按时回答、调用失败、回答不合规、预算用尽或队列已满都只是**不开仓**。提议有自己的每日预算 `propose.budget`，不占用复核的额度。轮到某个问题时剩余时间已不够一次调用，就不发给模型（`no_time`），所以同一根 bar 上提问的任务多于模型来得及回答时，排在后面的任务得不到回答。连续 5 根 bar 的提问都失败（该 bar 没有任何回答）后暂停提问（10 分钟起倍增，最长 2 小时）。`usd_per_run` 按每个问题的最大可能费用预留，因此可能在略低于上限处就停止提问。
 
 看板 **AI 决策** 页的“AI 提议开仓”块和 `/advice/status` 的 `propose` 给出提问、回答、失败、开仓订单数与按原因的未开仓数。常见原因代码：
 
@@ -264,6 +264,7 @@ ai_advice:
 | `error`、`invalid`、`refused` | 调用失败、回答违反规则、模型拒答 |
 | `over_budget` | 每日或本次运行的上限用尽 |
 | `queue_full`、`breaker` | 排队已满、连续失败后暂停 |
+| `no_time` | 轮到时剩余时间不够一次调用，没有发给模型 |
 | `posture_priority` | 姿态提问或供应商限流优先 |
 | `bar_expired`、`stale_bar` | K 线或回答来得太晚 |
 | `stale_price`、`price_rescaled` | 价格已走出回答允许的范围、价格复权 |

@@ -4007,5 +4007,7 @@
 	"advice_propose_code_entries_paused": "开仓已暂停",
 	"advice_propose_code_input_too_large": "提问过大",
 	"advice_propose_code_abandoned": "已取消",
+	"advice_propose_code_no_time": "剩余时间不足",
+	"advice_propose_breaker_questions_failing": "提议提问持续失败",
 	"advice_propose_score": "已平仓 {samples} 笔，其中盈利 {wins} 笔，平均收益率 {rate}"
 }

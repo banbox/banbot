@@ -5,10 +5,9 @@
 	import { fmtTime } from '$lib/dateutil';
 	import { displayTimezone } from '$lib/stores/timezone';
 	import { Notice, Panel } from '$lib/ui';
-	import Text from './Text.svelte';
 	import Failure from './Failure.svelte';
 	import type { AdviceStatus } from './logic';
-	import { proposalLabel, usd } from './labels';
+	import { proposalBreakerLabel, proposalLabel, usd } from './labels';
 
 	let { status }: { status: AdviceStatus } = $props();
 	const propose = $derived(status.propose);
@@ -23,7 +22,7 @@
 			{/if}
 			{#if propose.breaker}
 				<Notice tone="warn" title={m.advice_breaker()}>
-					<Text text={propose.breaker} />
+					<div>{proposalBreakerLabel(propose.breaker)}</div>
 					<div>{m.advice_until({ time: fmtTime(propose.breaker_until_ms, $displayTimezone) })}</div>
 				</Notice>
 			{/if}

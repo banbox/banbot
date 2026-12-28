@@ -27,13 +27,17 @@ type BudgetClass string
 
 const (
 	BudgetPosture BudgetClass = "posture"
-	BudgetReview  BudgetClass = "review" // the reviews of single orders, and proposals
+	BudgetReview  BudgetClass = "review"  // the reviews of single orders
+	BudgetPropose BudgetClass = "propose" // the proposals of entries
 )
 
 // Class is the budget a kind of decision is paid from.
 func (k Kind) Class() BudgetClass {
-	if k == KindEntry || k == KindExit || k == KindPropose {
+	switch k {
+	case KindEntry, KindExit:
 		return BudgetReview
+	case KindPropose:
+		return BudgetPropose
 	}
 	return BudgetPosture
 }
@@ -177,6 +181,8 @@ type Record struct {
 	SourceRef string  `json:"source_ref"` // origin of a pushed posture
 	// Charge is what the record counts against the daily budget.
 	Charge Usage `json:"charge"`
+	// Sent is true in the record Ask returns when the model was called. It is not stored.
+	Sent bool `json:"-"`
 }
 
 // Usage is the consumption counted against a Budget. Calls of unknown usage count with their reservation.

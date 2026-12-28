@@ -255,6 +255,7 @@ func (e *Engine) ask(ctx context.Context, pt Point, p Prompt, s Snapshot, b Boun
 		rec.AnsweredMS = e.nowMS()
 		return e.finish(ctx, rec, deadlineMS)
 	}
+	rec.Sent = true
 	reply, status, err := e.call(ctx, p.System, user, schema, wait)
 	var code string
 	usageErr := e.account(&rec, reply)
@@ -406,7 +407,7 @@ func (e *Engine) prepare(rec *Record, p Prompt, s Snapshot, b Bounds) (string, j
 	msg := userMessage{Bounds: b, Data: frozen.JSON}
 	d := &msg.Decision
 	d.Kind, d.Instrument, d.TimeFrame, d.Side, d.Tag = rec.Kind, rec.Instrument, rec.TimeFrame, rec.Side, rec.Tag
-	if rec.Kind.Class() == BudgetReview { // a tag is free text of a strategy; it stays in the record
+	if rec.Kind.Class() != BudgetPosture { // a tag is free text of a strategy; it stays in the record
 		d.Tag = ""
 	}
 	data, err := canonical(msg)
@@ -415,6 +416,16 @@ func (e *Engine) prepare(rec *Record, p Prompt, s Snapshot, b Bounds) (string, j
 	}
 	rec.InputJSON = string(data)
 	return rec.InputJSON, schema, nil
+}
+
+// Estimate is the most a call for this point is expected to use, what Ask reserves before it calls.
+func (e *Engine) Estimate(pt Point, p Prompt, s Snapshot, b Bounds) (Usage, error) {
+	rec := Record{Point: pt}
+	user, schema, err := e.prepare(&rec, p, s, b)
+	if err != nil {
+		return Usage{}, err
+	}
+	return e.reservation(p.System, user, schema), nil
 }
 
 // Decline records a decision that code made without asking the model, for the point Ask would have been called

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"path/filepath"
 	"sync"
 	"sync/atomic"
@@ -153,7 +154,13 @@ func (r *rig) records(n int) []advice.Record {
 		if recs, err = r.store.List(context.Background(), advice.Query{Kind: advice.KindPropose}); err != nil {
 			r.t.Fatal(err)
 		}
-		return len(recs) >= n
+		done := 0
+		for _, rec := range recs {
+			if rec.Status != advice.StatusPending {
+				done++
+			}
+		}
+		return done >= n
 	})
 	return recs
 }
@@ -211,16 +218,12 @@ func TestProposerBreaker(t *testing.T) {
 }
 
 func TestProposerCaps(t *testing.T) {
-	cost := 1.0
 	for _, tc := range []struct {
 		name   string
 		change func(*aientry.Options, *advice.Options)
 		free   int
 	}{
 		{"calls per run", func(o *aientry.Options, _ *advice.Options) { o.CallsPerRun = 2 }, 2},
-		{"cost per run", func(o *aientry.Options, eo *advice.Options) {
-			o.USDPerRun, eo.PriceInUSD, eo.PriceOutUSD = cost, 1e6, 1e6 // one call costs 15 USD
-		}, 1},
 		{"calls per day", func(_ *aientry.Options, eo *advice.Options) { eo.Budget.CallsPerDay = 2 }, 2},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -234,6 +237,152 @@ func TestProposerCaps(t *testing.T) {
 				t.Fatalf("%+v after %d calls", answer, r.model.calls)
 			}
 		})
+	}
+}
+
+// A run never spends past usd_per_run: each question holds its largest possible cost while it is queued or asked.
+func TestProposerRunCostCap(t *testing.T) {
+	const price = 1e6 // USD per million tokens: a call of the fake costs 15
+	priced := func(cap float64) *rig {
+		return newRig(t, func(o *aientry.Options, eo *advice.Options) {
+			o.USDPerRun, eo.PriceInUSD, eo.PriceOutUSD = cap, price, price
+		})
+	}
+	r := priced(0.000001)
+	for i := range 20 {
+		q := r.question()
+		q.Instrument = "linear@" + string(rune('A'+i))
+		r.AskProposal(q)
+	}
+	r.close()
+	if s := r.Status(); r.model.calls != 0 || s.RunUSD != 0 || s.Asked != 0 || s.RunCalls != 0 || s.Refused[aientry.CodeRunBudget] != 20 {
+		t.Fatalf("%d calls, %+v", r.model.calls, s)
+	}
+
+	probe := priced(0)
+	pt, snap, bounds := aientry.Request(probe.question(), false)
+	engine, err := advice.NewEngine(context.Background(), advice.Options{Backend: probe.model, Store: probe.store, Mode: advice.ModePaper,
+		PostureTTL: time.Hour, Budget: advice.Budget{CallsPerDay: 1, TokensPerDay: 1}, PriceInUSD: price, PriceOutUSD: price})
+	if err != nil {
+		t.Fatal(err)
+	}
+	prompt, _ := advice.PromptFor(advice.KindPropose)
+	most, err := engine.Estimate(pt, prompt, snap, bounds)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r = priced(most.USD + 10) // room for one call at its largest, not for another after it
+	if answer := r.take(r.answered()); answer.Reason != "" {
+		t.Fatalf("%+v", answer)
+	}
+	if answer := r.take(r.answered()); answer.Reason != aientry.CodeRunBudget || r.model.calls != 1 || r.Status().RunUSD > most.USD+10 {
+		t.Fatalf("%+v after %d calls, %+v", answer, r.model.calls, r.Status())
+	}
+}
+
+// A question declined before the model is called does not count against calls_per_run.
+func TestProposerDeclinedIsNoCall(t *testing.T) {
+	var busy atomic.Bool
+	busy.Store(true)
+	r := newRig(t, func(o *aientry.Options, _ *advice.Options) {
+		o.CallsPerRun = 1
+		o.Ready = func(context.Context, int64) string {
+			if busy.Load() {
+				return aientry.CodePosturePriority
+			}
+			return ""
+		}
+	})
+	for range 3 {
+		if answer := r.take(r.answered()); answer.Reason != aientry.CodePosturePriority {
+			t.Fatalf("%+v", answer)
+		}
+	}
+	busy.Store(false)
+	if answer := r.take(r.answered()); answer.Reason != "" || r.model.calls != 1 {
+		t.Fatalf("%+v after %d calls, %+v", answer, r.model.calls, r.Status())
+	}
+	if s := r.Status(); s.Asked != 1 || s.RunCalls != 1 {
+		t.Fatalf("%+v", s)
+	}
+}
+
+// Many jobs ask on one bar of a model that is healthy but slow: what cannot be answered in time is declined
+// unsent, and the breaker stays closed.
+func TestProposerSlowModelOnBusyBars(t *testing.T) {
+	r := newRig(t, func(o *aientry.Options, eo *advice.Options) {
+		o.Clock = func() int64 { return time.Now().UnixMilli() }
+		eo.Clock = time.Now
+		o.Deadline = time.Second
+	})
+	r.model.reply = func(ctx context.Context) (string, error) {
+		select {
+		case <-time.After(350 * time.Millisecond):
+			return longSays, nil
+		case <-ctx.Done():
+			return "", ctx.Err()
+		}
+	}
+	const jobs, bars = 30, 6 // more bars than failures that open the breaker
+	for bar := range bars {
+		at := time.Now().UnixMilli()
+		for i := range jobs {
+			q := r.question()
+			q.BarMS = at
+			q.Instrument = fmt.Sprintf("linear@%d", i)
+			r.AskProposal(q)
+		}
+		var seen map[advice.Status]int
+		for start := time.Now(); ; time.Sleep(10 * time.Millisecond) {
+			done := 0
+			seen = map[advice.Status]int{}
+			for _, rec := range r.records(0) {
+				if rec.BarEndMS == at {
+					seen[rec.Status]++
+					if rec.Status != advice.StatusPending {
+						done++
+					}
+				}
+			}
+			if done == jobs {
+				break
+			}
+			if time.Since(start) > 10*time.Second {
+				t.Fatalf("bar %d not done: %v %+v", bar, seen, r.Status())
+			}
+		}
+		time.Sleep(20 * time.Millisecond)
+		s := r.Status()
+		if s.Breaker != "" || s.Refused[aientry.CodeBreaker] != 0 || s.Answered < int64(4*(bar+1)) {
+			t.Fatalf("bar %d: %+v", bar, s)
+		}
+	}
+	r.model.mu.Lock()
+	calls := int64(r.model.calls)
+	r.model.mu.Unlock()
+	if s := r.Status(); s.Asked != calls || s.Asked != int64(s.RunCalls) || s.Asked != s.Answered+s.Failed || s.Refused[aientry.CodeNoTime] == 0 {
+		t.Fatalf("%d model calls, %+v", calls, s)
+	}
+}
+
+// Failures of one bar count once: a burst does not open the breaker, five bars do.
+func TestProposerBreakerCountsBars(t *testing.T) {
+	r := newRig(t, nil)
+	r.model.reply = say("", errors.New("boom"))
+	q := r.question()
+	for i := range 12 {
+		q.Instrument = fmt.Sprintf("linear@%d", i)
+		r.AskProposal(q)
+	}
+	r.wait("answers", func() bool { return r.Status().Failed == 12 })
+	if s := r.Status(); s.Breaker != "" {
+		t.Fatalf("%+v", s)
+	}
+	for range 4 {
+		r.take(r.answered())
+	}
+	if s := r.Status(); s.Breaker != aientry.BreakerFailing {
+		t.Fatalf("%+v", s)
 	}
 }
 

@@ -229,10 +229,11 @@ return &strat.TradeStrat{
 - `EnterProposal` places a limit order at the current close that lasts one bar. Its size is the strategy's normal stake × `SizeRate` × the model's ratio, never more than a normal entry. It refuses with `stale_price` when the price has moved so that the stop no longer fits.
 - Exits stay the strategy's own; `ProposalTakeProfit` adds a take-profit price.
 - With a posture source configured the posture also gates proposed entries; for proposals alone set `posture.source: off`.
+- AI-proposed entries are **not** sent to the order review (`review`).
 
 ### Try it on Paper {#propose_paper}
 
-The built-in example `examples:ai_entry` is written as above: it asks while it holds nothing (stop 0.5% to 3% away, at most half of a normal entry), places a limit order that lasts one bar, and closes after `hold` bars (default 12). Change two places of the [paper configuration](#paper): make the `run_policy` entry `{name: 'examples:ai_entry', engine: time_series, run_timeframes: [15m]}`, and replace `ai_advice` with the following (`review.budget` holds the daily limits):
+The built-in example `examples:ai_entry` is written as above: it asks while it holds nothing (stop 0.5% to 3% away, at most half of a normal entry), places a limit order that lasts one bar, and closes after `hold` bars (default 12). Change two places of the [paper configuration](#paper): make the `run_policy` entry `{name: 'examples:ai_entry', engine: time_series, run_timeframes: [15m]}`, and replace `ai_advice` with the following (`propose.budget` holds the daily limits):
 
 ```yaml
 ai_advice:
@@ -243,17 +244,16 @@ ai_advice:
     enabled: true
     model: advisor                 # ai_advice.model when omitted
     deadline: 20s                  # 5s to 60s, never past the next close
-    calls_per_run: 200             # most questions of this run, 0 = no limit
+    calls_per_run: 200             # most questions this run asks the model, 0 = no limit
     # usd_per_run: 1               # cost cap of this run, needs price_in / price_out
-  review:
-    budget:                        # daily limits, shared by proposals and order reviews
-      calls_per_day: 150
-      tokens_per_day: 400000
+    budget:                        # daily limits of proposals alone (the defaults)
+      calls_per_day: 100
+      tokens_per_day: 200000
 ```
 
 All the model can influence is **the direction, the ratio (at most the size the strategy set) and the stop price**; instrument, leverage, order type, validity and exits are out of its reach. A question holds price ratios, relative volume, the strategy's `Facts` and account ratios; amounts are sent only with `share_account_data: true`. Only strategies `ai_advice` covers, on the default account only, may ask (other accounts get `not_covered`).
 
-Asking never holds up a bar: the answer is used with the next bar at the latest. No answer in time, a failed call, an answer against the rules, a used-up budget or a full queue just mean **no entry**; after 5 failures in a row asking pauses (10 minutes, doubling up to 2 hours).
+Asking never holds up a bar: the answer is used with the next bar at the latest. No answer in time, a failed call, an answer against the rules, a used-up budget or a full queue just mean **no entry**. Proposals have their own daily budget, `propose.budget`, and take nothing from the reviews. A question whose turn comes with too little time left for a call is not sent to the model (`no_time`), so when more jobs ask on one bar than the model can answer in time, the later ones get no answer. After questions failed on 5 bars in a row, a bar with any answer not counting, asking pauses (10 minutes, doubling up to 2 hours). `usd_per_run` holds each question at its largest possible cost, so a run may stop asking a little below the cap.
 
 The **AI-proposed entries** block of the **AI decisions** page and `propose` of `/advice/status` count questions, answers, failures, entry orders and the proposals without an entry by reason. Common reason codes:
 
@@ -264,6 +264,7 @@ The **AI-proposed entries** block of the **AI decisions** page and `propose` of 
 | `error`, `invalid`, `refused` | the call failed, the answer broke a rule, the model refused |
 | `over_budget` | the daily or per-run limit is used up |
 | `queue_full`, `breaker` | too many questions waiting, paused after failures |
+| `no_time` | too little time was left when its turn came; not sent to the model |
 | `posture_priority` | posture questions or a provider rate limit come first |
 | `bar_expired`, `stale_bar` | the bar or the answer came too late |
 | `stale_price`, `price_rescaled` | the price left what the answer allows, prices were adjusted |

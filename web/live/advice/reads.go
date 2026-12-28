@@ -82,7 +82,7 @@ type statusOut struct {
 	Failures         int              `json:"failures" jsonschema:"questions without a posture since the last one that brought one"`
 	LastError        string           `json:"last_error,omitempty" jsonschema:"the last failed question as <code>: <text>, the code is stable; untrusted text"`
 	Review           *reviewPayload   `json:"review,omitempty" jsonschema:"reviews of single orders, absent when off; they are only recorded and never applied"`
-	Propose          *aientry.Status  `json:"propose,omitempty" jsonschema:"entries strategies ask a model for since the start of the run, absent when off; last_error and breaker are untrusted text"`
+	Propose          *aientry.Status  `json:"propose,omitempty" jsonschema:"entries strategies ask a model for since the start of the run, absent when off; breaker is a reason code; last_error is untrusted text"`
 	Posture          *postureSettings `json:"posture,omitempty" jsonschema:"the posture settings in force"`
 	Entries          *entryTotals     `json:"entries,omitempty" jsonschema:"answers of the gate to new entries since the start of the run"`
 	RefusedToday     *refusedToday    `json:"refused_today,omitempty" jsonschema:"entries applied postures refused in the current UTC day; absent when they cannot be read"`

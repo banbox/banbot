@@ -92,9 +92,13 @@ const proposals = {
 	price_rescaled: m.advice_propose_code_price_rescaled,
 	entries_paused: m.advice_propose_code_entries_paused,
 	input_too_large: m.advice_propose_code_input_too_large,
-	abandoned: m.advice_propose_code_abandoned
+	abandoned: m.advice_propose_code_abandoned,
+	no_time: m.advice_propose_code_no_time
 };
 export const proposalLabel = (v: string) => pick(proposals, v);
+
+const proposalBreakers = { questions_failing: m.advice_propose_breaker_questions_failing };
+export const proposalBreakerLabel = (v: string) => pick(proposalBreakers, v);
 
 const triggers = { cadence: m.ux14_trigger_cadence, adverse: m.ux14_trigger_adverse };
 export const triggerLabel = (v: string) => pick(triggers, v);

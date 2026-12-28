@@ -70,7 +70,7 @@ func TestAdviceProposeChecks(t *testing.T) {
 		{"model without key", "no api_key", propose(func(c *Config) { c.AIAdvice.Propose.Model = "nokey" })},
 		{"usd budget without prices", "price_in", propose(func(c *Config) {
 			usd := 1.0
-			c.AIAdvice.Propose.Model, c.AIAdvice.Review.Budget.USDPerDay = "local", &usd
+			c.AIAdvice.Propose.Model, c.AIAdvice.Propose.Budget.USDPerDay = "local", &usd
 		})},
 		{"no name", "needs a name", propose(func(c *Config) { c.Name = "" })},
 		{"deadline too long", "propose.deadline", func(c *Config) { c.AIAdvice.Propose.Deadline = "2m" }},

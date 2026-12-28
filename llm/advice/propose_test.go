@@ -134,7 +134,7 @@ func TestDeclineIsReplayable(t *testing.T) {
 	if calls != 0 || rec.Status != StatusAbandoned || ReasonCode(rec) != "queue_full" || rec.Charge != (Usage{}) || rec.InputJSON == "" {
 		t.Fatalf("%d calls, %+v", calls, rec)
 	}
-	if u, err := s.ClassUsage(context.Background(), BudgetReview, "", dayStartMS(c.Now().UnixMilli())); err != nil || u.Calls != 0 || u.Tokens != 0 {
+	if u, err := s.ClassUsage(context.Background(), BudgetPropose, "", dayStartMS(c.Now().UnixMilli())); err != nil || u.Calls != 0 || u.Tokens != 0 {
 		t.Fatal(u, err)
 	}
 	rp, err := LoadReplay(strings.NewReader(export(t, s)))

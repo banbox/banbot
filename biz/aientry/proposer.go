@@ -29,6 +29,8 @@ const (
 	proposeRestMin  = 10 * time.Minute
 	proposeRestMax  = 2 * time.Hour
 	storeWait       = 2 * time.Second
+	// minCallTime is the least time a call is started with, at most a quarter of Deadline.
+	minCallTime = time.Second
 )
 
 // Codes of a question that was recorded without asking, besides those of strat.
@@ -37,6 +39,8 @@ const (
 	CodeBreaker         = "breaker"
 	CodeRunBudget       = "over_budget"
 	CodePosturePriority = "posture_priority"
+	CodeNoTime          = "no_time" // too little of the deadline was left when a worker was free
+	BreakerFailing      = "questions_failing"
 	codeShutdown        = "shutdown"
 	codeUndelivered     = "undelivered"
 )
@@ -66,7 +70,7 @@ type Options struct {
 // Status counts what a Proposer did since the start of the run.
 type Status struct {
 	Shadow         bool             `json:"shadow"` // nothing is entered
-	Asked          int64            `json:"asked"`  // questions sent to the model
+	Asked          int64            `json:"asked"`  // model calls sent
 	Answered       int64            `json:"answered"`
 	None           int64            `json:"none"` // answers that allow no entry
 	Failed         int64            `json:"failed"`
@@ -75,7 +79,7 @@ type Status struct {
 	LastRefusal    string           `json:"last_refusal"`
 	LastRefusalMS  int64            `json:"last_refusal_ms"`
 	LastError      string           `json:"last_error"` // of the last failed question, untrusted
-	Breaker        string           `json:"breaker"`
+	Breaker        string           `json:"breaker"`    // reason code, "" when closed
 	BreakerUntilMS int64            `json:"breaker_until_ms"`
 	CallsPerRun    int              `json:"calls_per_run"`
 	USDPerRun      float64          `json:"usd_per_run"`
@@ -89,6 +93,7 @@ type proposal struct {
 	snap     advice.Snapshot
 	bounds   advice.Bounds
 	deadline int64
+	usd      float64 // held against USDPerRun until the question is settled
 	ctx      context.Context
 	cancel   context.CancelFunc
 
@@ -118,6 +123,10 @@ type Proposer struct {
 	status  Status
 	fails   int
 	rest    time.Duration
+	heldUSD float64       // of the questions queued or being answered
+	fastest time.Duration // shortest answer of the run, 0 before the first
+	okBar   int64         // last bar with an answer, its failures do not count
+	failBar int64         // last bar whose failure was counted
 }
 
 var _ engine.ProposalPort = (*Proposer)(nil)
@@ -186,6 +195,13 @@ func (p *Proposer) AskProposal(q engine.ProposalQuestion) (string, string) {
 		deadline = min(deadline, q.BarMS+tfMS-1000) // never past the next close
 	}
 	item := &proposal{pt: pt, snap: snap, bounds: bounds, deadline: deadline}
+	if p.o.USDPerRun > 0 {
+		est, err := p.o.Engine.Estimate(pt, p.o.Prompt, snap, bounds)
+		if err != nil {
+			return "", strat.ProposalError
+		}
+		item.usd = est.USD
+	}
 	item.ctx, item.cancel = context.WithCancel(p.ctx)
 
 	p.mu.Lock()
@@ -196,12 +212,13 @@ func (p *Proposer) AskProposal(q engine.ProposalQuestion) (string, string) {
 	switch {
 	case now < p.status.BreakerUntilMS && p.status.BreakerUntilMS-now <= proposeRestMax.Milliseconds():
 		code = CodeBreaker
-	case p.o.CallsPerRun > 0 && p.status.RunCalls >= p.o.CallsPerRun || p.o.USDPerRun > 0 && p.status.RunUSD >= p.o.USDPerRun:
+	case p.o.CallsPerRun > 0 && p.status.RunCalls >= p.o.CallsPerRun || p.o.USDPerRun > 0 && p.status.RunUSD+p.heldUSD+item.usd > p.o.USDPerRun:
 		code, status = CodeRunBudget, advice.StatusOverBudget
 	default:
 		select {
 		case p.work <- item:
 			p.status.RunCalls++
+			p.heldUSD += item.usd
 		default:
 			code = CodeQueueFull
 		}
@@ -384,24 +401,20 @@ func (p *Proposer) ask(item *proposal) {
 	defer func() {
 		if cause := recover(); cause != nil {
 			_ = goroutine.Panicked("runtime.advice propose", cause)
-			p.settle(item, rec, strat.ProposalAnswer{Reason: strat.ProposalError}, false)
+			p.settle(item, rec, strat.ProposalAnswer{Reason: strat.ProposalError})
 		}
 	}()
 	wait, cancel := context.WithTimeout(item.ctx, time.Duration(max(item.deadline-p.o.Clock(), 0))*time.Millisecond)
 	defer cancel()
-	p.mu.Lock()
-	late := item.late
-	p.mu.Unlock()
-	code, status := "", advice.StatusAbandoned
-	switch {
-	case late:
-		code, status = strat.ProposalTimeout, advice.StatusTimeout
-	case p.o.Ready != nil:
-		code = p.o.Ready(wait, item.deadline)
+	code, status := p.unaskable(item)
+	if code == "" && p.o.Ready != nil {
+		if code = p.o.Ready(wait, item.deadline); code == "" {
+			code, status = p.unaskable(item) // the wait may have used the time up
+		}
 	}
 	if code != "" {
 		rec = p.o.Engine.Decline(p.ctx, item.pt, p.o.Prompt, item.snap, item.bounds, time.UnixMilli(item.deadline), status, code)
-		p.settle(item, rec, strat.ProposalAnswer{Reason: code, RecordID: rec.ID}, false)
+		p.settle(item, rec, strat.ProposalAnswer{Reason: code, RecordID: rec.ID})
 		return
 	}
 	call := func(ctx context.Context) {
@@ -412,20 +425,43 @@ func (p *Proposer) ask(item *proposal) {
 	} else {
 		call(item.ctx)
 	}
-	p.settle(item, rec, Answer(rec, item.bounds), true)
+	p.settle(item, rec, Answer(rec, item.bounds))
 	if p.o.Answered != nil {
 		p.o.Answered(rec)
 	}
 }
 
-// settle hands the answer of a question to its ticket and counts it.
-func (p *Proposer) settle(item *proposal, rec advice.Record, answer strat.ProposalAnswer, asked bool) {
+// unaskable tells why a queued question must not be sent any more, "" when it may.
+func (p *Proposer) unaskable(item *proposal) (string, advice.Status) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	need := max(min(minCallTime, p.o.Deadline/4), p.fastest)
+	switch {
+	case item.late || time.Duration(item.deadline-p.o.Clock())*time.Millisecond < need:
+		return CodeNoTime, advice.StatusAbandoned
+	case p.o.USDPerRun > 0 && p.status.RunUSD+item.usd > p.o.USDPerRun:
+		return CodeRunBudget, advice.StatusOverBudget
+	}
+	return "", advice.StatusAbandoned
+}
+
+// settle hands the answer of a question to its ticket and counts it. Only a call that was sent counts as asked.
+func (p *Proposer) settle(item *proposal, rec advice.Record, answer strat.ProposalAnswer) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	item.done, item.record, item.answer = true, rec, answer
-	if asked {
+	p.heldUSD = max(p.heldUSD-item.usd, 0)
+	if rec.Sent {
 		p.status.Asked++
 		p.status.RunUSD += rec.Charge.USD
+	} else {
+		p.status.RunCalls--
+	}
+	if rec.Status == advice.StatusOK {
+		if took := time.Duration(rec.LatencyMS) * time.Millisecond; p.fastest == 0 || took < p.fastest {
+			p.fastest = took
+		}
+		p.okBar, p.fails, p.rest = item.pt.BarEndMS, 0, 0
 	}
 	if item.late {
 		if rec.Status == advice.StatusOK {
@@ -434,15 +470,17 @@ func (p *Proposer) settle(item *proposal, rec advice.Record, answer strat.Propos
 		return // counted when it was missed
 	}
 	switch {
-	case !asked:
-		p.refuse(answer.Reason)
 	case rec.Status == advice.StatusOK:
 		p.status.Answered++
-		p.fails, p.rest = 0, 0
 		if answer.Reason != "" {
 			p.status.None++
 			p.refuse(answer.Reason)
 		}
+	case !rec.Sent:
+		if rec.Status == advice.StatusError {
+			p.status.LastError = rec.Error
+		}
+		p.refuse(answer.Reason)
 	default:
 		p.status.Failed++
 		p.status.LastError = rec.Error
@@ -451,18 +489,22 @@ func (p *Proposer) settle(item *proposal, rec advice.Record, answer strat.Propos
 	}
 }
 
-// trip opens the breaker after failures in a row; what the budget or the owner stopped is none. p.mu is held.
+// trip opens the breaker after failures in a row. Only calls that were sent are counted, one per bar, and a bar
+// with an answer has none: a model that is slow for a busy bar is not a broken one. p.mu is held.
 func (p *Proposer) trip(rec advice.Record) {
-	switch rec.Status {
-	case advice.StatusOverBudget, advice.StatusAbandoned:
+	switch {
+	case rec.Status == advice.StatusOverBudget || rec.Status == advice.StatusAbandoned:
+		return
+	case rec.BarEndMS == p.okBar || rec.BarEndMS == p.failBar:
 		return
 	}
+	p.failBar = rec.BarEndMS
 	if p.fails++; p.fails < proposeFailures {
 		return
 	}
 	p.fails = 0
 	p.rest = min(max(2*p.rest, proposeRestMin), proposeRestMax)
-	p.status.Breaker, p.status.BreakerUntilMS = "proposal questions keep failing", p.o.Clock()+p.rest.Milliseconds()
+	p.status.Breaker, p.status.BreakerUntilMS = BreakerFailing, p.o.Clock()+p.rest.Milliseconds()
 	log.Warn("ai_advice.propose: questions keep failing, not asking for a while", zap.Duration("rest", p.rest), zap.String("last", rec.Error))
 }
 

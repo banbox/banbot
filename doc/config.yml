@@ -465,8 +465,12 @@ llm_models:  # 浏览器助手使用的模型，按键排序选用首个；仅�
 #     enabled: false
 #     model: ""  # 提议用的 llm_models 条目，空则沿用 model
 #     deadline: 20s  # 等待提议的最长时间，5s 到 60s，不超过该 K 线的下一次收盘
-#     calls_per_run: 0  # 一次模拟盘运行最多提问次数，0 表示只受 review.budget 的每日上限约束（提议与复核合用）
+#     calls_per_run: 0  # 一次模拟盘运行最多向模型提问的次数，0 表示只受 propose.budget 约束
 #     usd_per_run: 0  # 一次运行的美元费用上限，0 不限；需要模型条目的 price_in 与 price_out
+#     budget:  # 提议自己的每个 UTC 日上限，不占用复核与姿态的预算
+#       calls_per_day: 100
+#       tokens_per_day: 200000
+#       usd_per_day: 2  # 默认 2（模型条目无 price_in 与 price_out 时不设）；0 为不限
 #   budget:  # 每个 UTC 日的上限，共用数据目录的账户合计
 #     calls_per_day: 200
 #     tokens_per_day: 300000

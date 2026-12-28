@@ -24,7 +24,7 @@ const proposeSchemaName = "entry_proposal"
 const proposeWait = 20 * time.Millisecond
 
 // newAdviceProposer builds the proposer of a supervisor whose store is open. Its goroutines are those of the
-// supervisor and end with it. It asks the model of ai_advice.propose, under the daily budget of the reviews.
+// supervisor and end with it. It asks the model of ai_advice.propose, under the daily budget of propose.budget.
 func newAdviceProposer(s *adviceSupervisor, rt *Runtime, cfg *config.Config, backend advice.Backend) (*aientry.Proposer, error) {
 	if rt.Core.IsReal() || core.RealEnv(cfg.Env) {
 		return nil, errors.New("never used on a real or testnet account")
@@ -50,7 +50,7 @@ func newAdviceProposer(s *adviceSupervisor, rt *Runtime, cfg *config.Config, bac
 	if !known {
 		return nil, errors.New("the entry proposal prompt is missing")
 	}
-	limits, usd := a.Review.Limits(), 0.0
+	limits, usd := a.Propose.Limits(), 0.0
 	priced := model.PriceIn != nil && model.PriceOut != nil
 	if priced {
 		usd = limits.USD

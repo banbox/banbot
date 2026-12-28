@@ -44,7 +44,11 @@ const (
 	defaultReviewCalls  = 150
 	defaultReviewTokens = 400_000
 	// defaultReviewUSD is what the default tokens cost at most at 2.5 / 10 USD per million input / output tokens.
-	defaultReviewUSD      = 4.0
+	defaultReviewUSD = 4.0
+	// proposals have their own budget, so that they cannot use up what order reviews need
+	defaultProposeCalls   = 100
+	defaultProposeTokens  = 200_000
+	defaultProposeUSD     = 2.0
 	defaultReviewDeadline = 20 * time.Second // also of entry proposals
 	minReviewDeadline     = 5 * time.Second
 	maxReviewDeadline     = time.Minute
@@ -52,7 +56,7 @@ const (
 	maxReviewExitsEvery   = 24 * time.Hour
 )
 
-// ReviewLimits are the daily limits of reviews with their defaults; USD 0 is no limit.
+// ReviewLimits are the daily limits of reviews or of proposals with their defaults; USD 0 is no limit.
 type ReviewLimits struct {
 	CallsPerDay  int
 	TokensPerDay int64
@@ -91,7 +95,7 @@ type AIAdviceReview struct {
 	ExitsEvery string               `yaml:"exits_every,omitempty" mapstructure:"exits_every" doc:"Interval of asking about each open position, 15m to 24h, e.g. 4h; empty asks about none. A position that moves half way to its stop is asked about once more." doc_zh:"逐个询问持仓的间隔，15m 到 24h，如 4h；为空则不询问。浮亏达到止损距离一半的持仓会额外询问一次"`
 	Model      string               `yaml:"model,omitempty" mapstructure:"model" doc:"llm_models entry that answers reviews; empty uses ai_advice.model. A separate entry with a key of its own keeps reviews out of the rate limit and quota of the postures." doc_zh:"回答复核的 llm_models 条目；留空沿用 ai_advice.model。使用带独立密钥的条目，复核就不占用姿态的速率限制与配额"`
 	Deadline   string               `yaml:"deadline,omitempty" mapstructure:"deadline" schema:"default=20s" doc:"Longest wait for an answer, 5s to 60s; for an entry never past the next close of its bar." doc_zh:"等待回答的最长时间，5s 到 60s；开仓复核不超过该 K 线的下一次收盘"`
-	Budget     AIAdviceReviewBudget `yaml:"budget,omitempty" mapstructure:"budget" doc:"Limits of one UTC day for reviews and entry proposals; ai_advice.budget and these never count against each other." doc_zh:"复核与提议开仓的每个 UTC 日上限；与 ai_advice.budget 互不占用"`
+	Budget     AIAdviceReviewBudget `yaml:"budget,omitempty" mapstructure:"budget" doc:"Limits of one UTC day for reviews; ai_advice.budget, propose.budget and these never count against each other." doc_zh:"复核的每个 UTC 日上限；与 ai_advice.budget、propose.budget 互不占用"`
 	Apply      bool                 `yaml:"apply,omitempty" mapstructure:"apply" doc:"Applying review answers that only reduce risk, paper trading only. Not available yet: a trading run with a mode other than off refuses true; refused with env prod or test." doc_zh:"让只降低风险的复核结果生效，仅限模拟盘。尚未实现：mode 不为 off 的交易运行拒绝 true；env 为 prod 或 test 时拒绝启动"`
 }
 
@@ -101,9 +105,26 @@ type AIAdvicePropose struct {
 	Enabled  bool   `yaml:"enabled,omitempty" mapstructure:"enabled" doc:"true answers StratJob.Propose: in paper trading with mode paper (shadow records proposals and enters none) and in a backtest with mode replay. Refused with env prod or test whatever mode says." doc_zh:"true 时响应 StratJob.Propose：模拟盘用 mode: paper（shadow 只记录提议、不开仓），回测用 mode: replay。无论 mode 如何，env 为 prod 或 test 时拒绝启动"`
 	Model    string `yaml:"model,omitempty" mapstructure:"model" doc:"llm_models entry that proposes; empty uses ai_advice.model." doc_zh:"提议使用的 llm_models 条目；留空沿用 ai_advice.model"`
 	Deadline string `yaml:"deadline,omitempty" mapstructure:"deadline" schema:"default=20s" doc:"Longest wait for a proposal, 5s to 60s, never past the next close of its bar." doc_zh:"等待提议的最长时间，5s 到 60s，且不超过该 K 线的下一次收盘"`
-	// CallsPerRun and USDPerRun cap one paper run; the daily limits are review.budget.
-	CallsPerRun int     `yaml:"calls_per_run,omitempty" mapstructure:"calls_per_run" schema:"min=0" doc:"Most questions one paper run asks, 0 = no limit besides review.budget, which proposals share per day." doc_zh:"一次模拟盘运行最多提问次数，0 表示只受 review.budget 的每日上限约束（提议与复核合用）"`
-	USDPerRun   float64 `yaml:"usd_per_run,omitempty" mapstructure:"usd_per_run" schema:"min=0" doc:"Cost in USD after which one paper run stops asking, 0 = no limit besides review.budget; needs price_in and price_out." doc_zh:"一次模拟盘运行的美元费用上限，超过后不再提问；0 表示只受 review.budget 约束；需配置 price_in 与 price_out"`
+	// CallsPerRun and USDPerRun cap one paper run; Budget caps one day.
+	CallsPerRun int                   `yaml:"calls_per_run,omitempty" mapstructure:"calls_per_run" schema:"min=0" doc:"Most questions one paper run asks the model, 0 = no limit besides budget." doc_zh:"一次模拟盘运行最多向模型提问的次数，0 表示只受 budget 约束"`
+	USDPerRun   float64               `yaml:"usd_per_run,omitempty" mapstructure:"usd_per_run" schema:"min=0" doc:"Most one paper run spends in USD, 0 = no limit besides budget; a question is only asked while its largest possible cost still fits. Needs price_in and price_out." doc_zh:"一次模拟盘运行的美元费用上限，0 表示只受 budget 约束；只有该问题的最大可能费用仍放得下时才提问；需配置 price_in 与 price_out"`
+	Budget      AIAdviceProposeBudget `yaml:"budget,omitempty" mapstructure:"budget" doc:"Limits of one UTC day for entry proposals; they never count against ai_advice.budget or review.budget." doc_zh:"提议开仓的每个 UTC 日上限；与 ai_advice.budget、review.budget 互不占用"`
+}
+
+type AIAdviceProposeBudget struct {
+	CallsPerDay  int      `yaml:"calls_per_day,omitempty" mapstructure:"calls_per_day" schema:"default=100 min=0" doc:"Proposal calls per day, for all accounts and bots of the data directory." doc_zh:"每日提议调用次数上限，由数据目录内全部账户与机器人合用"`
+	TokensPerDay int64    `yaml:"tokens_per_day,omitempty" mapstructure:"tokens_per_day" schema:"default=200000 min=0" doc:"Input and output tokens of proposals per day." doc_zh:"每日提议的输入与输出 token 上限"`
+	USDPerDay    *float64 `yaml:"usd_per_day,omitempty" mapstructure:"usd_per_day" schema:"min=0" doc:"Cost of proposals per day in USD; omitted = 2 when the model entry has price_in and price_out (without them there is no USD limit), 0 = no limit." doc_zh:"每日提议美元费用上限；省略时，模型条目配置了 price_in 与 price_out 则为 2（未配置则不设美元上限），0 为不限"`
+}
+
+// Limits is budget with its defaults.
+func (p AIAdvicePropose) Limits() ReviewLimits {
+	out := ReviewLimits{CallsPerDay: cmp.Or(p.Budget.CallsPerDay, defaultProposeCalls), TokensPerDay: cmp.Or(p.Budget.TokensPerDay, defaultProposeTokens),
+		USD: defaultProposeUSD}
+	if p.Budget.USDPerDay != nil {
+		out.USD = *p.Budget.USDPerDay
+	}
+	return out
 }
 
 // ProposeModel is the llm_models entry that proposes entries.
@@ -333,6 +354,9 @@ func (c *Config) validateAdvice() error {
 	if a.Propose.CallsPerRun < 0 {
 		return adviceIssue(CodeInvalidValue, "propose.calls_per_run", "must not be negative")
 	}
+	if b := a.Propose.Budget; b.CallsPerDay < 0 || b.TokensPerDay < 0 || b.USDPerDay != nil && !(*b.USDPerDay >= 0) {
+		return adviceIssue(CodeBelowMin, "propose.budget", "limits must not be negative")
+	}
 	if !(a.Propose.USDPerRun >= 0) {
 		return adviceIssue(CodeInvalidValue, "propose.usd_per_run", "must not be negative")
 	}
@@ -486,7 +510,7 @@ func (c *Config) validateAdviceReview() error {
 	if name == "" {
 		return adviceIssue(CodeRequired, "model", "name the llm_models entry that answers")
 	}
-	if err := c.validateAdviceEntry(name, path); err != nil {
+	if err := c.validateAdviceEntry(name, path, "review.budget", c.AIAdvice.Review.Budget.USDPerDay); err != nil {
 		return err
 	}
 	if c.Unnamed() {
@@ -507,7 +531,7 @@ func (c *Config) validateAdviceActs() error {
 		if name == "" {
 			return adviceIssue(CodeRequired, "model", "name the llm_models entry that answers")
 		}
-		if err := c.validateAdviceEntry(name, path); err != nil {
+		if err := c.validateAdviceEntry(name, path, "propose.budget", a.Propose.Budget.USDPerDay); err != nil {
 			return err
 		}
 		if a.Propose.USDPerRun > 0 {
@@ -526,8 +550,8 @@ func (c *Config) validateAdviceActs() error {
 }
 
 // validateAdviceEntry checks that the llm_models entry name, given by the key path, can be asked under the limits
-// of review.budget.
-func (c *Config) validateAdviceEntry(name, path string) error {
+// of the budget at budgetPath, whose money limit is usd.
+func (c *Config) validateAdviceEntry(name, path, budgetPath string, usd *float64) error {
 	model, err := c.GetLLMModel(name)
 	if err != nil || model == nil {
 		return adviceIssue(CodeInvalidValue, path, "llm_models has no entry %q", name)
@@ -535,8 +559,8 @@ func (c *Config) validateAdviceEntry(name, path string) error {
 	if keyless := (model.APIType == "" || model.APIType == "openai") && model.BaseURL != ""; model.APIKey == "" && !keyless {
 		return adviceIssue(CodeRequired, path, "llm_models.%s has no api_key", name)
 	}
-	if usd := c.AIAdvice.Review.Budget.USDPerDay; usd != nil && *usd > 0 && (!positive(model.PriceIn) || !positive(model.PriceOut)) {
-		return adviceIssue(CodeRequired, "review.budget.usd_per_day", "needs price_in and price_out of llm_models.%s", name)
+	if usd != nil && *usd > 0 && (!positive(model.PriceIn) || !positive(model.PriceOut)) {
+		return adviceIssue(CodeRequired, budgetPath+".usd_per_day", "needs price_in and price_out of llm_models.%s", name)
 	}
 	return nil
 }

@@ -393,12 +393,48 @@
             "null"
           ],
           "properties": {
+            "budget": {
+              "type": [
+                "object",
+                "null"
+              ],
+              "properties": {
+                "calls_per_day": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ],
+                  "description": "Proposal calls per day, for all accounts and bots of the data directory.",
+                  "default": 100,
+                  "minimum": 0
+                },
+                "tokens_per_day": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ],
+                  "description": "Input and output tokens of proposals per day.",
+                  "default": 200000,
+                  "minimum": 0
+                },
+                "usd_per_day": {
+                  "type": [
+                    "number",
+                    "null"
+                  ],
+                  "description": "Cost of proposals per day in USD; omitted = 2 when the model entry has price_in and price_out (without them there is no USD limit), 0 = no limit.",
+                  "minimum": 0
+                }
+              },
+              "description": "Limits of one UTC day for entry proposals; they never count against ai_advice.budget or review.budget.",
+              "additionalProperties": false
+            },
             "calls_per_run": {
               "type": [
                 "integer",
                 "null"
               ],
-              "description": "Most questions one paper run asks, 0 = no limit besides review.budget, which proposals share per day.",
+              "description": "Most questions one paper run asks the model, 0 = no limit besides budget.",
               "minimum": 0
             },
             "deadline": {
@@ -428,7 +464,7 @@
                 "number",
                 "null"
               ],
-              "description": "Cost in USD after which one paper run stops asking, 0 = no limit besides review.budget; needs price_in and price_out.",
+              "description": "Most one paper run spends in USD, 0 = no limit besides budget; a question is only asked while its largest possible cost still fits. Needs price_in and price_out.",
               "minimum": 0
             }
           },
@@ -510,7 +546,7 @@
                   "minimum": 0
                 }
               },
-              "description": "Limits of one UTC day for reviews and entry proposals; ai_advice.budget and these never count against each other.",
+              "description": "Limits of one UTC day for reviews; ai_advice.budget, propose.budget and these never count against each other.",
               "additionalProperties": false
             },
             "deadline": {
