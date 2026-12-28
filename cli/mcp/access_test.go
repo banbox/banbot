@@ -13,7 +13,20 @@ import (
 	"github.com/banbox/banbot/cli/cmdkit"
 	"github.com/banbox/banbot/entry/datadir"
 	_ "github.com/banbox/banbot/strat/examples"
+	"golang.org/x/crypto/bcrypt"
 )
+
+const testPassword = "a-long-test-password"
+
+func hashOf(password string) string {
+	raw, err := bcrypt.GenerateFromPassword([]byte(password), bcrypt.MinCost)
+	if err != nil {
+		panic(err)
+	}
+	return string(raw)
+}
+
+func testLoginHash() string { return hashOf(testPassword) }
 
 // workspace is a data directory as `bot init` writes it.
 func workspace(t *testing.T) string {
@@ -24,7 +37,7 @@ func workspace(t *testing.T) string {
 	if !ok {
 		t.Fatal("no sample")
 	}
-	if err := datadir.InitDataDirWith(dir, &sample); err != nil {
+	if err := datadir.InitDataDirWith(dir, &sample, testLoginHash()); err != nil {
 		t.Fatal(err)
 	}
 	return dir

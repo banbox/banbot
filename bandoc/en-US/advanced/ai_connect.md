@@ -12,7 +12,7 @@ You need the `bot` binary, a [database](../guide/database.md) and network access
 bot init --datadir ~/banbot-paper
 ```
 
-The new workspace trades on paper with the built-in `examples:ma_cross` strategy on ETH. Its dashboard login is user `ban` with password `123`: change it in `config.yml` (`api_server.users`, preferably as a bcrypt `pwd_hash`).
+The new workspace trades on paper with the built-in `examples:ma_cross` strategy on ETH. `init` creates the dashboard login `ban` with a random password and prints it **once**: keep it, you need it to sign in and to approve. `config.local.yml` holds only its bcrypt hash. To change it, set `api_server.users[].pwd_hash` there to the text after the colon of `htpasswd -nBC 12 ban`, or replace `pwd_hash` with a `pwd` of 12 or more characters.
 
 ## 2. Set up access
 
@@ -29,6 +29,8 @@ The first command only prints the change and what an AI client could do with it;
 - no script permissions.
 
 Running it again changes nothing. An existing rule of the account is kept unless you pass `--replace-rule`. A real account (`env: prod`) is refused unless you pass `--allow-real` and have set `api_server.mcp.allow_real_account` yourself.
+
+`--apply` is also refused, and the printed plan marked `BLOCKED`, while an administrator of the account has a weak password: `123`, empty, equal to the user name, or shorter than 12 characters (for a `pwd_hash` the length cannot be checked). The message names the key to change. Only a paper robot whose `api_server.bind_ip` is a loopback address may override it, with `--allow-weak-password`. `bot mcp status` reports a weak password as a warning, and as an error when the dashboard listens beyond the machine or when you `--expect trade` on a non-paper account.
 
 ## 3. Start the robot and pair the client
 

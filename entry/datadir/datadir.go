@@ -54,20 +54,28 @@ func PickSample(registered func(name string) bool) (Sample, bool) {
 
 const emptyRunPolicy = "run_policy: []\n"
 
-func localConfig(sample *Sample) []byte {
+// LoginUser is the dashboard login `bot init` writes.
+const LoginUser = "ban"
+
+func localConfig(sample *Sample, passwordHash string) []byte {
 	block := "# No sample strategy is registered in this binary: add yours (`bot list-strats` lists them).\n" + emptyRunPolicy
 	if sample != nil {
 		block = fmt.Sprintf("run_policy:\n  - name: %s\n    run_timeframes: [%s]\n    # pairs: [BTC]\n    params: %s\n",
 			sample.Name, sample.Timeframe, sample.Params)
 	}
+	if passwordHash != "" {
+		block += fmt.Sprintf("# Dashboard login. `bot init` showed the password once; only its bcrypt hash is kept here.\n"+
+			"api_server:\n  users:\n    - user: %s\n      pwd_hash: '%s'\n      allow_ips: []\n      acc_roles: {default: admin, user1: admin}\n",
+			LoginUser, passwordHash)
+	}
 	return bytes.Replace(configLocalData, []byte(emptyRunPolicy), []byte(block), 1)
 }
 
-// InitDataDirAt creates the developer data layout at an explicit directory with no sample strategy.
-func InitDataDirAt(dataDir string) *errs.Error { return InitDataDirWith(dataDir, nil) }
+// InitDataDirAt creates the developer data layout at an explicit directory with no sample strategy and no login.
+func InitDataDirAt(dataDir string) *errs.Error { return InitDataDirWith(dataDir, nil, "") }
 
-// InitDataDirWith is InitDataDirAt writing sample into a new config.local.yml.
-func InitDataDirWith(dataDir string, sample *Sample) *errs.Error {
+// InitDataDirWith is InitDataDirAt writing sample and the login of passwordHash (bcrypt) into a new config.local.yml.
+func InitDataDirWith(dataDir string, sample *Sample, passwordHash string) *errs.Error {
 	if dataDir == "" {
 		return errs.NewMsg(errs.CodeParamRequired, "-datadir or env `BanDataDir` is required")
 	}
@@ -84,7 +92,7 @@ func InitDataDirWith(dataDir string, sample *Sample) *errs.Error {
 			return err
 		}
 		log.Info("init done", zap.String("p", configPath))
-		err = fsx.WriteFile(configLocalPath, localConfig(sample))
+		err = fsx.WriteFile(configLocalPath, localConfig(sample, passwordHash))
 		log.Info("init done", zap.String("p", configLocalPath))
 		if err != nil {
 			return err

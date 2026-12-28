@@ -17,6 +17,8 @@ import (
 	"github.com/banbox/banbot/cli/cmdkit"
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/web/approval"
+	"github.com/banbox/banbot/web/base"
+	"github.com/banbox/banbot/web/credential"
 	"github.com/banbox/banbot/web/mcp"
 	"github.com/banbox/banbot/web/mcp/pairing"
 	"github.com/spf13/cobra"
@@ -44,6 +46,7 @@ type setupOptions struct {
 	pairs, strategies           []string
 	maxOrder                    float64
 	exitOnly, replace, allowNow bool
+	allowWeak                   bool
 	apply, dryRun               bool
 }
 
@@ -62,6 +65,7 @@ type setupPlan struct {
 	rule      config.LiveMCPApprovalRule
 	ruleKept  bool
 	notes     []string
+	blocked   []string // why --apply is refused
 	existed   bool
 }
 
@@ -267,7 +271,75 @@ func (o *setupOptions) plan(now time.Time) (*setupPlan, error) {
 			return nil, fmt.Errorf("the rule would not be accepted on this account: %w", err)
 		}
 	}
-	return p, o.changes(src, p, real, now)
+	if err := o.changes(src, p, real, now); err != nil {
+		return nil, err
+	}
+	return p, o.checkPasswords(src, p)
+}
+
+// checkPasswords blocks the plan while a login that could create keys or approve on the account has a weak
+// password. Only a paper robot whose dashboard listens on loopback may accept one, with --allow-weak-password.
+func (o *setupOptions) checkPasswords(src *accessSource, p *setupPlan) error {
+	cfg := src.cfg
+	var admins, unusable []*config.UserConfig
+	for _, u := range apiUsers(cfg) {
+		switch {
+		case !isAdmin(u, p.account):
+		case hasPassword(u):
+			admins = append(admins, u)
+		default:
+			unusable = append(unusable, u)
+		}
+	}
+	// an entry without a password cannot sign in: it only matters when no other administrator can
+	if len(admins) == 0 {
+		admins = unusable
+	}
+	paths, loadErr := config.ConfigFilePaths(&p.load)
+	if loadErr != nil {
+		return fmt.Errorf("%s", loadErr.Short())
+	}
+	bind := bindAddress(cfg.APIServer)
+	paper, loopback := envKind(cfg.Env) == kindPaper, base.IsLoopbackHost(bind)
+	for _, u := range admins {
+		reason := credential.WeakPassword(u.Username, u.Password, u.PasswordHash)
+		if reason == "" {
+			continue
+		}
+		key := loginKey(cfg, u)
+		where := definingFile(paths, strings.Split(strings.Split(key, "[")[0], ".")...)
+		message := fmt.Sprintf("the password of user %q, an administrator of account %s, %s; %s", u.Username, p.account, reason, passwordFix(key, u.Username))
+		if where != "" {
+			message += " (in " + where + ")"
+		}
+		if o.allowWeak && paper && loopback {
+			p.notes = append(p.notes, fmt.Sprintf("weak password accepted by --allow-weak-password (env dry_run, dashboard bound to %s): %s", bind, message))
+			continue
+		}
+		p.blocked = append(p.blocked, message)
+	}
+	switch {
+	case len(p.blocked) == 0:
+	case paper && loopback:
+		p.notes = append(p.notes, fmt.Sprintf("on this paper robot, bound to %s, --allow-weak-password accepts the weak password", bind))
+	case o.allowWeak:
+		p.notes = append(p.notes, fmt.Sprintf("--allow-weak-password has no effect here (env %s, api_server.bind_ip %q): it needs env dry_run and a loopback bind", cfg.Env, bind))
+	}
+	return nil
+}
+
+// definingFile is the last of paths that sets the key, "" when none does.
+func definingFile(paths []string, key ...string) string {
+	for _, path := range slices.Backward(paths) {
+		raw, err := os.ReadFile(path)
+		if err != nil {
+			continue
+		}
+		if doc, err := parseDocument(raw); err == nil && layeredNode([]*yaml.Node{doc}, key...) != nil {
+			return path
+		}
+	}
+	return ""
 }
 
 func (o *setupOptions) changes(src *accessSource, p *setupPlan, real bool, now time.Time) error {
@@ -547,13 +619,18 @@ func (o *setupOptions) run(out io.Writer) error {
 	for _, note := range p.notes {
 		line("Note: %s", note)
 	}
+	for _, why := range p.blocked {
+		line("BLOCKED: %s", why)
+	}
+	blocked := len(p.blocked) > 0
+	apply := o.apply && !blocked
 	changed := string(p.before) != string(p.after)
 	if !changed {
 		line("\nNo change: %s already has everything.", p.path)
 	} else {
 		line("\nChanges to %s (secrets redacted):\n%s", p.path, configDiff(p.before, p.after))
 	}
-	if changed && o.apply {
+	if changed && apply {
 		if p.existed {
 			backup, err := writeBackup(p.path, p.before, now.Format("20060102-150405"))
 			if err != nil {
@@ -572,6 +649,8 @@ func (o *setupOptions) run(out io.Writer) error {
 			return fmt.Errorf("cannot write %s: %s", p.path, err.Short())
 		}
 		line("Written.")
+	} else if changed && blocked {
+		line("Nothing was written: the plan is BLOCKED (see above).")
 	} else if changed {
 		line("Nothing was written: add --apply to write it.")
 	}
@@ -587,7 +666,7 @@ func (o *setupOptions) run(out io.Writer) error {
 	ok := report.expectation(level)
 	report.Expect, report.ExpectOK = level, &ok
 	line("")
-	if changed && !o.apply {
+	if changed && !apply {
 		line("=== What an AI client could do after --apply ===")
 	} else {
 		line("=== What an AI client can do ===")
@@ -611,7 +690,10 @@ func (o *setupOptions) run(out io.Writer) error {
 		n++
 		line("  %d. "+format, append([]any{n}, args...)...)
 	}
-	if changed && !o.apply {
+	switch {
+	case blocked:
+		step("fix the BLOCKED password, then run this command again with --apply")
+	case changed && !apply:
 		step("write the changes: run this command again with --apply")
 	}
 	step("start the robot, or restart it if it runs: bot trade%s", flags)
@@ -628,7 +710,7 @@ func (o *setupOptions) run(out io.Writer) error {
 	if _, err := io.WriteString(out, b.String()); err != nil {
 		return err
 	}
-	if o.apply && !ok {
+	if o.apply && (blocked || !ok) {
 		return cmdkit.QueryExit{Code: 2}
 	}
 	return nil
@@ -641,7 +723,8 @@ func newMCPSetupCommand() *cobra.Command {
 		Long: "Enable the robot's MCP endpoint and approvals with one approval rule: the named pairs only, entries and\n" +
 			"closes only, caps derived from the stake, no script permissions. Every request still needs a person to\n" +
 			"approve it. Without --apply it only prints the change. A real account needs --allow-real and\n" +
-			"api_server.mcp.allow_real_account in the configuration; setup never sets that itself.",
+			"api_server.mcp.allow_real_account in the configuration; setup never sets that itself.\n" +
+			"--apply is refused while an administrator of the account has a weak password.",
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if o.apply && cmd.Flags().Changed("dry-run") && o.dryRun {
 				return fmt.Errorf("--apply and --dry-run cannot be combined")
@@ -664,6 +747,7 @@ func newMCPSetupCommand() *cobra.Command {
 	f.Float64Var(&o.maxOrder, "max-order", 0, "entry amount cap per order (default: the configured stake)")
 	f.BoolVar(&o.replace, "replace-rule", false, "replace an existing rule of the same account and principal")
 	f.BoolVar(&o.allowNow, "allow-real", false, "accept a real-money account (needs api_server.mcp.allow_real_account)")
+	f.BoolVar(&o.allowWeak, "allow-weak-password", false, "apply despite a weak administrator password: env dry_run with a loopback bind only")
 	f.BoolVar(&o.apply, "apply", false, "write the change (a backup of the original is kept)")
 	f.BoolVar(&o.dryRun, "dry-run", true, "only print the change, which is the default without --apply")
 	return cmd

@@ -49,7 +49,7 @@ func TestSeededSampleStrategyFollowsTheBinary(t *testing.T) {
 			picked = &sample
 		}
 		dir := t.TempDir()
-		if err := InitDataDirWith(dir, picked); err != nil {
+		if err := InitDataDirWith(dir, picked, ""); err != nil {
 			t.Fatal(err)
 		}
 		raw, err := os.ReadFile(filepath.Join(dir, "config.local.yml"))

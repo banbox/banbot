@@ -6,6 +6,7 @@ import (
 	"crypto/rand"
 	"encoding/base64"
 	"fmt"
+	"strings"
 
 	"golang.org/x/crypto/bcrypt"
 )
@@ -44,6 +45,46 @@ func HashPassword(plain string) (string, error) {
 		return "", err
 	}
 	return string(h), nil
+}
+
+// MinPasswordLen is the shortest plaintext password that is not weak.
+const MinPasswordLen = 12
+
+// templatePassword is the login password the configuration template used to ship.
+const templatePassword = "123"
+
+// The reasons of WeakPassword that anyone can guess without knowing anything about the robot.
+const (
+	PasswordIsEmpty    = "is empty"
+	PasswordIsTemplate = "is the old template password " + templatePassword
+)
+
+// GeneratePassword returns a random login password with 144 bits of entropy (24 characters).
+func GeneratePassword() string {
+	return randomB64(18)
+}
+
+// WeakPassword says why the login password of user is weak, or "" when it is not found to be. hash (bcrypt)
+// wins over plain, as at login; a hash hides the length, so it is only tried against the template password, the
+// empty string and the user name.
+func WeakPassword(user, plain, hash string) string {
+	is := func(candidate string) bool {
+		if hash != "" {
+			return bcrypt.CompareHashAndPassword([]byte(hash), []byte(candidate)) == nil
+		}
+		return plain == candidate
+	}
+	switch {
+	case is(""):
+		return PasswordIsEmpty
+	case is(templatePassword):
+		return PasswordIsTemplate
+	case is(user) || hash == "" && strings.EqualFold(plain, user):
+		return "equals the user name"
+	case hash == "" && len(plain) < MinPasswordLen:
+		return fmt.Sprintf("is shorter than %d characters", MinPasswordLen)
+	}
+	return ""
 }
 
 // GenerateJWTSecret returns a base64url secret with 384 bits of entropy (64 characters).

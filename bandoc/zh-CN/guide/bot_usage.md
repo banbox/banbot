@@ -103,7 +103,7 @@ bot research --datadir /path/to/data --config factor.yml --out /path/to/run
 
 `backtest` / `trade` 按 `run_policy[].engine` 分派时序、因子或混合策略。省略 `engine` 为旧时序语义；新配置建议明确声明。
 
-时序、因子和混合策略的默认实时入口均使用共享 Hub。先启动 `hub`，再使用 `env: dry_run` 进行 Hub paper 实时模拟，或用 `env: prod` 生产交易。默认入口要求完整执行声明，每个账户一种结算币；现货、股票、线性与反向合约按品种注册，不支持 `test`、期权和实物交割合约。`--spider` 不能替代私有执行 Hub，Hub 缺失会失败而不回退本地发送。完整配置、限制和恢复步骤见[共享账户与 Hub](./execution.md)。交易 Dashboard 另需 `api_server` 用户和账户角色，见[实盘指南](./live_trading.md)。
+时序、因子和混合策略的默认实时入口均使用共享 Hub。未设 `execution.hub_socket` 的时序运行不需要独立进程（`bot trade` 承载 Hub）；因子和混合运行，或设了 `hub_socket` 时，先启动 `hub`。使用 `env: dry_run` 进行 Hub paper 实时模拟，或用 `env: prod` 生产交易。默认入口要求完整执行声明，每个账户一种结算币；现货、股票、线性与反向合约按品种注册，不支持 `test`、期权和实物交割合约。`--spider` 不能替代私有执行 Hub，Hub 缺失会失败而不回退本地发送。完整配置、限制和恢复步骤见[共享账户与 Hub](./execution.md)。交易 Dashboard 另需 `api_server` 用户和账户角色，见[实盘指南](./live_trading.md)。
 
 因子回测的 `--mode weights|events` 覆盖根 `execution.mode`，都未设置时默认 `events`。混合回测只支持 `events`。因子/混合 `trade --dry-run` 是历史 events 回放；它不是时序实时模拟开关。真实因子/混合交易可使用 `--live-provider`，缺少经过验证的会话能力会预检失败，不回退为模拟交易。
 

@@ -12,7 +12,7 @@ title: "五分钟接入 AI 客户端（模拟盘）"
 bot init --datadir ~/banbot-paper
 ```
 
-新工作区以模拟盘运行内置的 `examples:ma_cross` 策略，品种为 ETH。仪表盘登录用户是 `ban`，密码 `123`：请在 `config.yml`（`api_server.users`）中修改，建议改用 bcrypt 的 `pwd_hash`。
+新工作区以模拟盘运行内置的 `examples:ma_cross` 策略，品种为 ETH。`init` 创建仪表盘登录用户 `ban`，密码随机生成并**只打印一次**：请保存好，登录和审批都要用它。`config.local.yml` 里只保存它的 bcrypt 哈希。修改密码：把该文件的 `api_server.users[].pwd_hash` 设为 `htpasswd -nBC 12 ban` 输出中冒号后的内容，或删掉 `pwd_hash`、改用不少于 12 个字符的 `pwd`。
 
 ## 2. 配置访问权限
 
@@ -29,6 +29,8 @@ bot mcp setup --datadir ~/banbot-paper --pairs ETH --client claude-code --apply
 - 不授予任何脚本权限。
 
 重复运行不会再改任何内容。账户已有规则时保持原样，除非加 `--replace-rule`。真实账户（`env: prod`）默认拒绝，需要加 `--allow-real`，并且你已自行设置 `api_server.mcp.allow_real_account`。
+
+账户任一管理员使用弱密码时，`--apply` 同样被拒绝，打印的方案标为 `BLOCKED`：弱密码指 `123`、空、与用户名相同或少于 12 个字符（`pwd_hash` 无法检查长度）。提示中会给出要修改的配置键。只有 `api_server.bind_ip` 为回环地址的模拟盘机器人可以用 `--allow-weak-password` 放行。`bot mcp status` 把弱密码报为警告；当仪表盘监听本机之外的地址，或在非模拟账户上使用 `--expect trade` 时报为错误。
 
 ## 3. 启动机器人并配对客户端
 

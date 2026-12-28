@@ -21,12 +21,12 @@ func TestSetupDryRunApplyAndRepeat(t *testing.T) {
 		t.Fatalf("a preview must not write: %v\n%s", err, out)
 	}
 	for _, want := range []string{"principal agent:*", "ETH/USDT:USDT", "Nothing was written", "Expected trade: works",
-		"bot mcp connect <code> --client claude-code --from http://127.0.0.1:8001 --apply", "pwd: <redacted>"} {
+		"bot mcp connect <code> --client claude-code --from http://127.0.0.1:8001 --apply", "jwt_secret_key: <redacted>"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("missing %q:\n%s", want, out)
 		}
 	}
-	if strings.Contains(out, "'123'") {
+	if strings.Contains(out, "$2a$") {
 		t.Error("the preview printed a password")
 	}
 
@@ -34,8 +34,10 @@ func TestSetupDryRunApplyAndRepeat(t *testing.T) {
 		t.Fatalf("apply: %v\n%s", err, out)
 	}
 	written := read(t, local)
-	if !strings.HasPrefix(written, original) {
-		t.Error("the patch must keep the original text")
+	for _, kept := range strings.Split(strings.TrimSpace(original), "\n") {
+		if strings.HasPrefix(strings.TrimSpace(kept), "#") && !strings.Contains(written, strings.TrimSpace(kept)) {
+			t.Errorf("the patch lost the comment %q", kept)
+		}
 	}
 	backups, _ := filepath.Glob(local + ".bak-*")
 	if len(backups) != 1 || read(t, backups[0]) != original {
@@ -125,7 +127,7 @@ func TestSetupRefusesRealAccounts(t *testing.T) {
 		t.Fatalf("testnet without the engine's gate: %v", err)
 	}
 	// with the gate set by the owner, the rule carries the real-account limits
-	edit(t, dir, "config.local.yml", "pairs: [ETH]", "pairs: [ETH]\napi_server:\n  mcp:\n    allow_real_account: true")
+	edit(t, dir, "config.local.yml", "api_server:\n", "api_server:\n  mcp:\n    allow_real_account: true\n")
 	edit(t, dir, "config.yml", "env: test", "env: prod")
 	out, _, err := runMCPCommand(t, "setup", "--datadir", dir, "--pairs", "ETH", "--allow-real")
 	if err != nil {
@@ -173,7 +175,96 @@ func TestPatchEditsAnExistingSectionAndKeepsComments(t *testing.T) {
 	if string(got) != "# mine\napi_server:\n  port: 9000 # keep\n  enable: true\n" {
 		t.Fatalf("patch: %q", got)
 	}
-	if redactConfigLine("  api_key: ${KEY}") != "  api_key: ${KEY}" || redactConfigLine("u: {user: a, pwd: x}") != "u: {user: a, pwd: <redacted>}" {
+	if redactConfigLine("  api_key: ${KEY}") != "  api_key: ${KEY}" || redactConfigLine("u: {user: a, pwd: x}") != "u: {user: a, pwd: <redacted>}" ||
+		redactConfigLine("      pwd_hash: '$2a$04$abc'") != "      pwd_hash: <redacted>" {
 		t.Fatal("redaction")
+	}
+}
+
+// A weak administrator password blocks --apply; only a paper robot on loopback may accept it.
+func TestSetupBlocksWeakPasswords(t *testing.T) {
+	cases := []struct {
+		name, env, bind, login string
+		allow, applies         bool
+	}{
+		{name: "template password", env: "dry_run", bind: "127.0.0.1", login: "pwd: '123'"},
+		{name: "template accepted", env: "dry_run", bind: "127.0.0.1", login: "pwd: '123'", allow: true, applies: true},
+		{name: "short accepted on localhost", env: "dry_run", bind: "localhost", login: "pwd: short", allow: true, applies: true},
+		{name: "public bind", env: "dry_run", bind: "0.0.0.0", login: "pwd: '123'", allow: true},
+		{name: "testnet", env: "test", bind: "127.0.0.1", login: "pwd: '123'", allow: true},
+		{name: "real", env: "prod", bind: "127.0.0.1", login: "pwd: '123'", allow: true},
+		{name: "empty", env: "dry_run", bind: "127.0.0.1", login: "pwd: ''"},
+		{name: "equals user name", env: "dry_run", bind: "127.0.0.1", login: "pwd_hash: '" + hashOf("ban") + "'"},
+		{name: "hashed template", env: "dry_run", bind: "127.0.0.1", login: "pwd_hash: '" + hashOf("123") + "'"},
+		{name: "eleven characters", env: "dry_run", bind: "127.0.0.1", login: "pwd: abcdefghijk"},
+		{name: "twelve characters", env: "dry_run", bind: "0.0.0.0", login: "pwd: abcdefghijkl", applies: true},
+		{name: "strong on testnet", env: "test", bind: "0.0.0.0", login: "pwd: abcdefghijkl", applies: true},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			dir := workspace(t)
+			local := filepath.Join(dir, "config.local.yml")
+			raw := read(t, local)
+			start := strings.Index(raw, "pwd_hash: '")
+			end := start + strings.Index(raw[start:], "\n")
+			edit(t, dir, "config.local.yml", raw[start:end], c.login)
+			edit(t, dir, "config.yml", "env: dry_run", "env: "+c.env)
+			edit(t, dir, "config.yml", "bind_ip: 127.0.0.1", "bind_ip: "+c.bind)
+			edit(t, dir, "config.local.yml", "api_server:\n", "api_server:\n  mcp:\n    allow_real_account: true\n")
+			before := read(t, local)
+			args := []string{"setup", "--datadir", dir, "--pairs", "ETH", "--allow-real", "--apply"}
+			if c.allow {
+				args = append(args, "--allow-weak-password")
+			}
+			out, _, err := runMCPCommand(t, args...)
+			if c.applies {
+				// an account without credentials is still written, and reported by the exit code
+				if read(t, local) == before || c.env == "dry_run" && err != nil {
+					t.Fatalf("must apply: %v\n%s", err, out)
+				}
+				return
+			}
+			if err == nil || read(t, local) != before || !strings.Contains(out, "BLOCKED: the password of user \"ban\"") ||
+				!strings.Contains(out, "api_server.users[user=ban].pwd_hash") {
+				t.Fatalf("must block: %v\n%s", err, out)
+			}
+		})
+	}
+}
+
+// A weak password is an error on a public bind, and when trade is expected of an account that is not paper.
+func TestStatusJudgesWeakPasswords(t *testing.T) {
+	for _, c := range []struct {
+		env, bind, expect, severity string
+	}{
+		{"dry_run", "127.0.0.1", "", "warning"},
+		{"dry_run", "127.0.0.1", "trade", "warning"},
+		{"dry_run", "0.0.0.0", "", "error"},
+		{"test", "127.0.0.1", "", "warning"},
+		{"test", "127.0.0.1", "read", "warning"},
+		{"test", "127.0.0.1", "trade", "error"},
+		{"prod", "0.0.0.0", "", "error"},
+	} {
+		dir := workspace(t)
+		raw := read(t, filepath.Join(dir, "config.local.yml"))
+		start := strings.Index(raw, "pwd_hash: '")
+		end := start + strings.Index(raw[start:], "\n")
+		edit(t, dir, "config.local.yml", raw[start:end], "pwd: '123'")
+		edit(t, dir, "config.yml", "env: dry_run", "env: "+c.env)
+		edit(t, dir, "config.yml", "bind_ip: 127.0.0.1", "bind_ip: "+c.bind)
+		args := []string{}
+		if c.expect != "" {
+			args = []string{"--expect", c.expect}
+		}
+		r, code := report(t, dir, args...)
+		var severity string
+		for _, p := range r.Problems {
+			if strings.HasPrefix(p.Message, "the password of user") {
+				severity = p.Severity
+			}
+		}
+		if severity != c.severity || r.Users[0].Weak == "" || c.severity == "error" && c.expect != "" && code != 2 {
+			t.Errorf("%+v: severity %q, exit %d", c, severity, code)
+		}
 	}
 }

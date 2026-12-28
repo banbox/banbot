@@ -5,6 +5,7 @@ import (
 	"context"
 	_ "embed"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -25,6 +26,7 @@ import (
 	"github.com/banbox/banbot/pkg/fsx"
 	"github.com/banbox/banbot/runtime"
 	"github.com/banbox/banbot/strat"
+	"github.com/banbox/banbot/web/credential"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
 	"github.com/banbox/banexg/log"
@@ -284,6 +286,14 @@ func AggKlineBigs(p Process, marketLabel string, opts dataio.AggOptions) *errs.E
 	})
 }
 
+// printLogin shows the dashboard login of a new workspace, the only time its password exists in plaintext.
+func printLogin(out io.Writer, password, local string) {
+	fmt.Fprintf(out, "Dashboard login: user %s, password %s\n"+
+		"  Keep it now: it is shown only once, %s holds its bcrypt hash only.\n"+
+		"  To change it, set api_server.users[].pwd_hash there (`htpasswd -nBC 12 %s`, copy the text after the colon),\n"+
+		"  or replace pwd_hash with pwd: '<12 or more characters>'.\n", datadir.LoginUser, password, local, datadir.LoginUser)
+}
+
 // RunInit initializes config.yml/config.local.yml in the data directory.
 func RunInit(p Process) *errs.Error {
 	dataDir := p.Load.DataDir
@@ -301,7 +311,19 @@ func RunInit(p Process) *errs.Error {
 		sample = &s
 	}
 	fresh := !fsx.Exists(filepath.Join(dataDir, "config.yml")) && !fsx.Exists(filepath.Join(dataDir, "config.local.yml"))
-	err := datadir.InitDataDirWith(dataDir, sample)
+	var password, hash string
+	if fresh {
+		password = credential.GeneratePassword()
+		var hashErr error
+		if hash, hashErr = credential.HashPassword(password); hashErr != nil {
+			return errs.New(errs.CodeRunTime, hashErr)
+		}
+	}
+	err := datadir.InitDataDirWith(dataDir, sample, hash)
+	// printed as soon as the file holds the hash, and only to the terminal: the password is never logged
+	if local := filepath.Join(dataDir, "config.local.yml"); fresh && fsx.Exists(local) {
+		printLogin(os.Stdout, password, local)
+	}
 	if err != nil {
 		return err
 	}

@@ -18,7 +18,9 @@ import (
 	"github.com/banbox/banbot/entry"
 	"github.com/banbox/banbot/notify"
 	"github.com/banbox/banbot/web/approval"
+	"github.com/banbox/banbot/web/base"
 	"github.com/banbox/banbot/web/connect"
+	"github.com/banbox/banbot/web/credential"
 	"github.com/banbox/banbot/web/mcp"
 	"github.com/banbox/banbot/web/mcp/pairing"
 )
@@ -60,6 +62,7 @@ type accessServer struct {
 type accessUser struct {
 	Name     string            `json:"name"`
 	Password bool              `json:"password_set"`
+	Weak     string            `json:"weak_password,omitempty"` // why the password is weak
 	Roles    map[string]string `json:"roles"`
 	MCPLevel string            `json:"mcp_level"`
 }
@@ -126,6 +129,7 @@ type accessProblem struct {
 	Severity string `json:"severity"` // error: something cannot work; warning: it works but is weak
 	Account  string `json:"account,omitempty"`
 	Message  string `json:"message"`
+	weak     bool   // a weak login password
 }
 
 // accessSource is what the report is judged from.
@@ -539,7 +543,7 @@ func judgePrincipal(cfg *config.Config, account, principal string, level mcp.Lev
 
 // addProblem records a problem once.
 func (r *accessReport) addProblem(severity, account, format string, args ...any) {
-	p := accessProblem{severity, account, fmt.Sprintf(format, args...)}
+	p := accessProblem{Severity: severity, Account: account, Message: fmt.Sprintf(format, args...)}
 	if !slices.Contains(r.Problems, p) {
 		r.Problems = append(r.Problems, p)
 	}
@@ -571,10 +575,14 @@ func (r *accessReport) judgeServer(src *accessSource) {
 // judgeLogins lists the dashboard users and the paired keys, and returns the keys.
 func (r *accessReport) judgeLogins(src *accessSource) []pairing.View {
 	for _, u := range apiUsers(src.cfg) {
-		r.Users = append(r.Users, accessUser{u.Username, hasPassword(u), maps.Clone(u.AccRoles), levelName(levelOf(u.MCPLevel))})
-		r.Server.PasswordSet = r.Server.PasswordSet || hasPassword(u)
-		if u.PasswordHash == "" && u.Password != "" && len(u.Password) < 8 {
-			r.addProblem("warning", "", "user %q has a short plaintext password: an approval is only as safe as it; use pwd_hash (bcrypt)", u.Username)
+		user := accessUser{Name: u.Username, Password: hasPassword(u), Roles: maps.Clone(u.AccRoles), MCPLevel: levelName(levelOf(u.MCPLevel))}
+		if user.Password {
+			user.Weak = credential.WeakPassword(u.Username, u.Password, u.PasswordHash)
+		}
+		r.Users = append(r.Users, user)
+		r.Server.PasswordSet = r.Server.PasswordSet || user.Password
+		if user.Weak != "" {
+			r.addWeakPassword(src.cfg, u, user.Weak)
 		}
 	}
 	if !r.Server.PasswordSet {
@@ -594,6 +602,53 @@ func (r *accessReport) judgeLogins(src *accessSource) []pairing.View {
 		r.Keys = append(r.Keys, accessKey{k.ID, k.Label, k.Level, k.Scope, k.Owner, k.Expires, status})
 	}
 	return keys
+}
+
+// loginKey is the configuration key that defines the login u.
+func loginKey(cfg *config.Config, u *config.UserConfig) string {
+	if a := cfg.Accounts[u.Username]; a != nil && a.APIServer != nil && a.APIServer.Pwd == u.Password && a.APIServer.PasswordHash == u.PasswordHash {
+		return "accounts." + u.Username + ".api_server"
+	}
+	return "api_server.users[user=" + u.Username + "]"
+}
+
+// passwordFix is how to replace the weak password of the login defined at key.
+func passwordFix(key, user string) string {
+	return fmt.Sprintf("set %s.pwd_hash to a bcrypt hash of a new password of %d or more characters (`htpasswd -nBC 12 %s`, copy the text after the colon), or remove pwd_hash and set pwd to it",
+		key, credential.MinPasswordLen, shellArg(user))
+}
+
+// bindAddress is the address the dashboard listens on: a disabled server with none set gets 127.0.0.1 from setup.
+func bindAddress(api *config.APIServerConfig) string {
+	if api.BindIPAddr == "" && !api.Enable {
+		return "127.0.0.1"
+	}
+	return api.BindIPAddr
+}
+
+// addWeakPassword reports a weak login: an error when the dashboard listens beyond this machine.
+func (r *accessReport) addWeakPassword(cfg *config.Config, u *config.UserConfig, reason string) {
+	severity, where := "warning", ""
+	if bind := bindAddress(cfg.APIServer); !base.IsLoopbackHost(bind) {
+		severity, where = "error", fmt.Sprintf(" while the dashboard listens beyond this machine (api_server.bind_ip %q)", bind)
+	}
+	p := accessProblem{Severity: severity, Message: fmt.Sprintf("the password of user %q %s%s: anyone who guesses it can approve AI requests; %s",
+		u.Username, reason, where, passwordFix(loginKey(cfg, u), u.Username)), weak: true}
+	if !slices.Contains(r.Problems, p) {
+		r.Problems = append(r.Problems, p)
+	}
+}
+
+// escalateWeakPasswords makes a weak password an error when trade is expected of an account that is not paper.
+func (r *accessReport) escalateWeakPasswords(want string) {
+	if want != "trade" || r.Kind == kindPaper {
+		return
+	}
+	for i := range r.Problems {
+		if r.Problems[i].weak {
+			r.Problems[i].Severity = "error"
+		}
+	}
 }
 
 // keyLevel is the level a paired key has on account: the lowest of its own, its creator's and the server's, read
@@ -710,8 +765,9 @@ func buildAccessReport(src *accessSource, account string, now time.Time) (*acces
 
 // expectation reports whether an AI client can do what the intent names: read, operate or trade.
 func (r *accessReport) expectation(want string) bool {
+	r.escalateWeakPasswords(want)
 	if !r.Server.APIEnabled || !r.Server.MCPEnabled || slices.ContainsFunc(r.Problems, func(p accessProblem) bool {
-		return strings.HasPrefix(p.Message, "`trade` would refuse") || strings.HasPrefix(p.Message, "api_server.jwt_secret_key is empty")
+		return p.weak && p.Severity == "error" || strings.HasPrefix(p.Message, "`trade` would refuse") || strings.HasPrefix(p.Message, "api_server.jwt_secret_key is empty")
 	}) {
 		return false
 	}
