@@ -3,6 +3,7 @@ package config
 import (
 	"fmt"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 
@@ -19,7 +20,20 @@ func LoadPerfsWithCoreState(inDir string, state *core.State, perfCfg *StratPerfC
 	if state == nil || perfCfg == nil || !perfCfg.Enable {
 		return
 	}
-	inPath := fmt.Sprintf("%s/strat_perfs.yml", inDir)
+	loadPerfFile(filepath.Join(inDir, core.PerfFileName), state)
+}
+
+// LoadScopedPerfs loads the scores of a live run: the data directory's strat_perfs.yml, then the scope's own file
+// over it, so a job or strategy the scope has not written yet keeps the old score.
+func LoadScopedPerfs(dataDir string, scope core.PerfScope, state *core.State, perfCfg *StratPerfConfig) {
+	if state == nil || perfCfg == nil || !perfCfg.Enable {
+		return
+	}
+	LoadPerfsWithCoreState(dataDir, state, perfCfg)
+	loadPerfFile(scope.Path(dataDir), state)
+}
+
+func loadPerfFile(inPath string, state *core.State) {
 	_, err_ := os.Stat(inPath)
 	if err_ != nil {
 		return
