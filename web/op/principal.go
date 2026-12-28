@@ -31,6 +31,9 @@ type Principal struct {
 	// IdempotencyKey is the Idempotency-Key request header; operations that accept a key in their input
 	// fall back to it.
 	IdempotencyKey string
+	// KeyID is the paired API key behind an MCP caller; empty for a person or another service. User is then
+	// the key's own principal, which holds no roles.
+	KeyID string
 }
 
 // Can reports whether the principal may use level on account. An empty account

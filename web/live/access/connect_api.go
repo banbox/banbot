@@ -77,8 +77,9 @@ func apiKeyFromRequest(c *fiber.Ctx) (string, bool) {
 }
 
 // mcpTokenAuth accepts API keys as a second credential for the MCP route; any
-// other request falls through to the JWT middleware. A key acts as the person
-// who created it, never above that person's role, mcp_level or allowed IPs,
+// other request falls through to the JWT middleware. A key reads with the access
+// of the person who created it, never above that person's role, mcp_level or
+// allowed IPs; its writes and requests carry the key's own principal (agent:<id>),
 // and it carries neither the JWT expiry nor the "JWT verified" mark, so it can
 // never approve operations, create tokens or use other dashboard APIs.
 func (h *Access) McpTokenAuth(jwtAuth fiber.Handler) fiber.Handler {

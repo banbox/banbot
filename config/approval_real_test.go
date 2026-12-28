@@ -108,3 +108,14 @@ func TestApprovalPolicyDefaults(t *testing.T) {
 		t.Fatal("Validate must include the approval policy")
 	}
 }
+
+func TestApprovalRulePairedKeyPrincipals(t *testing.T) {
+	for principal, ok := range map[string]bool{
+		"trader": true, PairedKeysPrincipal: true, PairedPrincipal("tk_0123abcd"): true,
+		"agent:": false, "agent:tk_*": false, "agent:trader": false, "agent:tk_0123": false,
+	} {
+		if err := (LiveMCPApprovalRule{Principal: principal}).ValidateStatic(); (err == nil) != ok {
+			t.Fatalf("principal %q: %v", principal, err)
+		}
+	}
+}

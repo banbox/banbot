@@ -1,4 +1,5 @@
 <script lang="ts">
+	import ClientKeyNotice from '$lib/dash/ClientKeyNotice.svelte';
 	import { escapeCancels, noEnterSubmit } from '$lib/ui/a11y';
 	import { onMount, tick } from 'svelte';
 	import Icon from '$lib/Icon.svelte';
@@ -905,6 +906,7 @@
 									{:else if scriptKindHelp[item.kind]}
 										<p class="font-medium">{scriptKindHelp[item.kind]()}</p>
 									{/if}
+									{#if item.key}<ClientKeyNotice key={item.key} />{/if}
 									{#if item.note}<p class="bb-muted">{item.note}</p>{/if}
 									{#if item.symbols?.length || item.timeframes?.length || item.cron}
 										<p class="wrap-anywhere">

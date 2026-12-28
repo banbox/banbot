@@ -305,7 +305,7 @@ type LiveMCPApprovalConfig struct {
 }
 
 type LiveMCPApprovalRule struct {
-	Principal     string             `yaml:"principal" mapstructure:"principal" doc:"API login user name of the requester the rule applies to." doc_zh:"规则适用的申请人（API 登录用户名）"`
+	Principal     string             `yaml:"principal" mapstructure:"principal" doc:"Requester the rule applies to: an API login user name, agent:* for every paired API key, or agent:<key id> for one (it wins over agent:*)." doc_zh:"规则适用的申请人：API 登录用户名；agent:* 表示所有配对密钥；agent:<密钥 id> 表示单个密钥（优先于 agent:*）"`
 	Account       string             `yaml:"account" mapstructure:"account" doc:"Account the rule applies to." doc_zh:"规则适用的账户名（accounts 中的键）"`
 	Actions       []string           `yaml:"actions" mapstructure:"actions" doc:"Allowed actions: pause_entries, resume_entries, close_order, close_all_orders, force_enter, set_job_params, enable_job, disable_job." doc_zh:"允许的动作：pause_entries、resume_entries、close_order、close_all_orders、force_enter、set_job_params、enable_job、disable_job"`
 	Pairs         []string           `yaml:"pairs" mapstructure:"pairs" doc:"Exact pairs the requester may act on." doc_zh:"申请人可操作的确切品种白名单"`

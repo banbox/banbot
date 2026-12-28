@@ -420,7 +420,7 @@ func (h *Safeguard) fileApproval(ctx context.Context, in confirmationIn, cmd con
 		}
 		return approvalRequest{}, common.LiveToolError("authorization", "action", "approvals are disabled or blocked for this account")
 	}
-	record, err := a.Request(approval.Identity{User: id.User, Actor: id.Actor, Account: id.Account}, in.IdempotencyKey, cmd)
+	record, err := a.Request(approval.Identity{User: id.User, Actor: id.Actor, Account: id.Account, KeyID: id.KeyID}, in.IdempotencyKey, cmd)
 	if err != nil {
 		return approvalRequest{}, err
 	}

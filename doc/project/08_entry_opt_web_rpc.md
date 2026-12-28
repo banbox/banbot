@@ -1285,7 +1285,7 @@ binance,BTC/USDT:USDT,2022-01-01,5,0.001,0.0004
 | 文件 | 内容 |
 | --- | --- |
 | `service.go` | `Service`、`Options`、`Ports`、`Remote`，`New(Options, Ports)`；阻断判定 `Blocked`/`MarkerBlocked`/`SyncBlockMarker`；账本错误到 `mcp.ToolError` 的映射 `ToolError` |
-| `types.go` | `Record`、`Command`、`Target`、`Preview`、`Result`、`DispatchLimits`；常量 `TTL`（待审批有效期 2 分钟）、`Window`（滚动窗口 1 小时）、`MaxTargets`（预览目标上限 100）、`ReconcileInterval`（10 秒）、`DispatchTimeout`（2 分钟） |
+| `types.go` | `Record`（含配对密钥信息 `Key`）、`PairedKey`、`Command`、`Target`、`Preview`、`Result`、`DispatchLimits`；常量 `TTL`（待审批有效期 2 分钟）、`Window`（滚动窗口 1 小时）、`MaxTargets`（预览目标上限 100）、`ReconcileInterval`（10 秒）、`DispatchTimeout`（2 分钟） |
 | `store.go` | `Store`：账本 `live-approvals.sqlite`（`StoreFilename`） |
 | `policy.go`、`rules.go` | 策略函数 `ActionLevel`、`Violation`、`Fingerprint`、`ValidNode`/`ValidKey`/`ValidID`，`ReasonCode`、`RuleStatus`、规则视图 `RuleView`/`RuleItem` |
 | `preview.go` | `Service.ReadPreview`、`JobTarget`、`ValidJobParams`、`TargetWithin`、`PreviewWithin` |
@@ -1294,18 +1294,21 @@ binance,BTC/USDT:USDT,2022-01-01,5,0.001,0.0004
 | `reconcile.go`、`lock_unix.go`、`lock_windows.go` | 派发守卫 `ClaimDispatchGuard`（进程间文件锁）、`StartReconciliation`/`ReconcileAll`、`ReconcileOrderTargets` |
 | `view.go` | 类型化视图 `View`（`Service.View`/`Detail`）、`RulesView`（`Service.Rules`）、`OperationStatus`、`Settled`、`OrderEvidence` |
 
-**端口**。`Ports` 由 `web/live/safeguard` 的 `approvalPorts` 实现：远程命令服务子集 `Remote()`（`CanOperate`、`EntryPauseUntil`、`MCPApprovalJobState`、`MCPApprovalEvidence`、`MCPApprovalOutcome`、`MCPApprovalAudit`、`DispatchApprovedMCP`）、用户表 `Users()` 与 MCP 等级 `LevelOf`、未平仓订单及其锁 `OpenOrders`、报价币 `OrderQuote`、行情价 `Price`/`PriceSid`、时钟 `NowMS`、`DefaultAccount`、`DryRun`/`CoreReady`、熔断实例 `Kill()` 与触发 `TripKillSwitch`。
+**端口**。`Ports` 由 `web/live/safeguard` 的 `approvalPorts` 实现：远程命令服务子集 `Remote()`（`CanOperate`、`EntryPauseUntil`、`MCPApprovalJobState`、`MCPApprovalEvidence`、`MCPApprovalOutcome`、`MCPApprovalAudit`、`DispatchApprovedMCP`）、用户表 `Users()` 与 MCP 等级 `LevelOf`、配对密钥查询 `PairedKey(id, account)`、未平仓订单及其锁 `OpenOrders`、报价币 `OrderQuote`、行情价 `Price`/`PriceSid`、时钟 `NowMS`、`DefaultAccount`、`DryRun`/`CoreReady`、熔断实例 `Kill()` 与触发 `TripKillSwitch`。
 
 **账本 `Store`**。方法：`Create`、`Get`、`GetByKey`、`List`、`Transition`、`Reconcile`、`Verify`、`Unresolved`、`DailyUsage`、`WindowUsage`、`PausedApproval`。
 
 - 主键 `(node, account, id)`，幂等唯一键 `(node, account, applicant, idempotency_key)`；记录整体存为 JSON `payload`，人工核实另写 `approval_verification_audit` 行。文件权限 0600，单连接。
-- `Create` 在同一事务内去重（同键同指纹返回原记录，异指纹 `ErrConflict`）并限流：申请人滚动一小时内的申请数不超过规则 `max_calls`，未过期的待审批不超过 10 条，超出为 `ErrLimit`。
+- `Create` 在同一事务内去重（同键同指纹返回原记录，异指纹 `ErrConflict`）并限流：额度主体（规则的 `principal`；`agent:*` 按全部配对密钥合计）滚动一小时内的申请数不超过规则 `max_calls`，未过期的待审批不超过 10 条，超出为 `ErrLimit`。
 - `List` 以账本行号为键集游标倒序分页，`MaxListLimit=50`，同时返回未过期待审批数（`TestStoreListPaging`）。
 - `Transition(record, from, limits)` 是唯一的状态迁移入口；迁移到 `dispatching`（派发认领）时在同一事务内检查 `DispatchLimits`：UTC 日调用数与名义金额、`max_in_flight`、滚动窗口内的调用数与累计名义金额，因此并发批准不会超额（`TestApprovalStoreDispatchBudgetAndExpiry`、`TestApprovalStoreCrossConnectionRaces`、`TestRealApprovalDailyQuotas`）。
 - 额度口径：日额度统计当日已派发且状态不是 `failed`/`stale`/`expired`/`rejected` 的记录（`dispatching`、`unknown` 持续占用到对账，`TestRealApprovalDailyQuotaReleasesNonExecuted`）；滚动窗口统计窗口内全部已派发记录，不看状态。`DailyUsage`/`WindowUsage` 与认领事务使用同一查询。
-- `PausedApproval` 找出申请人名下未核实的 `unknown` 或派发超过 `DispatchTimeout` 的 `dispatching` 记录。
+- 限流、派发限额（`DispatchLimits.Scope`）和用量统计按额度主体计数；幂等键仍按申请人。
+- `PausedApproval` 找出申请人（配对密钥时为全部配对密钥）名下未核实的 `unknown` 或派发超过 `DispatchTimeout` 的 `dispatching` 记录。
 
-**规则匹配 `Service.Rule`**。记录的节点须等于 `Policy.Node`，账户须是运行时唯一账户（真实账户时为 `RealAccount`）；动作等级（`ActionLevel`）不超过服务等级和申请人的 `mcp_level`；申请人须是已配置用户、对该账户有角色，且在任何账户上都不持有 `admin`/`operate`/`trade` 角色；同一 `principal`+`account` 恰有一条规则，规则含该动作，`max_calls` 在 1–600、`max_in_flight` 在 1–8。任一不满足即无规则。
+**申请人身份**。登录用户以用户名申请。配对密钥（`web/live/mcp_auth.go`）以 `config.PairedPrincipal(密钥 id)`（`agent:<id>`）为独立申请人，不持有任何账户角色；读取仍按创建人的角色与等级。`Identity.KeyID` 标记这种身份，登录用户不能以 `agent:` 前缀申请。`safeguard.pairedKey` 要求密钥未吊销未过期、scope 含该账户、创建人仍是该账户 `admin`，级别取密钥级别与创建人 `mcp_level` 的较小值；该检查在申请、批准和派发时都重做。密钥不能调用 JWT 路由，因此不能批准、拒绝或核实任何事项。
+
+**规则匹配 `Service.Rule`**。记录的节点须等于 `Policy.Node`，账户须是运行时唯一账户（真实账户时为 `RealAccount`）；动作等级（`ActionLevel`）不超过服务等级。登录用户须是已配置用户、`mcp_level` 足够、对该账户有角色，且在任何账户上都不持有 `admin`/`operate`/`trade` 角色；配对密钥须通过 `PairedKey` 且级别足够。`configuredRule` 取同 `account` 且 `principal` 等于申请人的唯一规则；配对密钥没有专属规则时取 `agent:*` 规则。规则须含该动作，`max_calls` 在 1–600、`max_in_flight` 在 1–8。任一不满足即无规则。
 
 **策略与预览**。
 
@@ -1318,7 +1321,7 @@ binance,BTC/USDT:USDT,2022-01-01,5,0.001,0.0004
 **流程**。
 
 1. `Request(Identity, key, cmd)`：校验幂等键、熔断、环境与阻断、规则、申请人暂停，按幂等键返回已有记录，否则生成预览并经 `Violation` 检查后 `Create` 待审批记录。不派发。
-2. `Decide(account, user, id, admin, approve, authenticate)`：只有非申请人的管理员可决定，记录须待审批且未过期，随后才调用宿主传入的 `authenticate`（密码重验）。拒绝直接记 `rejected`。批准依次检查环境/阻断、规则、申请人暂停、`CurrentCheck`（不通过即结案为 `stale` 或 `failed`），占用派发并发槽（进程内 8 个）和派发守卫，先登记活动派发再提交认领事务，然后异步派发。
+2. `Decide(account, user, id, admin, approve, authenticate)`：只有非申请人的管理员可决定（密钥是独立申请人，其创建人可以决定），记录须待审批且未过期，随后才调用宿主传入的 `authenticate`（密码重验）。拒绝直接记 `rejected`。批准依次检查环境/阻断、规则、申请人暂停、`CurrentCheck`（不通过即结案为 `stale` 或 `failed`），占用派发并发槽（进程内 8 个）和派发守卫，先登记活动派发再提交认领事务，然后异步派发。
 3. 派发协程调用 `Remote.DispatchApprovedMCP`，传入 `check`（规则、有效期、熔断、阻断、`CurrentCheck`）、`admit` 与逐目标的 `boundary`（`TargetWithin`）；结果结案为 `succeeded`、`partial`、`stale`、`expired`、`failed` 或 `unknown`，先提交回执再退出活动集并删除守卫文件。panic 时保留认领，结果按未知处理。`AfterDispatch` 发通知并累计连续 `unknown`/`partial` 次数，达到 `FailureTripLimit` 触发熔断，`succeeded` 清零（`TestRealConsecutiveFailuresTripKillSwitch`）。
 4. `StartReconciliation(interval)` 启动时执行一次 `ReconcileAll`，此后每个间隔执行 `SyncBlockMarker` 与 `ReconcileAll`（每批 64 条 `dispatching` 或未核实的 `unknown`，环境未放行时不执行）。结论依次取自订单管理器证据（`order_manager`）、远程幂等结果（`remote_idempotency`）、远程审计（`remote_audit`），都没有则为 `needs_review`（`insufficient_evidence`）；`dispatching` 记录须先取得其派发守卫，且证据不足时在认领后 `DispatchTimeout` 内不下结论（`TestApprovalReconcileProcessCrash`、`TestApprovalReconcilePeriodicActiveGuard`、`TestApprovalReconcileOrderTargets`、`TestApprovalReconcileRemoteCommandOutcome`、`TestApprovalReconcileAuditAfterRestart`）。
 5. `Verify` 由非申请人的管理员在密码重验后把 `needs_review` 的 `unknown` 记录标记为已核实（`TestApprovalReconcileVerification`）。
@@ -1334,7 +1337,8 @@ binance,BTC/USDT:USDT,2022-01-01,5,0.001,0.0004
 **宿主适配（`web/live/safeguard`）**。
 
 - `approval.go`：`InitApprovals` 初始化审批服务（含真实账户前置条件 `realApprovalPolicy`）、`approvalPorts`、`ApprovalDryRun`/`ApprovalEnvOK`。
-- `approval_ops.go`：仪表盘操作 `ApprovalOps`（`list_approvals`、`get_approval`、`approve_approval`、`reject_approval`、`verify_approval`、`list_approval_rules`）和 MCP 专用操作 `WriteOps`。仪表盘决定类路由等级为 `Read`，管理员身份、密码重验（`checkPassword`，并发上限为 `Service.PasswordSlots` 的 2 个）、申请人不得自批均在处理函数与 `Service` 内判定（`TestLiveApprovalDecisionAuthorization`、`TestRealApprovalSelfApprovalAndExpiry`）。
+- `approval_ops.go`：仪表盘操作 `ApprovalOps`（`list_approvals`、`get_approval`、`approve_approval`、`reject_approval`、`verify_approval`、`list_approval_rules`）和 MCP 专用操作 `WriteOps`。仪表盘决定类路由等级为 `Read`，管理员身份、密码重验（`checkPassword`，并发上限为 `Service.PasswordSlots` 的 2 个）、申请人不得自批均在处理函数与 `Service` 内判定（配对密钥见 `TestPairedKey*`）（`TestLiveApprovalDecisionAuthorization`、`TestRealApprovalSelfApprovalAndExpiry`）。
+- 脚本审批（`mcp_script_preauth.go`、`script_preauth_ops.go`）中密钥同样以 `agent:<id>` 为申请人，记录带密钥信息 `key`；批准时密钥已吊销或过期则置为过期（`TestScriptPreAuthProposalByPairedKey`）。
 - `WriteOps`：写工具 `set_trading_switch`、`close_order`、`close_all_orders`、`force_enter`、`set_job_params`、`set_job_enabled` 经 `fileApproval` 调用 `Service.Request`，只建立审批申请；另含 `get_operation`、`list_operations`。它们没有 HTTP 路径，`Exposure` 声明 `ExposeGatewayWrite`。
 - `killswitch_api.go`：熔断状态文件绑定（`InitKillSwitch`）与熔断 REST 操作 `KillSwitchOps`；`mcp_killswitch.go`：MCP 工具 `get_kill_switch`、`trip_kill_switch`。
 - 组合根 `web/live/main.go` 以 `approval.ReconcileInterval` 调用 `StartReconciliation`。
@@ -1375,6 +1379,7 @@ binance,BTC/USDT:USDT,2022-01-01,5,0.001,0.0004
 - `/dash/strat_job`：窄屏（`md` 以下）下任务的开仓状态与暂停/编辑操作叠在品种下方，对应两列隐藏。
 - `/dash/perf`：合计、胜率与「盈利/持平/亏损平均持仓时长」都取自 `GET /performance` 的 `total`、各组 `winRate` 与 `durations`（秒，`perfDurations`/`fmtHold` 只做显示格式化）；其下的「分策略 / 分市场贡献」读 `GET /strategy_equity`（`LiveStrategyEquity.svelte`，范围随页面的起止时间）。回测报告「收益」页读 `detail.json.strategyEquity`；二者共用 `StrategyEquity.svelte`（复用 `ResearchChart`）：账户线为 `equity − initial`（与累计贡献同轴，仅作图偏移），其后是各策略（或各市场）线与单独列出的「未归属余额」，可在按策略与按市场间切换；没有该字段的旧报告显示一行说明，没有至少两天数据显示另一行说明（`strategy-equity.ts`、`strategy-equity.test.mjs`）。
 - 文案完整性：`scripts/messages.test.mjs` 要求 `project.inlang/settings.json` 里每个语言都有基准语言的全部键、占位符一致、无空文案。
+- 配对密钥提出的申请在审批页详情与 AI 安全面板的脚本审批中由 `lib/dash/ClientKeyNotice.svelte` 标明密钥标签、id 与创建人。
 - 审批页 `/dash/approvals` 在待审批详情显示剩余时间；手动开仓另以字段列出方向、金额、限价、止损，原始参数 JSON 保留。`requested` 通知只给动作、编号、申请人、品种与名义金额，并提示到审批页查看完整内容。
 - 连接页 `/dash/ai` 按实盘语义说明各级别；选择 `operate`/`trade` 时提示：连接码代表创建它的管理员登录，审批规则只接受无 `admin`/`operate`/`trade` 角色的申请人，因此这类连接提出的交易申请会被拒绝。
 - 看板 AI 页面中带状态与撤销列的表格（接入列表、限额规则、脚本授权）在窄于 640px 时按行堆叠（`style.css` 的 `.bb-cards`，单元格以 `data-label` 标列名）。
@@ -1500,6 +1505,7 @@ binance,BTC/USDT:USDT,2022-01-01,5,0.001,0.0004
 - **TTL 策略**（`pairing.DefaultPolicy`）：`read` 默认 7 天、上限 30 天，`operate` 默认 24 小时、上限 24 小时，`trade` 默认 8 小时、上限 24 小时。
 - **命名与受众**：条目命名 `banbot-research`、`banbot-live-<name>`、`banbot-fleet`；受众 `research`、`live`、`fleet`。
 - **创建约束**：创建令牌或配对码要求 `Creator.Human`（仅由已认证的人的路径设置）且级别不超过 `Creator.MaxLevel`，否则返回 `ErrNotHuman`/`ErrLevelExceeded`；研究端不接受 `trade`。令牌只是通道，不绕过实盘审批与真实账户限制。
+- **实盘密钥的身份**：读取权限同创建人，写入与审批申请以 `agent:<id>` 记名（见「实盘审批包」）；`Store.Lookup(id)` 只返回可用令牌。
 - **提示词**：`BuildPrompt` 生成一句话提示词（只含配对码，中英文）。它让 Agent 用 `bot mcp connect <code> --client X --apply --skills` 一次性完成兑换、写配置、装 skills（仅 Claude Code 与 Codex 有已验证的 skills 目录）与自检，再运行 `bot mcp doctor`，中途不向用户确认。VS Code 的提示词带 `--token-env BANBOT_MCP_TOKEN` 并要求设置该环境变量；`generic` 同样带该参数，只保存令牌并打印片段，让 Agent 自行加入。结尾示例与写操作规则按研究端、单机器人、多机器人分别措辞。
 - **守护测试**：`web/mcp/pairing/pairing_test.go`（`TestTokenStoresOnlyHash`、`TestTTLCaps`、`TestPrivilegeEscalationRefused`、`TestCodeSingleUseExpiryReplay`、`TestCodeConcurrentRedeemOnce`、`TestExchangeRateLimit`、`TestGlobalRateLimit`、`TestPromptSnapshotHasNoLongLivedToken`）。
 

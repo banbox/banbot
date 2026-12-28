@@ -321,3 +321,50 @@ func TestScriptPreAuthCreateByAdminWithPassword(t *testing.T) {
 		t.Fatalf("reader revoke: %d", code)
 	}
 }
+
+// A proposal filed with a paired key is the key's: its creator may approve it with a password, and not once the key
+// is revoked.
+func TestScriptPreAuthProposalByPairedKey(t *testing.T) {
+	e := newPreAuthEnv(t, true)
+	key := pairKey(t, e.app, "trade")
+	session, ctx := keySession(t, e.app, key)
+	_, failed, raw := callLiveMCP(t, ctx, session, "put_script", map[string]any{"name": "k1", "source": tradeStratSrc("k1"), "idempotency_key": "put1"})
+	if failed {
+		t.Fatal(raw)
+	}
+	hash := regexp.MustCompile(`"hash":"([0-9a-f]+)"`).FindStringSubmatch(raw)[1]
+	propose := func(idem string) string {
+		args := proposeArgs("k1", hash)
+		args["idempotency_key"] = idem
+		_, failed, raw := callLiveMCP(t, ctx, session, "propose_script_preauth", args)
+		id := scriptApprovalIDRe.FindString(raw)
+		if failed || id == "" {
+			t.Fatalf("propose: %s", raw)
+		}
+		return id
+	}
+	first, second := propose("a"), propose("b")
+	code, list := e.rest(http.MethodGet, "/script_approvals", "trading-admin", nil)
+	raw2, _ := json.Marshal(list)
+	if code != 200 || !strings.Contains(string(raw2), `"applicant":"`+key.principal()+`"`) || !strings.Contains(string(raw2), `"owner":"trading-admin"`) {
+		t.Fatalf("list %d %s", code, raw2)
+	}
+	if code, _ := e.rest(http.MethodPost, "/script_approvals/"+first+"/approve", "trading-admin", map[string]string{"password": "nope"}); code != http.StatusUnauthorized {
+		t.Fatalf("wrong password: %d", code)
+	}
+	if code, body := e.rest(http.MethodPost, "/script_approvals/"+first+"/approve", "trading-admin", map[string]string{"password": "mock-admin-password"}); code != http.StatusOK {
+		t.Fatalf("creator approval: %d %v", code, body)
+	}
+	if rules, _ := e.guard.List("acc", "", true); len(rules) != 1 {
+		t.Fatalf("rules: %d", len(rules))
+	}
+	if status, body := connectCall(t, e.app, http.MethodPost, "/api/bot/connect/revoke", "trading-admin", "acc", map[string]string{"id": key.id}, nil); status != 200 {
+		t.Fatalf("revoke %d %s", status, body)
+	}
+	if code, _ := e.rest(http.MethodPost, "/script_approvals/"+second+"/approve", "trading-admin", map[string]string{"password": "mock-admin-password"}); code != http.StatusConflict {
+		t.Fatalf("revoked key's proposal: %d", code)
+	}
+	if rules, _ := e.guard.List("acc", "", true); len(rules) != 1 {
+		t.Fatalf("rules after revoke: %d", len(rules))
+	}
+}

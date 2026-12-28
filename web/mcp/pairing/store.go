@@ -466,6 +466,29 @@ func (s *Store) Verify(secret string) (Token, error) {
 	return out, nil
 }
 
+// Lookup returns the token with id while it is usable: ErrNotFound, ErrRevokedToken or ErrExpiredToken otherwise.
+func (s *Store) Lookup(id string) (Token, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := s.reload(false); err != nil {
+		return Token{}, err
+	}
+	for _, t := range s.tokens {
+		if t.ID != id {
+			continue
+		}
+		if t.RevokedAt != nil {
+			return Token{}, ErrRevokedToken
+		}
+		if !s.now().Before(t.Expires) {
+			return Token{}, ErrExpiredToken
+		}
+		t.Scope = slices.Clone(t.Scope)
+		return t, nil
+	}
+	return Token{}, ErrNotFound
+}
+
 // List returns redacted views, newest first.
 func (s *Store) List() ([]View, error) {
 	s.mu.Lock()

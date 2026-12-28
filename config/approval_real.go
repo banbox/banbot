@@ -3,6 +3,7 @@ package config
 import (
 	"fmt"
 	"math"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -16,6 +17,19 @@ const (
 	// DefaultRealMaxFailures is the consecutive dispatch failures that trip the kill switch on real accounts.
 	DefaultRealMaxFailures = 3
 )
+
+// Approval requests filed with a paired API key come from the key, not from the person who created it: their
+// applicant is PairedPrincipalPrefix plus the key id, and a rule names one key that way or every key with
+// PairedKeysPrincipal. A login user is never such a principal.
+const (
+	PairedPrincipalPrefix = "agent:"
+	PairedKeysPrincipal   = PairedPrincipalPrefix + "*"
+)
+
+// PairedPrincipal is the applicant of the requests filed with the key keyID.
+func PairedPrincipal(keyID string) string { return PairedPrincipalPrefix + keyID }
+
+var pairedRulePrincipal = regexp.MustCompile(`^agent:(\*|tk_[0-9a-f]{8})$`)
 
 // ApprovalActions lists every action an approval rule may allow.
 var ApprovalActions = []string{"pause_entries", "resume_entries", "close_order", "close_all_orders",
@@ -67,6 +81,9 @@ func positiveMap(m map[string]float64) bool {
 func (r LiveMCPApprovalRule) ValidateStatic() error {
 	if _, _, err := r.Window(); err != nil {
 		return err
+	}
+	if strings.HasPrefix(r.Principal, PairedPrincipalPrefix) && !pairedRulePrincipal.MatchString(r.Principal) {
+		return fmt.Errorf("principal %q must be %q or %q followed by a key id", r.Principal, PairedKeysPrincipal, PairedPrincipalPrefix)
 	}
 	if r.DailyMaxCalls < 0 {
 		return fmt.Errorf("daily_max_calls must not be negative")

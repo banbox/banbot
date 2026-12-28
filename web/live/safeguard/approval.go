@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -16,6 +17,7 @@ import (
 	"github.com/banbox/banbot/web/approval"
 	"github.com/banbox/banbot/web/live/common"
 	"github.com/banbox/banbot/web/mcp"
+	"github.com/banbox/banbot/web/mcp/pairing"
 	"github.com/banbox/banexg/log"
 	"go.uber.org/zap"
 )
@@ -154,6 +156,37 @@ func (p approvalPorts) Remote() approval.Remote { return p.h.Remote }
 func (p approvalPorts) Users() []*config.UserConfig { return p.h.ApiUsers() }
 
 func (p approvalPorts) LevelOf(name string) mcp.Level { return common.LiveMCPLevel(name) }
+
+func (p approvalPorts) PairedKey(id, account string) (approval.PairedKey, bool) {
+	return p.h.pairedKey(id, account)
+}
+
+// pairedKey is the usable paired key behind an agent principal of account: not revoked or expired, scoped to the
+// account, and created by a person who still administers it. Its level never exceeds that person's mcp_level.
+func (h *Safeguard) pairedKey(id, account string) (approval.PairedKey, bool) {
+	store, err := h.ConnectService().Store()
+	if err != nil {
+		return approval.PairedKey{}, false
+	}
+	tok, err := store.Lookup(id)
+	if err != nil || tok.Audience != pairing.AudienceLive || !tok.InScope(account) {
+		return approval.PairedKey{}, false
+	}
+	for _, u := range h.ApiUsers() {
+		if u != nil && u.Username == tok.Owner && strings.EqualFold(u.AccRoles[account], "admin") {
+			level := mcp.Read
+			switch tok.Level {
+			case pairing.LevelOperate:
+				level = mcp.Operate
+			case pairing.LevelTrade:
+				level = mcp.Trade
+			}
+			return approval.PairedKey{Key: approval.Key{ID: tok.ID, Label: tok.Label, Owner: tok.Owner},
+				Level: min(level, common.LiveMCPLevel(u.MCPLevel))}, true
+		}
+	}
+	return approval.PairedKey{}, false
+}
 
 func (p approvalPorts) OpenOrders(account string) (map[int64]*ormo.InOutOrder, sync.Locker) {
 	orders, lock := p.h.OpenOrders(account)

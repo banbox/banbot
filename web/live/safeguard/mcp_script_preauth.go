@@ -15,6 +15,7 @@ import (
 	"github.com/banbox/banbot/biz/control"
 
 	"github.com/banbox/banbot/script"
+	"github.com/banbox/banbot/web/approval"
 	"github.com/banbox/banbot/web/live/access"
 	"github.com/banbox/banbot/web/live/common"
 	"github.com/banbox/banbot/web/mcp"
@@ -34,24 +35,26 @@ const (
 // confirmation-required script change). Pending items live in memory only: a
 // restart discards them and the Agent has to ask again.
 type ScriptPending struct {
-	ID          string   `json:"id"`
-	Kind        string   `json:"kind"` // preauth|activate|rollback|disable
-	Status      string   `json:"status"`
-	Account     string   `json:"account"`
-	Applicant   string   `json:"applicant"`
-	Actor       string   `json:"actor"`
-	CreatedMS   int64    `json:"created_at_ms"`
-	ExpiresMS   int64    `json:"expires_at_ms"`
-	DecidedBy   string   `json:"decided_by,omitempty"`
-	DecidedMS   int64    `json:"decided_at_ms,omitempty"`
-	Reason      string   `json:"reason,omitempty"`
-	Script      string   `json:"script"`
-	Version     int      `json:"version,omitempty"`
-	Hash        string   `json:"hash,omitempty"`
-	Fingerprint string   `json:"fingerprint,omitempty"`
-	Reasons     []string `json:"reasons,omitempty"`
-	Hints       []string `json:"hints,omitempty"`
-	Note        string   `json:"note,omitempty"`
+	ID        string `json:"id"`
+	Kind      string `json:"kind"` // preauth|activate|rollback|disable
+	Status    string `json:"status"`
+	Account   string `json:"account"`
+	Applicant string `json:"applicant"`
+	Actor     string `json:"actor"`
+	// Key is the paired AI client key behind Applicant, when there is one.
+	Key         *approval.Key `json:"key,omitempty"`
+	CreatedMS   int64         `json:"created_at_ms"`
+	ExpiresMS   int64         `json:"expires_at_ms"`
+	DecidedBy   string        `json:"decided_by,omitempty"`
+	DecidedMS   int64         `json:"decided_at_ms,omitempty"`
+	Reason      string        `json:"reason,omitempty"`
+	Script      string        `json:"script"`
+	Version     int           `json:"version,omitempty"`
+	Hash        string        `json:"hash,omitempty"`
+	Fingerprint string        `json:"fingerprint,omitempty"`
+	Reasons     []string      `json:"reasons,omitempty"`
+	Hints       []string      `json:"hints,omitempty"`
+	Note        string        `json:"note,omitempty"`
 	// Trigger and capabilities of an activate/rollback/disable change.
 	Symbols      []string            `json:"symbols,omitempty"`
 	Timeframes   []string            `json:"timeframes,omitempty"`
@@ -209,6 +212,18 @@ func scriptPendingError(err error) error {
 	return common.LiveToolError("confirmation", "approval", err.Error())
 }
 
+// requestKey describes the paired key behind the caller, or nil.
+func (h *Safeguard) requestKey(identity op.Principal) *approval.Key {
+	if identity.KeyID == "" {
+		return nil
+	}
+	if key, ok := h.pairedKey(identity.KeyID, identity.Account); ok {
+		return &key.Key
+	}
+	// Still shown as a key: its creator cannot be vouched for any more, so approving it is refused.
+	return &approval.Key{ID: identity.KeyID}
+}
+
 // liveScriptApprover turns confirmation-required script changes into pending
 // operator approvals decided on /script_approvals. An Agent can never decide.
 type liveScriptApprover struct{ h *Safeguard }
@@ -222,7 +237,7 @@ func (a liveScriptApprover) Request(ctx context.Context, req scriptmcp.ApprovalR
 		return nil, common.LiveToolError("confirmation", "approval", "this operation cannot be deferred to an operator")
 	}
 	it := &ScriptPending{
-		Kind: req.Kind, Account: identity.Account, Applicant: identity.User, Actor: identity.Actor,
+		Kind: req.Kind, Account: identity.Account, Applicant: identity.User, Actor: identity.Actor, Key: a.h.requestKey(identity),
 		Script: req.Name, Version: req.Version, Hash: req.Hash, Fingerprint: req.Fingerprint,
 		Reasons: req.Reasons, Hints: req.Hints, Symbols: req.Symbols, Timeframes: req.Timeframes, Cron: req.Cron,
 		Capabilities: req.Capabilities, idem: req.Idempotency, apply: req.Apply, recheck: req.Recheck,
@@ -401,7 +416,7 @@ func (h *Safeguard) proposeScriptPreAuth(ctx context.Context, _ *Safeguard, a pr
 	}
 	rule.Symbols = probe.Symbols
 	it, err := h.scriptProposals().add(&ScriptPending{
-		Kind: "preauth", Account: identity.Account, Applicant: identity.User, Actor: identity.Actor,
+		Kind: "preauth", Account: identity.Account, Applicant: identity.User, Actor: identity.Actor, Key: h.requestKey(identity),
 		Script: a.Script, Version: ver, Hash: hash, Rule: &rule, ValidHours: a.ValidHours,
 		Note: truncateRunes(a.Reason, 300), idem: a.IdempotencyKey,
 	}, scriptProposalTTL)

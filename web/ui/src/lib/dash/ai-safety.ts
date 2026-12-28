@@ -129,6 +129,8 @@ export const resumeScriptTrading = (password: string) =>
 
 export type ScriptProposal = ScriptProposalLite & {
 	account?: string;
+	/** Set when an AI client proposed it with a paired key. */
+	key?: { id: string; label?: string; owner?: string };
 	reasons?: string[];
 	hints?: string[];
 	note?: string;

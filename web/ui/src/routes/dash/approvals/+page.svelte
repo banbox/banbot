@@ -16,6 +16,7 @@
 	import { fmtTime } from '$lib/dateutil';
 	import { fmtAmount } from '$lib/common';
 	import { isApprovalID } from '$lib/dash/approval-id';
+	import ClientKeyNotice from '$lib/dash/ClientKeyNotice.svelte';
 	import {
 		canVerifyApproval,
 		canRejectApproval,
@@ -541,6 +542,7 @@
 										title={m.ais_real_usage()}>{m.ais_real_tag()}</span
 									>{/if}
 							</div>
+							{#if item.key}<ClientKeyNotice key={item.key} />{/if}
 						</div>
 						<div class="border-t border-base-300 p-4 text-[0.8125rem]">
 							<h3 class="text-sm font-semibold">{m.approvals_preview()}</h3>

@@ -29,7 +29,7 @@ func journalApprovalFixture(id string) approval.Record {
 
 func createJournalFixture(t *testing.T, store *approval.Store, record approval.Record) approval.Record {
 	t.Helper()
-	created, err := store.Create(record, time.Hour, 0, 0)
+	created, err := store.Create(record, "", time.Hour, 0, 0)
 	if err != nil {
 		t.Fatal(err)
 	}

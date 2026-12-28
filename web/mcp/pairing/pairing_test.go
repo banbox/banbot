@@ -430,3 +430,25 @@ func TestGenericPromptUsesAnEnvironmentVariable(t *testing.T) {
 		}
 	}
 }
+
+func TestLookupReturnsOnlyUsableTokens(t *testing.T) {
+	s, clk, _ := newStore(t)
+	_, tok, _ := s.CreateToken(human, Spec{Level: LevelOperate, Audience: AudienceLive, Scope: []string{"acc"}})
+	if got, err := s.Lookup(tok.ID); err != nil || got.ID != tok.ID || !got.InScope("acc") || got.InScope("other") {
+		t.Fatalf("lookup %+v %v", got, err)
+	}
+	if _, err := s.Lookup("tk_nope"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("unknown id: %v", err)
+	}
+	_, short, _ := s.CreateToken(human, Spec{Level: LevelOperate, Audience: AudienceLive})
+	if err := s.Revoke(human, short.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Lookup(short.ID); !errors.Is(err, ErrRevokedToken) {
+		t.Fatalf("revoked: %v", err)
+	}
+	clk.add(25 * time.Hour)
+	if _, err := s.Lookup(tok.ID); !errors.Is(err, ErrExpiredToken) {
+		t.Fatalf("expired: %v", err)
+	}
+}

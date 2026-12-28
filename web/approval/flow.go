@@ -11,12 +11,14 @@ import (
 
 	ctl "github.com/banbox/banbot/biz/control"
 
+	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/internal/goroutine"
 	"github.com/banbox/banbot/web/mcp"
 )
 
-// Identity is the authenticated requester of an approval.
-type Identity struct{ User, Actor, Account string }
+// Identity is the authenticated requester of an approval. KeyID is set for a paired API key, whose User is
+// config.PairedPrincipal(KeyID).
+type Identity struct{ User, Actor, Account, KeyID string }
 
 func forbidden() *mcp.ToolError {
 	return &mcp.ToolError{Code: mcp.CodeForbidden, Stage: "authorization", Reason: "forbidden"}
@@ -50,6 +52,16 @@ func (a *Service) Request(who Identity, key string, cmd ctl.RemoteCommand) (Reco
 	record := Record{ID: hex.EncodeToString(id[:]), Node: a.Policy.Node, Account: who.Account,
 		Applicant: who.User, Actor: who.Actor, IdempotencyKey: key, Status: "pending",
 		Action: cmd.Action, CreatedAtMS: now.UnixMilli(), ExpiresAtMS: now.Add(TTL).UnixMilli()}
+	switch {
+	case who.KeyID != "":
+		key, ok := a.ports.PairedKey(who.KeyID, who.Account)
+		if !ok || who.User != config.PairedPrincipal(who.KeyID) {
+			return Record{}, toolErr("authorization", "principal", "this AI client key cannot file requests for the account")
+		}
+		record.Key = &key.Key
+	case strings.HasPrefix(who.User, config.PairedPrincipalPrefix):
+		return Record{}, toolErr("authorization", "principal", "this principal is reserved for paired AI client keys")
+	}
 	switch cmd.Action {
 	case ctl.RemoteActionCloseOrder:
 		record.Command = Command{OrderID: cmd.OrderID, All: cmd.All}
@@ -75,7 +87,11 @@ func (a *Service) Request(who Identity, key string, cmd ctl.RemoteCommand) (Reco
 	}
 	rule := a.Rule(record)
 	if rule == nil {
-		return Record{}, toolErr("authorization", "action", "action is not allowlisted for this principal and account")
+		reason := "action is not allowlisted for this principal and account"
+		if who.KeyID != "" {
+			reason += " (an approval rule must name " + record.Applicant + " or " + config.PairedKeysPrincipal + ")"
+		}
+		return Record{}, toolErr("authorization", "action", reason)
 	}
 	record.Fingerprint = Fingerprint(record.Action, record.Command)
 	if record.Fingerprint == "" {
@@ -105,7 +121,7 @@ func (a *Service) Request(who Identity, key string, cmd ctl.RemoteCommand) (Reco
 	}
 	record.Preview = preview
 	candidateID := record.ID
-	record, err = a.Store.Create(record, Window, rule.MaxCalls, 10)
+	record, err = a.Store.Create(record, rule.Principal, Window, rule.MaxCalls, 10)
 	switch {
 	case errors.Is(err, ErrLimit):
 		return Record{}, &mcp.ToolError{Code: mcp.CodeRateLimited, Stage: "rate_limit", Field: "action", Reason: "approval request limit reached"}
@@ -162,7 +178,7 @@ func (a *Service) Verify(account, user, id string, admin bool, authenticate func
 }
 
 // Decide approves (and dispatches) or rejects a pending approval. Only administrators decide, never the
-// applicant; authenticate re-checks the administrator's password once the record is known to be decidable.
+// applicant (a paired key is its own applicant, so the person who created it may decide its requests); authenticate re-checks the administrator's password once the record is known to be decidable.
 func (a *Service) Decide(account, user, id string, admin, approve bool, authenticate func() error) (Record, error) {
 	if !admin {
 		return Record{}, forbidden()
@@ -231,7 +247,7 @@ func (a *Service) approveAndDispatch(record Record) (Record, error) {
 		return Record{}, ToolError(err)
 	}
 	record.Status = "dispatching"
-	limits := DispatchLimits{Window: Window, MaxCalls: rule.MaxCalls, MaxInFlight: rule.MaxInFlight,
+	limits := DispatchLimits{Scope: rule.Principal, Window: Window, MaxCalls: rule.MaxCalls, MaxInFlight: rule.MaxInFlight,
 		MaxCumulative: rule.MaxCumulative, DailyCalls: rule.DailyMaxCalls, DailyNotional: rule.DailyMaxNotional}
 	// The goroutine is registered before the claim commits: a reader that finds "dispatching" in the store must
 	// also find the dispatch running, or it reports an interrupted dispatch.

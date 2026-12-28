@@ -39,6 +39,9 @@ type Ports interface {
 	// Users are the configured dashboard users; LevelOf maps a user's MCP level name to a level.
 	Users() []*config.UserConfig
 	LevelOf(name string) mcp.Level
+	// PairedKey looks up a paired API key for account: not revoked or expired, scoped to the account, and its
+	// creator still an administrator of it.
+	PairedKey(id, account string) (PairedKey, bool)
 	// OpenOrders returns the open orders of an account with the lock that guards them (nil lock: unavailable).
 	OpenOrders(account string) (map[int64]*ormo.InOutOrder, sync.Locker)
 	OrderQuote(order *ormo.InOutOrder) string

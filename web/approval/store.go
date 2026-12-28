@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"time"
 
+	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/execution/dnum"
 	_ "modernc.org/sqlite"
 )
@@ -123,6 +124,14 @@ func (s *Store) Close() error {
 	return s.db.Close()
 }
 
+// byPrincipal matches the approvals counted for a principal: its own, or those of every paired key.
+func byPrincipal(scope string) string {
+	if scope == config.PairedKeysPrincipal {
+		return "applicant GLOB ?"
+	}
+	return "applicant=?"
+}
+
 // BEGIN IMMEDIATE takes SQLite's writer lock before reading any quota or state.
 func (s *Store) write(apply func(*sql.Tx) error) error {
 	tx, err := s.db.Begin()
@@ -149,7 +158,11 @@ func scanRecord(row *sql.Row) (Record, error) {
 	return record, err
 }
 
-func (s *Store) Create(record Record, window time.Duration, maxRequests, maxPending int) (Record, error) {
+// Create stores a pending request. scope is the principal the request quotas count over (empty: the applicant).
+func (s *Store) Create(record Record, scope string, window time.Duration, maxRequests, maxPending int) (Record, error) {
+	if scope == "" {
+		scope = record.Applicant
+	}
 	err := s.write(func(tx *sql.Tx) error {
 		existing, err := scanRecord(tx.QueryRow(approvalByKey, record.Node, record.Account, record.Applicant, record.IdempotencyKey))
 		switch {
@@ -181,10 +194,10 @@ func (s *Store) Create(record Record, window time.Duration, maxRequests, maxPend
 			if window <= 0 {
 				return ErrLimit
 			}
-			const recent = `SELECT count(*) FROM approvals
-				WHERE node=? AND account=? AND applicant=? AND created_at>?`
+			recent := `SELECT count(*) FROM approvals
+				WHERE node=? AND account=? AND ` + byPrincipal(scope) + ` AND created_at>?`
 			var count int
-			if err := tx.QueryRow(recent, record.Node, record.Account, record.Applicant, now.Add(-window).UnixMilli()).Scan(&count); err != nil {
+			if err := tx.QueryRow(recent, record.Node, record.Account, scope, now.Add(-window).UnixMilli()).Scan(&count); err != nil {
 				return err
 			}
 			if count >= maxRequests {
@@ -192,10 +205,10 @@ func (s *Store) Create(record Record, window time.Duration, maxRequests, maxPend
 			}
 		}
 		if maxPending > 0 {
-			const pending = `SELECT count(*) FROM approvals WHERE node=? AND account=? AND applicant=?
+			pending := `SELECT count(*) FROM approvals WHERE node=? AND account=? AND ` + byPrincipal(scope) + `
 				AND status IN ('pending', 'approved') AND expires_at>?`
 			var count int
-			if err := tx.QueryRow(pending, record.Node, record.Account, record.Applicant, now.UnixMilli()).Scan(&count); err != nil {
+			if err := tx.QueryRow(pending, record.Node, record.Account, scope, now.UnixMilli()).Scan(&count); err != nil {
 				return err
 			}
 			if count >= maxPending {
@@ -416,14 +429,18 @@ func checkDispatchLimits(tx *sql.Tx, record Record, now time.Time, limits *Dispa
 	if limits == nil {
 		return nil
 	}
-	if err := checkDailyLimits(tx, record, now, limits); err != nil {
+	principal := limits.Scope
+	if principal == "" {
+		principal = record.Applicant
+	}
+	if err := checkDailyLimits(tx, record, principal, now, limits); err != nil {
 		return err
 	}
-	const scope = ` FROM approvals WHERE node=? AND account=? AND applicant=? AND dispatched_at>0 AND dispatched_at>?`
+	scope := ` FROM approvals WHERE node=? AND account=? AND ` + byPrincipal(principal) + ` AND dispatched_at>0 AND dispatched_at>?`
 	if limits.MaxInFlight > 0 {
 		var count int
 		if err := tx.QueryRow(`SELECT count(*)`+scope+` AND status='dispatching'`,
-			record.Node, record.Account, record.Applicant, 0).Scan(&count); err != nil {
+			record.Node, record.Account, principal, 0).Scan(&count); err != nil {
 			return err
 		}
 		if count >= limits.MaxInFlight {
@@ -440,7 +457,7 @@ func checkDispatchLimits(tx *sql.Tx, record Record, now time.Time, limits *Dispa
 	if limits.MaxCalls > 0 {
 		var count int
 		if err := tx.QueryRow(`SELECT count(*)`+scope,
-			record.Node, record.Account, record.Applicant, after).Scan(&count); err != nil {
+			record.Node, record.Account, principal, after).Scan(&count); err != nil {
 			return err
 		}
 		if count >= limits.MaxCalls {
@@ -476,7 +493,7 @@ func checkDispatchLimits(tx *sql.Tx, record Record, now time.Time, limits *Dispa
 	if err := subtract(record.Preview.Notional); err != nil {
 		return err
 	}
-	priors, err := windowRecords(tx, record.Node, record.Account, record.Applicant, after)
+	priors, err := windowRecords(tx, record.Node, record.Account, principal, after)
 	if err != nil {
 		return err
 	}
@@ -513,7 +530,7 @@ func scanRecords(rows *sql.Rows) ([]Record, error) {
 
 // windowRecords lists the principal's dispatches after the rolling-window start; every status counts.
 func windowRecords(q querier, node, account, applicant string, after int64) ([]Record, error) {
-	rows, err := q.Query(`SELECT payload FROM approvals WHERE node=? AND account=? AND applicant=? AND dispatched_at>0 AND dispatched_at>?`,
+	rows, err := q.Query(`SELECT payload FROM approvals WHERE node=? AND account=? AND `+byPrincipal(applicant)+` AND dispatched_at>0 AND dispatched_at>?`,
 		node, account, applicant, after)
 	if err != nil {
 		return nil, err
@@ -524,7 +541,7 @@ func windowRecords(q querier, node, account, applicant string, after int64) ([]R
 // dailyRecords lists the dispatches charged to the UTC day of now. Dispatches that provably did not
 // execute are released.
 func dailyRecords(q querier, node, account, applicant string, now time.Time) ([]Record, error) {
-	rows, err := q.Query(`SELECT payload FROM approvals WHERE node=? AND account=? AND applicant=?
+	rows, err := q.Query(`SELECT payload FROM approvals WHERE node=? AND account=? AND `+byPrincipal(applicant)+`
 		AND dispatched_at>=? AND dispatched_at>0 AND status NOT IN ('failed','stale','expired','rejected')`,
 		node, account, applicant, now.UTC().Truncate(24*time.Hour).UnixMilli())
 	if err != nil {
@@ -569,11 +586,11 @@ func (s *Store) WindowUsage(node, account, applicant string, window time.Duratio
 
 // checkDailyLimits enforces the per-UTC-day call and notional caps inside the dispatch-claim transaction,
 // so concurrent approvals cannot overshoot them.
-func checkDailyLimits(tx *sql.Tx, record Record, now time.Time, limits *DispatchLimits) error {
+func checkDailyLimits(tx *sql.Tx, record Record, principal string, now time.Time, limits *DispatchLimits) error {
 	if limits.DailyCalls <= 0 && len(limits.DailyNotional) == 0 {
 		return nil
 	}
-	priors, err := dailyRecords(tx, record.Node, record.Account, record.Applicant, now)
+	priors, err := dailyRecords(tx, record.Node, record.Account, principal, now)
 	if err != nil {
 		return err
 	}
@@ -617,7 +634,7 @@ func checkDailyLimits(tx *sql.Tx, record Record, now time.Time, limits *Dispatch
 // an unknown outcome nobody has verified, or a dispatch that has been "dispatching" longer than the timeout.
 func (s *Store) PausedApproval(node, account, applicant, exceptID string, now time.Time, timeout time.Duration) (string, error) {
 	var id string
-	err := s.db.QueryRow(`SELECT id FROM approvals WHERE node=? AND account=? AND applicant=? AND id<>? AND (
+	err := s.db.QueryRow(`SELECT id FROM approvals WHERE node=? AND account=? AND `+byPrincipal(applicant)+` AND id<>? AND (
 		(status='unknown' AND json_extract(payload, '$.reconciliation.verified_at_ms') IS NULL)
 		OR (status='dispatching' AND dispatched_at>0 AND dispatched_at<?)) LIMIT 1`,
 		node, account, applicant, exceptID, now.Add(-timeout).UnixMilli()).Scan(&id)

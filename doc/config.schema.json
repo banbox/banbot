@@ -793,7 +793,7 @@
                           "string",
                           "null"
                         ],
-                        "description": "API login user name of the requester the rule applies to."
+                        "description": "Requester the rule applies to: an API login user name, agent:* for every paired API key, or agent:\u003ckey id\u003e for one (it wins over agent:*)."
                       },
                       "reduce_only": {
                         "type": [

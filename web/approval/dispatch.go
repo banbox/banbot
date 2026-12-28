@@ -184,7 +184,12 @@ func (a *Service) PrincipalPaused(r Record) string {
 	if a == nil || !a.Real {
 		return ""
 	}
-	id, err := a.Store.PausedApproval(a.Policy.Node, r.Account, r.Applicant, r.ID, time.Now(), DispatchTimeout)
+	principal := r.Applicant
+	if strings.HasPrefix(principal, config.PairedPrincipalPrefix) {
+		// A new key must not lift the pause another key's unresolved outcome caused.
+		principal = config.PairedKeysPrincipal
+	}
+	id, err := a.Store.PausedApproval(a.Policy.Node, r.Account, principal, r.ID, time.Now(), DispatchTimeout)
 	if err != nil {
 		LogStoreError("check paused principal", r.ID)
 		return "journal_unavailable"
@@ -224,6 +229,8 @@ func (a *Service) AfterDispatch(r Record) {
 	}
 }
 
+// Rule is the rule that lets the applicant of r ask for its action now, or nil. A login user must hold the account
+// without any admin, operate or trade role; a paired key holds no role of its own and must still be usable.
 func (a *Service) Rule(r Record) *config.LiveMCPApprovalRule {
 	if a == nil || r.Node != a.Policy.Node || r.Account == "" || r.Applicant == "" ||
 		a.ports.DefaultAccount() != "" && a.ports.DefaultAccount() != r.Account {
@@ -236,6 +243,13 @@ func (a *Service) Rule(r Record) *config.LiveMCPApprovalRule {
 	if level == mcp.Read || level > a.Level {
 		return nil
 	}
+	if strings.HasPrefix(r.Applicant, config.PairedPrincipalPrefix) {
+		id := strings.TrimPrefix(r.Applicant, config.PairedPrincipalPrefix)
+		if key, ok := a.ports.PairedKey(id, r.Account); !ok || key.Level < level {
+			return nil
+		}
+		return a.configuredRule(r)
+	}
 	for _, u := range a.ports.Users() {
 		if u != nil && u.Username == r.Applicant {
 			if _, allowed := u.AccRoles[r.Account]; !allowed || a.ports.LevelOf(u.MCPLevel) < level {
@@ -247,21 +261,39 @@ func (a *Service) Rule(r Record) *config.LiveMCPApprovalRule {
 					return nil
 				}
 			}
-			var matched *config.LiveMCPApprovalRule
-			for i := range a.Policy.Rules {
-				rule := &a.Policy.Rules[i]
-				if rule.Principal == r.Applicant && rule.Account == r.Account {
-					if matched != nil || !slices.Contains(rule.Actions, r.Action) || rule.MaxCalls <= 0 || rule.MaxCalls > 600 ||
-						rule.MaxInFlight <= 0 || rule.MaxInFlight > 8 {
-						return nil
-					}
-					matched = rule
-				}
-			}
-			return matched
+			return a.configuredRule(r)
 		}
 	}
 	return nil
+}
+
+// configuredRule is the one rule naming the applicant and account, without judging the applicant. A paired key
+// without a rule of its own falls under the rule of all paired keys.
+func (a *Service) configuredRule(r Record) *config.LiveMCPApprovalRule {
+	var own, group []*config.LiveMCPApprovalRule
+	paired := strings.HasPrefix(r.Applicant, config.PairedPrincipalPrefix)
+	for i := range a.Policy.Rules {
+		rule := &a.Policy.Rules[i]
+		switch {
+		case rule.Account != r.Account:
+		case rule.Principal == r.Applicant:
+			own = append(own, rule)
+		case paired && rule.Principal == config.PairedKeysPrincipal:
+			group = append(group, rule)
+		}
+	}
+	if len(own) == 0 {
+		own = group
+	}
+	if len(own) != 1 {
+		return nil
+	}
+	rule := own[0]
+	if !slices.Contains(rule.Actions, r.Action) || rule.MaxCalls <= 0 || rule.MaxCalls > 600 ||
+		rule.MaxInFlight <= 0 || rule.MaxInFlight > 8 {
+		return nil
+	}
+	return rule
 }
 
 // refusalReason names a dispatch whose entry the order manager dropped: nothing was placed, so it failed for sure.

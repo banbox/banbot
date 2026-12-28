@@ -313,6 +313,11 @@ func (h *Safeguard) executeScriptApproval(ctx context.Context, store *ScriptProp
 	if h.Deps.Kill.Tripped() {
 		return fail("stale", "the kill switch is tripped", mcp.CodeConflict)
 	}
+	if it.Key != nil {
+		if _, ok := h.pairedKey(it.Key.ID, account); !ok {
+			return fail("stale", "the AI client key behind the request was revoked or expired", mcp.CodeConflict)
+		}
+	}
 	if it.Kind == "preauth" {
 		g := control.ScriptPreAuthOf(h.Deps.Trading)
 		if g == nil || it.Rule == nil {

@@ -41,11 +41,16 @@ func (h *apiHandlers) regMCP(app *fiber.App, auth fiber.Handler, cfg config.Live
 			level := min(maxLevel, common.LiveMCPLevel(userLevel))
 			keyID, _ := c.Locals("mcp_token_id").(string)
 			label, _ := c.Locals("mcp_token_label").(string)
+			keyID = strings.Clone(keyID)
+			principal := user
 			if keyID == "" {
 				label = client
+			} else {
+				// A paired key is a requester of its own, not the person who created it.
+				principal = config.PairedPrincipal(keyID)
 			}
-			c.Locals(calllog.ContextKey, calllog.Client{KeyID: strings.Clone(keyID), Label: strings.Clone(label)})
-			c.Locals(op.PrincipalKey{}, op.Principal{Account: strings.Clone(account), Actor: user + "/" + client, User: user, Level: level})
+			c.Locals(calllog.ContextKey, calllog.Client{KeyID: keyID, Label: strings.Clone(label)})
+			c.Locals(op.PrincipalKey{}, op.Principal{Account: strings.Clone(account), Actor: principal + "/" + client, User: principal, KeyID: keyID, Level: level})
 			return transports[level](c)
 		})
 	})
