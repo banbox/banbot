@@ -19,6 +19,7 @@ func (d dashboardAdvice) Status() advice.Status {
 		Entries: advice.EntryCounts{Passed: s.Entries.Passed, Scaled: s.Entries.Scaled, Blocked: s.Entries.Blocked, ByReason: s.Entries.ByReason},
 		Limits:  llmadvice.Budget{CallsPerDay: s.Limits.CallsPerDay, TokensPerDay: s.Limits.TokensPerDay, USDPerDay: s.Limits.USDPerDay},
 		Breaker: s.Breaker, BreakerUntilMS: s.BreakerUntilMS, SkippedTicks: s.SkippedTicks, Failures: s.Failures, LastError: s.LastError}
+	out.Propose = s.Propose
 	if r := s.Review; r != nil {
 		out.Review = &advice.Review{Unavailable: r.Unavailable, SkippedByKind: r.SkippedByKind, Entries: r.Entries, Positions: r.Positions, Usage: r.Usage, SharedUsage: r.SharedUsage, UsageKnown: r.UsageKnown,
 			Limits:  llmadvice.Budget{CallsPerDay: r.Limits.CallsPerDay, TokensPerDay: r.Limits.TokensPerDay, USDPerDay: r.Limits.USDPerDay},

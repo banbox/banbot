@@ -101,34 +101,51 @@
 					<p class="tabular-nums">
 						{m.advice_counts({ decisions: g.decisions, entries: g.entries })}
 					</p>
-					<div class="grid gap-3 md:grid-cols-2">
+					{#if g.prompt_id === 'entry_proposal'}
+						<!-- a proposed entry has no result without the answer to differ from -->
 						<div class="flex flex-col gap-2 rounded bg-base-200 p-3">
-							<h4 class="font-semibold">{m.advice_enforced()}</h4>
-							{@render diff(g.followed.profit_diff, g.followed.mean_profit_rate_diff)}
 							<p class="tabular-nums">
-								{m.advice_followed_counts({
+								{m.advice_propose_score({
 									samples: g.followed.samples,
-									judged: g.followed.judged,
-									unchanged: g.followed.unchanged
+									wins: g.followed.wins,
+									rate:
+										g.followed.mean_profit_rate != null
+											? fmtPct(g.followed.mean_profit_rate)
+											: m.advice_not_enough({ min: reply?.min_samples ?? 0 })
 								})}
 							</p>
 							{@render rateBlock(g.followed)}
 						</div>
-						<div class="flex flex-col gap-2 rounded border border-dashed border-base-300 p-3">
-							<h4 class="font-semibold">{m.advice_if_enforced()}</h4>
-							{@render diff(g.if_enforced.profit_diff, g.if_enforced.mean_profit_rate_diff)}
-							<p class="tabular-nums">
-								{m.advice_hypo_counts({
-									samples: g.if_enforced.samples,
-									block: g.if_enforced.would_block,
-									scale: g.if_enforced.would_scale,
-									unchanged: g.if_enforced.unchanged
-								})}
-							</p>
-							{@render rateBlock(g.if_enforced)}
+					{:else}
+						<div class="grid gap-3 md:grid-cols-2">
+							<div class="flex flex-col gap-2 rounded bg-base-200 p-3">
+								<h4 class="font-semibold">{m.advice_enforced()}</h4>
+								{@render diff(g.followed.profit_diff, g.followed.mean_profit_rate_diff)}
+								<p class="tabular-nums">
+									{m.advice_followed_counts({
+										samples: g.followed.samples,
+										judged: g.followed.judged,
+										unchanged: g.followed.unchanged
+									})}
+								</p>
+								{@render rateBlock(g.followed)}
+							</div>
+							<div class="flex flex-col gap-2 rounded border border-dashed border-base-300 p-3">
+								<h4 class="font-semibold">{m.advice_if_enforced()}</h4>
+								{@render diff(g.if_enforced.profit_diff, g.if_enforced.mean_profit_rate_diff)}
+								<p class="tabular-nums">
+									{m.advice_hypo_counts({
+										samples: g.if_enforced.samples,
+										block: g.if_enforced.would_block,
+										scale: g.if_enforced.would_scale,
+										unchanged: g.if_enforced.unchanged
+									})}
+								</p>
+								{@render rateBlock(g.if_enforced)}
+							</div>
 						</div>
-					</div>
-					<p class="bb-muted text-xs">{m.advice_unchanged_hint()}</p>
+						<p class="bb-muted text-xs">{m.advice_unchanged_hint()}</p>
+					{/if}
 					<dl class="grid gap-2 sm:grid-cols-2">
 						{@render count(m.advice_no_order(), g.no_order, m.advice_no_order_hint())}
 						{@render count(m.advice_blocked(), g.blocked, m.advice_blocked_hint())}

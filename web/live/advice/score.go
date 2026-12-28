@@ -31,7 +31,8 @@ const scoreNote = "Descriptive figures of recorded decisions linked to closed or
 	"a veto or a smaller entry is taken from the realised result of the order, and only when it was answered before the fill; a reduction or " +
 	"exit of a position from the price when the review was answered against the average exit price, without fees, where a hit means that leaving " +
 	"then would have been better. Position reviews are told apart by what triggered them and never pooled: review.triggers has their figures. " +
-	"A tighter stop is only counted. Of the reviews of a position with one trigger, the first that would have acted counts. coverage says " +
+	"A tighter stop is only counted. An entry a model proposed has no result without the answer to compare with: its group counts the entries, " +
+	"and followed has the closed orders, where a hit means the order won. Of the reviews of a position with one trigger, the first that would have acted counts. coverage says " +
 	"what was asked and left out, which decides which orders the figures are about."
 
 type scoreIn struct {
@@ -130,7 +131,7 @@ type followed struct {
 	MeanProfitRateDiff *float64 `json:"mean_profit_rate_diff,omitempty" jsonschema:"what reducing entries changed; negative = it cost money"`
 	ProfitDiff         *float64 `json:"profit_diff,omitempty" jsonschema:"sum of (1-1/scale) times profit; only with ai_advice.share_account_data"`
 	Unchanged          int      `json:"unchanged" jsonschema:"entries let through at full size, not judged"`
-	Judged             int      `json:"judged" jsonschema:"entries made smaller: a hit when the order lost"`
+	Judged             int      `json:"judged" jsonschema:"entries made smaller: a hit when the order lost; for proposals every closed order: a hit when it won"`
 	Wins               int      `json:"wins" jsonschema:"closed orders with a positive result"`
 	rates
 	MeanProfitRate *float64 `json:"mean_profit_rate,omitempty"`
@@ -328,6 +329,36 @@ func (s *scoring) entryReview(r llm.Record, o llm.Outcome) {
 	}
 }
 
+// proposal judges an entry a model proposed. No order would exist without the answer, so it has nothing to be
+// compared with: a closed order is a hit when it won, and a refused or hypothetical entry has none.
+func (s *scoring) proposal(r llm.Record, o llm.Outcome) {
+	key, g := s.group(r)
+	g.Entries++
+	od := s.closed[historyRef(o.OrderRef)]
+	switch {
+	case o.Act == llm.EffectBlocked:
+		g.Blocked++
+	case o.Hypothetical: // mode shadow enters nothing
+	case o.OrderRef == (llm.OrderRef{}):
+		g.Unlinked++
+	case od == nil && s.open[o.OrderRef.ID]:
+		g.NotClosed++
+	case od == nil:
+		g.RefusedAfterGate++
+	case !finite(od.Profit) || !finite(od.ProfitRate):
+		g.Unscored++
+	default:
+		t := s.follow[key]
+		t.samples++
+		t.rate += od.ProfitRate
+		t.amount += od.Profit
+		t.judged = append(t.judged, llm.Scored{Confidence: answerOf(r).Confidence, PnL: od.Profit})
+		if od.Profit > 0 {
+			g.Followed.Wins++
+		}
+	}
+}
+
 // reviewedLot is the review of a position that counts: the first that would have acted, else the first.
 type reviewedLot struct {
 	record llm.Record
@@ -446,6 +477,8 @@ func scoreRecords(records []llm.Record, outcomes []llm.Outcome, to links, share 
 				s.entryReview(r, o)
 			case llm.KindExit:
 				s.keepFirst(lots, r, o)
+			case llm.KindPropose:
+				s.proposal(r, o)
 			default:
 				s.entry(r, o)
 			}
@@ -474,7 +507,9 @@ func (s *scoring) report(share bool) []scoreGroup {
 		f, h := s.follow[key], s.hypo[key]
 		g.Followed.Samples, g.Followed.Judged, g.Followed.rates = f.samples, len(f.judged), f.rates()
 		g.Followed.MeanProfitRate, g.Followed.ProfitSum = f.mean(f.rate, f.amount, share)
-		g.Followed.MeanProfitRateDiff, g.Followed.ProfitDiff = f.mean(f.rateDiff, f.sizeDiff, share)
+		if g.PromptID != string(llm.KindPropose) { // a proposed entry has nothing to differ from
+			g.Followed.MeanProfitRateDiff, g.Followed.ProfitDiff = f.mean(f.rateDiff, f.sizeDiff, share)
+		}
 		g.IfEnforced.Samples, g.IfEnforced.Judged, g.IfEnforced.rates = h.samples, len(h.judged), h.rates()
 		g.IfEnforced.MeanProfitRateDiff, g.IfEnforced.ProfitDiff = h.mean(h.rateDiff, h.sizeDiff, share)
 		if g.PromptID == string(llm.KindExit) {

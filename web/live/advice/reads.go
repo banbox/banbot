@@ -11,6 +11,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/banbox/banbot/biz/aientry"
 	llm "github.com/banbox/banbot/llm/advice"
 	"github.com/banbox/banbot/web/live/common"
 	"github.com/banbox/banbot/web/mcp"
@@ -81,6 +82,7 @@ type statusOut struct {
 	Failures         int              `json:"failures" jsonschema:"questions without a posture since the last one that brought one"`
 	LastError        string           `json:"last_error,omitempty" jsonschema:"the last failed question as <code>: <text>, the code is stable; untrusted text"`
 	Review           *reviewPayload   `json:"review,omitempty" jsonschema:"reviews of single orders, absent when off; they are only recorded and never applied"`
+	Propose          *aientry.Status  `json:"propose,omitempty" jsonschema:"entries strategies ask a model for since the start of the run, absent when off; last_error and breaker are untrusted text"`
 	Posture          *postureSettings `json:"posture,omitempty" jsonschema:"the posture settings in force"`
 	Entries          *entryTotals     `json:"entries,omitempty" jsonschema:"answers of the gate to new entries since the start of the run"`
 	RefusedToday     *refusedToday    `json:"refused_today,omitempty" jsonschema:"entries applied postures refused in the current UTC day; absent when they cannot be read"`
@@ -204,6 +206,11 @@ func (a *API) status(ctx context.Context, account string, _ struct{}) (statusOut
 			Limits:        limitsPayload{r.Limits.CallsPerDay, r.Limits.TokensPerDay, r.Limits.USDPerDay},
 			BreakerReason: safeText(r.Breaker), BreakerUntilMS: r.BreakerUntilMS, Eligible: r.Eligible, Asked: r.Asked, Reviewed: r.OK,
 			Failed: r.Failed, Skipped: r.Skipped, LastError: safeText(r.LastError)}
+	}
+	if p := st.Propose; p != nil {
+		propose := *p
+		propose.LastError, propose.Breaker = safeText(p.LastError), safeText(p.Breaker)
+		out.Propose = &propose
 	}
 	out.Posture = &postureSettings{Source: st.Source, EveryMS: st.EveryMS, TTLMS: st.TTLMS, Policies: []string{}}
 	out.Entries = &entryTotals{Hypothetical: st.Mode == string(llm.ModeShadow), Passed: st.Entries.Passed, Scaled: st.Entries.Scaled,

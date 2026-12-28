@@ -4,6 +4,7 @@ import (
 	"reflect"
 	"testing"
 
+	"github.com/banbox/banbot/biz/aientry"
 	"github.com/banbox/banbot/llm/advice"
 	runtimepkg "github.com/banbox/banbot/runtime"
 	webadvice "github.com/banbox/banbot/web/live/advice"
@@ -26,7 +27,8 @@ func TestDashboardAdviceStatus(t *testing.T) {
 			Ratio: 0.1, Confidence: 0.2, Reason: "why", Model: "m", VisibleMS: 10, ExpiresMS: 11, Bars: 12, BarsWanted: 48}},
 		Review: &runtimepkg.AdviceReviewStatus{Unavailable: "u", SkippedByKind: map[string]map[string]int64{"entry_review": {"rate": 1}}, Entries: true, Positions: true, Usage: advice.Usage{Calls: 1}, SharedUsage: advice.Usage{Calls: 2}, UsageKnown: true,
 			Limits: runtimepkg.AdviceLimits{CallsPerDay: 3, TokensPerDay: 4, USDPerDay: 5}, Breaker: "b", BreakerUntilMS: 6, Eligible: 7, Asked: 8, OK: 9, Failed: 10,
-			Skipped: map[string]int64{"rate": 1}, LastError: "e"}}
+			Skipped: map[string]int64{"rate": 1}, LastError: "e"},
+		Propose: &aientry.Status{Asked: 1}}
 	out := dashboardAdvice{adviceStub{status: in}}.Status()
 	same := func(from, to reflect.Value) {
 		for i := range to.NumField() {

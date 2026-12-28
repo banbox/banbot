@@ -75,6 +75,27 @@ const skips = {
 };
 export const skipLabel = (v: string) => pick(skips, v);
 
+const proposals = {
+	model_none: m.advice_propose_code_model_none,
+	timeout: m.advice_propose_code_timeout,
+	error: m.advice_propose_code_error,
+	invalid: m.advice_propose_code_invalid,
+	refused: m.advice_propose_code_refused,
+	over_budget: m.advice_propose_code_over_budget,
+	queue_full: m.advice_propose_code_queue_full,
+	breaker: m.advice_propose_code_breaker,
+	posture_priority: m.advice_propose_code_posture_priority,
+	not_covered: m.advice_propose_code_not_covered,
+	bar_expired: m.advice_propose_code_bar_expired,
+	stale_bar: m.advice_propose_code_stale_bar,
+	stale_price: m.advice_propose_code_stale_price,
+	price_rescaled: m.advice_propose_code_price_rescaled,
+	entries_paused: m.advice_propose_code_entries_paused,
+	input_too_large: m.advice_propose_code_input_too_large,
+	abandoned: m.advice_propose_code_abandoned
+};
+export const proposalLabel = (v: string) => pick(proposals, v);
+
 const triggers = { cadence: m.ux14_trigger_cadence, adverse: m.ux14_trigger_adverse };
 export const triggerLabel = (v: string) => pick(triggers, v);
 

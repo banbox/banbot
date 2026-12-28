@@ -5,6 +5,7 @@
 	import { acc } from '$lib/dash/store';
 	import { holdsRole } from '$lib/dash/roles';
 	import StatusStrip from '$lib/advice/StatusStrip.svelte';
+	import ProposalPanel from '$lib/advice/ProposalPanel.svelte';
 	import Stream from '$lib/advice/Stream.svelte';
 	import Scores from '$lib/advice/Scores.svelte';
 	import Refused from '$lib/advice/Refused.svelte';
@@ -100,6 +101,7 @@
 		{#if !status.failed}
 			<Refused {status} show={(id) => (focus = { id })} />
 			<Stream {refreshKey} {focus} />
+			<ProposalPanel {status} />
 			<Scores {refreshKey} {status} />
 			{#if canPush}<PushForm {status} pushed={refresh} />{/if}
 			<ReasonCodes />

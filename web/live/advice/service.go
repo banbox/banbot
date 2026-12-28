@@ -8,6 +8,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/banbox/banbot/biz/aientry"
 	llm "github.com/banbox/banbot/llm/advice"
 	"github.com/banbox/banbot/web/live/common"
 	"github.com/banbox/banbot/web/mcp"
@@ -53,7 +54,8 @@ type Status struct {
 	Failures       int
 	LastError      string // of the last failed question: "<code>: <text>"
 
-	Review *Review // of single orders, nil when it is off
+	Review  *Review         // of single orders, nil when it is off
+	Propose *aientry.Status // entries strategies ask for, nil when they are off
 }
 
 // Review is the state of the reviews of single orders since the start of the run. They are only recorded.
