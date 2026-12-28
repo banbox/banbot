@@ -268,3 +268,30 @@ func TestStatusJudgesWeakPasswords(t *testing.T) {
 		}
 	}
 }
+
+// Paper approvals are notified too: the report names the channels, and warns while approval links are relative.
+func TestStatusReportsNotificationsAndApprovalLinks(t *testing.T) {
+	dir := workspace(t)
+	if out, _, err := runMCPCommand(t, "setup", "--datadir", dir, "--pairs", "ETH", "--apply"); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	relative := func(r *accessReport) bool {
+		return slices.ContainsFunc(r.Problems, func(p accessProblem) bool {
+			return p.Severity == "warning" && strings.Contains(p.Message, "gateway_link.dashboard_url")
+		})
+	}
+	r, _ := report(t, dir)
+	if r.Server.DashboardURL != "" || !relative(r) || r.Accounts[0].Notification.CanReachHuman {
+		t.Fatalf("without a channel and an address: %+v %+v", r.Server, r.Accounts[0].Notification)
+	}
+	extra := filepath.Join(t.TempDir(), "extra.yml")
+	if err := os.WriteFile(extra, []byte("api_server: {mcp: {gateway_link: {dashboard_url: 'https://bot.example.com'}}}\n"+
+		"rpc_channels:\n  hook: {type: wework, msg_types: [approval_notify]}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	r, _ = report(t, dir, "--config", extra)
+	if r.Server.DashboardURL != "https://bot.example.com" || relative(r) || !r.Accounts[0].Notification.CanReachHuman ||
+		!slices.Equal(r.Accounts[0].Notification.Channels, []string{"hook"}) {
+		t.Fatalf("with both: %+v %+v", r.Server, r.Accounts[0].Notification)
+	}
+}

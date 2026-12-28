@@ -375,7 +375,7 @@ api_server:
 
 ```sh
 export BOT_DATABASE_URL='postgresql://user:password@127.0.0.1:5432/banbot?sslmode=disable'
-export BOT_JWT_SECRET="$(openssl rand -base64 48)" BOT_PASSWORD='choose-one'
+export BOT_JWT_SECRET="$(openssl rand -base64 48)" BOT_PASSWORD='<12-or-more-characters>'
 ./bot trade --datadir "$PWD/data" --no-default --config paper_ai.yml
 ```
 

@@ -45,6 +45,11 @@ func printAccess(w io.Writer, r *accessReport) error {
 	p("Dashboard/API: %s (%s); dashboard password: %s", onOff(r.Server.APIEnabled), address, map[bool]string{true: "set", false: "NOT set"}[r.Server.PasswordSet])
 	p("MCP: %s, level %s", onOff(r.Server.MCPEnabled), r.Server.MCPLevel)
 	p("Approvals: %s, node %q%s", onOff(r.Approvals.Enabled), r.Approvals.Node, map[bool]string{true: " (BLOCKED)"}[r.Approvals.Blocked])
+	if r.Server.DashboardURL == "" {
+		p("Approval links: relative paths (api_server.mcp.gateway_link.dashboard_url is not set)")
+	} else {
+		p("Approval links: %s/dash/approvals", r.Server.DashboardURL)
+	}
 	for _, u := range r.Users {
 		var roles []string
 		for _, account := range slices.Sorted(maps.Keys(u.Roles)) {
@@ -62,12 +67,9 @@ func printAccess(w io.Writer, r *accessReport) error {
 	for _, a := range r.Accounts {
 		p("")
 		p("Account %s: approval requests %s", a.Account, map[bool]string{true: "accepted", false: "REFUSED"}[a.ApprovalsOn])
-		switch {
-		case !a.Notification.EnvNotifies:
-			p("  notifications: none in paper trading, watch /dash/approvals")
-		case len(a.Notification.Channels) == 0:
-			p("  notifications: no channel carries approval_notify")
-		default:
+		if len(a.Notification.Channels) == 0 {
+			p("  notifications: no channel carries approval_notify, watch /dash/approvals")
+		} else {
 			p("  notifications: %s", orNone(a.Notification.Channels))
 		}
 		for _, principal := range a.Principals {

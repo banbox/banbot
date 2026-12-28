@@ -57,6 +57,7 @@ type accessServer struct {
 	MCPLevel         string `json:"mcp_level"`
 	PasswordSet      bool   `json:"dashboard_password_set"`
 	AllowRealAccount bool   `json:"allow_real_account"`
+	DashboardURL     string `json:"dashboard_url"` // api_server.mcp.gateway_link.dashboard_url; "" leaves approval links relative
 }
 
 type accessUser struct {
@@ -93,8 +94,7 @@ type accessAccount struct {
 }
 
 type accessNotify struct {
-	EnvNotifies   bool     `json:"env_notifies"`
-	Channels      []string `json:"channels"`
+	Channels      []string `json:"channels"`        // enabled channels that carry approval_notify
 	CanReachHuman bool     `json:"can_reach_human"` // a notification reaches someone without watching the dashboard
 }
 
@@ -308,10 +308,6 @@ func approvalRules(cfg *config.Config, account string, now time.Time) (config.Li
 	policy.Rules = rules
 	return policy, why
 }
-
-// approvalNotifies reports whether this environment sends approval_notify at all: web/approval.Service.Notify
-// sends it only for a real (non dry_run) account.
-func approvalNotifies(kind string) bool { return kind != kindPaper }
 
 // approvalChannels names the enabled notification channels that carry approval_notify for account.
 func approvalChannels(cfg *config.Config, account string) []string {
@@ -562,6 +558,10 @@ func (r *accessReport) judgeServer(src *accessSource) {
 	} else if api.Enable && len(api.JWTSecretKey) < config.MinJWTSecretLen {
 		r.addProblem("warning", "", "api_server.jwt_secret_key is shorter than %d characters: anyone who knows it can sign in and approve; use a random value", config.MinJWTSecretLen)
 	}
+	r.Server.DashboardURL = api.MCP.DashboardOrigin()
+	if api.MCP.Approvals.Enable && r.Server.DashboardURL == "" {
+		r.addProblem("warning", "", "api_server.mcp.gateway_link.dashboard_url is not set: approval links handed to the AI client and sent in notifications are relative paths; set it to the address people open the dashboard at")
+	}
 	if !api.MCP.Enable {
 		r.addProblem("error", "", "api_server.mcp.enable is false: no AI client can connect; set it to true")
 	}
@@ -683,11 +683,9 @@ func (r *accessReport) judgeRuleNames(cfg *config.Config, account string) {
 }
 
 func (r *accessReport) judgeNotification(cfg *config.Config, account string, approvalsOn bool) accessNotify {
-	n := accessNotify{EnvNotifies: approvalNotifies(r.Kind), Channels: approvalChannels(cfg, account)}
-	n.CanReachHuman = approvalsOn && n.EnvNotifies && len(n.Channels) > 0
-	if !n.EnvNotifies {
-		r.addProblem("warning", account, "paper trading sends no approval notification: keep the dashboard approvals page (/dash/approvals) open; a request expires after 2 minutes")
-	} else if len(n.Channels) == 0 {
+	n := accessNotify{Channels: approvalChannels(cfg, account)}
+	n.CanReachHuman = approvalsOn && len(n.Channels) > 0
+	if approvalsOn && len(n.Channels) == 0 {
 		r.addProblem("warning", account, "no enabled rpc_channels item carries approval_notify for this account: nobody is told a request is waiting (it expires after 2 minutes)")
 	}
 	return n

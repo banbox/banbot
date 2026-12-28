@@ -54,6 +54,8 @@ bot mcp status --datadir ~/banbot-paper --expect trade --url http://127.0.0.1:80
 
 It prints what each AI principal may ask for, with its pairs and caps, and every problem found; it exits 2 when the expected level cannot work. `--json` gives the same as data.
 
-Now ask the AI, for example: "Open a paper long on ETH/USDT:USDT." It files a request; approve it at `http://127.0.0.1:8001/dash/approvals` with your dashboard password **within 2 minutes**. Paper trading sends no approval notification, so keep that page open.
+Now ask the AI, for example: "Open a paper long on ETH/USDT:USDT." It files a request; approve it at `http://127.0.0.1:8001/dash/approvals` with your dashboard password **within 2 minutes**. Paper requests are announced like real ones, as `approval_notify` messages starting with `[dry run]`, but only through a configured [notification channel](../guide/notifications.md). A new workspace has none, so keep that page open.
+
+The AI client and the notifications get a link to the request. It is a relative path until `api_server.mcp.gateway_link.dashboard_url` is set to the address you open the dashboard at (for this page, `http://127.0.0.1:8001`; the link itself can stay disabled); `bot mcp status` warns while it is missing.
 
 For more, see [Operating Banbot with AI](./ai_operate.md) and the [MCP guide](./mcp.md).

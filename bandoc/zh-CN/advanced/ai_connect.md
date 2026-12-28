@@ -54,6 +54,8 @@ bot mcp status --datadir ~/banbot-paper --expect trade --url http://127.0.0.1:80
 
 它列出每个 AI 身份可以申请的操作、品种与限额，以及发现的全部问题；期望的级别做不到时以退出码 2 结束。`--json` 输出同样内容的数据。
 
-现在可以对 AI 说，例如：「在 ETH/USDT:USDT 上开一笔模拟多单」。AI 提交申请后，请**在 2 分钟内**到 `http://127.0.0.1:8001/dash/approvals` 输入仪表盘密码批准。模拟盘不发送审批通知，请保持该页面打开。
+现在可以对 AI 说，例如：「在 ETH/USDT:USDT 上开一笔模拟多单」。AI 提交申请后，请**在 2 分钟内**到 `http://127.0.0.1:8001/dash/approvals` 输入仪表盘密码批准。模拟盘申请与真实账户一样发送 `approval_notify` 消息（文本以 `[dry run]` 开头），但只经已配置的[通知渠道](../guide/notifications.md)送达。新工作区没有任何渠道，请保持该页面打开。
+
+AI 客户端和通知里会带上这条申请的链接。在把 `api_server.mcp.gateway_link.dashboard_url` 设为你打开仪表盘所用的地址（本页即 `http://127.0.0.1:8001`；网关连接本身可以不启用）之前，链接是相对路径；缺少时 `bot mcp status` 会给出警告。
 
 更多内容见[用 AI 操作 Banbot](./ai_operate.md)和 [MCP 接入指南](./mcp.md)。
