@@ -83,7 +83,7 @@ A non-technical user opens the **Connect AI** page of the research Web UI or the
 
 - Fixed entry names keep several servers apart in one Agent: `banbot-research`, `banbot-live-<name>` for one live robot, `banbot-fleet` for the gateway.
 - A pairing code must be created by a signed-in person: the research Web UI (`banbot web`, MCP is on by default), or on the live side a dashboard user with the `admin` role on the account who re-enters the password. The level cannot exceed the creator's (live: the lower of `api_server.mcp.level` and the user's `mcp_level`). Research tokens top out at `operate`; what a research client without a token can do is described under [Research workflow](#research-workflow). A token is only a channel: live `trade` is still subject to approvals and real-account restrictions.
-- A code created on the Connect AI page acts as its creator's (an administrator's) login. Write approvals only accept applicants without an `admin`, `operate` or `trade` role on any account (see [Dry-run approvals](#dry-run-approvals)), so trading requests made through such a connection are refused; to file requests, connect with the JWT of a separate read-only login.
+- A key from a connect code reads with the access of the administrator who created it, but its requests are its own: the applicant is `agent:<key id>`, a principal with no account roles. It can only ask. An approval rule must name `agent:*` (every paired key) or `agent:<key id>` (see [Dry-run approvals](#dry-run-approvals)); any administrator of the account, the key's creator included, then approves each request by entering their dashboard password. The key itself can approve nothing and cannot change rules, keys or passwords. Keys issued earlier behave the same way; pairing again is not needed. Revoking a key, its expiry, or its creator losing the `admin` role also stops its pending requests from being approved.
 - Default lifetimes: `read` 7 days, `operate` 24 hours, `trade` 8 hours; `operate`/`trade` are capped at 24 hours. Only SHA-256 digests are stored in `mcp/tokens.json` under the data directory (0600). The UI lists tokens redacted and revokes them immediately. Live tokens also honor the user's `allow_ips`.
 
 Commands the Agent runs:
@@ -231,6 +231,8 @@ Keep the client's Banbot process open while stdio tasks run. `banbot web` lets l
 
 Local stdio and direct loopback HTTP clients that send no API token get `run` access. This includes all `read` tools and lets clients submit, rerun, or cancel tasks. `--mcp-write` adds `edit` access: on by default for `web`, off by default for the `bot mcp` stdio command. A research API token caps a connection at `run` (`operate` token) or `read` (`read` token), so under `bot web` a paired client has less access than a loopback client without a token. Forwarded HTTP requests require Basic Auth or an API token and receive `read` access. A reverse proxy must preserve a forwarding header such as `Forwarded` or `X-Forwarded-For`.
 
+**An API key is not a sandbox unless a password is set.** Without `--password`, a program on the same computer can leave the key out and connect directly over loopback, which gives it `edit` access under `bot web`. To set a password, restart with `bot web --password <password>` and pair again or configure HTTP Basic Auth; a request then needs the password or a key, and a key limits it to the key's level.
+
 Save the ID returned by `submit_backtest`, `rerun_backtest`, or `submit_optimize`. The same ID works with `get_task` after reconnecting. The response includes `stage`, `progress`, `updated_at_ms`, `terminal`, available artifact URIs and a retry suggestion; a failed task also has `failure`, the first line of its error without secrets or server directories. Clients can pass `_meta.progressToken` with `wait_ms` up to 5000 to receive progress notifications during that call. Polling recovers the latest saved state. Stdio tasks depend on the host process. An interrupted download can retain its last saved status. A finished task's `run_progress` holds only `elapsed_ms`. A running task's `run_progress` has `elapsed_ms`, `progress_basis` (what `progress` measures: weighted pipeline stages, not a bar count; no time remaining is estimated) and, while a time-series backtest replays, `replay_pct` and an estimated `simulated_date`.
 
 Read results with `get_backtest_report_snapshot` (a few KB: headline metrics, distortion warnings, run card) or `get_backtest_summary` (about 10 KB: all scalar metrics, warnings, run card). The summary lists what it left out under `omitted_bytes`; add `include`: `equity` (equity and return series, can exceed 300 KB), `groups` (breakdown tables, about 30 KB), `symbols` or `all` (can exceed 500 KB). Orders are paged by `get_backtest_orders`.
@@ -319,7 +321,32 @@ Orders, balances, positions and related tool results stay in the browser by defa
 
 Live MCP write tools and the dashboard assistant can request approval on a runtime-backed bot with `env: dry_run`. A real account also needs `api_server.mcp.allow_real_account: true`, a runtime with exactly one tradable account, and on every rule `max_order`, `max_cumulative`, `daily_max_notional`, `daily_max_calls`, `max_calls`, `max_in_flight`, `pairs`, `strategies` and a `valid_until` at most 30 days ahead; otherwise approvals stay off and the start-up log says why. To allow requests, set `api_server.mcp.enable` and `api_server.mcp.approvals.enable` to `true`. Set `api_server.mcp.approvals.node` to a stable identifier of 1–64 ASCII letters, digits, underscores or hyphens.
 
-Under `api_server.mcp.approvals.rules`, configure exactly one rule for each `account` and `principal` pair. `principal` is the applicant's API login username. Give the applicant read-only dashboard roles such as `guest` on every accessible account. Set both the user's `mcp_level` and the server's `api_server.mcp.level` high enough for the requested actions. Configure a separate dashboard login with the `admin` role for that account to review requests. `refresh_wallet` and `start_trade_download` run without approval and need the `operate` or `admin` account role, so a login that may file approval requests cannot call them.
+Under `api_server.mcp.approvals.rules`, configure exactly one rule for each `account` and `principal` pair. `principal` names the applicant, in one of two forms:
+
+- An AI client connected with a pairing code: `agent:*` for every paired key, or `agent:<key id>` for one key (the ID appears on the approval page and in the Connect AI list of keys). A key's own rule wins over `agent:*`. The limits of `agent:*` (calls, pending requests, daily and hourly amounts) are shared by all paired keys, so pairing another key adds none, and an unresolved outcome on a real account pauses every key.
+- A person or script using a JWT: that API login username. Give it read-only dashboard roles such as `guest` on every accessible account, and set its `mcp_level` high enough. A login with the `admin`, `operate` or `trade` role cannot file requests.
+
+```yaml
+api_server:
+  mcp:
+    enable: true
+    level: trade
+    approvals:
+      enable: true
+      node: my-bot
+      rules:
+        - principal: "agent:*"
+          account: acc
+          actions: [pause_entries, close_order]
+          pairs: [BTC/USDT]
+          strategies: [my_strategy]
+          max_order: {USDT: 100}
+          max_cumulative: {USDT: 300}
+          max_calls: 10
+          max_in_flight: 1
+```
+
+The server's `api_server.mcp.level`, and for a key also its level and its creator's `mcp_level`, must allow the requested actions. Review requests with a dashboard login that has the `admin` role for the account. `refresh_wallet` and `start_trade_download` run without approval and need the `operate` or `admin` account role for a JWT login.
 
 | MCP tool | Required level | Rule `actions` value |
 | --- | --- | --- |
@@ -332,10 +359,10 @@ Under `api_server.mcp.approvals.rules`, configure exactly one rule for each `acc
 
 Allow exact symbol and strategy names through `pairs` and `strategies`. For actions involving notional, set positive `max_order` and `max_cumulative` limits by currency. Closes use the symbol's quote currency. Manual entries use `legal`. `max_order` caps each target and `max_cumulative` caps the total preview notional reserved for dispatch over the last hour. `max_calls` (1–600) caps both requests and dispatches, counted separately over the last hour. `max_in_flight` (1–8) caps dispatches awaiting a recorded result. Each applicant may have up to 10 unexpired pending requests per node and account.
 
-1. Request a write using the dashboard assistant, or call the live `POST /api/mcp` with `X-Authorization: Bearer <JWT>` and `X-Account`. Use an `idempotency_key` of up to 128 bytes with no whitespace or control characters. The response includes `approval_id`, an `approval_url` under `/dash/approvals`, a preview and a two-minute expiry. Identical requests with the same key return the existing approval. `confirm: true` is rejected.
-2. As a different administrator for the same account, open **Approvals** in the dashboard or follow **Review approval** from the assistant. Review the account, action, parameters, targets and notional, then re-enter your own dashboard password to approve or reject. A changed target set or increased exposure can make a preview stale. The assistant shows the preview in the browser and sends only the approval reference and confirmation flag to the model as the write tool result.
+1. Request a write using a paired AI client or the dashboard assistant, or call the live `POST /api/mcp` with `X-Authorization: Bearer <JWT>` and `X-Account`. Use an `idempotency_key` of up to 128 bytes with no whitespace or control characters. The response includes `approval_id`, an `approval_url` under `/dash/approvals`, a preview and a two-minute expiry. Identical requests with the same key return the existing approval. `confirm: true` is rejected.
+2. Open **Approvals** in the dashboard, or follow **Review approval** from the assistant, as an administrator of the same account who is not the applicant. For a key's request the page names the key and who created it, and the creator may decide it. Review the account, action, parameters, targets and notional, then re-enter your own dashboard password to approve or reject. A changed target set or increased exposure can make a preview stale. The assistant shows the preview in the browser and sends only the approval reference and confirmation flag to the model as the write tool result.
 3. Refresh the approval detail or use the applicant's `get_operation` tool with the approval ID. The bot checks interrupted dispatches at startup and periodically. After two minutes, an interrupted dispatch with insufficient evidence releases its concurrency slot and shows **Needs review**. The original approval remains on disk and reconciliation sends no orders.
-4. For **Needs review**, compare the approval detail with the bot's orders. A different administrator for the same account can select **Manually mark as verified** and re-enter their dashboard password. The approval records who verified it and when. Order fills remain visible in the orders view.
+4. For **Needs review**, compare the approval detail with the bot's orders. An administrator for the same account who is not the applicant can select **Manually mark as verified** and re-enter their dashboard password. The approval records who verified it and when. Order fills remain visible in the orders view.
 
 To stop new requests and approvals, set `api_server.mcp.approvals.blocked: true` in the bot configuration. For a running bot, create `mcp-approvals.block` in its data directory to block them without restarting. Existing records remain available for review while the approval store is open.
 ## Agent settings

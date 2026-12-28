@@ -1379,7 +1379,7 @@ binance,BTC/USDT:USDT,2022-01-01,5,0.001,0.0004
 - `/dash/strat_job`：窄屏（`md` 以下）下任务的开仓状态与暂停/编辑操作叠在品种下方，对应两列隐藏。
 - `/dash/perf`：合计、胜率与「盈利/持平/亏损平均持仓时长」都取自 `GET /performance` 的 `total`、各组 `winRate` 与 `durations`（秒，`perfDurations`/`fmtHold` 只做显示格式化）；其下的「分策略 / 分市场贡献」读 `GET /strategy_equity`（`LiveStrategyEquity.svelte`，范围随页面的起止时间）。回测报告「收益」页读 `detail.json.strategyEquity`；二者共用 `StrategyEquity.svelte`（复用 `ResearchChart`）：账户线为 `equity − initial`（与累计贡献同轴，仅作图偏移），其后是各策略（或各市场）线与单独列出的「未归属余额」，可在按策略与按市场间切换；没有该字段的旧报告显示一行说明，没有至少两天数据显示另一行说明（`strategy-equity.ts`、`strategy-equity.test.mjs`）。
 - 文案完整性：`scripts/messages.test.mjs` 要求 `project.inlang/settings.json` 里每个语言都有基准语言的全部键、占位符一致、无空文案。
-- 配对密钥提出的申请在审批页详情与 AI 安全面板的脚本审批中由 `lib/dash/ClientKeyNotice.svelte` 标明密钥标签、id 与创建人。
+- 配对密钥提出的申请在审批页详情与 AI 安全面板的脚本审批中由 `lib/dash/ClientKeyNotice.svelte` 标明密钥标签、id 与创建人。「连接 AI」页（`lib/ai/ConnectAI.svelte`）研究端提示未设密码时密钥不是沙箱并给出 `bot web --password`，实盘端说明密钥独立申请、管理员输入密码批准及 `agent:*` 规则。
 - 审批页 `/dash/approvals` 在待审批详情显示剩余时间；手动开仓另以字段列出方向、金额、限价、止损，原始参数 JSON 保留。`requested` 通知只给动作、编号、申请人、品种与名义金额，并提示到审批页查看完整内容。
 - 连接页 `/dash/ai` 按实盘语义说明各级别；选择 `operate`/`trade` 时提示：连接码代表创建它的管理员登录，审批规则只接受无 `admin`/`operate`/`trade` 角色的申请人，因此这类连接提出的交易申请会被拒绝。
 - 看板 AI 页面中带状态与撤销列的表格（接入列表、限额规则、脚本授权）在窄于 640px 时按行堆叠（`style.css` 的 `.bb-cards`，单元格以 `data-label` 标列名）。
@@ -1403,7 +1403,7 @@ binance,BTC/USDT:USDT,2022-01-01,5,0.001,0.0004
 
 - **stdio**：`banbot mcp` 复用开发 Web 的运行时装配，协议消息走 stdout，诊断走 stderr。初始化需要可用的研究配置和运行时；无效配置或无法装配运行时会终止启动并返回脱敏错误。配置恢复模式只属于开发 Web（`SetupOnly`，不启动 MCP 监听器）。
 - **Streamable HTTP**：`banbot web` 默认在独立的 `net/http` 监听器提供 `/api/mcp`，固定绑定 `127.0.0.1`，默认端口 `8001`。`--mcp-port` 改端口，`--mcp=false` 关闭。默认端口被占用时仅告警并继续启动 Web；显式指定 `--mcp` 或 `--mcp-port` 时占用则启动失败。
-- **认证**：设置 `web --password` 时，MCP 的每个请求使用同一组 Basic Auth 凭据，用户名为 `banbot`。请求带浏览器 `Origin` 头一律拒绝，请求体上限 4 MiB。HTTP 还接受 `Authorization: Bearer bbk_...` API 令牌（见「一键连接」）。
+- **认证**：不设 `--password` 时回环直连的无令牌客户端权限高于研究 API 令牌，令牌不构成沙箱。设置 `web --password` 时，MCP 的每个请求使用同一组 Basic Auth 凭据，用户名为 `banbot`。请求带浏览器 `Origin` 头一律拒绝，请求体上限 4 MiB。HTTP 还接受 `Authorization: Bearer bbk_...` API 令牌（见「一键连接」）。
 
 #### 权限、传输与注册表
 

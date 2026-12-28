@@ -83,7 +83,7 @@ banbot web --datadir /path/to/data
 
 - 条目名固定：研究端 `banbot-research`，单个实盘机器人 `banbot-live-<名称>`，网关 `banbot-fleet`，同一 Agent 同时接入多端互不覆盖。
 - 配对码必须由已登录的人创建：研究端为已登录 Web UI（`banbot web`，MCP 默认开启），实盘端为 dashboard 中对该账户有 `admin` 角色的用户并重新输入密码。令牌级别不能超过创建者权限（实盘为 `api_server.mcp.level` 与用户 `mcp_level` 的较小值）。研究端令牌最高 `operate`；不带令牌的研究端客户端能做什么见[研究流程](#研究流程)。令牌只是通道：实盘 `trade` 仍受审批和真实账户限制。
-- 在“连接 AI”页生成的连接码代表创建者本人（管理员）的登录。写操作审批只接受在任何账户上都没有 `admin`、`operate`、`trade` 角色的申请人（见[模拟交易审批](#模拟交易审批)），因此经这种连接提出的交易申请会被拒绝；需要提交申请时，请用单独的只读账号的 JWT 连接。
+- 由连接码得到的密钥，读取权限与创建它的管理员相同，但它提出的申请属于它自己：申请人是 `agent:<密钥 id>`，一个不持有任何账户角色的身份。它只能提出申请。审批规则须写明 `agent:*`（所有配对密钥）或 `agent:<密钥 id>`（见[模拟交易审批](#模拟交易审批)）；之后由该账户的任一管理员（包括密钥创建人）输入自己的 dashboard 密码逐条批准。密钥本身不能批准任何事项，也不能修改规则、密钥或密码。此前签发的密钥按同样方式处理，无需重新配对。吊销密钥、密钥过期或创建人失去 `admin` 角色后，它待审批的申请也不能再批准。
 - 令牌默认有效期：`read` 7 天，`operate` 24 小时，`trade` 8 小时，`operate`/`trade` 最长 24 小时。令牌只以 SHA-256 摘要存放在数据目录 `mcp/tokens.json`（0600），可在 UI 中查看（脱敏）并撤销，撤销立即生效。令牌也受实盘用户的 `allow_ips` 约束。
 
 Agent 执行的命令：
@@ -231,6 +231,8 @@ api_server:
 
 不带 API 令牌的本机 stdio 和直连回环 HTTP 客户端具有 `run` 权限，可使用全部 `read` 工具，并提交、重跑或取消任务。`--mcp-write` 另外给予 `edit` 权限：`web` 默认开启，`bot mcp` stdio 默认关闭。研究端 API 令牌把连接限制在 `run`（`operate` 令牌）或 `read`（`read` 令牌），因此在 `bot web` 上，配对的客户端权限低于不带令牌的回环客户端。经转发的 HTTP 请求须通过 Basic Auth 或 API 令牌，仅获得 `read` 权限。反向代理须保留 `Forwarded` 或 `X-Forwarded-For` 等转发头。
 
+**不设密码时，API 密钥并不是沙箱。** 没有 `--password` 时，本机上的程序可以不带密钥直接经回环地址连接，在 `bot web` 下得到 `edit` 权限。设置密码的方法：用 `bot web --password <密码>` 重启，然后重新配对或配置 HTTP Basic Auth；此后请求必须带密码或密钥，带密钥时只能使用密钥的级别。
+
 保存 `submit_backtest`、`rerun_backtest` 或 `submit_optimize` 返回的任务 ID。重新连接后可用同一 ID 调用 `get_task`。响应包含阶段 `stage`、进度 `progress`、更新时间 `updated_at_ms`、终态标记 `terminal`、可用的产物 URI 和重试建议；失败任务另有 `failure`：错误首行（不含密钥与服务器目录）。支持进度通知的客户端可设置 `_meta.progressToken` 并传入最多 5000 毫秒的 `wait_ms`。断线后按 ID 轮询可恢复最新已保存状态。stdio 任务依赖宿主进程，异常中断的下载可能保留最后保存的状态。已结束任务的 `run_progress` 只有 `elapsed_ms`。运行中任务的 `run_progress` 含已用时 `elapsed_ms`、`progress` 的含义 `progress_basis`（加权流程阶段，不是 K 线条数，不估算剩余时间），纯时序回测回放阶段还有 `replay_pct` 和估算的模拟日期 `simulated_date`。
 
 结果用 `get_backtest_report_snapshot`（几 KB：核心指标、失真警告、运行卡片）或 `get_backtest_summary`（约 10 KB：全部标量指标、警告、运行卡片）读取。摘要把省略的部分列在 `omitted_bytes` 中，用 `include` 追加：`equity`（权益与收益序列，可超 300 KB）、`groups`（分组明细，约 30 KB）、`symbols` 或 `all`（可超 500 KB）。订单用 `get_backtest_orders` 分页读取。
@@ -319,7 +321,32 @@ llm_models:
 
 实盘 MCP 写工具和仪表盘助手可在使用运行时依赖且 `env: dry_run` 的机器人上发起审批。真实账户还需设置 `api_server.mcp.allow_real_account: true`、运行时恰有一个可交易账户，且每条规则带齐 `max_order`、`max_cumulative`、`daily_max_notional`、`daily_max_calls`、`max_calls`、`max_in_flight`、`pairs`、`strategies` 和不超过 30 天后的 `valid_until`；否则审批保持关闭，启动日志说明原因。开放申请时，将 `api_server.mcp.enable`和 `api_server.mcp.approvals.enable` 都设为 `true`，并为 `api_server.mcp.approvals.node` 设置稳定标识，长度为 1–64，只能使用 ASCII 字母、数字、下划线或连字符。
 
-在 `api_server.mcp.approvals.rules` 中，每个 `account` 和 `principal` 组合须配置且仅配置一条规则。`principal` 是申请人的 API 登录用户名。申请人的所有可访问账户均应使用 `guest` 等只读仪表盘角色。将用户的 `mcp_level` 和服务器的 `api_server.mcp.level` 都设为所需动作的级别或更高。另配置一个具有同账户 `admin` 角色的仪表盘登录用户处理审批。`refresh_wallet` 和 `start_trade_download` 不经审批即执行，需要账户角色 `operate` 或 `admin`，因此可以提交审批申请的账号无法调用它们。
+在 `api_server.mcp.approvals.rules` 中，每个 `account` 和 `principal` 组合须配置且仅配置一条规则。`principal` 指明申请人，有两种写法：
+
+- 经连接码接入的 AI 客户端：`agent:*` 表示所有配对密钥，`agent:<密钥 id>` 表示单个密钥（ID 显示在审批页和“连接 AI”页的密钥列表中）。密钥自己的规则优先于 `agent:*`。`agent:*` 的限额（次数、待审批条数、每日与每小时金额）由所有配对密钥共享，多配对一个密钥不会增加额度；真实账户上任一密钥有结果未决的申请时，所有密钥暂停申请。
+- 用 JWT 的人或脚本：其 API 登录用户名。该用户在所有可访问账户上只应持有 `guest` 等只读仪表盘角色，`mcp_level` 须足够。持有 `admin`、`operate` 或 `trade` 角色的登录不能提交申请。
+
+```yaml
+api_server:
+  mcp:
+    enable: true
+    level: trade
+    approvals:
+      enable: true
+      node: my-bot
+      rules:
+        - principal: "agent:*"
+          account: acc
+          actions: [pause_entries, close_order]
+          pairs: [BTC/USDT]
+          strategies: [my_strategy]
+          max_order: {USDT: 100}
+          max_cumulative: {USDT: 300}
+          max_calls: 10
+          max_in_flight: 1
+```
+
+服务器的 `api_server.mcp.level` 须允许所请求的动作；密钥还受密钥级别和创建人 `mcp_level` 限制。处理审批需要对该账户有 `admin` 角色的仪表盘登录。`refresh_wallet` 和 `start_trade_download` 不经审批即执行，JWT 登录调用它们需要账户角色 `operate` 或 `admin`。
 
 | MCP 工具 | 所需级别 | 规则的 `actions` 值 |
 | --- | --- | --- |
@@ -332,10 +359,10 @@ llm_models:
 
 在 `pairs` 和 `strategies` 中填写允许的确切品种和策略名。涉及名义金额的操作需按币种设置正数 `max_order` 和 `max_cumulative`。平仓使用品种的报价币，手动入场使用 `legal`。`max_order` 限制单个目标，`max_cumulative` 限制过去一小时内占用派发额度的预览名义金额之和。`max_calls`（1–600）分别限制过去一小时内的申请数与派发数。`max_in_flight`（1–8）限制尚未记录结果的派发数。每个节点和账户下，每位申请人最多同时持有 10 条未过期的待审批请求。
 
-1. 在仪表盘助手中申请写操作，或携带 `X-Authorization: Bearer <JWT>` 和 `X-Account` 调用实盘 `POST /api/mcp`。传入最长 128 字节且不含空白或控制字符的 `idempotency_key`。响应包含 `approval_id`、指向 `/dash/approvals` 的 `approval_url`、影响预览及两分钟有效期。同键且相同的请求返回原审批。`confirm: true` 会被拒绝。
-2. 由同账户的另一位管理员从仪表盘打开「审批」，或通过助手的「查看审批」进入详情。核对账户、动作、参数、目标和名义金额，然后重新输入自己的仪表盘密码以批准或拒绝。目标集合变化或风险敞口增加可使预览失效。助手在浏览器内显示预览，作为写工具结果发给模型的只有审批引用和待确认标记。
+1. 通过配对的 AI 客户端或仪表盘助手申请写操作，或携带 `X-Authorization: Bearer <JWT>` 和 `X-Account` 调用实盘 `POST /api/mcp`。传入最长 128 字节且不含空白或控制字符的 `idempotency_key`。响应包含 `approval_id`、指向 `/dash/approvals` 的 `approval_url`、影响预览及两分钟有效期。同键且相同的请求返回原审批。`confirm: true` 会被拒绝。
+2. 以同账户、且不是申请人的管理员身份，从仪表盘打开「审批」，或通过助手的「查看审批」进入详情。密钥提出的申请会写明是哪个密钥、由谁创建，创建人本人可以处理。核对账户、动作、参数、目标和名义金额，然后重新输入自己的仪表盘密码以批准或拒绝。目标集合变化或风险敞口增加可使预览失效。助手在浏览器内显示预览，作为写工具结果发给模型的只有审批引用和待确认标记。
 3. 刷新审批详情，或由申请人用 `get_operation` 按审批 ID 查询。机器人启动时及运行期间会对账。派发中断且两分钟后仍缺少证据时，释放该派发的并发额度并显示**需人工核实**。原审批保留在账本中，对账不会重发订单。
-4. 对于**需人工核实**，核对审批详情和机器人订单。与申请人不同的同账户管理员可点击**人工标记已核实**并重新输入仪表盘密码。审批详情记录核实人和时间，成交以订单视图为准。
+4. 对于**需人工核实**，核对审批详情和机器人订单。不是申请人的同账户管理员可点击**人工标记已核实**并重新输入仪表盘密码。审批详情记录核实人和时间，成交以订单视图为准。
 
 在机器人配置中设定 `api_server.mcp.approvals.blocked: true` 可阻止新申请和批准。机器人运行期间，可在数据目录创建 `mcp-approvals.block` 即时阻断，无须重启。审批库保持打开时仍可查看已有记录。
 ## Agent 设置

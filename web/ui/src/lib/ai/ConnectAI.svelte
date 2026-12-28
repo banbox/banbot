@@ -225,6 +225,15 @@
 			</div>
 
 			<div class="flex min-w-0 flex-col gap-5">
+				{#if !live}
+					<Notice tone="warn" compact>
+						<p>{m.ai_key_not_sandbox()}</p>
+						<code class="mt-1 block w-fit max-w-full text-xs wrap-anywhere"
+							>bot web --password &lt;password&gt;</code
+						>
+					</Notice>
+				{/if}
+
 				{#if live && level !== 'read'}
 					<Notice tone="warn" compact>
 						<p>{m.ux7_ai_applicant_note()}</p>
