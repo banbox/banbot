@@ -76,7 +76,7 @@ type AIAdviceConfig struct {
 	Model            string          `yaml:"model,omitempty" mapstructure:"model" doc:"Entry name of llm_models that answers; not used by replay or by pushed postures." doc_zh:"作答模型在 llm_models 中的条目名；replay 与推送姿态不需要"`
 	Policies         []string        `yaml:"policies,omitempty,flow" mapstructure:"policies" doc:"run_policy names it applies to (name, name_2 ... when a name repeats); empty = all." doc_zh:"生效的 run_policy 名（同名策略为 name、name_2 ……）；为空表示全部"`
 	Posture          AIAdvicePosture `yaml:"posture,omitempty" mapstructure:"posture" doc:"Market posture: which sides may be opened and at what fraction of the size." doc_zh:"市场姿态：允许开哪个方向、按多大比例开仓"`
-	Review           AIAdviceReview  `yaml:"review,omitempty" mapstructure:"review" doc:"Review of single orders of a dry_run: recorded and scored as hypothetical, never applied, whatever mode says." doc_zh:"dry_run 的逐单复核：只作为假设记录与打分，任何 mode 下都不生效"`
+	Review           AIAdviceReview  `yaml:"review,omitempty" mapstructure:"review" doc:"Review of single orders of a dry_run: recorded and scored as hypothetical. With review.apply, answers that lower risk also act on paper." doc_zh:"dry_run 的逐单复核：只作记录与打分；review.apply 打开后，模拟盘中只降低风险的结果才生效"`
 	Propose          AIAdvicePropose `yaml:"propose,omitempty" mapstructure:"propose" doc:"AI-proposed entries, which a strategy asks for with StratJob.Propose. Off by default; only backtest replay and paper trading, refused with env prod or test." doc_zh:"AI 提议开仓（策略用 StratJob.Propose 请求）。默认关闭；仅用于回测回放与模拟盘，env 为 prod 或 test 时拒绝启动"`
 	Budget           AIAdviceBudget  `yaml:"budget,omitempty" mapstructure:"budget" doc:"Limits of one UTC day; nothing is asked once one is reached." doc_zh:"每个 UTC 日的用量上限，任一项用完后不再提问"`
 	ShareAccountData bool            `yaml:"share_account_data,omitempty" mapstructure:"share_account_data" doc:"true sends account amounts to the model; false (default) only ratios." doc_zh:"true 时把账户金额发给模型；默认 false，只发送比例"`
@@ -96,7 +96,7 @@ type AIAdviceReview struct {
 	Model      string               `yaml:"model,omitempty" mapstructure:"model" doc:"llm_models entry that answers reviews; empty uses ai_advice.model. A separate entry with a key of its own keeps reviews out of the rate limit and quota of the postures." doc_zh:"回答复核的 llm_models 条目；留空沿用 ai_advice.model。使用带独立密钥的条目，复核就不占用姿态的速率限制与配额"`
 	Deadline   string               `yaml:"deadline,omitempty" mapstructure:"deadline" schema:"default=20s" doc:"Longest wait for an answer, 5s to 60s; for an entry never past the next close of its bar." doc_zh:"等待回答的最长时间，5s 到 60s；开仓复核不超过该 K 线的下一次收盘"`
 	Budget     AIAdviceReviewBudget `yaml:"budget,omitempty" mapstructure:"budget" doc:"Limits of one UTC day for reviews; ai_advice.budget, propose.budget and these never count against each other." doc_zh:"复核的每个 UTC 日上限；与 ai_advice.budget、propose.budget 互不占用"`
-	Apply      bool                 `yaml:"apply,omitempty" mapstructure:"apply" doc:"Applying review answers that only reduce risk, paper trading only. Not available yet: a trading run with a mode other than off refuses true; refused with env prod or test." doc_zh:"让只降低风险的复核结果生效，仅限模拟盘。尚未实现：mode 不为 off 的交易运行拒绝 true；env 为 prod 或 test 时拒绝启动"`
+	Apply      bool                 `yaml:"apply,omitempty" mapstructure:"apply" doc:"Let review answers change paper orders, only towards less risk: veto or shrink an entry, tighten its stop, reduce or close a position. Needs mode paper (shadow records what would be done, and a backtest replay applies a recording); refused with env prod or test. run_policy no_review_apply opts a policy out." doc_zh:"让复核结果改动模拟盘订单，只朝降低风险的方向：否决或缩小入场、收紧止损、减仓或平仓。需要 mode paper（shadow 只记录本会执行的动作，backtest replay 按录制执行）；env 为 prod 或 test 时拒绝启动；run_policy 的 no_review_apply 让单个策略退出"`
 }
 
 // AIAdvicePropose configures AI-proposed entries. The maximum size and the stop range come from the strategy, not
@@ -519,12 +519,11 @@ func (c *Config) validateAdviceReview() error {
 	return nil
 }
 
-// validateAdviceActs checks propose.enabled and review.apply of a paper or shadow run. No trading run applies
-// reviews yet.
+// validateAdviceActs checks propose.enabled and review.apply of a paper or shadow run.
 func (c *Config) validateAdviceActs() error {
 	a := c.AIAdvice
-	if a.Review.Apply && (c.AdviceMode() != AdvicePaper || !a.Review.Enabled()) {
-		return adviceIssue(CodeInvalidValue, "review.apply", "needs mode paper and review.entries or review.exits_every")
+	if a.Review.Apply && (c.AdviceMode() != AdvicePaper && c.AdviceMode() != AdviceShadow || !a.Review.Enabled()) {
+		return adviceIssue(CodeInvalidValue, "review.apply", "needs mode paper or shadow and review.entries or review.exits_every")
 	}
 	if a.Propose.Enabled {
 		name, path := a.ProposeModel(), "propose.model"
@@ -542,9 +541,6 @@ func (c *Config) validateAdviceActs() error {
 		if c.Unnamed() {
 			return NewIssue(CodeRequired, "name", "name: ai_advice.propose needs a name for the bot: bots without one that use the same data directory and account name would mix their records")
 		}
-	}
-	if a.Review.Apply {
-		return adviceIssue(CodeInvalidValue, "review.apply", "applying reviews is not implemented yet, set it to false")
 	}
 	return nil
 }

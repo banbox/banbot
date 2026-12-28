@@ -972,6 +972,7 @@ accounts:
 | `strat_perf` | map |  |  | 仅对本策略生效的按表现调整仓位，优先于顶层 strat_perf，参数含义见 strat_perf |
 | `pairs` | list |  |  | 本策略交易的品种，如 BTC/USDT；设置后不再使用市场 universe、pairlists 与顶层 pairs；为空则回退到顶层 pairs 或 universe |
 | `roll` | string |  | `auto` / `manual` / `close_only` | 合约换月时的持仓策略 |
+| `no_review_apply` | bool |  |  | 本策略不接受 ai_advice.review.apply：仍复核并记录，但复核结果不改动其订单 |
 | `params` | map |  |  | 策略参数，名称 -> 数值，策略通过参数接口读取；策略未声明的名称也会原样传入 |
 | `pair_params` | map |  |  | 按品种覆盖参数，键为 market@symbol（market 为市场标签，如 spot@BTC/USDT）或纯 symbol，前者优先；命中的条目整体替换该品种的 params，不与 params 合并 |
 | `engine` | string |  | `time_series` / `factor` | 运行引擎：time_series（默认）、factor，或运行的二进制注册的引擎名；其他值会被拒绝（该键保留，策略参数写在 params 下） |

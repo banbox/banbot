@@ -511,7 +511,7 @@
                 "boolean",
                 "null"
               ],
-              "description": "Applying review answers that only reduce risk, paper trading only. Not available yet: a trading run with a mode other than off refuses true; refused with env prod or test."
+              "description": "Let review answers change paper orders, only towards less risk: veto or shrink an entry, tighten its stop, reduce or close a position. Needs mode paper (shadow records what would be done, and a backtest replay applies a recording); refused with env prod or test. run_policy no_review_apply opts a policy out."
             },
             "budget": {
               "type": [
@@ -579,7 +579,7 @@
               "description": "llm_models entry that answers reviews; empty uses ai_advice.model. A separate entry with a key of its own keeps reviews out of the rate limit and quota of the postures."
             }
           },
-          "description": "Review of single orders of a dry_run: recorded and scored as hypothetical, never applied, whatever mode says.",
+          "description": "Review of single orders of a dry_run: recorded and scored as hypothetical. With review.apply, answers that lower risk also act on paper.",
           "additionalProperties": false
         },
         "share_account_data": {
@@ -4271,6 +4271,13 @@
               "null"
             ],
             "description": "Strategy name, required: a registered strategy, or the factor definition name; several policies may share a name and are then told apart as name, name_2, name_3 in order."
+          },
+          "no_review_apply": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Opt this policy out of ai_advice.review.apply: its orders are still reviewed and recorded, but no review changes them."
           },
           "option_expiry_source": {
             "type": "string",

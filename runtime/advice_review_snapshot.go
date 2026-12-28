@@ -240,6 +240,10 @@ func (s *adviceSupervisor) positionQuestion(ctx context.Context, item reviewItem
 	position := map[string]any{"side": b.Side, "bars_held": max(0, s.clock()-p.EntryMS) / adviceTFMS(p.TimeFrame),
 		"profit_ratio": advice.Round6(dir * (p.ExitQuote/p.EntryPrice - 1)), "held_share": advice.Round6(float64(p.HeldSteps) / float64(p.EnteredSteps)),
 		"trailing": p.Trailing, "trigger": item.trigger, "positions_on_instrument": item.sameSide}
+	if s.reviewer.apply != "" { // lets a replay find the position again
+		tfMS := adviceTFMS(p.TimeFrame)
+		position["entry_bar_ms"] = p.EntryMS - p.EntryMS%tfMS
+	}
 	if p.StopPrice > 0 {
 		position["stop_distance"] = advice.Round6(math.Abs(p.ExitQuote-p.StopPrice) / p.ExitQuote)
 	}

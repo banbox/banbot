@@ -26,9 +26,9 @@ import (
 )
 
 // The reviewer asks a model what it would do with single orders of a dry_run: a new entry that has become an order,
-// and open positions from time to time. It applies nothing: it holds no way to change an order, returns nothing to the
-// gate, and every record and outcome it stores is hypothetical whatever the mode of the postures. It has a budget, a
-// breaker and an engine of its own. The trading goroutine only leaves a copy of an entry and queues it; model calls,
+// and open positions from time to time. It holds no way to change an order and returns nothing to the gate. Unless
+// ai_advice.review.apply is on (advice_apply.go), every record and outcome it stores is hypothetical whatever the mode
+// of the postures. It has a budget, a breaker and an engine of its own. The trading goroutine only leaves a copy of an entry and queues it; model calls,
 // snapshots and store writes happen on the goroutines of the reviewer.
 
 const (
@@ -36,7 +36,7 @@ const (
 	reviewQueue      = 64
 	reviewNamed      = 256 // entries the gate has named that have not become an order yet
 	reviewNamedKeep  = time.Minute
-	reviewMinTF      = 5 * time.Minute
+	reviewMinTF      = engine.ReviewMinTF
 	reviewEntryGap   = 15 * time.Minute // between two questions about entries of a policy, instrument and side
 	reviewLotGap     = 15 * time.Minute // between two questions about a position
 	reviewLotPerDay  = 12
@@ -75,8 +75,8 @@ const (
 	reviewTriggerAdverse = "adverse"
 )
 
-// AdviceReviewStatus is what the reviewer of single orders reports since the start of the run. Everything it records
-// is hypothetical.
+// AdviceReviewStatus is what the reviewer of single orders reports since the start of the run. What it records is
+// hypothetical, except what Applied counts in mode paper.
 type AdviceReviewStatus struct {
 	// Unavailable is why the reviewer could not be built, "" when it runs. The postures run without it.
 	Unavailable string `json:"unavailable,omitempty"`
@@ -102,6 +102,13 @@ type AdviceReviewStatus struct {
 	Skipped       map[string]int64            `json:"skipped"`
 	SkippedByKind map[string]map[string]int64 `json:"skipped_by_kind,omitempty"`
 	LastError     string                      `json:"last_error"`
+
+	// Apply is "" unless ai_advice.review.apply is on: paper when the counts below changed orders, shadow when they are
+	// what would have been done. Applied counts actions: veto, close, shrink, reduce and stop. Dropped counts answers
+	// that did nothing, by reason.
+	Apply   string           `json:"apply,omitempty"`
+	Applied map[string]int64 `json:"applied,omitempty"`
+	Dropped map[string]int64 `json:"dropped,omitempty"`
 }
 
 // reviewEntry is what the gate keeps of a new entry until it has an order: values only.
@@ -164,6 +171,13 @@ type adviceReviewer struct {
 	budget     advice.Budget
 	started    int64 // and after a correction of the clock, the time of it
 	lastTick   int64 // the tick goroutine only
+
+	apply   string // "" = only recorded, else paper or shadow
+	writes  chan applyWrite
+	waiting map[applyKey][]applyAnswer // guarded by mu
+	taken   map[string]applyAnswer     // by record ID, until ReviewDone; guarded by mu
+	applied map[string]int64           // guarded by mu
+	dropped map[string]int64           // guarded by mu
 
 	queue chan reviewItem
 	ticks chan struct{}
@@ -235,14 +249,21 @@ func newAdviceReviewer(s *adviceSupervisor, rt *Runtime, cfg *config.Config, bac
 		}
 		backend = adviceModel{caller, model, reviewSchemaName}
 	}
-	// an engine of its own, in shadow mode whatever the mode of the postures: nothing it records is ever applied
-	o := advice.Options{Backend: backend, Store: s.store, Mode: advice.ModeShadow, Identity: s.identity, ModelEntry: entry,
+	// an engine of its own, in shadow mode unless a paper run applies what it records
+	mode := advice.ModeShadow
+	if review.Apply && s.mode == config.AdvicePaper {
+		mode = advice.ModePaper
+	}
+	o := advice.Options{Backend: backend, Store: s.store, Mode: mode, Identity: s.identity, ModelEntry: entry,
 		Budget: r.budget, PostureTTL: s.ttl, Secrets: []string{model.APIKey}, Clock: func() time.Time { return time.UnixMilli(s.clock()) }}
 	if priced {
 		o.PriceInUSD, o.PriceOutUSD = *model.PriceIn, *model.PriceOut
 	}
 	if r.engine, err = advice.NewEngine(s.ctx, o); err != nil {
 		return nil, fmt.Errorf("ai_advice.review: %w", err)
+	}
+	if review.Apply {
+		r.startApply(s.mode)
 	}
 	for range reviewWorkers {
 		s.spawn("runtime.advice review", r.work)
@@ -555,7 +576,11 @@ func (r *adviceReviewer) review(item reviewItem) {
 		}
 		return
 	default:
-		r.failure(string(rec.Status))
+		if rec.Sent {
+			r.failure(string(rec.Status))
+		} else {
+			r.skip(kind, reviewSkipStore)
+		}
 		return
 	}
 	r.mu.Lock()
@@ -564,6 +589,7 @@ func (r *adviceReviewer) review(item reviewItem) {
 	r.failures, r.rest, r.restUntil, r.lastError = 0, 0, 0, ""
 	r.mu.Unlock()
 	r.record(item, rec, v, q.bounds)
+	r.offer(item, rec, v, q.bounds)
 }
 
 func (r *adviceReviewer) failure(code string) {
@@ -761,6 +787,9 @@ func (r *adviceReviewer) tick() {
 			seq:      r.seq(reviewSeqKey{advice.KindExit, d.policy, d.ins, p.TimeFrame, bar, p.EnterTag, advice.SideOf(p.Short)}),
 			sameSide: sameSide[reviewRateKey{d.policy, d.ins, advice.SideOf(p.Short)}],
 			deadline: now + r.deadline.Milliseconds()}
+		if r.apply != "" { // no later than the next bar, at which it is applied, as in a replay
+			item.deadline = min(item.deadline, bar+d.tfMS)
+		}
 		select {
 		case r.queue <- item:
 			lot.lastMS = now
@@ -792,5 +821,6 @@ func (r *adviceReviewer) status(ctx context.Context, nowMS int64) *AdviceReviewS
 			out.Skipped[reason] += n
 		}
 	}
+	r.appliedCounts(out)
 	return out
 }

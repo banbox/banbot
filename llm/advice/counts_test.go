@@ -36,3 +36,32 @@ func TestCountsBelongToRunAndAccount(t *testing.T) {
 		t.Fatalf("day: %+v %v", day, err)
 	}
 }
+
+// The row that says what review.apply did is neither a refused entry nor a second review.
+func TestCountsLeaveOutAppliedRows(t *testing.T) {
+	store, err := OpenStore(t.Context(), filepath.Join(t.TempDir(), "advice.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	if err := store.Begin(t.Context(), Record{Point: Point{Kind: KindEntry, Account: "acc"}, ID: "r", Identity: "a", Status: StatusOK}); err != nil {
+		t.Fatal(err)
+	}
+	rows := []Outcome{{ID: "r/r", RecordID: "r", AtMS: 100, Act: EffectBlocked, Hypothetical: true, Trigger: "entry"},
+		{ID: "r/a", RecordID: "r", AtMS: 200, Act: EffectBlocked, Trigger: TriggerApply},
+		{ID: "r/x", RecordID: "r", AtMS: 200, Act: EffectDropped, Reason: "expired_order_closed", Trigger: TriggerApply}}
+	if err := store.AddOutcomes(t.Context(), rows, nil); err != nil {
+		t.Fatal(err)
+	}
+	day, err := store.CountsSince(t.Context(), "a", "acc", 0, 10)
+	if err != nil || len(day.ByReason) != 0 || len(day.Refused) != 0 || day.Reviews[EffectBlocked] != 1 || day.Reviews[EffectDropped] != 0 {
+		t.Fatalf("day: %+v %v", day, err)
+	}
+	if got, err := store.Outcomes(t.Context(), Query{}, 0); err != nil || len(got) != 3 {
+		t.Fatal(got, err)
+	}
+	// only the row of an application may say that nothing was done
+	if err := store.AddOutcomes(t.Context(), []Outcome{{ID: "y", RecordID: "r", Act: EffectDropped, Trigger: "entry", Hypothetical: true}}, nil); err == nil {
+		t.Fatal("a dropped review row")
+	}
+}

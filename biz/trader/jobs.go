@@ -297,6 +297,7 @@ func tryFireBatches(state *engine.BatchState, currMS int64, isWarmUp bool,
 				}
 				for _, job := range item.MainJobs {
 					bindBatchJobRuntime(job, deps)
+					deps.Strategies.ApplyAdviceReview(job)
 					_, _, err = odMgr.ProcessOrders(job)
 					if err != nil {
 						log.Error("process orders fail", zap.Error(err))

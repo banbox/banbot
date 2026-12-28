@@ -451,7 +451,7 @@ llm_models:  # 浏览器助手使用的模型，按键排序选用首个；仅�
 #     source: builtin  # builtin 定时询问模型；push 接收外部推送；off 不使用
 #     every: 1h  # 询问间隔，最小 5m
 #     ttl: 2h  # 有效期，不短于 every（建议至少两倍），最长 24h；没有有效姿态时不开新仓
-#   review:  # 逐单复核（仅 dry_run）：只记录与打分“假设会怎么做”，任何 mode 下都不改订单；默认关闭，开启时 bot 需要 name
+#   review:  # 逐单复核（仅 dry_run）：记录与打分“假设会怎么做”；默认不改订单（见 apply），默认关闭，开启时 bot 需要 name
 #     entries: false  # 对每笔符合条件的新开仓询问
 #     exits_every: ""  # 持仓复核间隔，15m 到 24h，如 4h；为空不询问
 #     model: ""  # 回答复核的 llm_models 条目，空则沿用 model；独立密钥可不占用姿态的配额
@@ -460,7 +460,7 @@ llm_models:  # 浏览器助手使用的模型，按键排序选用首个；仅�
 #       calls_per_day: 150
 #       tokens_per_day: 400000
 #       usd_per_day: 4  # 默认 4（模型条目无 price_in 与 price_out 时不设）；0 为不限
-#     apply: false  # 让只降低风险的复核结果生效（仅模拟盘）；尚未实现；env 为 prod/test 时 true 拒绝启动
+#     apply: false  # 让复核结果改动模拟盘订单，只朝降低风险的方向；需 mode paper（shadow 只记录本会执行的动作）；env 为 prod/test 时 true 拒绝启动；run_policy 的 no_review_apply 让单个策略退出
 #   propose:  # AI 提议开仓（策略调用 StratJob.Propose）；默认关闭，仅模拟盘与回测回放；env 为 prod/test 时拒绝启动
 #     enabled: false
 #     model: ""  # 提议用的 llm_models 条目，空则沿用 model

@@ -40,10 +40,6 @@ func TestAdviceActsStartUpMatrix(t *testing.T) {
 						want = "is refused with env"
 					case mode == AdviceReplay:
 						want = "replay is for backtests only"
-					case on && key == "review.apply" && mode == AdviceShadow:
-						want = "needs mode paper"
-					case on && key == "review.apply":
-						want = "not implemented"
 					}
 					if want == "" && err != nil || want != "" && (err == nil || !strings.Contains(err.Error(), want)) {
 						t.Errorf("%s=%v env %q mode %q: got %v, want %q", key, on, env, mode, err, want)
@@ -74,7 +70,7 @@ func TestAdviceProposeChecks(t *testing.T) {
 		})},
 		{"no name", "needs a name", propose(func(c *Config) { c.Name = "" })},
 		{"deadline too long", "propose.deadline", func(c *Config) { c.AIAdvice.Propose.Deadline = "2m" }},
-		{"apply without reviews", "needs mode paper and review", func(c *Config) { c.AIAdvice.Review.Apply = true }},
+		{"apply without reviews", "needs mode paper or shadow and review", func(c *Config) { c.AIAdvice.Review.Apply = true }},
 		{"source off alone", "leaves nothing to decide", func(c *Config) { c.AIAdvice.Posture.Source = PostureOff }},
 		{"negative run calls", "propose.calls_per_run", func(c *Config) { c.AIAdvice.Propose.CallsPerRun = -1 }},
 		{"negative run cost", "propose.usd_per_run", func(c *Config) { c.AIAdvice.Propose.USDPerRun = -1 }},

@@ -1,6 +1,8 @@
 package strat
 
 import (
+	"slices"
+
 	"github.com/banbox/banbot/orm/ormo"
 	"github.com/banbox/banexg/errs"
 )
@@ -102,6 +104,18 @@ func (e JobEngine) SetProjectedOrders(long, short []*ormo.InOutOrder) {
 			s.enteredNum++
 		}
 	}
+}
+
+// QueuedExits lists the exit requests that wait to be processed, without taking them. The requests are read only.
+func (e JobEngine) QueuedExits() []*ExitReq {
+	s := e.job
+	if s == nil {
+		return nil
+	}
+	state := s.executionState()
+	state.Mu.Lock()
+	defer state.Mu.Unlock()
+	return slices.Clone(s.exits)
 }
 
 // DropEntryRequests takes the queued entry requests without exits.

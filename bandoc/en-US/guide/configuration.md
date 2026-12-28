@@ -977,6 +977,7 @@ The tables below are generated from the configuration struct tags (`config/types
 | `strat_perf` | map |  |  | Performance based sizing for this policy only; takes precedence over the top-level strat_perf. See strat_perf. |
 | `pairs` | list |  |  | Pairs this policy trades, such as BTC/USDT; when set the policy ignores the market universe and pairlists and the top-level pairs; empty = fall back to the top-level pairs or the universe. |
 | `roll` | string |  | `auto` / `manual` / `close_only` | Position policy at a contract roll: auto (default), manual or close_only. |
+| `no_review_apply` | bool |  |  | Opt this policy out of ai_advice.review.apply: its orders are still reviewed and recorded, but no review changes them. |
 | `params` | map |  |  | Strategy parameters, name -> number, read by the strategy through its params accessors; names the strategy does not declare are still passed through. |
 | `pair_params` | map |  |  | Parameters for one instrument, keyed market@symbol (market is the market label, e.g. spot@BTC/USDT) or the bare symbol; market@symbol wins. A matching entry replaces params entirely for that instrument, it is not merged. |
 | `engine` | string |  | `time_series` / `factor` | Engine running the policy: time_series (default), factor, or the name of an engine the running binary registered; any other value is rejected (the key is reserved, strategy parameters go under params). An explicit engine enables id/account/capital_weight/factor keys. |

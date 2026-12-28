@@ -252,7 +252,10 @@ func bindAdviceService(rt *Runtime, setup adviceSetup) error {
 		if s.proposer != nil {
 			port = proposingGate{s.gate, s.proposer}
 		}
-		if err = rt.Strategies.BindAdvice(mode, port); err != nil {
+		if err = rt.Strategies.BindAdvice(mode, port); err == nil && s.reviewer != nil && s.reviewer.apply != "" {
+			err = rt.Strategies.BindReview(mode, s.reviewer)
+		}
+		if err != nil {
 			s.join()
 		}
 	}
@@ -397,8 +400,8 @@ func (s *adviceSupervisor) engineOptions(cfg *config.Config, backend advice.Back
 		}
 		o.Budget = advice.Budget{}
 		return o, nil
-	case config.PostureOff: // only proposals, this engine never asks
-		if !cfg.AIAdvice.Propose.Enabled {
+	case config.PostureOff: // only proposals or applied reviews, this engine never asks
+		if !cfg.AIAdvice.ActsOnEntries() {
 			return o, fmt.Errorf("ai_advice: posture.source %q leaves nothing to decide", s.source)
 		}
 		o.Mode, o.Budget = advice.ModePush, advice.Budget{}

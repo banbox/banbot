@@ -11,6 +11,11 @@ import (
 	"strings"
 )
 
+// TriggerApply is the Trigger of the row that says what ai_advice.review.apply did with an answer: Act is what was
+// done, dropped when nothing was, with the reason in Reason, Ratio the share of the order's size left, Quote the price
+// it was taken at and AtMS the bar. In mode shadow it is hypothetical.
+const TriggerApply = "apply"
+
 // Outcome is what an ok posture did to one new entry, or in mode shadow would have done. A posture decides many
 // entries, so the link between a decision and its orders is kept here and not in the record. A review of a single order
 // has one row too, always hypothetical: the order it was about and what it suggested.
@@ -33,7 +38,7 @@ type Outcome struct {
 	Reason       string  `json:"reason"` // code of a blocked entry
 	Hypothetical bool    `json:"hypothetical"`
 	// The fields below belong to the rows of reviews; AtMS is then when the answer became visible.
-	Trigger string  `json:"trigger,omitempty"` // entry | cadence | adverse; "" in the row of a posture
+	Trigger string  `json:"trigger,omitempty"` // entry | cadence | adverse | apply; "" in the row of a posture
 	Quote   float64 `json:"quote,omitempty"`   // price an exit would have had when the answer arrived, 0 = unknown
 	Held    float64 `json:"held,omitempty"`    // share of the position still held then
 	OrderRef
@@ -84,7 +89,7 @@ func (o Outcome) complete() Outcome {
 	return o
 }
 
-func (o Outcome) shared() bool { return o.Act == EffectBlocked && !o.Hypothetical }
+func (o Outcome) shared() bool { return o.Act == EffectBlocked && !o.Hypothetical && o.Trigger == "" }
 
 // AddOutcomes stores the rows and then the orders, keyed by the ID of the entry, in one transaction. The row of an
 // entry keeps the first content and the first order it gets, a shared row counts on; an order of an unknown entry is
@@ -92,8 +97,11 @@ func (o Outcome) shared() bool { return o.Act == EffectBlocked && !o.Hypothetica
 func (s *sqliteStore) AddOutcomes(ctx context.Context, rows []Outcome, orders map[string]OrderRef) error {
 	for _, o := range rows {
 		acts := []Effect{EffectPassed, EffectReduced, EffectBlocked}
-		if o.Trigger != "" && o.Hypothetical {
+		if o.Trigger != "" && o.Hypothetical || o.Trigger == TriggerApply {
 			acts = append(acts, EffectExited, EffectStopMoved)
+		}
+		if o.Trigger == TriggerApply {
+			acts = append(acts, EffectDropped)
 		}
 		if o.ID == "" || o.RecordID == "" || !slices.Contains(acts, o.Act) {
 			return errors.New("advice: an outcome needs an ID, a record and what was done")

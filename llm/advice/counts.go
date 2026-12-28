@@ -28,7 +28,7 @@ type DayCounts struct {
 	More     bool             // there are further ones
 	// Earlier tells that a counted row holds entries of before the time as well: refusals share a row.
 	Earlier bool
-	Reviews map[Effect]int64 // answered reviews by what they would have done, never applied
+	Reviews map[Effect]int64 // answered reviews by what their answer asked for, applied or not
 }
 
 // runScope selects outcomes (o) of the decisions (d) of one run and account.
@@ -64,7 +64,7 @@ func (s *sqliteStore) CountsSince(ctx context.Context, identity, account string,
 	}
 	args := []any{identity, account, sinceMS}
 	// an entry a model proposed and did not get is no refusal of an entry the run wanted
-	refused := runScope + "o.last_ms>=? AND o.act='blocked' AND o.hypothetical=0 AND d.kind<>'" + string(KindPropose) + "'"
+	refused := runScope + "o.last_ms>=? AND o.act='blocked' AND o.hypothetical=0 AND o.trigger_kind<>'" + TriggerApply + "' AND d.kind<>'" + string(KindPropose) + "'"
 	err = retryBusy(ctx, func() error {
 		out = DayCounts{ByReason: map[string]int64{}, Reviews: map[Effect]int64{}}
 		err := s.each(ctx, "SELECT o.reason, sum(o.count), min(o.at_ms)"+refused+" GROUP BY o.reason", args, func(rows *sql.Rows) error {
@@ -92,7 +92,7 @@ func (s *sqliteStore) CountsSince(ctx context.Context, identity, account string,
 		if len(out.Refused) > max(limit, 0) {
 			out.Refused, out.More = out.Refused[:max(limit, 0)], true
 		}
-		return s.each(ctx, "SELECT o.act, sum(o.count)"+runScope+"o.last_ms>=? AND o.trigger_kind<>'' GROUP BY o.act", args, func(rows *sql.Rows) error {
+		return s.each(ctx, "SELECT o.act, sum(o.count)"+runScope+"o.last_ms>=? AND o.trigger_kind NOT IN ('', '"+TriggerApply+"') GROUP BY o.act", args, func(rows *sql.Rows) error {
 			var act Effect
 			var count int64
 			err := rows.Scan(&act, &count)

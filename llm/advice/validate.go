@@ -453,6 +453,11 @@ func stopBehindPrice(side string, ref, stop float64) error {
 	return coded(CodeBadStopSide, errors.New("stop is on the wrong side of the price or the side is unknown"))
 }
 
+// CheckTighterStop reports why a stop must not replace the one b describes at the price b.RefPrice: it is on the wrong
+// side, closer to the price than b.MinGap, or not closer than the existing stop. Applying a review rechecks with it,
+// because price and stop may have moved since the answer was validated.
+func CheckTighterStop(b Bounds, stop float64) error { return tighterStop(b, stop, true) }
+
 // tighterStop checks a new stop against the existing one. strict requires it to be closer than the existing one.
 func tighterStop(b Bounds, stop float64, strict bool) error {
 	if err := stopBehindPrice(b.Side, b.RefPrice, stop); err != nil {

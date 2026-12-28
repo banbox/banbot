@@ -45,6 +45,8 @@ type State struct {
 	// It is separate from Config because StakePctAmt changes while a run is live.
 	runtimeAccounts *rtenv.AccountBook
 	runtimeOrders   *ormo.OrderState
+	// review holds what lets reviews change orders, nil unless ai_advice.review.apply is bound, see BindReview.
+	review reviewPointer
 	// refusals keeps refused entries for the dashboard; nil until EnableRefusalLog.
 	refusals atomic.Pointer[refusalLog]
 	// adjEventSubs observe adjustment events (ex-dates, contract rolls), see ApplyAdjEvent.
