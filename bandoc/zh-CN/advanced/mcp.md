@@ -144,7 +144,7 @@ bot mcp skills install --client claude-code                          # 安装 sk
 | `gateway_link.url`、`node_id` | 无 | 网关地址（`wss://`；`ws://` 仅限回环）和节点令牌绑定的节点 ID |
 | `gateway_link.label` | 空 | `list_nodes` 中的显示名 |
 | `gateway_link.token_env` / `token_file` | 无 | 节点令牌，二者必填其一 |
-| `gateway_link.dashboard_url` | 空 | 审批链接使用的仪表盘公开地址 |
+| `gateway_link.dashboard_url` | 空 | 审批链接与通知使用的仪表盘公开地址；连接未启用时也生效 |
 | `gateway_link.grants` | 空 | 可选的主体 → 账户白名单；空表示接受网关授权的任意主体 |
 | `gateway_link.write_actions` | 空 | 接受网关作为审批申请提交的写工具；空则全部拒绝 |
 
@@ -365,7 +365,7 @@ api_server:
 
 在 `pairs` 和 `strategies` 中填写允许的确切品种和策略名。涉及名义金额的操作需按币种设置正数 `max_order` 和 `max_cumulative`。平仓使用品种的报价币，手动入场使用 `legal`。`max_order` 限制单个目标，`max_cumulative` 限制过去一小时内占用派发额度的预览名义金额之和。`max_calls`（1–600）分别限制过去一小时内的申请数与派发数。`max_in_flight`（1–8）限制尚未记录结果的派发数。每个节点和账户下，每位申请人最多同时持有 10 条未过期的待审批请求。
 
-1. 通过配对的 AI 客户端或仪表盘助手申请写操作，或携带 `X-Authorization: Bearer <JWT>` 和 `X-Account` 调用实盘 `POST /api/mcp`。传入最长 128 字节且不含空白或控制字符的 `idempotency_key`。响应包含 `approval_id`、指向 `/dash/approvals` 的 `approval_url`、影响预览及两分钟有效期。同键且相同的请求返回原审批。`confirm: true` 会被拒绝。
+1. 通过配对的 AI 客户端或仪表盘助手申请写操作，或携带 `X-Authorization: Bearer <JWT>` 和 `X-Account` 调用实盘 `POST /api/mcp`。传入最长 128 字节且不含空白或控制字符的 `idempotency_key`。响应包含 `approval_id`、`approval_url`、影响预览及两分钟有效期。`api_server.mcp.gateway_link.dashboard_url` 填了打开仪表盘用的地址时（连接未启用也生效）链接为绝对地址；否则只给路径，并在 `approval_url_note` 中说明。新申请及其结果以 `approval_notify` 消息发送，模拟和真实账户都发（模拟账户文本以 `[dry run]` 开头）；通知渠道的 `msg_types` 留空或包含 `approval_notify` 时才会送达。同键且相同的请求返回原审批。`confirm: true` 会被拒绝。
 2. 以同账户、且不是申请人的管理员身份，从仪表盘打开「审批」，或通过助手的「查看审批」进入详情。密钥提出的申请会写明是哪个密钥、由谁创建，创建人本人可以处理。核对账户、动作、参数、目标和名义金额，然后重新输入自己的仪表盘密码以批准或拒绝。目标集合变化或风险敞口增加可使预览失效。助手在浏览器内显示预览，作为写工具结果发给模型的只有审批引用和待确认标记。
 3. 刷新审批详情，或由申请人用 `get_operation` 按审批 ID 查询。机器人启动时及运行期间会对账。派发中断且两分钟后仍缺少证据时，释放该派发的并发额度并显示**需人工核实**。原审批保留在账本中，对账不会重发订单。
 4. 对于**需人工核实**，核对审批详情和机器人订单。不是申请人的同账户管理员可点击**人工标记已核实**并重新输入仪表盘密码。审批详情记录核实人和时间，成交以订单视图为准。

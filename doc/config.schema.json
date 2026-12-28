@@ -933,7 +933,7 @@
                     "string",
                     "null"
                   ],
-                  "description": "Public dashboard origin used in approval links: bare https:// origin (http:// only for loopback), at most 256 characters."
+                  "description": "Public dashboard origin used in approval links and notifications (read even with the link off): bare https:// origin (http:// only for loopback), at most 256 characters."
                 },
                 "enable": {
                   "type": [

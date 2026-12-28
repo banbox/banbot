@@ -66,6 +66,8 @@ type Options struct {
 	Real        bool
 	RealAccount string
 	Notifier    notify.Notifier
+	// DashboardURL is the public origin of the dashboard for links in notifications; empty leaves paths.
+	DashboardURL string
 }
 
 // Service owns the journal and the dispatch machinery of one robot.
@@ -77,6 +79,8 @@ type Service struct {
 	Real        bool
 	RealAccount string
 	Notifier    notify.Notifier
+	// DashboardURL prefixes the links of notifications.
+	DashboardURL string
 	// PasswordSlots bounds concurrent password verifications of approvers.
 	PasswordSlots chan struct{}
 
@@ -97,11 +101,14 @@ func New(opts Options, ports Ports) (*Service, error) {
 		return nil, err
 	}
 	return &Service{Policy: opts.Policy, Level: opts.Level, Store: store, Real: opts.Real, RealAccount: opts.RealAccount,
-		Notifier: opts.Notifier, ports: ports,
+		Notifier: opts.Notifier, DashboardURL: opts.DashboardURL, ports: ports,
 		blockFile:     filepath.Join(opts.DataDir, "mcp-approvals.block"),
 		dispatchDir:   filepath.Join(opts.DataDir, ".live-approval-dispatch"),
 		dispatchSlots: make(chan struct{}, 8), PasswordSlots: make(chan struct{}, 2)}, nil
 }
+
+// ApprovalPath is the dashboard page of one approval.
+func ApprovalPath(id string) string { return "/dash/approvals?id=" + id }
 
 // Slippage is the buffer added to estimated notionals.
 func (a *Service) Slippage() float64 {

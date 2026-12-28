@@ -145,6 +145,15 @@ func (c *APIServerConfig) LogSecurityWarnings() {
 	}
 }
 
+// DashboardOrigin is the configured public address of the dashboard, or "" when none is set: links handed out
+// of the dashboard are only absolute with it.
+func (c LiveMCPConfig) DashboardOrigin() string {
+	if c.GatewayLink == nil {
+		return ""
+	}
+	return c.GatewayLink.HelloDashboardURL()
+}
+
 // MaxDashboardURLLen bounds a dashboard origin.
 const MaxDashboardURLLen = 256
 

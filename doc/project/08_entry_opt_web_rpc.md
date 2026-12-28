@@ -1323,6 +1323,8 @@ binance,BTC/USDT:USDT,2022-01-01,5,0.001,0.0004
 
 **流程**。
 
+交给 MCP 客户端的链接（`approval_url`，脚本审批为 `/dash/ai/safety?id=…`）对仪表盘外的客户端（`op.Principal.External`，实盘 `/api/mcp`）拼上 `LiveMCPConfig.DashboardOrigin`（`gateway_link.dashboard_url`，连接未启用时也读取）；未配置时返回路径并附 `approval_url_note`（`safeguard.dashboardLink`）。仪表盘助手与网关链路仍收相对路径，网关自行改写。
+
 1. `Request(Identity, key, cmd)`：校验幂等键、熔断、环境与阻断、规则、申请人暂停，按幂等键返回已有记录，否则生成预览并经 `Violation` 检查后 `Create` 待审批记录。不派发。
 2. `Decide(account, user, id, admin, approve, authenticate)`：只有非申请人的管理员可决定（密钥是独立申请人，其创建人可以决定），记录须待审批且未过期，随后才调用宿主传入的 `authenticate`（密码重验）。拒绝直接记 `rejected`。批准依次检查环境/阻断、规则、申请人暂停、`CurrentCheck`（不通过即结案为 `stale` 或 `failed`），占用派发并发槽（进程内 8 个）和派发守卫，先登记活动派发再提交认领事务，然后异步派发。
 3. 派发协程调用 `Remote.DispatchApprovedMCP`，传入 `check`（规则、有效期、熔断、阻断、`CurrentCheck`）、`admit` 与逐目标的 `boundary`（`TargetWithin`）；结果结案为 `succeeded`、`partial`、`stale`、`expired`、`failed` 或 `unknown`，先提交回执再退出活动集并删除守卫文件。panic 时保留认领，结果按未知处理。`AfterDispatch` 发通知并累计连续 `unknown`/`partial` 次数，达到 `FailureTripLimit` 触发熔断，`succeeded` 清零（`TestRealConsecutiveFailuresTripKillSwitch`）。

@@ -169,15 +169,22 @@ func (a *Service) CurrentWithin(record Record, rule *config.LiveMCPApprovalRule)
 }
 
 func (a *Service) Notify(event string, r Record, detail string) {
-	if a == nil || !a.Real {
+	if a == nil {
 		return
 	}
 	text := Summary(r)
+	if !a.Real {
+		text = "[dry run] " + text
+	}
 	if detail != "" {
 		text += "\n" + detail
 	}
+	link := a.DashboardURL + ApprovalPath(r.ID)
+	if event == "requested" {
+		text += "\n" + link
+	}
 	control.NotifyApproval(a.Notifier, event, r.Account, text, map[string]any{"approval_id": r.ID, "action": r.Action,
-		"applicant": r.Applicant, "status": r.Status})
+		"applicant": r.Applicant, "status": r.Status, "approval_url": link, "dry_run": !a.Real})
 }
 
 func (a *Service) PrincipalPaused(r Record) string {
@@ -215,7 +222,7 @@ func (a *Service) AfterDispatch(r Record) {
 	if r.Reason != "" {
 		detail += " reason=" + r.Reason
 	}
-	if r.Status == "unknown" {
+	if r.Status == "unknown" && a.Real {
 		detail += "; this principal is paused until an admin verifies the outcome"
 	}
 	a.Notify(event, r, detail)

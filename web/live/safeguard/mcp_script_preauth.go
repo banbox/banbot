@@ -321,7 +321,7 @@ func (h *Safeguard) requestKey(identity op.Principal) *approval.Key {
 }
 
 // liveScriptApprover turns confirmation-required script changes into pending
-// operator approvals decided on /script_approvals. An Agent can never decide.
+// operator approvals decided on the dashboard's AI safety page. An Agent can never decide.
 type liveScriptApprover struct{ h *Safeguard }
 
 func (a liveScriptApprover) Request(ctx context.Context, req scriptmcp.ApprovalRequest) (map[string]any, error) {
@@ -356,19 +356,27 @@ func (a liveScriptApprover) Request(ctx context.Context, req scriptmcp.ApprovalR
 			fmt.Sprintf("%s script %s v%d by %s needs approval (id=%s)", req.Kind, req.Name, req.Version, identity.User, got.ID),
 			map[string]any{"approval_id": got.ID, "script": req.Name, "applicant": identity.User})
 	}
-	return pendingView(snap), nil
+	return a.h.pendingView(ctx, snap), nil
 }
 
 const pendingAgentNote = "Only a human administrator can approve this in the dashboard (password required). You cannot approve it; wait, then re-read the script state. Do not retry with a new idempotency key."
 
-func pendingView(it ScriptPending) map[string]any {
-	return map[string]any{
-		"approval_id": it.ID, "approval_url": "/script_approvals?id=" + it.ID, "status": it.Status,
+func (h *Safeguard) pendingView(ctx context.Context, it ScriptPending) map[string]any {
+	link, note := h.dashboardLink(ctx, scriptApprovalPath(it.ID))
+	view := map[string]any{
+		"approval_id": it.ID, "approval_url": link, "status": it.Status,
 		"expires_at_ms": it.ExpiresMS, "kind": it.Kind,
 		"approve_path": "/api/bot/script_approvals/approve",
 		"agent_note":   pendingAgentNote,
 	}
+	if note != "" {
+		view["approval_url_note"] = note
+	}
+	return view
 }
+
+// scriptApprovalPath is the dashboard page that lists the script proposals waiting for a decision.
+func scriptApprovalPath(id string) string { return "/dash/ai/safety?id=" + id }
 
 type proposePreAuthIn struct {
 	Script           string   `json:"script" validate:"required" jsonschema:"Stored script name"`
@@ -401,6 +409,7 @@ type preAuthProposalSummary struct {
 type preAuthProposal struct {
 	ApprovalID  string                 `json:"approval_id"`
 	ApprovalURL string                 `json:"approval_url"`
+	URLNote     string                 `json:"approval_url_note,omitempty"`
 	Status      string                 `json:"status"`
 	ExpiresAtMS int64                  `json:"expires_at_ms"`
 	Kind        string                 `json:"kind"`
@@ -554,7 +563,8 @@ func (h *Safeguard) proposeScriptPreAuth(ctx context.Context, _ *Safeguard, a pr
 				snap.ID, a.Script, shortHash(hash), strings.Join(rule.Symbols, ","), a.MaxCost, a.DailyMaxNotional, a.DailyMaxCount, a.ValidHours, identity.User),
 			map[string]any{"approval_id": snap.ID, "script": a.Script, "applicant": identity.User})
 	}
-	return preAuthProposal{ApprovalID: snap.ID, ApprovalURL: "/script_approvals?id=" + snap.ID, Status: "pending_human_approval",
+	link, note := h.dashboardLink(ctx, scriptApprovalPath(snap.ID))
+	return preAuthProposal{ApprovalID: snap.ID, ApprovalURL: link, URLNote: note, Status: "pending_human_approval",
 		ExpiresAtMS: snap.ExpiresMS, Kind: snap.Kind, ApprovePath: "/api/bot/script_approvals/approve", AgentNote: pendingAgentNote,
 		Summary: preAuthProposalSummary{Script: a.Script, Version: ver, Hash: hash, Account: identity.Account, Carrier: a.Carrier,
 			Symbols: rule.Symbols, MaxCost: a.MaxCost, DailyMaxNotional: a.DailyMaxNotional, DailyMaxCount: a.DailyMaxCount,

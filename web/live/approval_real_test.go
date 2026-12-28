@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -30,6 +31,7 @@ import (
 type approvalNoteLog struct {
 	mu     sync.Mutex
 	events []string
+	all    []map[string]any
 }
 
 func (n *approvalNoteLog) add(msg map[string]any) {
@@ -37,6 +39,7 @@ func (n *approvalNoteLog) add(msg map[string]any) {
 	defer n.mu.Unlock()
 	event, _ := msg["event"].(string)
 	n.events = append(n.events, event)
+	n.all = append(n.all, msg)
 	for _, secret := range []string{liveApprovalPassword, "requester-password", "mock-admin-password", liveMCPSecret} {
 		if raw, _ := json.Marshal(msg); strings.Contains(string(raw), secret) {
 			panic("notification leaked a credential")
@@ -857,8 +860,19 @@ func TestRealConsecutiveFailuresTripKillSwitch(t *testing.T) {
 	}
 }
 
-func TestRealApprovalsDoNotTouchPaperNotifications(t *testing.T) {
-	app, h, notes := realApprovalApp(t, liveApprovalTestConfig(), realOpts{paperRuntime: true})
+// first is the first notification of event.
+func (n *approvalNoteLog) first(t *testing.T, event string) map[string]any {
+	t.Helper()
+	n.waitFor(t, event)
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	return n.all[slices.Index(n.events, event)]
+}
+
+func TestDryRunApprovalsNotifyWithTheDashboardLink(t *testing.T) {
+	cfg := liveApprovalTestConfig()
+	cfg.GatewayLink = &config.GatewayLinkConfig{DashboardURL: "https://bot.example.net/"}
+	app, h, notes := realApprovalApp(t, cfg, realOpts{paperRuntime: true})
 	manager := &liveMCPOrderManager{}
 	seedLiveApprovalOrders(h, manager, 1)
 	id, raw := requestClose(t, app, "paper", 1)
@@ -869,9 +883,13 @@ func TestRealApprovalsDoNotTouchPaperNotifications(t *testing.T) {
 		t.Fatalf("approve %d", got)
 	}
 	waitLiveApproval(t, app, id)
-	if notes.has("requested") || notes.has("dispatch_succeeded") {
-		t.Fatal("paper approvals must not send new notifications")
+	requested := notes.first(t, "requested")
+	link := "https://bot.example.net/dash/approvals?id=" + id
+	if requested["approval_url"] != link || requested["dry_run"] != true ||
+		!strings.Contains(requested["text"].(string), "[dry run]") || !strings.Contains(requested["text"].(string), link) {
+		t.Fatalf("requested = %v", requested)
 	}
+	notes.waitFor(t, "dispatch_succeeded")
 	preview := getLiveApproval(t, app, id)["preview"].(map[string]any)["notional"].(map[string]any)["USDT"].(float64)
 	if preview != 100 {
 		t.Fatalf("paper notional gained a slippage buffer: %v", preview)

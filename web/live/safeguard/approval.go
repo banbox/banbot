@@ -1,6 +1,7 @@
 package safeguard
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"github.com/banbox/banbot/biz/control"
@@ -18,6 +19,7 @@ import (
 	"github.com/banbox/banbot/web/live/common"
 	"github.com/banbox/banbot/web/mcp"
 	"github.com/banbox/banbot/web/mcp/pairing"
+	"github.com/banbox/banbot/web/op"
 	"github.com/banbox/banexg/log"
 	"go.uber.org/zap"
 )
@@ -57,7 +59,8 @@ func (h *Safeguard) InitApprovals(cfg config.LiveMCPConfig) {
 		return
 	}
 	svc, err := approval.New(approval.Options{Policy: policy, Level: common.LiveMCPLevel(cfg.Level), DataDir: dir,
-		Real: real, RealAccount: realAccount, Notifier: h.Deps.Notifications}, approvalPorts{h})
+		Real: real, RealAccount: realAccount, Notifier: h.Deps.Notifications,
+		DashboardURL: cfg.DashboardOrigin()}, approvalPorts{h})
 	if err != nil {
 		h.ApprovalsOff = journalOff
 		log.Warn("live approval journal unavailable")
@@ -256,4 +259,19 @@ func (p approvalPorts) Kill() *core.KillSwitch { return p.h.Deps.Kill }
 
 func (p approvalPorts) TripKillSwitch(reason, by, account string) {
 	p.h.tripKillSwitch(control.RemoteSourceSystem, reason, by, account)
+}
+
+// dashboardLink is path as the caller of ctx can follow it. An MCP client outside the dashboard gets it on the
+// configured dashboard origin, or the path with a note saying that none is configured.
+func (h *Safeguard) dashboardLink(ctx context.Context, path string) (link, note string) {
+	if p, ok := op.PrincipalFrom(ctx); !ok || !p.External {
+		return path, ""
+	}
+	if view := h.ConfigView(); view != nil && view.APIServer != nil {
+		if origin := view.APIServer.MCP.DashboardOrigin(); origin != "" {
+			return origin + path, ""
+		}
+	}
+	return path, "no dashboard address is configured (api_server.mcp.gateway_link.dashboard_url); " +
+		"tell the user to open this path on the bot's dashboard"
 }

@@ -67,3 +67,20 @@ func TestApprovalRequestLimitNamesTheKeyAndCount(t *testing.T) {
 		t.Fatalf("limit refusal: %s", raw)
 	}
 }
+
+// An AI client cannot follow a relative link: it gets the configured dashboard address, or is told none is set.
+func TestPairedKeyApprovalLink(t *testing.T) {
+	for origin, want := range map[string]string{"": "/dash/approvals?id=", "https://bot.example.net": "https://bot.example.net/dash/approvals?id="} {
+		cfg := pairedApprovalConfig()
+		cfg.GatewayLink = &config.GatewayLinkConfig{DashboardURL: origin}
+		app, _, _ := pairedApp(t, cfg)
+		id, raw := keyClose(t, app, pairKey(t, app, "operate"), "link", 1)
+		if id == "" || !strings.Contains(raw, want+id) {
+			t.Fatalf("origin %q: %s", origin, raw)
+		}
+		if noted := strings.Contains(raw, "approval_url_note"); noted != (origin == "") ||
+			noted && !strings.Contains(raw, "api_server.mcp.gateway_link.dashboard_url") {
+			t.Fatalf("origin %q note: %s", origin, raw)
+		}
+	}
+}
