@@ -701,13 +701,12 @@ func TestAdviceScoreJoinsTheHistoryKey(t *testing.T) {
 	fake := newFakeAdvice(t)
 	app, h := adviceApp(t, fake, nil)
 	h.Deps.Orders.BindTradesPath(filepath.Join(t.TempDir(), "orders.db"))
-	if err := ormo.InitLiveTasksWithState(t.Context(), h.Deps.Orders, []string{"acc", "foreign"}, "bot", false); err != nil {
+	if err := ormo.InitLiveTasksWithState(t.Context(), h.Deps.Orders, []string{"acc"}, "bot", false); err != nil {
 		t.Fatal(err)
 	}
+	// a task that earlier versions shared holds the rows of both accounts
+	h.Deps.Orders.SetTask("foreign", h.Deps.Orders.GetTask("acc"))
 	h.Deps.HubOrderBridge = &biz.HubOrderBridgeConfig{Account: ledger.AccountKey{VenueSessionIdentity: "v", Account: "acc", SettlementDomain: "USDT"}}
-	if h.Deps.Orders.GetTaskID("acc") != h.Deps.Orders.GetTaskID("foreign") {
-		t.Fatal("paper accounts have tasks of their own: this test no longer shows that the key is checked")
-	}
 	now := time.Now().UnixMilli()
 	archive := func(account, key string, at int64, profit float64) {
 		t.Helper()

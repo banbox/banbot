@@ -16,6 +16,8 @@ type StrategyEquityArgs struct {
 	// StartMS / StopMS bound the day grid (ms, <= 0 = unbounded). The orders are always read in full: a closed
 	// order contributes from its exit on, whatever the range.
 	StartMS, StopMS int64
+	// Account keeps only this account's orders of a shared task (ormo.GetOrdersArgs.Account); "" keeps all.
+	Account string
 	// MarketOf names the market of a symbol (nil or "": the series "unknown").
 	MarketOf func(symbol string) string
 	// OpenValue values an order that was open at a past day end (nil: unknown); it is consulted only for snapshots
@@ -48,7 +50,7 @@ func ReadStrategyEquity(ctx context.Context, conn ormo.DBTX, taskID int64, args 
 	if !haveBase && len(rows) > 0 {
 		base = rows[0].BotEquity - rows[0].BotPnL
 	}
-	orders, err := ormo.New(conn).GetOrders(ctx, ormo.GetOrdersArgs{TaskID: taskID})
+	orders, err := ormo.New(conn).GetOrders(ctx, ormo.GetOrdersArgs{TaskID: taskID, Account: args.Account})
 	if err != nil {
 		return nil, err
 	}

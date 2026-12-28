@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/banbox/banbot/core"
+	"github.com/banbox/banbot/orm/ormo"
 	"github.com/gofiber/fiber/v2"
 )
 
@@ -93,7 +94,14 @@ func TestDryRunHistoryReadsAreScopedOrFlagged(t *testing.T) {
 	if _, _, _, err := h.LookupLifecycleOrder(context.Background(), "acc", theirs); !errors.Is(err, fiber.ErrNotFound) {
 		t.Errorf("another account's lifecycle lookup = %v", err)
 	}
-	// the equity curve is stored per task only: it cannot be split by account
+	// an account's own task has its own curve
+	for _, path := range []string{"/equity_curve?kind=bot", "/strategy_equity"} {
+		if code, out := getAs(t, f, "acc", path); code != http.StatusOK || shared(out) {
+			t.Errorf("%s of an own task = %d %v", path, code, out)
+		}
+	}
+	// a task the accounts once shared is stored per task only: its curve cannot be split by account
+	f.deps.Orders.SetTask("acc", &ormo.BotTask{ID: 1, Info: `{"account":"acc","shared_since":1}`})
 	for _, path := range []string{"/equity_curve?kind=bot", "/strategy_equity"} {
 		if code, out := getAs(t, f, "acc", path); code != http.StatusOK || !shared(out) {
 			t.Errorf("%s = %d %v", path, code, out)

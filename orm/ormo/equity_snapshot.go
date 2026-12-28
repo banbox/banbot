@@ -140,8 +140,14 @@ func InsertEquitySnapshot(ctx context.Context, db DBTX, snap *EquitySnapshot) *e
 // LoadEquityBase returns the base capital of a task (BotEquity-BotPnL of its
 // latest row). ok is false when the task has no rows yet.
 func LoadEquityBase(ctx context.Context, db DBTX, taskID int64) (base float64, currency string, ok bool, err *errs.Error) {
+	return LoadEquityBaseSince(ctx, db, taskID, 0)
+}
+
+// LoadEquityBaseSince is LoadEquityBase over the rows with ts_ms>=sinceMS only: a task that dry-run accounts shared
+// (TaskOwner.SharedSince) must not anchor its curve on another account's row.
+func LoadEquityBaseSince(ctx context.Context, db DBTX, taskID, sinceMS int64) (base float64, currency string, ok bool, err *errs.Error) {
 	row := db.QueryRowContext(ctx, `select bot_equity-bot_pnl, currency from equity_snapshot
-		where task_id=? order by ts_ms desc limit 1`, taskID)
+		where task_id=? and ts_ms>=? order by ts_ms desc limit 1`, taskID, sinceMS)
 	if e := row.Scan(&base, &currency); e != nil {
 		if e == sql.ErrNoRows || isMissingTable(e) {
 			return 0, "", false, nil
@@ -207,9 +213,17 @@ func ListEquitySnapshots(ctx context.Context, db DBTX, taskID, startMS, stopMS i
 
 // ClosedProfitSum is the summed Profit of the finished orders of a task.
 func ClosedProfitSum(ctx context.Context, db DBTX, taskID int64) (float64, *errs.Error) {
+	return ClosedProfitSumOf(ctx, db, taskID, "")
+}
+
+// ClosedProfitSumOf is ClosedProfitSum of one account of a shared task (GetOrdersArgs.Account); "" sums all.
+func ClosedProfitSumOf(ctx context.Context, db DBTX, taskID int64, account string) (float64, *errs.Error) {
 	var sum float64
-	e := db.QueryRowContext(ctx, `select coalesce(sum(profit), 0) from iorder where task_id=? and status=?`,
-		taskID, InOutStatusFullExit).Scan(&sum)
+	query, args := `select coalesce(sum(profit), 0) from iorder where task_id=$1 and status=$2`, []any{taskID, InOutStatusFullExit}
+	if account != "" {
+		query, args = query+accountCondition(3), append(args, account)
+	}
+	e := db.QueryRowContext(ctx, query, args...).Scan(&sum)
 	if e != nil {
 		return 0, errs.New(core.ErrDbReadFail, e)
 	}

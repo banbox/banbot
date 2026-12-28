@@ -1,14 +1,10 @@
 package ormo
 
 import (
-	"context"
-	"database/sql"
-	"errors"
 	"fmt"
 	"sort"
 	"strings"
 
-	"github.com/banbox/banbot/core"
 	"github.com/banbox/banexg/errs"
 	"github.com/banbox/banexg/log"
 	"go.uber.org/zap"
@@ -54,30 +50,4 @@ func InitTaskWithState(state *OrderState, account, mode string, startAt, stopAt 
 		account = "default"
 	}
 	return InitTasksWithState(state, []string{account}, mode, startAt, stopAt, showLog)
-}
-
-func InitLiveTasksWithState(ctx context.Context, state *OrderState, accounts []string, name string, real bool) *errs.Error {
-	sess, conn, err := state.Conn(ctx, true)
-	if err != nil {
-		return err
-	}
-	defer conn.Close()
-	for _, account := range accounts {
-		taskName := name
-		if real {
-			taskName += "/" + account
-		}
-		task, queryErr := sess.FindTask(ctx, FindTaskParams{Mode: core.RunModeLive, Name: taskName})
-		if errors.Is(queryErr, sql.ErrNoRows) {
-			nowMS := state.TimeMS()
-			task, queryErr = sess.AddTask(ctx, AddTaskParams{
-				Mode: core.RunModeLive, Name: taskName, CreateAt: nowMS, StartAt: nowMS,
-			})
-		}
-		if queryErr != nil {
-			return errs.New(core.ErrDbExecFail, queryErr)
-		}
-		state.SetTask(account, task)
-	}
-	return nil
 }

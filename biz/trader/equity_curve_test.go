@@ -147,3 +147,23 @@ func TestEquityRecorderStoresOpenSplit(t *testing.T) {
 		t.Fatalf("split not stored: %+v", rows)
 	}
 }
+
+// On a task that dry-run accounts once shared, the curve goes on from the account's own equity, not from the latest
+// mixed row.
+func TestEquityRecorderReanchorsSharedTask(t *testing.T) {
+	rec, state, task, in, now := equityRecorderFixture(t)
+	in.Equity, in.EquityValid, in.BotPnL = 500, true, 0
+	*now = 1000
+	rec.RecordAll(true) // another account's row, anchored at 500
+	state.SetTask("acc", &ormo.BotTask{ID: task, Info: `{"account":"acc","shared_since":1500}`})
+	in.Equity, in.BotPnL = 10070, 70
+	*now = 2000
+	rec.RecordAll(true)
+	in.Equity, in.BotPnL = 10090, 90
+	*now = 3000
+	rec.RecordAll(true)
+	rows := readEquityRows(t, state, task)
+	if len(rows) != 3 || rows[1].BotEquity != 10070 || rows[2].BotEquity != 10090 {
+		t.Fatalf("base of another account kept: %+v", rows)
+	}
+}

@@ -247,7 +247,7 @@ Day-to-day checks and control:
 - **Is it running**: every dashboard page shows the bot, account and environment (Dry run / Test / Production) in the top bar and the tab title. When the bot stops answering, a banner gives the time of the last answer; the figures below it are old.
 - **Pause**: "Pause or close" on the overview jumps to the entry control. A pause stops new entries for that account only; open positions stay and can still exit, and 0 hours lifts it. To close positions, use Close on the Orders page: it lists what would be closed before anything is sent. Stopping the bot itself is done where its process runs.
 - **What it did**: the Orders page shows each order's entry and exit reason (built-in exit tags are explained, a strategy's own tags are shown as written); the order detail shows the stop-loss and take-profit triggers, or "Not set".
-- **Dry run with several accounts**: they can share order and equity history, so statistics and order rows may include another account's.
+- **Dry run with several accounts**: each account has its own order and equity history. Only a history recorded by an earlier version, which the accounts shared, can hold another account's rows; see [Dashboard API](./dashboard_api.md#multiple-accounts).
 
 The web service mentioned above is started with HTTP. It is recommended that you set the `bind_ip` to the local or intranet IP of the server to prevent unauthorized access.
 

@@ -25,7 +25,7 @@ func (h *Portfolio) ReadStrategyEquity(ctx context.Context, account string, args
 		return metrics.NewStrategyEquityBuilder("", 0).Build(), nil
 	}
 	targs := trader.StrategyEquityArgs{
-		StartMS: args.Start, StopMS: args.Stop,
+		StartMS: args.Start, StopMS: args.Stop, Account: h.HistoryAccount(account),
 		MarketOf: func(symbol string) string {
 			if m := h.Deps.MarketForSymbol(symbol); m != nil { // the recorder's own lookup
 				return m.Label
@@ -52,7 +52,7 @@ func (h *Portfolio) ReadStrategyEquity(ctx context.Context, account string, args
 	if cerr != nil {
 		return nil, cerr
 	}
-	// the snapshots behind the curve are stored per task, so neither they nor its orders are split by account
-	out.HistoryShared = h.HistoryShared()
+	// snapshots are stored per task: those of a task that several accounts shared are not split by account
+	out.HistoryShared = h.TaskShared(account)
 	return out, nil
 }

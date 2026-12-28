@@ -10,6 +10,7 @@ import (
 	"os"
 	"sync/atomic"
 
+	ords "github.com/banbox/banbot/biz/orders"
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/execution/hub"
@@ -17,6 +18,8 @@ import (
 	"github.com/banbox/banbot/internal/goroutine"
 	runtimepkg "github.com/banbox/banbot/runtime"
 	"github.com/banbox/banexg/errs"
+	"github.com/banbox/banexg/log"
+	"go.uber.org/zap"
 )
 
 // liveOptions are the command inputs of a live run besides the RunSpec.
@@ -127,7 +130,31 @@ func runLive(ctx context.Context, env *LiveEnv) (result error) {
 			return err
 		}
 	}
+	env.prepareOrderHistory(ctx)
 	return env.start(ctx, cancel, engine)
+}
+
+// noteOrderHistory records an account whose robot keeps a history in the order database (it runs TS policies).
+func (e *LiveEnv) noteOrderHistory(account string, binding FactorLiveBinding) {
+	if binding.TS == nil {
+		return
+	}
+	if binding.Account.Account != "" {
+		account = binding.Account.Account
+	}
+	e.historyAccounts = append(e.historyAccounts, account)
+}
+
+// prepareOrderHistory gives each account its history task before any robot starts. A failure is logged only: the
+// robot retries for its own account and trades without history if that fails too.
+func (e *LiveEnv) prepareOrderHistory(ctx context.Context) {
+	if e.Snapshot == nil || e.Snapshot.View() == nil {
+		return
+	}
+	cfg := e.Snapshot.View()
+	if err := ords.PrepareTimeSeriesOrderTasks(ctx, e.Snapshot.DataDir(), cfg.Name, e.historyAccounts, core.RealEnv(cfg.Env)); err != nil {
+		log.Warn("prepare order history tasks fail", zap.Error(err))
+	}
 }
 
 // openVenues opens the session's venues: the broker sessions of an embedded account owner, the credential-free

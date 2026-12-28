@@ -3912,7 +3912,7 @@
 	"ux23_take_profit_trigger": "止盈触发价",
 	"ux23_trailing_stop": "跟踪回撤",
 	"ux23_not_set": "未设置",
-	"ux23_shared_history": "同一机器人的多个模拟账户可能共用订单与权益历史，这里的记录可能包含其他账户的。",
+	"ux23_shared_history": "部分历史记录于各模拟账户共用历史的时期，可能包含其他账户的数据。",
 	"ux23_exit_cancel": "已撤销",
 	"ux23_exit_stop_loss": "止损",
 	"ux23_exit_take_profit": "止盈",
