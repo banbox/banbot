@@ -4,6 +4,9 @@ package llm
 import (
 	"context"
 	"fmt"
+	"net"
+	"net/url"
+	"strings"
 
 	"github.com/banbox/banbot/config"
 	openaicomp "github.com/cloudwego/eino-ext/components/model/openai"
@@ -48,4 +51,31 @@ func createChatModelFromConfig(cfg *config.LLMModelConfig) (model.ToolCallingCha
 		return nil, fmt.Errorf("failed to create OpenAI chat model: %w", err)
 	}
 	return chatModel, nil
+}
+
+// MissingAPIKey reports an entry that cannot authenticate: it has no key and its endpoint is not a local one,
+// which may need none. An api_key written as an unset environment variable counts as absent.
+func MissingAPIKey(cfg *config.LLMModelConfig) bool {
+	switch cfg.APIType {
+	case apiGLMPlan:
+		return NewGLMChatModel(cfg.APIKey, cfg.BaseURL, cfg.Name).apiKey == ""
+	case apiAnthropic:
+		return false
+	}
+	return cfg.APIKey == "" && !localEndpoint(cfg.BaseURL)
+}
+
+// localEndpoint reports a base URL on this machine or a private network: an address, localhost, a .local or
+// .internal name, or a single-label host such as a container's service name.
+func localEndpoint(base string) bool {
+	u, err := url.Parse(base)
+	if err != nil || u.Hostname() == "" {
+		return false
+	}
+	host := strings.ToLower(u.Hostname())
+	if ip := net.ParseIP(host); ip != nil {
+		return ip.IsLoopback() || ip.IsPrivate() || ip.IsUnspecified()
+	}
+	return !strings.Contains(host, ".") || strings.HasSuffix(host, ".local") || strings.HasSuffix(host, ".internal") ||
+		strings.HasSuffix(host, ".localhost")
 }

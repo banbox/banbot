@@ -411,7 +411,9 @@ api_server:
 
 ## Agent 设置
 
-从开发导航、仪表盘侧栏或助手面板中打开「Agent 设置」。页面显示所选账户、可见工具、权限级别、已配置的模型（不可用时注明原因）与两个数据外发开关。「测试连接」向已配置模型发送固定消息，并在失败时显示原因类别。外部 MCP 客户端自行决定如何使用工具结果。
+从开发导航、仪表盘侧栏或助手面板中打开「Agent 设置」。页面显示所选账户、可见工具、权限级别、已配置的模型（不可用时注明原因）与两个数据外发开关。「测试连接」向已配置模型发送固定消息，并在失败时显示原因类别。
+
+对话失败时，助手会说明失败类型：凭据被拒、找不到模型或接口地址、服务不可达、限流、超时或应答无法使用。服务器日志有一条 `assistant request failed`，包含模型条目和 HTTP 状态，不含密钥。缺少 `api_key` 的模型（包括引用的环境变量未设置）显示为不可用，助手不会显示为就绪。只有本机或私网内的接口（如本地 Ollama）可以不填密钥。外部 MCP 客户端自行决定如何使用工具结果。
 
 选择客户端（Claude Code、仅 stdio 的 Claude Desktop、Codex、Cursor、VS Code、Gemini CLI、Windsurf 或通用客户端），将复制的条目合并到对应配置文件。开发端支持本机 stdio，默认启动的 Streamable HTTP 也可生成片段（`--mcp=false` 关闭）。开发 HTTP 启用密码时，在客户端环境中将 `BANBOT_MCP_AUTHORIZATION` 设为 `Basic ` 拼接 `banbot:<Web 密码>` 的 Base64 编码。实盘 MCP 需在机器人配置中启用 `api_server.mcp` 并重启。将 `BANBOT_MCP_AUTHORIZATION` 设为 `Bearer ` 拼接有效的 JWT，并将 `BANBOT_MCP_ACCOUNT` 设为所选账户。
 

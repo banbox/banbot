@@ -28,6 +28,7 @@ type Server struct {
 	shareStrategySource bool
 	slots               chan struct{}
 	defaultName         string
+	secret              string // the default entry's key, only to keep it out of the log
 	others              map[string]*modelEntry
 	models              []modelInfo
 
@@ -158,7 +159,7 @@ func (s *Server) stream(w *bufio.Writer, access Access, req ChatRequest, entry *
 				return
 			}
 		case err := <-result:
-			_ = write(ending(false, ctx.Err(), err))
+			_ = write(finished(entry, false, ctx.Err(), err))
 			return
 		case <-ctx.Done():
 			_ = write(event{Type: "error", Code: "timeout"})

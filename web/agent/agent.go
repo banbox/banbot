@@ -367,7 +367,7 @@ func storedResult(result mcp.Result, data json.RawMessage, seen string) (json.Ra
 func streamReply(ctx context.Context, chat model.ToolCallingChatModel, history []*schema.Message, emit func(event) error) (*schema.Message, error) {
 	stream, err := chat.Stream(ctx, history, agentmodel.WithToolStream(true), model.WithMaxTokens(2048))
 	if err != nil {
-		return nil, err
+		return nil, &modelError{err}
 	}
 	defer stream.Close()
 	var chunks []*schema.Message
@@ -378,7 +378,7 @@ func streamReply(ctx context.Context, chat model.ToolCallingChatModel, history [
 			break
 		}
 		if err != nil {
-			return nil, err
+			return nil, &modelError{err}
 		}
 		if chunk == nil {
 			continue
@@ -388,7 +388,7 @@ func streamReply(ctx context.Context, chat model.ToolCallingChatModel, history [
 			size += len(call.Function.Arguments) + len(call.Function.Name) + len(call.ID)
 		}
 		if size > maxResult || len(chunks) >= 8192 {
-			return nil, fmt.Errorf("model reply exceeds limit")
+			return nil, &modelError{fmt.Errorf("model reply exceeds limit")}
 		}
 		chunks = append(chunks, chunk)
 		if chunk.Content != "" {
@@ -398,11 +398,11 @@ func streamReply(ctx context.Context, chat model.ToolCallingChatModel, history [
 		}
 	}
 	if len(chunks) == 0 {
-		return nil, fmt.Errorf("model reply was empty")
+		return nil, &modelError{fmt.Errorf("model reply was empty")}
 	}
 	reply, err := schema.ConcatMessages(chunks)
 	if err != nil {
-		return nil, err
+		return nil, &modelError{err}
 	}
 	// Index is only used to assemble streamed tool calls and must not be
 	// included in subsequent chat-completions requests.

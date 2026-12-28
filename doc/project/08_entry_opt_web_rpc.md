@@ -1677,7 +1677,7 @@ binance,BTC/USDT:USDT,2022-01-01,5,0.001,0.0004
 - 设置响应包括 `model_configured`、`share_trading_data`、`share_strategy_source`、`default_model`、`models`、`account`、`level`、`tools`、`mcp` 与 `mcp_snippets`。
 - 开发端设置与连通性测试路由经 `AgentLocalGuard`：沿用 Web Basic Auth 或无密码的回环访问，并拒绝跨源浏览器请求；开发端助手工具的写权限随 `--mcp-write`（源码编辑与构建工具）。
 - 实盘请求沿用 JWT 和当前账户授权；助手工具的权限上限取 `api_server.mcp.level` 与用户 `mcp_level` 的较小者，`api_server.mcp.enable` 关闭时 `Access.Registry` 为空，状态为 `access_disabled`。
-- 连通性测试使用助手选中的服务端模型，发送一条固定消息，占用助手的并发配额，受模型超时和 10 秒上限约束，探测时不带 `payload` 覆盖。结果仅含 `ok` 和 `reason`；`reason` 为 `model_unconfigured`、`busy`、`timeout`、`authentication_failed`、`rate_limited`、`provider_unavailable` 或 `model_error`。
+- 连通性测试使用助手选中的服务端模型，发送一条固定消息，占用助手的并发配额，受模型超时和 10 秒上限约束，探测时不带 `payload` 覆盖。结果仅含 `ok` 和 `reason`；`reason` 为 `model_unconfigured`、`model_key_missing`、`model_unsupported`、`busy`、`timeout`、`authentication_failed`、`model_not_found`、`rate_limited`、`provider_unavailable` 或 `model_error`。
 
 **模型配置**（`config/llm_models.go` 的 `LLMModelConfig`，配置键 `llm_models.<名>`，示例见 `doc/config.yml`）：
 
@@ -1685,9 +1685,10 @@ binance,BTC/USDT:USDT,2022-01-01,5,0.001,0.0004
 - `api_type: anthropic` 与无法加载的条目列为不可用并带原因（`anthropic_chat_unsupported`、`invalid_entry`），不会被默认选中；显式选择返回状态 `model_unsupported`，没有可对话条目但存在条目时状态接口同样返回 `model_unsupported`。
 - `extend` 继承按非零值合并；`agent_share_trading_data` 与 `agent_share_strategy_source` 不继承，须在实际选用的模型项上显式设置。
 - `api_type: glm-plan` 走 GLM 适配器（`llm/glm.go`，流式工具调用；密钥与地址缺省时读 `ZAI_API_KEY`/`ZAI_CODING_API_KEY`/`GLM_API_KEY`、`ZAI_API_BASE_URL`）；`anthropic` 只支持结构化调用（§2.5），助手不使用；其它值走 eino-ext 的 OpenAI 兼容适配器（`temperature`、`payload` 作为额外字段透传）。`llm/model_dependency_test.go` 守护 eino 依赖的兼容性。
+- 缺 `api_key`（含引用的环境变量未设置或为空）的条目列为不可用（`api_key_missing`，`llm/model.go:MissingAPIKey`），显式选择或没有其它可用条目时状态为 `ready: false` + `model_key_missing`。`base_url` 指向本机或私网（回环、私有地址、单段主机名、`.local`/`.internal`）的条目允许无密钥；`glm-plan` 先取上述环境变量。
 - 无模型配置时，状态接口返回 `model_unconfigured` 配置引导。
 
-**对话循环**（`web/agent/agent.go`）。聊天请求体至多 128 KiB，`messages` 至多 24 条、每条至多 16 KiB 且最后一条为用户消息；`Server.run` 经 Eino 流式接口与 `web/mcp.Registry` 循环交互：把当前权限可见的 MCP 工具、页面 UI 工具和 `agent_result_page` 作为工具交给模型，单次回复至多 2048 个 token、64 KiB。超出模型轮数或工具调用次数返回 `step_limit`；总超时返回 `timeout`；并发配额用尽返回 `busy`；其它失败为 `chat_failed`。SSE 事件为 `text`、`tool_call`、`tool_result`、`ui_cmd`、`sources`、`status`、`error` 与 `done`，会话模式另有 `session`、`user`、`notice` 与 `idle`。请求带 `share_trading_data`/`share_strategy_source` 且与服务端设定不一致时返回 409 `sharing_policy_changed`。
+**对话循环**（`web/agent/agent.go`）。聊天请求体至多 128 KiB，`messages` 至多 24 条、每条至多 16 KiB 且最后一条为用户消息；`Server.run` 经 Eino 流式接口与 `web/mcp.Registry` 循环交互：把当前权限可见的 MCP 工具、页面 UI 工具和 `agent_result_page` 作为工具交给模型，单次回复至多 2048 个 token、64 KiB。超出模型轮数或工具调用次数返回 `step_limit`；总超时返回 `timeout`；并发配额用尽返回 `busy`；模型服务失败按连通性测试的类别返回（`authentication_failed`、`model_not_found`、网络不通与 5xx 为 `provider_unavailable`、`rate_limited`、应答无法使用为 `model_error`、`timeout`）；其它失败为 `chat_failed`。每次失败写一条 warn 日志（`web/agent/runs.go:finished`：模型条目、类别、HTTP 状态、错误），密钥与 URL 中的凭据会替换掉，认证失败不记服务商应答原文。SSE 事件为 `text`、`tool_call`、`tool_result`、`ui_cmd`、`sources`、`status`、`error` 与 `done`，会话模式另有 `session`、`user`、`notice` 与 `idle`。请求带 `share_trading_data`/`share_strategy_source` 且与服务端设定不一致时返回 409 `sharing_policy_changed`。
 
 - 无会话请求（不带 `session_id`/`new_session`）：请求自带历史，随请求结束而结束，不保存；最多 8 轮模型调用、12 次工具调用，总超时同单次模型调用超时。
 - 会话请求（`new_session:true` 或 `session_id`，`messages` 只含一条新问题）：运行脱离请求（`runs.go`），最多 16 轮、32 次工具调用、总计 5 分钟，断开浏览器不停止，`POST /agent/cancel` 或服务停止时结束（错误码 `cancelled`）。发起请求的连接一旦断开（监听连接关闭，写失败亦同），运行在此后只能用 `Registry.ReadOnly()` 内的工具且不能调用 UI 工具：其余调用返回 `forbidden`（`needs you present — reopen the page to continue this step`）并记录 `paused` 事件，不排队、重连也不恢复写权限；断开时已在执行的调用照常完成。未发 FIN 的静默断网要到写失败才能发现。一个会话同时只有一个运行。事件按会话内递增的 `seq` 编号（文本按批合并），`GET /agent/events` 返回 `after` 之后的已存事件并跟随进行中的运行，结束时发 `idle`。

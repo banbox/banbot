@@ -572,10 +572,27 @@
 		}));
 	}
 
+	function unavailable(reason?: string) {
+		if (reason === 'anthropic_chat_unsupported') return m.agt_model_anthropic();
+		return reason === 'api_key_missing' ? m.agt_model_no_key() : m.agt_model_invalid();
+	}
+
 	function label(code: string) {
 		switch (code) {
 			case 'model_unconfigured':
 				return m.agent_model_unconfigured();
+			case 'model_key_missing':
+				return m.agent_model_key_missing();
+			case 'authentication_failed':
+				return m.agent_probe_auth_failed();
+			case 'model_not_found':
+				return m.agent_probe_not_found();
+			case 'rate_limited':
+				return m.agent_probe_rate_limit();
+			case 'provider_unavailable':
+				return m.agent_probe_unavailable();
+			case 'model_error':
+				return m.agent_chat_bad_response();
 			case 'access_disabled':
 				return m.agent_access_disabled();
 			case 'timeout':
@@ -729,7 +746,7 @@
 								<option value={item.name} disabled={!item.available}
 									>{item.name}{item.available
 										? ''
-										: ` (${item.reason === 'anthropic_chat_unsupported' ? m.agt_model_anthropic() : m.agt_model_invalid()})`}</option
+										: ` (${unavailable(item.reason)})`}</option
 								>
 							{/each}
 						</select>

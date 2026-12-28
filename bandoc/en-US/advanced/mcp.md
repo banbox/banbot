@@ -411,7 +411,9 @@ User and account names may not start with `agent:`, and a rule principal that lo
 
 ## Agent settings
 
-Open **Agent settings** from the developer navigation, dashboard sidebar or assistant panel. The page shows the selected account, visible tools, permission levels, configured models with the reason any of them is unavailable, and both data sharing switches. **Test connection** sends a fixed message to the configured model and reports a failure category. External MCP clients manage their own use of tool results.
+Open **Agent settings** from the developer navigation, dashboard sidebar or assistant panel. The page shows the selected account, visible tools, permission levels, configured models with the reason any of them is unavailable, and both data sharing switches. **Test connection** sends a fixed message to the configured model and reports a failure category.
+
+When a chat fails, the assistant says which kind of failure it was: credentials refused, model or endpoint not found, provider unreachable, rate limit, timeout or an unusable answer. The server log has one `assistant request failed` line with the model entry and HTTP status, never the key. A model whose `api_key` is missing, including an unset environment variable, is shown as unavailable and the assistant is not ready. Only an endpoint on this machine or a private network (such as a local Ollama) may go without a key. External MCP clients manage their own use of tool results.
 
 Select the client (Claude Code, Claude Desktop for stdio, Codex, Cursor, VS Code, Gemini CLI, Windsurf or a generic one) and copy the configuration into the indicated file. Merge the entry into any existing client configuration. Developer Web offers stdio and Streamable HTTP (on by default; disable with `--mcp=false`). For protected developer HTTP, supply `BANBOT_MCP_AUTHORIZATION` in the client environment as `Basic ` followed by the Base64 encoding of `banbot:<Web password>`. For live MCP, enable `api_server.mcp` on the bot and restart. Supply `BANBOT_MCP_AUTHORIZATION` as `Bearer ` followed by a valid JWT and set `BANBOT_MCP_ACCOUNT` to the selected account.
 

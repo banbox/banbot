@@ -24,7 +24,7 @@ func TestAgentTradingDataSharing(t *testing.T) {
 					return map[string]string{"private": "trading-data-sentinel"}, nil
 				})
 			}
-			cfg := &config.Config{LLMModels: map[string]*config.LLMModelConfig{"model": {AgentShareTradingData: share}}}
+			cfg := &config.Config{LLMModels: map[string]*config.LLMModelConfig{"model": {APIKey: "key", AgentShareTradingData: share}}}
 			s := NewServer(t.Context(), cfg)
 			s.withModel(scriptedModel{next: func(_ context.Context, history []*schema.Message) (*schema.StreamReader[*schema.Message], error) {
 				initial := history[0].Content

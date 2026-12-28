@@ -344,7 +344,7 @@ func TestSavedResultsFollowTheSharingSwitches(t *testing.T) {
 					{Index: &b, ID: "b", Type: "function", Function: schema.FunctionCall{Name: "get_strategy_source", Arguments: "{}"}},
 				}}}), nil
 			})
-			cfg := &config.Config{LLMModels: map[string]*config.LLMModelConfig{"m": {
+			cfg := &config.Config{LLMModels: map[string]*config.LLMModelConfig{"m": {APIKey: "key",
 				AgentShareTradingData: test.trading, AgentShareStrategySource: test.source}}}
 			s := newSessionServer(t, t.TempDir(), chat, cfg, Background{})
 			id, list := startChat(t, sessionApp(s, reg), `"new_session":true`, "check", "", "")
@@ -396,8 +396,8 @@ func TestSavedResultsFollowTheSharingSwitches(t *testing.T) {
 func TestSharingPolicyAndModelSelection(t *testing.T) {
 	cfg := &config.Config{LLMModels: map[string]*config.LLMModelConfig{
 		"a-claude": {APIType: "anthropic", AgentShareTradingData: true},
-		"b-chat":   {AgentShareTradingData: true},
-		"c-local":  {},
+		"b-chat":   {APIKey: "key", AgentShareTradingData: true},
+		"c-local":  {BaseURL: "http://127.0.0.1:11434/v1"},
 	}}
 	s := NewServer(context.Background(), cfg)
 	if s.defaultName != "b-chat" || !s.shareTradingData || s.others["c-local"] == nil {
