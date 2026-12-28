@@ -256,6 +256,8 @@ The recording of a strategy and instrument reaches from its first posture taking
 
 Postures recorded in `shadow` mode take effect in a replay too, so you can record first and see later what they would have done. `replay` cannot be combined with `relay_sim_unfinish`. With `backtest --separate` every policy is run on its own: it replays the recording if `policies` covers it and runs without advice otherwise.
 
+The backtest preflight and the run itself fail when the file of `replay.file` does not exist, and name the path they looked at (`$/` or `@/` is the data directory).
+
 ## Replay Report {#replay_report}
 
 The result directory has one more file, `advice.json`:
