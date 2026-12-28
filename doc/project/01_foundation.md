@@ -25,7 +25,7 @@
 - **internal/registry**：泛型 `Registry[K, V]`（`New(name)`）：`Register`（重复键报错）、`Set`（添加或替换，保持原注册位置）、`MustRegister`、`Lookup/Get`、`GetOrCreate`、`Update`（对已有键原子替换）、`Unregister`、`Len`、`Snapshot`、`Keys`（注册序）、`Clone`（独立、未冻结的副本）与包函数 `Names`（有序键排序）；`Freeze()` 后读取走不可变快照（无锁），所有写入返回 `ErrFrozen`。每个实例相互独立。
 - **internal/lock**：`Mutex`/`RWMutex` 默认是 `sync` 的类型别名；加构建标签 `-tags deadlock` 时切换为 `github.com/sasha-s/go-deadlock` 的类型。`KeyedMutex[K]`（按键串行，零值可用，`Lock/TryLock` 返回解锁函数；键空间须小且有界）与 `LastSeen[K]`（按键记最近一次毫秒时间戳）在 `keyed.go`。
 - **internal/shutdown / internal/goroutine / internal/lifecycle**：有序关停钩子栈 `shutdown.Stack`（见 §7）、后台 goroutine 启动器（见 §7.1）与机器人生命周期事件日志 `lifecycle.Journal`（`Open/Record/BeginStop/Finish/Snapshot/Changes`，各平台文件锁；见 [05](05_biz_orders_live.md)「实盘停机记录」）。
-- **internal/testenv / internal/testutil**：仅供测试 import。`testenv.Setup()` 是测试进程的显式初始化（等同入口的 `btime.Setup` 与 `ohlcv.RegisterTimeframes`），`klinefx`/`factorfx` 是共享的 K 线与因子夹具（L8）；`testutil` 提供 `RequireIntegration(t)`（`BANBOT_TEST_INTEGRATION=1` 门槛）、`HermeticDBConfig`（集成测试的数据库配置，取自 `BANBOT_TEST_PG_URL`/`BANBOT_TEST_QDB_URL`，不读开发者自己的 `$BanDataDir/config.yml`）与 `UniqueSID`（写共享真库的测试用随机 sid）。
+- **internal/testenv / internal/testutil**：仅供测试 import。`testenv.Setup()` 是测试进程的显式初始化（等同入口的 `btime.Setup` 与 `ohlcv.RegisterTimeframes`），`klinefx`/`factorfx` 是共享的 K 线与因子夹具（L8）；`testutil` 提供 `RequireLive`（实网门，见「测试隔离」）、`RequireIntegration(t)`（`BANBOT_TEST_INTEGRATION=1` 门槛）、`HermeticDBConfig`（集成测试的数据库配置，取自 `BANBOT_TEST_PG_URL`/`BANBOT_TEST_QDB_URL`，不读开发者自己的 `$BanDataDir/config.yml`）与 `UniqueSID`（写共享真库的测试用随机 sid）。
 - **cmd/ 与 main.go**：`main.go` 只调用 `cli.RunCmd()`。`cmd/orderinspect` 是一次性排查工具。
 - **scripts/、docker/**：验收/性能脚本、镜像构建与 compose 样例。[`scripts/perf/`](../../scripts/perf/README.md) 对每项离线回测和实盘工作负载紧邻运行基线与候选，按中位数执行 5% 门禁。`--core-features` 增加配置化因子回放、时序信号与订单诊断的独立和联合采集校验，以及因子目录、Hub 查询、订单账本读取、停机记录和显式确定性比对。独有操作报告绝对成本及可用的候选对照差值，时序采集各模式要求订单、权益和统计逐字节一致。
   时序探针沿用 CLI 默认设置，关闭仅用于调试的死锁检测。采集对照两侧使用相同的 `opt` 测试包。配置化因子回放使用 280 根 bar 的归档。
@@ -119,7 +119,7 @@
 | `internal/goroutine/` | 后台 goroutine 唯一启动器（`Go`/`Detached`/`Capture`、`Sink`），见 §7.1 |
 | `internal/lifecycle/` | 机器人生命周期事件日志（`journal.go`，各平台文件锁 `lock_*.go`），见 [05](05_biz_orders_live.md)「实盘停机记录」 |
 | `internal/testenv/` | `testenv.go`（`Setup()`）、`klinefx/all.go`（K 线样本数据，带键字面量）、`factorfx/factorfx.go`（因子 YAML 夹具与真实临时目录）、`realdb_lock_*.go`（`LockRealDB`：`BANBOT_TEST_INTEGRATION=1` 时串行化共享集成数据库的各包测试二进制的文件锁）；L8 测试专用，无生产引用 |
-| `internal/testutil/` | `RequireIntegration(t)` 集成测试跳过门槛（`integration.go`）、`HermeticDBConfig`（`dbconfig.go`）、`UniqueSID`（`sid.go`） |
+| `internal/testutil/` | `RequireIntegration(t)` 集成测试跳过门槛、`RequireLive(t, hosts...)` 实网门（`integration.go`）、`HermeticDBConfig`（`dbconfig.go`）、`UniqueSID`（`sid.go`） |
 | `internal/archtest/` | 全部守卫测试与 allowlist：`layers_test.go`（包分层与各子树方向）、`orm_pkgs_test.go`（orm 子包方向、测试支撑包）、`pkg_imports_test.go`（`pkg/` import 集合）、`banexg_concrete_test.go`、`web_size_test.go`、`globals_test.go` + `globals_immutable_test.go` + `globals_allowlist.txt`、`complexity_test.go` + `complexity_allowlist.txt`、`clone_test.go` + `clone_allowlist.txt`、`env_copy_test.go`、`spec_readonly_test.go`、`xc7_test.go` + `goroutine_test.go` + `xc7_*_allowlist.txt`、`gofmt_test.go`、`sdk_import_set_test.go`/`sdk_export_test.go`/`sdk_import_docs_test.go`/`sdk_surface_test.go`/`sdk_reach_test.go` + `sdk_reach_allowlist.txt`（策略 SDK 边界）、`testdata/`（`reachfix` 夹具）；逐项见「internal/archtest 守卫一览」 |
 | `internal/fsroot/fsroot.go` | `Root`（`Open/With/Unconfined/Resolve/Close` 与经 `os.Root` 的文件操作）、`ErrEscape`、`Grant`；见「策略 SDK 边界」 |
 | `internal/sdkset/sdkset.go` `internal/sdkset/sdk_import_set.txt` | 稳定 import 集合的定义（`Packages/EngineOnly/ExternalModules/ExternalSymbols/Allowed`）、`Build()` 导出与嵌入的导出名快照；`cli/tool/sdk_imports.go` 与 `internal/archtest` 共用 |
@@ -419,7 +419,7 @@ cli.App ── entry.Root ──┬─ core.KillSwitch          （经 Process �
 ### 测试隔离（testguard）
 
 - 每个含测试的目录都要 `import _ "github.com/banbox/banbot/testguard"`（`testguard/hermetic_test.go:TestEveryTestDirIsHermetic` 强制）。测试进程启动时移除提供方凭据、代理与 `SSH_AUTH_SOCK`，丢弃 `BanStratDir`，把 `BanDataDir` 设为该测试进程专用的新建空临时目录（进程结束后删除），不读取继承值（测试二进制重新执行自身时靠标记 `testguard.DoneEnv` 跳过二次清理；子进程只拿白名单环境的测试须自行传入该标记，如 `web/workspace/deploy/deploy_process_test.go:deployTestChild`）；对非回环地址的域名解析或默认 transport 拨号直接结束进程。
-- `BAN_TEST_LIVE=1` 整体关闭；`BAN_TEST_ALLOW_HOSTS=binance.com,binance.vision` 保留清理但放行这些域名（公共行情类测试，仍受各自开关控制）。自带 transport 直连公网 IP 的情况进程内看不到，需用只放行回环的沙箱运行。
+- `BAN_TEST_LIVE=1` 整体关闭；`BAN_TEST_ALLOW_HOSTS=binance.com,binance.vision` 保留清理但放行这些域名（公共行情类测试，仍受各自开关控制）。需要实网的测试用 `testutil.RequireLive`（内部是 `testguard.LiveAllowed`：`BAN_TEST_LIVE=1`，或放行名单覆盖它要连的全部域名），未放行时跳过而不是被守卫结束进程。自带 transport 直连公网 IP 的情况进程内看不到，需用只放行回环的沙箱运行。
 
 ### internal/archtest 守卫一览
 

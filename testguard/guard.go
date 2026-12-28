@@ -10,7 +10,7 @@
 //     fails even when it ignores the error. Names that cannot exist (.invalid, .test, .example, single labels) and
 //     private or documentation addresses only get an error.
 //
-// Opting out, only for tests that need the real thing (they keep their own switches too):
+// Opting out, only for tests that need the real thing (they keep their own switches too and skip unless LiveAllowed):
 //   - BAN_TEST_LIVE=1 turns the guard off.
 //   - BAN_TEST_ALLOW_HOSTS=binance.com,binance.vision keeps credentials removed but lets these domains (and their
 //     subdomains) be reached, for tests that read public market data.
@@ -63,6 +63,21 @@ func init() {
 		_ = os.Setenv(DoneEnv, "1")
 	}
 	guardNetwork(parseAllow(os.Getenv(AllowEnv)))
+}
+
+// LiveAllowed reports whether tests may use the real network: BAN_TEST_LIVE=1, or BAN_TEST_ALLOW_HOSTS covers every
+// one of hosts. Without hosts only BAN_TEST_LIVE=1 does.
+func LiveAllowed(hosts ...string) bool {
+	if os.Getenv(LiveEnv) == "1" {
+		return true
+	}
+	allow := parseAllow(os.Getenv(AllowEnv))
+	for _, h := range hosts {
+		if judge(h, allow) != pass {
+			return false
+		}
+	}
+	return len(hosts) > 0
 }
 
 // IsProviderEnv reports whether the guard removes the variable of this name.

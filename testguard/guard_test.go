@@ -137,3 +137,24 @@ func TestLeavingLoopbackCrashes(t *testing.T) {
 		}
 	}
 }
+
+func TestLiveAllowed(t *testing.T) {
+	for _, c := range []struct {
+		live, allow string
+		hosts       []string
+		want        bool
+	}{
+		{"", "", []string{"binance.com"}, false},
+		{"1", "", nil, true},
+		{"", "binance.com", nil, false},
+		{"", "binance.com", []string{"binance.com"}, true},
+		{"", "binance.com", []string{"binance.com", "binance.vision"}, false},
+		{"", " Binance.com , binance.vision", []string{"binance.com", "binance.vision"}, true},
+	} {
+		t.Setenv(testguard.LiveEnv, c.live)
+		t.Setenv(testguard.AllowEnv, c.allow)
+		if got := testguard.LiveAllowed(c.hosts...); got != c.want {
+			t.Errorf("LiveAllowed(%v) with live=%q allow=%q = %v", c.hosts, c.live, c.allow, got)
+		}
+	}
+}

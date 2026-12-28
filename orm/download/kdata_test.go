@@ -28,7 +28,7 @@ func TestContextualKlineOperationErrorMakesEmptyFailureAuditable(t *testing.T) {
 }
 
 func TestAutoFetchOhlcv(t *testing.T) {
-	testutil.RequireIntegration(t)
+	testutil.RequireLive(t, testutil.ExchangeHosts...)
 	err := catalogtest.InitApp()
 	if err != nil {
 		panic(err)
@@ -68,7 +68,7 @@ func TestAutoFetchOhlcv(t *testing.T) {
 }
 
 func TestBulkDownOHLCV(t *testing.T) {
-	testutil.RequireIntegration(t)
+	testutil.RequireLive(t, testutil.ExchangeHosts...)
 	err := catalogtest.InitApp()
 	if err != nil {
 		ormtest.SkipIfExchangeUnreachable(t, err)

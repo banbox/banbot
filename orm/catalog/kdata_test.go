@@ -12,7 +12,7 @@ import (
 )
 
 func TestFetchOhlcvs(t *testing.T) {
-	testutil.RequireIntegration(t)
+	testutil.RequireLive(t, testutil.ExchangeHosts...)
 	err := catalogtest.InitApp()
 	if err != nil {
 		panic(err)
