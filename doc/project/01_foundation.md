@@ -360,6 +360,8 @@ banbot 为运行或编译策略代码而启动的进程不继承父进程环境�
 - **编译**（工作台构建与打包）：`Build(dir)` = 基础名单、代理与 `go env` 读出的 Go 设置和缓存目录；`HOME` 为 `<用户缓存目录>/banbot-build/home`，`GOENV=off`、`GOAUTH=off`、git 全局配置指向空设备（经 netrc 或 git 配置认证的私有模块需改用带凭据的 `GOPROXY`）。
 - 模拟盘部署与因子研究子进程只拿各自固定的几个变量。
 
+守卫 `internal/archtest/childenv_test.go:TestProcessLaunchesUseChildenv`：新增进程启动须经 `pkg/childenv` 或带理由列入豁免。
+
 这不是文件系统沙箱：子进程与父进程同一系统用户，仍可按绝对路径读取该用户能读的文件。
 
 ## 进程与运行时
