@@ -38,7 +38,9 @@ type AdviceReport struct {
 	Entries    AdviceEntries `json:"entries"`
 	// Proposals is set when the run answers AI-proposed entries.
 	Proposals *AdviceProposals `json:"proposals,omitempty"`
-	// ReviewsIgnored counts the reviews of single orders in the recording. A replay does not ask or apply them.
+	// Reviews is set when the run applies the reviews of single orders (ai_advice.review.apply).
+	Reviews *AdviceReviews `json:"reviews,omitempty"`
+	// ReviewsIgnored counts the reviews of single orders in a recording whose reviews the run does not apply.
 	ReviewsIgnored int   `json:"reviews_ignored"`
 	Views          int   `json:"views"`         // reads of JobFacts.Advice by covered policies
 	ViewGaps       int   `json:"view_gaps"`     // the ones in a hole of the recording
@@ -78,6 +80,7 @@ type adviceReplay struct {
 	records    []advice.Record
 	confidence map[string]float64 // by record ID
 	fail       func(*errs.Error)
+	reviews    *reviewReplay // nil unless review.apply, see advice_review.go
 
 	mu       sync.Mutex
 	coverage map[adviceSubject][]adviceSpan
@@ -125,6 +128,11 @@ func (b *BackTestLite) bindAdvice(deps *biz.RuntimeDeps) *errs.Error {
 	if err := deps.Strategies.BindAdvice(config.AdviceReplay, port); err != nil {
 		return errs.New(core.ErrBadConfig, err)
 	}
+	if port.reviews != nil {
+		if err := deps.Strategies.BindReview(config.AdviceReplay, port); err != nil {
+			return errs.New(core.ErrBadConfig, err)
+		}
+	}
 	b.advice = port
 	return nil
 }
@@ -142,15 +150,21 @@ func loadAdviceReplay(path string, cfg *config.Config) (*adviceReplay, error) {
 		confidence: map[string]float64{}, coverage: map[adviceSubject][]adviceSpan{}}
 	a.report = AdviceReport{Mode: config.AdviceReplay, File: filepath.Base(path), FileHash: hashBytes(data), Records: len(a.records),
 		Models: []string{}, OnMiss: a.cfg.MissAction(), Entries: AdviceEntries{ByReason: map[string]int{}}}
+	if a.cfg.Review.Apply {
+		if err := a.loadReviews(); err != nil {
+			return nil, err
+		}
+	}
 	var latency []int64
 	for _, rec := range a.records {
-		if rec.Kind == advice.KindEntry || rec.Kind == advice.KindExit {
+		review := rec.Kind == advice.KindEntry || rec.Kind == advice.KindExit
+		if review && a.reviews == nil {
 			a.report.ReviewsIgnored++
 		}
 		if rec.Kind == advice.KindPropose {
 			a.recorded++
 		}
-		if rec.Kind != advice.KindPosture && !(rec.Kind == advice.KindPropose && a.cfg.Propose.Enabled) {
+		if rec.Kind != advice.KindPosture && !(rec.Kind == advice.KindPropose && a.cfg.Propose.Enabled) && !(review && a.reviews != nil) {
 			continue
 		}
 		if rec.Model != "" && !slices.Contains(a.report.Models, rec.Model) {
@@ -314,7 +328,15 @@ func missError(sub adviceSubject, spans []adviceSpan, nowMS int64) *errs.Error {
 }
 
 // GateEntry implements engine.AdvicePort.
-func (a *adviceReplay) GateEntry(ask engine.AdviceAsk, _ *strat.EnterReq) strat.AdviceGate {
+func (a *adviceReplay) GateEntry(ask engine.AdviceAsk, req *strat.EnterReq) strat.AdviceGate {
+	gate := a.gateEntry(ask)
+	if a.reviews != nil && ask.Proposal == "" {
+		a.nameReview(ask, req, &gate)
+	}
+	return gate
+}
+
+func (a *adviceReplay) gateEntry(ask engine.AdviceAsk) strat.AdviceGate {
 	entryID := ""
 	if ask.Proposal != "" {
 		entryID = proposalEntry + ask.Proposal
@@ -388,13 +410,18 @@ func (b *BackTest) finishAdvice() {
 		counts.Unused = b.advice.unusedProposals(b.StartMS, b.EndMS)
 		rep.Proposals = &counts
 	}
+	if b.advice.reviews != nil {
+		counts := b.advice.reviewCounts(b.StartMS, b.EndMS)
+		rep.Reviews = &counts
+	}
 	b.advice.mu.Unlock()
 	for _, n := range b.reportRuntimeDeps().Strategies.AdviceScaledRefusals() {
 		rep.Entries.ScaledRefused += n
 	}
 	rep.Entries.Scaled -= rep.Entries.ScaledRefused
 	applied := slices.DeleteFunc(slices.Clone(b.advice.records), func(r advice.Record) bool {
-		return r.Kind != advice.KindPosture && !(r.Kind == advice.KindPropose && rep.Proposals != nil)
+		review := r.Kind == advice.KindEntry || r.Kind == advice.KindExit
+		return r.Kind != advice.KindPosture && !(r.Kind == advice.KindPropose && rep.Proposals != nil) && !(review && rep.Reviews != nil)
 	})
 	rep.BeforeModelCutoff = beforeCutoff(applied, cfg, max(b.StartMS, rep.RecordedMS[0]))
 	if rep.Proposals == nil && b.advice.recorded > 0 {
@@ -403,10 +430,11 @@ func (b *BackTest) finishAdvice() {
 			MessageZh: fmt.Sprintf("录制中有 %d 条 AI 开仓提议，但 ai_advice.propose.enabled 为 false：均未应用，结果不是录制时的运行", b.advice.recorded),
 			Detail:    map[string]any{"records": b.advice.recorded}})
 	}
-	if cfg.AIAdvice.Review.Apply && cfg.AIAdvice.PostureSource() == config.PostureOff {
-		b.addDistortion(DistortionWarning{Code: DistAdviceReviewApplyIgnored, Severity: SevLow,
-			Message:   "ai_advice.review.apply has no effect in a backtest: reviews are not replayed",
-			MessageZh: "ai_advice.review.apply 在回测中不生效：复核结果不参与回放"})
+	if r := rep.Reviews; r != nil && r.Miss+r.Drifted+r.Unused > 0 {
+		b.addDistortion(DistortionWarning{Code: DistAdviceReviewDiverged, Severity: SevMedium,
+			Message:   fmt.Sprintf("the replayed reviews are not those of the recorded run: %d entries had no recorded review, %d reviews found another price or ended otherwise, %d recorded ones were never used", r.Miss, r.Drifted, r.Unused),
+			MessageZh: fmt.Sprintf("回放的复核与录制时的运行不一致：%d 笔开仓没有录制的复核，%d 条复核遇到不同价格或结果不同，%d 条录制未被用到", r.Miss, r.Drifted, r.Unused),
+			Detail:    map[string]any{"misses": r.Miss, "drifted": r.Drifted, "unused": r.Unused}})
 	}
 	if p := rep.Proposals; p != nil && p.Miss > 0 {
 		b.addDistortion(DistortionWarning{Code: DistAdviceProposalMiss, Severity: SevHigh,

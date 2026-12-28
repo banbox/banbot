@@ -131,8 +131,9 @@ func (a *adviceReplay) ResolveProposal(ticket string, refPrice float64) strat.Pr
 }
 
 // EntryOrdered implements engine.AdviceOrderObserver.
-func (a *adviceReplay) EntryOrdered(entryID string, _ int64, _ string) {
+func (a *adviceReplay) EntryOrdered(entryID string, orderID int64, _ string) {
 	if !strings.HasPrefix(entryID, proposalEntry) {
+		a.reviewOrdered(entryID, orderID)
 		return
 	}
 	a.mu.Lock()

@@ -429,12 +429,3 @@ func TestProposalReplayNotInForceAndPruning(t *testing.T) {
 		t.Fatalf("%d tickets of %d jobs", len(bt.advice.proposals), jobs)
 	}
 }
-
-func TestProposalReplayReviewApplyWarns(t *testing.T) {
-	for _, apply := range []bool{true, false} {
-		run := runOffline(t, proposeStrat, proposing(emptyRecording(t), blockOnMiss, func(cfg *config.Config) { cfg.AIAdvice.Review.Apply = apply }))
-		if (run.warning(DistAdviceReviewApplyIgnored) != nil) != apply {
-			t.Fatal("apply", apply, run.warning(DistAdviceReviewApplyIgnored))
-		}
-	}
-}

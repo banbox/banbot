@@ -36,11 +36,11 @@ const (
 	DistAdviceBeforeCutoff  = "ADVICE_BEFORE_MODEL_CUTOFF"
 	DistAdviceNotApplied    = "ADVICE_NOT_APPLIED"
 	// proposals of the recording that the run did not apply, and questions the recording does not answer
-	DistAdviceProposalsIgnored   = "ADVICE_PROPOSALS_IGNORED"
-	DistAdviceProposalMiss       = "ADVICE_PROPOSAL_MISS"
-	DistAdviceProposalUnused     = "ADVICE_PROPOSAL_UNUSED"
-	DistAdviceReviewApplyIgnored = "ADVICE_REVIEW_APPLY_IGNORED"
-	DistNoData                   = "NO_DATA" // no candle was processed: there is no result
+	DistAdviceProposalsIgnored = "ADVICE_PROPOSALS_IGNORED"
+	DistAdviceProposalMiss     = "ADVICE_PROPOSAL_MISS"
+	DistAdviceProposalUnused   = "ADVICE_PROPOSAL_UNUSED"
+	DistAdviceReviewDiverged   = "ADVICE_REVIEW_DIVERGED"
+	DistNoData                 = "NO_DATA" // no candle was processed: there is no result
 )
 
 // Severity values of DistortionWarning.Severity.
