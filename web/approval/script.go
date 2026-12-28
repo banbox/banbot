@@ -33,7 +33,7 @@ func (a *Service) ScriptRule(keyID, account string, req ScriptRequest) (*config.
 	switch {
 	case rule == nil:
 		return nil, missing
-	case !rule.ActiveAt(time.Now()):
+	case !rule.ActiveAt(time.UnixMilli(a.ports.NowMS())):
 		return nil, "the approval rule is not active"
 	}
 	for _, symbol := range req.Symbols {

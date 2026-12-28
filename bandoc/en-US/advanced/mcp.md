@@ -83,7 +83,7 @@ A non-technical user opens the **Connect AI** page of the research Web UI or the
 
 - Fixed entry names keep several servers apart in one Agent: `banbot-research`, `banbot-live-<name>` for one live robot, `banbot-fleet` for the gateway.
 - A pairing code must be created by a signed-in person: the research Web UI (`banbot web`, MCP is on by default), or on the live side a dashboard user with the `admin` role on the account who re-enters the password. The level cannot exceed the creator's (live: the lower of `api_server.mcp.level` and the user's `mcp_level`). Research tokens top out at `operate`; what a research client without a token can do is described under [Research workflow](#research-workflow). A token is only a channel: live `trade` is still subject to approvals and real-account restrictions.
-- A key from a connect code reads with the access of the administrator who created it, but its requests are its own: the applicant is `agent:<key id>`, a principal with no account roles. It can only ask. An approval rule must name `agent:*` (every paired key) or `agent:<key id>` (see [Dry-run approvals](#dry-run-approvals)); any administrator of the account, the key's creator included, then approves each request by entering their dashboard password. The key itself can approve nothing and cannot change rules, keys or passwords. Keys issued earlier behave the same way; pairing again is not needed. Revoking a key, its expiry, or its creator losing the `admin` role also stops its pending requests from being approved.
+- A key from a connect code reads with the access of the administrator who created it, but its requests are its own: the applicant is `agent:<key id>`, a principal with no account roles. It can only ask. An approval rule must name `agent:*` (every paired key) or `agent:<key id>` (see [Dry-run approvals](#dry-run-approvals)); any administrator of the account, the key's creator included, then approves each request by entering their dashboard password. The key itself can approve nothing and cannot change rules, keys or passwords. Keys issued earlier behave the same way; pairing again is not needed. Revoking a key, its expiry, or its creator losing the `admin` role also stops its pending requests from being approved and turns off the key's write tools. Script proposals need a rule too; what a key can do directly is listed under [What an AI client key can do](#key-limits).
 - Default lifetimes: `read` 7 days, `operate` 24 hours, `trade` 8 hours; `operate`/`trade` are capped at 24 hours. Only SHA-256 digests are stored in `mcp/tokens.json` under the data directory (0600). The UI lists tokens redacted and revokes them immediately. Live tokens also honor the user's `allow_ips`.
 
 Commands the Agent runs:
@@ -346,7 +346,7 @@ api_server:
           max_in_flight: 1
 ```
 
-The server's `api_server.mcp.level`, and for a key also its level and its creator's `mcp_level`, must allow the requested actions. Review requests with a dashboard login that has the `admin` role for the account. `refresh_wallet` and `start_trade_download` run without approval and need the `operate` or `admin` account role for a JWT login.
+The server's `api_server.mcp.level`, and for a key also its level and its creator's `mcp_level`, must allow the requested actions. Review requests with a dashboard login that has the `admin` role for the account. `refresh_wallet` and `start_trade_download` run without approval and need the `operate` or `admin` account role for a JWT login; for paired keys see the next section.
 
 | MCP tool | Required level | Rule `actions` value |
 | --- | --- | --- |
@@ -365,6 +365,32 @@ Allow exact symbol and strategy names through `pairs` and `strategies`. For acti
 4. For **Needs review**, compare the approval detail with the bot's orders. An administrator for the same account who is not the applicant can select **Manually mark as verified** and re-enter their dashboard password. The approval records who verified it and when. Order fills remain visible in the orders view.
 
 To stop new requests and approvals, set `api_server.mcp.approvals.blocked: true` in the bot configuration. For a running bot, create `mcp-approvals.block` in its data directory to block them without restarting. Existing records remain available for review while the approval store is open.
+### What an AI client key can do {#key-limits}
+
+**Script proposals and script changes need a rule.** The rule's `actions` must name `script_preauth` (`propose_script_preauth`, a pre-authorization proposal) or `script_change` (an `activate_script`, `rollback_script` or `disable_script` that needs confirmation), and the key needs the `trade` level; otherwise the request is refused. Nothing is allowed by default. Symbols must be in the rule's `pairs` (and `allow_symbols`). A pre-authorization proposal must also name a `carrier` listed in `strategies`, its `max_cost` must not exceed `max_order` for that currency, and its daily amount must not exceed `daily_max_notional`. Key level, the creator's role and the rule are checked again at approval and execution. Each key may have 4 open proposals (all keys together 12 under `agent:*`, 20 in the whole queue), and the rule's `max_calls` caps proposals per hour (one key gets at most half under `agent:*`); repeating an identical proposal returns the original. Proposals are held in memory: a restart discards them all, so none can be approved afterwards. Audit records name the applicant `agent:<key id>`.
+
+**What a key does without per-action approval** (every other write only files a request):
+
+- `put_script` (store a script), `script_run` (dry run), and an `activate_script`, `rollback_script` or `disable_script` that needs no confirmation (read-only or notify-only scripts).
+- `revoke_script_preauth`: revoke a pre-authorization rule.
+- `trip_kill_switch`: the emergency stop (`operate`).
+- `refresh_wallet` (`operate`, 6 per minute per key), `start_trade_download` (`operate`, 10 per hour per key) and `get_trade_download` (`operate`; the result includes the download link). A `read` key can call none of the three.
+
+Once the creator loses the account's `admin` role, their keys can only read.
+
+> **Warning: the emergency stop and a lapsed pre-authorization also block script exits.** After the kill switch trips, or a script's pre-authorization rule is revoked or expires, the script's exit requests are refused too, so a position it opened can be left unmanaged. An `operate` key can trip the kill switch and revoke a rule. Close such a position yourself from the dashboard or on the exchange.
+
+**Revoking a key does not undo what was already approved.** Approved pre-authorization rules and activated scripts stay in place; revoke the rules on the "AI safety" page and disable the scripts on the Scripts page.
+
+User and account names may not start with `agent:`, and a rule principal that looks like a mistyped `agent:` (capitals, surrounding spaces, a full-width colon) is a configuration error. `agent:*` covers every key paired now or later; on a real account the start-up log warns about it.
+
+#### Behaviour that changes on upgrade {#key-upgrade}
+
+- A rule naming the key's creator (a user with no account roles) used to let their paired key file requests. It is now refused; write the rule for `agent:*` or `agent:<key id>`.
+- A key's `get_operation` and `list_operations` see only the key's own requests, not the creator's.
+- A key needs the rules above to file script proposals or script changes.
+- A `read` key can no longer call `get_trade_download`.
+
 ## Agent settings
 
 Open **Agent settings** from the developer navigation, dashboard sidebar or assistant panel. The page shows the selected account, visible tools, permission levels, configured models with the reason any of them is unavailable, and both data sharing switches. **Test connection** sends a fixed message to the configured model and reports a failure category. External MCP clients manage their own use of tool results.

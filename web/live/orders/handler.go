@@ -20,16 +20,18 @@ type Orders struct {
 	keyCalls map[string][]time.Time
 }
 
-// keyLimits bound what one paired API key may ask of the exchange without any approval.
-var keyLimits = map[string]struct {
-	calls  int
-	window time.Duration
-}{
-	"refresh_wallet":       {6, time.Minute},
-	"start_trade_download": {10, time.Hour},
+// keyLimit bounds what one paired API key may ask of the exchange without any approval.
+func keyLimit(name string) (calls int, window time.Duration) {
+	switch name {
+	case "refresh_wallet":
+		return 6, time.Minute
+	case "start_trade_download":
+		return 10, time.Hour
+	}
+	return 0, 0
 }
 
-// limitKey holds a paired key to the operate level and, for the calls listed in keyLimits, to its hourly or
+// limitKey holds a paired key to the operate level and, for the calls keyLimit names, to its hourly or
 // minute budget. A person is judged by the account role of the route.
 func (h *Orders) limitKey(ctx context.Context, name string) error {
 	p, _ := op.PrincipalFrom(ctx)
@@ -39,18 +41,18 @@ func (h *Orders) limitKey(ctx context.Context, name string) error {
 	if p.Level < mcp.Operate {
 		return &mcp.ToolError{Code: mcp.CodeForbidden, Stage: "authorization", Field: "level", Reason: "an AI client key needs the operate level for this"}
 	}
-	limit, limited := keyLimits[name]
-	if !limited {
+	calls, window := keyLimit(name)
+	if calls == 0 {
 		return nil
 	}
 	h.keyMu.Lock()
 	defer h.keyMu.Unlock()
 	now, id := time.Now(), name+" "+p.KeyID
-	recent := slices.DeleteFunc(h.keyCalls[id], func(at time.Time) bool { return now.Sub(at) >= limit.window })
-	if len(recent) >= limit.calls {
+	recent := slices.DeleteFunc(h.keyCalls[id], func(at time.Time) bool { return now.Sub(at) >= window })
+	if len(recent) >= calls {
 		h.keyCalls[id] = recent
 		return &mcp.ToolError{Code: mcp.CodeRateLimited, Stage: "rate_limit", Reason: "this AI client key called " + name + " too often",
-			Retryable: true, RetryAfterMS: (limit.window - now.Sub(recent[0])).Milliseconds()}
+			Retryable: true, RetryAfterMS: (window - now.Sub(recent[0])).Milliseconds()}
 	}
 	if h.keyCalls == nil {
 		h.keyCalls = make(map[string][]time.Time)

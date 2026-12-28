@@ -131,6 +131,11 @@
 				{/each}
 			</tbody>
 		</table>
+		{#if confirming}
+			<p class="border-t border-base-300 px-4 py-2 text-[0.8125rem] text-warning" role="status">
+				{m.ai_revoke_keeps()}
+			</p>
+		{/if}
 		<div class="border-t border-base-300 px-4 py-2 text-[0.8125rem]" role="status">
 			{#if revokeError}
 				<span class="text-error">{m.ai_revoke_failed()}</span>

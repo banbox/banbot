@@ -201,7 +201,9 @@ var web/live/calllog.ErrCursor internal
 var web/live/gwlink.errLinkAuth internal
 var web/live/portfolio.ErrNoLogFile internal
 var web/live/safeguard.errScriptPendingConflict internal
+var web/live/safeguard.errScriptPendingFull internal
 var web/live/safeguard.errScriptPendingKeyReused internal
+var web/live/safeguard.errScriptPendingLimit internal
 var web/live/safeguard.errScriptPendingNotFound internal
 var web/mcp/gateway.errLinkDown internal
 var web/mcp/pairing.ErrExpiredToken internal

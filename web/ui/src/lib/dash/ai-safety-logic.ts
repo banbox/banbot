@@ -277,7 +277,20 @@ export type Restatement = {
 	/** whole days when the validity is a multiple of 24h, otherwise hours */
 	validUnit: 'day' | 'hour';
 	validValue: number;
+	/** The strategy whose orders the rule covers; empty means any strategy. */
+	carrier: string;
 };
+
+/**
+ * Text written by a script or an AI client, safe to show: control and invisible formatting characters
+ * (bidirectional overrides among them) are spelled out, so they cannot reorder or hide what is read.
+ */
+export function visibleText(text: string): string {
+	return text.replace(
+		/(?![\n\t])[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu,
+		(c) => `\\u{${c.codePointAt(0)!.toString(16)}}`
+	);
+}
 
 /** Values for the plain-language summary shown under the form; undefined while the form is invalid. */
 export function restatement(form: RuleForm): Restatement | undefined {
@@ -290,6 +303,8 @@ export function restatement(form: RuleForm): Restatement | undefined {
 		dailyNotional: form.dailyNotional ?? 0,
 		dailyCount: form.dailyCount ?? 0,
 		reduceOnly: form.reduceOnly,
+		// the form writes no carrier, so its rule covers any strategy
+		carrier: '',
 		validUnit: wholeDays ? 'day' : 'hour',
 		validValue: wholeDays ? form.validHours / 24 : form.validHours
 	};
@@ -299,7 +314,13 @@ export function restatement(form: RuleForm): Restatement | undefined {
 export function ruleRestatement(
 	rule: Pick<
 		PreAuthRule,
-		'script' | 'symbols' | 'max_cost' | 'daily_max_notional' | 'daily_max_count' | 'reduce_only'
+		| 'script'
+		| 'symbols'
+		| 'max_cost'
+		| 'daily_max_notional'
+		| 'daily_max_count'
+		| 'reduce_only'
+		| 'carrier'
 	>,
 	validHours: number
 ): Restatement {
@@ -311,6 +332,7 @@ export function ruleRestatement(
 		dailyNotional: rule.daily_max_notional,
 		dailyCount: rule.daily_max_count,
 		reduceOnly: rule.reduce_only,
+		carrier: rule.carrier ?? '',
 		validUnit: wholeDays ? 'day' : 'hour',
 		validValue: wholeDays ? validHours / 24 : validHours
 	};

@@ -69,6 +69,7 @@ web/inspect/inspect.go 1  # inspection report timestamp of the live process heal
 web/live/calllog/calllog.go 1  # call log retention cutoff: records are operator-facing wall-clock history
 web/live/gwlink/gateway_link.go 2  # gateway link clock-skew sample and replay window of signed frames: both compare against the remote gateway wall clock
 web/live/gwlink/mcp_gateway_read.go 1  # DataAt stamp of an MCP read result served to the gateway (live)
+web/live/orders/handler.go 1  # per-key request budget of the dashboard server; a wall-clock rate limit, not business time
 web/live/safeguard/approval.go 1  # approval request creation stamp (operator workflow in real time)
 web/live/safeguard/approval_ops.go 2  # approval expiry check and list cutoff at the operator action time
 web/live/safeguard/config_edit.go 2  # config-edit approval stamps (operator workflow in real time)

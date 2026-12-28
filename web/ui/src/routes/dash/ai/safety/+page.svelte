@@ -1,5 +1,6 @@
 <script lang="ts">
 	import ClientKeyNotice from '$lib/dash/ClientKeyNotice.svelte';
+	import ScriptSource from '$lib/dash/ScriptSource.svelte';
 	import { escapeCancels, noEnterSubmit } from '$lib/ui/a11y';
 	import { onMount, tick } from 'svelte';
 	import Icon from '$lib/Icon.svelte';
@@ -45,6 +46,7 @@
 		restatement,
 		ruleRestatement,
 		ruleStatus,
+		visibleText,
 		mergeTodos,
 		realAccountState,
 		approvalRuleStatus,
@@ -228,6 +230,8 @@
 		set_job_params: m.approvals_action_params,
 		enable_job: m.approvals_action_enable_job,
 		disable_job: m.approvals_action_disable_job,
+		script_preauth: m.approvals_action_script_preauth,
+		script_change: m.approvals_action_script_change,
 		pause_entries: m.approvals_action_pause,
 		resume_entries: m.approvals_action_resume
 	};
@@ -516,6 +520,11 @@
 					? m.ais_unit_d({ n: r.validValue })
 					: m.ais_unit_h({ n: r.validValue })
 		})}
+	{/if}
+	{#if r.carrier}
+		<span>{m.ais_restate_carrier({ carrier: r.carrier })}</span>
+	{:else}
+		<span class="font-semibold text-error">{m.ais_restate_any_carrier()}</span>
 	{/if}
 {/snippet}
 
@@ -906,8 +915,19 @@
 									{:else if scriptKindHelp[item.kind]}
 										<p class="font-medium">{scriptKindHelp[item.kind]()}</p>
 									{/if}
-									{#if item.key}<ClientKeyNotice key={item.key} />{/if}
-									{#if item.note}<p class="bb-muted">{item.note}</p>{/if}
+									{#if item.key}<ClientKeyNotice
+											key={item.key}
+											effect={item.rule ? 'grant' : 'change'}
+										/>{/if}
+									{#if item.note}
+										<div>
+											<p class="text-xs bb-subtle">{m.ais_client_note_label()}</p>
+											<p class="bb-muted wrap-anywhere">{visibleText(item.note)}</p>
+										</div>
+									{/if}
+									{#if item.version}
+										<ScriptSource name={item.script} version={item.version} />
+									{/if}
 									{#if item.symbols?.length || item.timeframes?.length || item.cron}
 										<p class="wrap-anywhere">
 											<span class="bb-subtle">{m.ais_triggers()}</span>
@@ -1099,6 +1119,11 @@
 									</td>
 									<td class="min-w-32">
 										<span class="font-medium wrap-anywhere">{rule.principal}</span>
+										{#if rule.principal === 'agent:*'}
+											<span class="block text-xs font-medium text-warning"
+												>{m.ais_rule_all_keys()}</span
+											>
+										{/if}
 										<span class="block text-xs bb-subtle"
 											>{rule.account}{#if rule.reduce_only}{DOT_SEP}{m.ais_reduce_tag()}{/if}</span
 										>

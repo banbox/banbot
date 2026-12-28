@@ -147,7 +147,9 @@ export type ScriptProposal = ScriptProposalLite & {
 		daily_max_notional: number;
 		daily_max_count: number;
 		reduce_only: boolean;
+		carrier?: string;
 	};
+	version?: number;
 };
 export type ScriptProposalList = {
 	items: ScriptProposal[];

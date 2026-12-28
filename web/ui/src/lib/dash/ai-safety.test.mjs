@@ -17,6 +17,8 @@ import {
 	buildRuleBody,
 	restatement,
 	ruleStatus,
+	ruleRestatement,
+	visibleText,
 	mergeTodos,
 	realAccountState,
 	failureReason,
@@ -172,6 +174,7 @@ test('the restated limit follows the form and is empty while invalid', () => {
 		dailyNotional: 1000,
 		dailyCount: 5,
 		reduceOnly: false,
+		carrier: '',
 		validUnit: 'day',
 		validValue: 7
 	});
@@ -366,4 +369,22 @@ test('rules from the wire are coerced to the shapes the page relies on', () => {
 	assert.equal(rule.valid_from_ms, null);
 	assert.deepEqual(rule.used_window, { notional: {}, calls: 0 });
 	assert.deepEqual(rule.strategies, []);
+});
+
+test('text from a script or an AI client cannot reorder or hide what is read', () => {
+	assert.equal(visibleText('a\u202eb\u200bc\u0007\n\td'), 'a\\u{202e}b\\u{200b}c\\u{7}\n\td');
+	assert.equal(visibleText('plain 中文 text'), 'plain 中文 text');
+});
+
+test('a restatement names the carrier, empty for any strategy', () => {
+	const rule = {
+		script: 's',
+		symbols: ['BTC/USDT'],
+		max_cost: 1,
+		daily_max_notional: 1,
+		daily_max_count: 1,
+		reduce_only: false
+	};
+	assert.equal(ruleRestatement(rule, 24).carrier, '');
+	assert.equal(ruleRestatement({ ...rule, carrier: 'js:s' }, 24).carrier, 'js:s');
 });

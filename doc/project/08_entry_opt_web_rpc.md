@@ -1306,7 +1306,7 @@ binance,BTC/USDT:USDT,2022-01-01,5,0.001,0.0004
 - 限流、派发限额（`DispatchLimits.Scope`）和用量统计按额度主体计数；幂等键仍按申请人。
 - `PausedApproval` 找出申请人（配对密钥时为全部配对密钥）名下未核实的 `unknown` 或派发超过 `DispatchTimeout` 的 `dispatching` 记录。
 
-**申请人身份**。登录用户以用户名申请。配对密钥（`web/live/mcp_auth.go`）以 `config.PairedPrincipal(密钥 id)`（`agent:<id>`）为独立申请人，不持有任何账户角色；读取仍按创建人的角色与等级。`Identity.KeyID` 标记这种身份，登录用户不能以 `agent:` 前缀申请。`safeguard.pairedKey` 要求密钥未吊销未过期、scope 含该账户、创建人仍是该账户 `admin`，级别取密钥级别与创建人 `mcp_level` 的较小值；该检查在申请、批准和派发时都重做。密钥不能调用 JWT 路由，因此不能批准、拒绝或核实任何事项。
+**申请人身份**。登录用户以用户名申请。配对密钥（`web/live/mcp_auth.go`）以 `config.PairedPrincipal(密钥 id)`（`agent:<id>`）为独立申请人，不持有任何账户角色；读取仍按创建人的角色与等级。`Identity.KeyID` 标记这种身份，登录用户不能以 `agent:` 前缀申请。`safeguard.pairedKey` 要求密钥未吊销未过期、scope 含该账户、创建人仍是该账户 `admin`，级别取密钥级别与创建人 `mcp_level` 的较小值；该检查在申请、批准和派发时都重做。`web/live/mcp_auth.go` 对密钥的每次 MCP 请求把级别压到 `PairedKeyLevel`（密钥无效或创建人不再是管理员时为 `read`），因此所有写工具受同一道检查（`TestDemotedCreatorsKeyOnlyReads`）。`refresh_wallet`、`start_trade_download`、`get_trade_download` 另要求密钥级别不低于 `operate`，前两个按密钥限频（6 次/分钟、10 次/小时，`web/live/orders/handler.go:limitKey`）。密钥不能调用 JWT 路由，因此不能批准、拒绝或核实任何事项。`agent:` 前缀保留：用户名、有 API 登录的账户名不得使用，形似的规则 principal 拒绝加载（`config/approval_real.go:looksPaired`）。
 
 **规则匹配 `Service.Rule`**。记录的节点须等于 `Policy.Node`，账户须是运行时唯一账户（真实账户时为 `RealAccount`）；动作等级（`ActionLevel`）不超过服务等级。登录用户须是已配置用户、`mcp_level` 足够、对该账户有角色，且在任何账户上都不持有 `admin`/`operate`/`trade` 角色；配对密钥须通过 `PairedKey` 且级别足够。`configuredRule` 取同 `account` 且 `principal` 等于申请人的唯一规则；配对密钥没有专属规则时取 `agent:*` 规则。规则须含该动作，`max_calls` 在 1–600、`max_in_flight` 在 1–8。任一不满足即无规则。
 
@@ -1338,7 +1338,7 @@ binance,BTC/USDT:USDT,2022-01-01,5,0.001,0.0004
 
 - `approval.go`：`InitApprovals` 初始化审批服务（含真实账户前置条件 `realApprovalPolicy`）、`approvalPorts`、`ApprovalDryRun`/`ApprovalEnvOK`。
 - `approval_ops.go`：仪表盘操作 `ApprovalOps`（`list_approvals`、`get_approval`、`approve_approval`、`reject_approval`、`verify_approval`、`list_approval_rules`）和 MCP 专用操作 `WriteOps`。仪表盘决定类路由等级为 `Read`，管理员身份、密码重验（`checkPassword`，并发上限为 `Service.PasswordSlots` 的 2 个）、申请人不得自批均在处理函数与 `Service` 内判定（配对密钥见 `TestPairedKey*`）（`TestLiveApprovalDecisionAuthorization`、`TestRealApprovalSelfApprovalAndExpiry`）。
-- 脚本审批（`mcp_script_preauth.go`、`script_preauth_ops.go`）中密钥同样以 `agent:<id>` 为申请人，记录带密钥信息 `key`；批准时密钥已吊销或过期则置为过期（`TestScriptPreAuthProposalByPairedKey`）。
+- 脚本审批（`mcp_script_preauth.go`、`script_preauth_ops.go`）中密钥同样以 `agent:<id>` 为申请人，记录带密钥信息 `key`；批准时密钥已吊销或过期则置为过期。密钥的提案和变更须经 `Service.ScriptRule`（`web/approval/script.go`）：规则的动作含 `script_preauth`/`script_change`、密钥为 `trade` 级、品种/carrier/金额在规则内，申请与批准时各检查一次。队列按申请人和全部密钥分别限额并按规则 `max_calls` 限每小时次数，相同提案返回原条目；队列在内存中，重启后丢弃。执行审计记录 `requested_by=agent:<id>`（`TestPairedKeyScript*`）。脚本的 `ScriptPreAuthGuard` 对进出场一视同仁：熔断或规则撤销/过期时脚本平仓同样被拒（守卫没有持仓信息，无法确认只减仓）。
 - `WriteOps`：写工具 `set_trading_switch`、`close_order`、`close_all_orders`、`force_enter`、`set_job_params`、`set_job_enabled` 经 `fileApproval` 调用 `Service.Request`，只建立审批申请；另含 `get_operation`、`list_operations`。它们没有 HTTP 路径，`Exposure` 声明 `ExposeGatewayWrite`。
 - `killswitch_api.go`：熔断状态文件绑定（`InitKillSwitch`）与熔断 REST 操作 `KillSwitchOps`；`mcp_killswitch.go`：MCP 工具 `get_kill_switch`、`trip_kill_switch`。
 - 组合根 `web/live/main.go` 以 `approval.ReconcileInterval` 调用 `StartReconciliation`。
@@ -1379,7 +1379,7 @@ binance,BTC/USDT:USDT,2022-01-01,5,0.001,0.0004
 - `/dash/strat_job`：窄屏（`md` 以下）下任务的开仓状态与暂停/编辑操作叠在品种下方，对应两列隐藏。
 - `/dash/perf`：合计、胜率与「盈利/持平/亏损平均持仓时长」都取自 `GET /performance` 的 `total`、各组 `winRate` 与 `durations`（秒，`perfDurations`/`fmtHold` 只做显示格式化）；其下的「分策略 / 分市场贡献」读 `GET /strategy_equity`（`LiveStrategyEquity.svelte`，范围随页面的起止时间）。回测报告「收益」页读 `detail.json.strategyEquity`；二者共用 `StrategyEquity.svelte`（复用 `ResearchChart`）：账户线为 `equity − initial`（与累计贡献同轴，仅作图偏移），其后是各策略（或各市场）线与单独列出的「未归属余额」，可在按策略与按市场间切换；没有该字段的旧报告显示一行说明，没有至少两天数据显示另一行说明（`strategy-equity.ts`、`strategy-equity.test.mjs`）。
 - 文案完整性：`scripts/messages.test.mjs` 要求 `project.inlang/settings.json` 里每个语言都有基准语言的全部键、占位符一致、无空文案。
-- 配对密钥提出的申请在审批页详情与 AI 安全面板的脚本审批中由 `lib/dash/ClientKeyNotice.svelte` 标明密钥标签、id 与创建人。「连接 AI」页（`lib/ai/ConnectAI.svelte`）研究端提示未设密码时密钥不是沙箱并给出 `bot web --password`，实盘端说明密钥独立申请、管理员输入密码批准及 `agent:*` 规则。
+- 配对密钥提出的申请在审批页详情与 AI 安全面板的脚本审批中由 `lib/dash/ClientKeyNotice.svelte` 标明密钥标签、id 与创建人。审批面板的脚本项按授权/变更使用不同提示，复述句写明 carrier（未指定即任何策略），客户端备注标为 AI 撰写并经 `visibleText` 显出控制与双向字符，`lib/dash/ScriptSource.svelte` 按版本加载脚本源码；限额规则表给 `agent:*` 加覆盖全部密钥的标记，吊销密钥的确认处说明已批准的授权与脚本不受影响。「连接 AI」页（`lib/ai/ConnectAI.svelte`）研究端提示未设密码时密钥不是沙箱并给出 `bot web --password`，实盘端说明密钥独立申请、管理员输入密码批准及 `agent:*` 规则。
 - 审批页 `/dash/approvals` 在待审批详情显示剩余时间；手动开仓另以字段列出方向、金额、限价、止损，原始参数 JSON 保留。`requested` 通知只给动作、编号、申请人、品种与名义金额，并提示到审批页查看完整内容。
 - 连接页 `/dash/ai` 按实盘语义说明各级别；选择 `operate`/`trade` 时提示：连接码代表创建它的管理员登录，审批规则只接受无 `admin`/`operate`/`trade` 角色的申请人，因此这类连接提出的交易申请会被拒绝。
 - 看板 AI 页面中带状态与撤销列的表格（接入列表、限额规则、脚本授权）在窄于 640px 时按行堆叠（`style.css` 的 `.bb-cards`，单元格以 `data-label` 标列名）。
@@ -1506,6 +1506,7 @@ binance,BTC/USDT:USDT,2022-01-01,5,0.001,0.0004
 - **命名与受众**：条目命名 `banbot-research`、`banbot-live-<name>`、`banbot-fleet`；受众 `research`、`live`、`fleet`。
 - **创建约束**：创建令牌或配对码要求 `Creator.Human`（仅由已认证的人的路径设置）且级别不超过 `Creator.MaxLevel`，否则返回 `ErrNotHuman`/`ErrLevelExceeded`；研究端不接受 `trade`。令牌只是通道，不绕过实盘审批与真实账户限制。
 - **实盘密钥的身份**：读取权限同创建人，写入与审批申请以 `agent:<id>` 记名（见「实盘审批包」）；`Store.Lookup(id)` 只返回可用令牌。
+- **请求字符串复制**：fiber/fasthttp 的请求头、参数指向复用缓冲区，处理函数之后仍要保留的值须先复制。实盘应用开启 `fiber.Config.Immutable`；`web/op/clone.go`（`CloneStrings`、`CloneRequest`）覆盖绑定参数与转换成 `net/http` 的 MCP 请求；身份、客户端 IP、配对库写入处各自 `strings.Clone`（`web/live/request_copy_test.go`）。
 - **提示词**：`BuildPrompt` 生成一句话提示词（只含配对码，中英文）。它让 Agent 用 `bot mcp connect <code> --client X --apply --skills` 一次性完成兑换、写配置、装 skills（仅 Claude Code 与 Codex 有已验证的 skills 目录）与自检，再运行 `bot mcp doctor`，中途不向用户确认。VS Code 的提示词带 `--token-env BANBOT_MCP_TOKEN` 并要求设置该环境变量；`generic` 同样带该参数，只保存令牌并打印片段，让 Agent 自行加入。结尾示例与写操作规则按研究端、单机器人、多机器人分别措辞。
 - **守护测试**：`web/mcp/pairing/pairing_test.go`（`TestTokenStoresOnlyHash`、`TestTTLCaps`、`TestPrivilegeEscalationRefused`、`TestCodeSingleUseExpiryReplay`、`TestCodeConcurrentRedeemOnce`、`TestExchangeRateLimit`、`TestGlobalRateLimit`、`TestPromptSnapshotHasNoLongLivedToken`）。
 
