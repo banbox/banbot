@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/banbox/banbot/core"
+	"github.com/banbox/banbot/internal/capweight"
 	"github.com/banbox/banbot/internal/registry"
 	"github.com/banbox/banexg/errs"
 	"gopkg.in/yaml.v3"
@@ -181,25 +182,14 @@ func (p *RunPolicyConfig) MarshalYAML() (any, error) {
 	return fields, nil
 }
 
-// ConfiguredCapitalWeight is the capital_weight the policy writes, with or without `engine`; ok is false when it
-// writes none.
-func (p *RunPolicyConfig) ConfiguredCapitalWeight() (weight float64, ok bool, err error) {
-	if p.CapitalWeight != nil {
-		weight = *p.CapitalWeight
-	} else {
-		value, written := p.More["capital_weight"]
-		if !written {
-			return 0, false, nil
-		}
-		if weight, err = strconv.ParseFloat(fmt.Sprint(value), 64); err != nil {
-			weight = math.NaN()
-		}
+// capitalWeight is the capital_weight the policy writes, with or without `engine`; written is false when it writes
+// none.
+func capitalWeight(p *RunPolicyConfig) (weight float64, written bool, err error) {
+	weight, written, valid := capweight.Read(p.CapitalWeight, p.More)
+	if !valid {
+		return 0, false, NewIssue(CodeCapitalWeightInvalid, "run_policy.capital_weight", capweight.Invalid, p.Name)
 	}
-	if !(weight >= 0 && weight <= 1) {
-		return 0, false, NewIssue(CodeCapitalWeightInvalid, "run_policy.capital_weight",
-			"run_policy %q: capital_weight must be a number between 0 and 1", p.Name)
-	}
-	return weight, true, nil
+	return weight, written, nil
 }
 
 // decodePolicy builds one policy from its merged YAML mapping. factor keys of an explicit factor policy are
@@ -349,7 +339,7 @@ func checkCapitalWeights(account string, policies []*RunPolicyConfig) error {
 	}
 	sum, bare := new(big.Rat), 0
 	for _, policy := range policies {
-		weight, ok, err := policy.ConfiguredCapitalWeight()
+		weight, ok, err := capitalWeight(policy)
 		if err != nil {
 			return err
 		}

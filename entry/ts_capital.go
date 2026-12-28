@@ -8,6 +8,7 @@ import (
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/execution/dnum"
 	"github.com/banbox/banbot/execution/ledger"
+	"github.com/banbox/banbot/internal/capweight"
 )
 
 // timeSeriesCapital is the capital each time-series strategy of an account is declared with out of total, the
@@ -42,7 +43,7 @@ func timeSeriesCapital(u *config.Config, account string, total float64) (capital
 	left := big.NewRat(1, 1)
 	var rest []ledger.StrategyID
 	for _, id := range ids {
-		weight, ok, err := policies[id].ConfiguredCapitalWeight()
+		weight, ok, err := configuredCapitalWeight(policies[id])
 		if err != nil {
 			return nil, false, err
 		}
@@ -67,4 +68,13 @@ func timeSeriesCapital(u *config.Config, account string, total float64) (capital
 		}
 	}
 	return capital, len(ids) > 1 && len(rest) == len(ids), nil
+}
+
+// configuredCapitalWeight is the capital_weight the policy writes, with or without `engine`.
+func configuredCapitalWeight(p *config.RunPolicyConfig) (float64, bool, error) {
+	weight, written, valid := capweight.Read(p.CapitalWeight, p.More)
+	if !valid {
+		return 0, false, config.NewIssue(config.CodeCapitalWeightInvalid, "run_policy.capital_weight", capweight.Invalid, p.Name)
+	}
+	return weight, written, nil
 }

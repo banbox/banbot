@@ -586,7 +586,7 @@ func policyCapitalWeight(u *config.Config, policy *config.RunPolicyConfig, accou
 	if policy.CapitalWeight != nil {
 		return *policy.CapitalWeight
 	}
-	weight, ok, err := policy.ConfiguredCapitalWeight()
+	weight, ok, err := configuredCapitalWeight(policy)
 	if !ok || err != nil {
 		return 1
 	}
