@@ -169,13 +169,13 @@ func (h *Portfolio) todayStatsCore(ctx context.Context, acc string) (*todayStats
 		if err != nil {
 			return nil, err
 		}
-		defer conn.Close()
 		orders, err := sess.GetOrders(ctx, ormo.GetOrdersArgs{
 			TaskID:      taskId,
 			Status:      2, // 已完成状态
 			CloseAfter:  nowMS - common.TradingDayLookbackMS,
 			CloseBefore: nowMS,
 		})
+		conn.Close()
 		if err != nil {
 			return nil, err
 		}

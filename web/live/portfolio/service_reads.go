@@ -190,9 +190,9 @@ func (h *Portfolio) ReadBotOrders(ctx context.Context, acc string, data BotOrder
 		if openErr != nil {
 			return nil, openErr
 		}
-		defer conn.Close()
 		var err *errs.Error
 		orders, err = sess.GetOrders(ctx, query)
+		conn.Close() // the rows are read: projections, locks and pricing below need no handle
 		if err != nil {
 			return nil, err
 		}

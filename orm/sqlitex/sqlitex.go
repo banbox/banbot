@@ -266,7 +266,7 @@ func monitorTimeout(tracked *TrackedDB) {
 	timeout := time.Duration(tracked.timeoutMs) * time.Millisecond
 	time.Sleep(timeout)
 	if !tracked.IsClosed() {
-		log.Error("SQLite connection held timeout",
+		log.Error("SQLite handle open longer than timeout",
 			zap.String("path", tracked.path),
 			zap.Duration("timeout", timeout),
 			zap.Duration("held_for", time.Since(tracked.acquireTime)),
