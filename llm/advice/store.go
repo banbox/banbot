@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"modernc.org/sqlite"
@@ -30,6 +31,9 @@ type Store interface {
 	// Finish completes a pending or abandoned record. It calls stamp inside the write transaction, once the
 	// write lock is held, and stores the record as stamp leaves it.
 	Finish(ctx context.Context, r *Record, stamp func(*Record)) error
+	// KeepUnstored takes the final state of a record whose Finish failed, without a verdict, and writes it once the
+	// database takes writes again, at the latest before the next read by List or Export. It does not block.
+	KeepUnstored(r Record)
 	// Expire turns an ok record into an expired one without a verdict.
 	Expire(ctx context.Context, id, reason string) error
 	// Mark records what an ok verdict did and, once the ledger confirms it, the order it belongs to. Of passed, reduced
@@ -55,7 +59,22 @@ type Store interface {
 
 // sqliteStore writes through one connection and reads through others; in WAL mode readers do not block the
 // writer.
-type sqliteStore struct{ db, reads *sql.DB }
+type sqliteStore struct {
+	db, reads *sql.DB
+
+	mu       sync.Mutex // guards unstored
+	unstored []Record
+	flushing sync.Mutex // one writer of unstored at a time
+}
+
+const (
+	// maxUnstored bounds the records kept for a later write; further ones stay pending until the next start.
+	maxUnstored = 256
+	// flushWait is the longest a read waits for the records still to be written.
+	flushWait = 200 * time.Millisecond
+)
+
+var errNoDecision = errors.New("advice: no such decision to update")
 
 const storeSchema = `
 CREATE TABLE IF NOT EXISTS decisions (
@@ -175,6 +194,37 @@ func OpenStore(ctx context.Context, path string) (Store, error) {
 
 func (s *sqliteStore) Close() error { return errors.Join(s.reads.Close(), s.db.Close()) }
 
+func (s *sqliteStore) KeepUnstored(r Record) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if len(s.unstored) < maxUnstored {
+		s.unstored = append(s.unstored, r)
+	}
+}
+
+// writeUnstored writes what KeepUnstored took, as far as the database lets it within flushWait.
+func (s *sqliteStore) writeUnstored(ctx context.Context) {
+	s.flushing.Lock()
+	defer s.flushing.Unlock()
+	s.mu.Lock()
+	records := s.unstored
+	s.unstored = nil
+	s.mu.Unlock()
+	if len(records) == 0 {
+		return
+	}
+	ctx, cancel := context.WithTimeout(ctx, flushWait)
+	defer cancel()
+	for i := range records {
+		if err := s.finish(ctx, &records[i], nil); err != nil && !errors.Is(err, errNoDecision) {
+			s.mu.Lock()
+			s.unstored = append(records[i:], s.unstored...)
+			s.mu.Unlock()
+			return
+		}
+	}
+}
+
 // retryBusy repeats fn while the database is locked by someone else and ctx lasts.
 func retryBusy(ctx context.Context, fn func() error) error {
 	for {
@@ -250,12 +300,20 @@ func one(res sql.Result, err error) error {
 	if n, err := res.RowsAffected(); err != nil {
 		return err
 	} else if n != 1 {
-		return errors.New("advice: no such decision to update")
+		return errNoDecision
 	}
 	return nil
 }
 
 func (s *sqliteStore) Finish(ctx context.Context, r *Record, stamp func(*Record)) error {
+	err := s.finish(ctx, r, stamp)
+	if err == nil {
+		s.writeUnstored(ctx)
+	}
+	return err
+}
+
+func (s *sqliteStore) finish(ctx context.Context, r *Record, stamp func(*Record)) error {
 	var done Record
 	err := s.write(ctx, func(tx *sql.Tx) error {
 		done = *r
@@ -391,6 +449,7 @@ func buildQuery(q Query) (string, []any) {
 }
 
 func (s *sqliteStore) List(ctx context.Context, q Query) (out []Record, err error) {
+	s.writeUnstored(ctx)
 	err = retryBusy(ctx, func() error {
 		out, err = s.list(ctx, q)
 		return err

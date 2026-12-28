@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 	"unicode/utf8"
 
@@ -67,10 +68,11 @@ type Options struct {
 
 // Engine asks the model, validates the answer and records it. It is safe for concurrent use.
 type Engine struct {
-	o    Options
-	mu   sync.Mutex
-	last int64 // latest timestamp handed out, see nowMS
-	lead int64 // latest timestamp of the run that was too far ahead of the clock to go on from
+	o           Options
+	storeFailed atomic.Int64 // records whose final write failed twice
+	mu          sync.Mutex
+	last        int64 // latest timestamp handed out, see nowMS
+	lead        int64 // latest timestamp of the run that was too far ahead of the clock to go on from
 }
 
 const (
@@ -132,6 +134,9 @@ func NewEngine(ctx context.Context, o Options) (*Engine, error) {
 	return e, nil
 }
 
+// StoreFailures counts the decisions whose final write failed, also when repeated. No verdict of theirs was used.
+func (e *Engine) StoreFailures() int64 { return e.storeFailed.Load() }
+
 // ClockLeadMS is how far the records of the run are ahead of the clock, 0 up to MaxClockLeadMS. The clock went back.
 func (e *Engine) ClockLeadMS() int64 {
 	now := e.o.Clock().UnixMilli()
@@ -191,8 +196,8 @@ type userMessage struct {
 
 // Ask asks the model about one decision point and returns the stored record and the verdict. It never
 // panics and does not retry. Every failure returns the zero Verdict with a Status saying why. A verdict is
-// returned only if its record was stored before the deadline. Ask returns by the deadline, plus at most a
-// short grace for recording a failure.
+// returned only if its record was stored before the deadline. Ask returns by the deadline, plus at most two
+// short graces for recording a failure.
 func (e *Engine) Ask(ctx context.Context, pt Point, p Prompt, s Snapshot, b Bounds, deadline time.Time) (Record, Verdict) {
 	return e.ask(ctx, pt, p, s, b, deadline, e.o.Budget)
 }
@@ -318,29 +323,42 @@ func expireLate(r *Record) {
 // finish stores the outcome. A verdict counts only if it is stored before the deadline, by the same
 // comparison replay uses (visible_at < expires_at); otherwise the stored row is not ok either.
 func (e *Engine) finish(ctx context.Context, rec Record, deadlineMS int64) (Record, Verdict) {
-	limit := storeGrace
-	if rec.Status == StatusOK {
-		if left := e.until(deadlineMS); left > 0 {
-			limit = left
-		} else {
-			expireLate(&rec)
+	write := func() error {
+		limit := storeGrace
+		if rec.Status == StatusOK {
+			if left := e.until(deadlineMS); left > 0 {
+				limit = left
+			} else {
+				expireLate(&rec)
+			}
 		}
+		wctx, cancel := detach(ctx, limit)
+		defer cancel()
+		return e.o.Store.Finish(wctx, &rec, func(r *Record) { // runs inside the write transaction
+			r.VisibleAtMS = e.nowMS()
+			r.LatencyMS = max(r.AnsweredMS-r.AskedMS, 0)
+			if r.VisibleAtMS >= deadlineMS || r.VisibleAtMS < r.AnsweredMS {
+				expireLate(r)
+			}
+			if r.Kind == KindPosture && r.Status == StatusOK {
+				r.ExpiresAtMS = r.VisibleAtMS + e.o.PostureTTL.Milliseconds()
+			}
+		})
 	}
-	wctx, cancel := detach(ctx, limit)
-	defer cancel()
-	err := e.o.Store.Finish(wctx, &rec, func(r *Record) { // runs inside the write transaction
-		r.VisibleAtMS = e.nowMS()
-		r.LatencyMS = max(r.AnsweredMS-r.AskedMS, 0)
-		if r.VisibleAtMS >= deadlineMS || r.VisibleAtMS < r.AnsweredMS {
-			expireLate(r)
-		}
-		if r.Kind == KindPosture && r.Status == StatusOK {
-			r.ExpiresAtMS = r.VisibleAtMS + e.o.PostureTTL.Milliseconds()
-		}
-	})
+	err := write()
 	if err != nil {
-		rec.Status, rec.Error, rec.Verdict = StatusError, e.redact(err.Error()), Verdict{}
-		log.Error("advice: cannot store a decision, dropping its verdict", zap.String("error", rec.Error))
+		err = write()
+	}
+	if err != nil {
+		cause := e.redact(err.Error())
+		log.Error("advice: cannot store a decision, dropping its verdict", zap.String("id", rec.ID), zap.String("error", cause))
+		kept := rec
+		if kept.Status == StatusOK { // nobody acted on it, so the record must not allow it
+			kept.Status, kept.Error = StatusError, "not stored: "+cause
+			kept.setReason("", nil)
+		}
+		e.unstored(kept)
+		rec.Status, rec.Error, rec.Verdict = StatusError, cause, Verdict{}
 		return rec, Verdict{}
 	}
 	if rec.Status == StatusOK && e.nowMS() >= deadlineMS { // the commit itself crossed the deadline
@@ -454,9 +472,7 @@ func (e *Engine) refuse(ctx context.Context, rec Record, status Status, cause er
 }
 
 func (e *Engine) refuseCode(ctx context.Context, rec Record, status Status, code string, cause error) Record {
-	wctx, cancel := detach(ctx, storeGrace)
-	defer cancel()
-	err := e.o.Store.Begin(wctx, rec)
+	pending, begun := rec, false
 	rec.Status, rec.Error = status, e.redact(cause.Error())
 	rec.setReason(code, cause)
 	rec.AnsweredMS = e.nowMS()
@@ -464,13 +480,39 @@ func (e *Engine) refuseCode(ctx context.Context, rec Record, status Status, code
 		r.VisibleAtMS = e.nowMS()
 		r.LatencyMS = max(r.AnsweredMS-r.AskedMS, 0)
 	}
-	if err == nil {
-		err = e.o.Store.Finish(wctx, &rec, stamp)
+	write := func() error {
+		wctx, cancel := detach(ctx, storeGrace)
+		defer cancel()
+		if !begun {
+			if err := e.o.Store.Begin(wctx, pending); err != nil {
+				return err
+			}
+			begun = true
+		}
+		return e.o.Store.Finish(wctx, &rec, stamp)
+	}
+	err := write()
+	if err != nil {
+		err = write()
 	}
 	if err != nil {
-		log.Error("advice: cannot store a decision", zap.String("error", e.redact(err.Error())))
+		log.Error("advice: cannot store a decision", zap.String("id", rec.ID), zap.String("error", e.redact(err.Error())))
+		if begun {
+			e.unstored(rec)
+		} else {
+			e.storeFailed.Add(1) // there is no pending row to complete
+		}
 	}
 	return rec
+}
+
+// unstored counts a record whose final write failed and leaves it to the store to write later.
+func (e *Engine) unstored(rec Record) {
+	e.storeFailed.Add(1)
+	rec.Verdict = Verdict{}
+	rec.VisibleAtMS = e.nowMS()
+	rec.LatencyMS = max(rec.AnsweredMS-rec.AskedMS, 0)
+	e.o.Store.KeepUnstored(rec)
 }
 
 // reservation is the most a call is expected to use: a token is at least one byte of the request, plus
