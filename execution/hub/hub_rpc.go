@@ -209,7 +209,10 @@ func callHubSocket[Req, Resp any](ctx context.Context, c *HubClient, route hubRo
 		if ctx.Err() != nil {
 			return zero, ctx.Err()
 		}
-		return zero, c.noteFailure(ErrHubRequestFailed)
+		// only a request that never left says the Hub did not see the command; one whose answer is lost or late may
+		// have run, or may keep failing on a Hub that is up, and uses up its attempts
+		var op *net.OpError
+		return zero, c.noteFailure(ErrHubRequestFailed, errors.As(err, &op) && op.Op == "dial")
 	}
 	defer response.Body.Close()
 	if response.StatusCode == http.StatusNotFound || response.StatusCode == http.StatusBadRequest {
@@ -220,7 +223,7 @@ func callHubSocket[Req, Resp any](ctx context.Context, c *HubClient, route hubRo
 	}
 	if response.StatusCode != http.StatusOK {
 		code, _ := strconv.Atoi(response.Header.Get(HubFailureHeader))
-		return zero, c.noteFailure(accountpkg.NewHubFailure(code))
+		return zero, c.noteFailure(accountpkg.NewHubFailure(code), false)
 	}
 	var reply HubReply[Resp]
 	if err := json.NewDecoder(io.LimitReader(response.Body, 64<<20)).Decode(&reply); err != nil {

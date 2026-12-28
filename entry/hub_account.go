@@ -221,7 +221,14 @@ func newHubAccountFactoryWith(root, leaseDir string, netDisabled, noLifecycle bo
 		if err != nil {
 			return binding, err
 		}
-		ruleBound, err := verifyHubInstruments(ctx, exchange, request, &c, scales)
+		// the declared capital is a floor for opening the account: one that already has its declaration is registered
+		// again whatever the balance has become (a restarted Hub has to take its exits and stops), and entries are
+		// held by the ledger's own funding checks
+		checked := c // Instruments stays shared, so a re-bound descriptor reaches c
+		if plan.File != nil {
+			checked.AccountCapital = dnum.Zero
+		}
+		ruleBound, err := verifyHubInstruments(ctx, exchange, request, &checked, scales)
 		if err != nil {
 			return binding, err
 		}

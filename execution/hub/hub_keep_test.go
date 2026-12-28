@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"net"
+	"net/http"
 	"os"
 	"path/filepath"
 	"sync"
@@ -132,5 +134,32 @@ func TestKeptClientRegistersAgainAfterAHubRestart(t *testing.T) {
 	time.Sleep(300 * time.Millisecond)
 	if got := registrations.Load(); got != settled {
 		t.Fatalf("registered %d more times while the Hub holds the account", got-settled)
+	}
+}
+
+// A Hub that is up but never answers a command in time saw it: the failure is not marked as "did nothing", so an edit
+// that always times out uses up its attempts instead of being offered for ever.
+func TestKeptClientDoesNotCallALateAnswerUnavailable(t *testing.T) {
+	dir, err := os.MkdirTemp("", "hubt-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	socket := filepath.Join(dir, "h.sock")
+	listener, err := net.Listen("unix", socket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	release := make(chan struct{})
+	server := &http.Server{Handler: http.HandlerFunc(func(http.ResponseWriter, *http.Request) { <-release })}
+	go func() { _ = server.Serve(listener) }()
+	t.Cleanup(func() { close(release); _ = server.Close() })
+	client := NewHubClient(socket)
+	t.Cleanup(client.Close)
+	client.Client.Timeout = 200 * time.Millisecond
+	client.Keep(context.Background(), keepTestAccount, func(context.Context) error { return errors.New("not used") })
+	_, err = client.Snapshot(context.Background(), keepTestAccount)
+	if !errors.Is(err, ErrHubRequestFailed) || errors.Is(err, accountpkg.ErrHubUnavailable) {
+		t.Fatalf("a late answer: %v", err)
 	}
 }

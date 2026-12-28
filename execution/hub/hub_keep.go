@@ -38,8 +38,10 @@ type hubKeeper struct {
 	done   chan struct{}
 }
 
-// noteFailure marks the Hub of a kept client as lost when err says it is, and marks err accordingly.
-func (c *HubClient) noteFailure(err error) error {
+// noteFailure marks the Hub of a kept client as lost when err says it is, and marks err accordingly. unsent: the
+// request never reached the Hub. accountpkg.ErrHubUnavailable marks only a command that did nothing (unsent, or
+// refused because the Hub does not hold the account).
+func (c *HubClient) noteFailure(err error, unsent bool) error {
 	k := c.keeper.Load()
 	if k == nil || !errors.Is(err, ErrHubRequestFailed) && !errors.Is(err, accountpkg.ErrHubAccountNotRegistered) {
 		return err
@@ -49,6 +51,9 @@ func (c *HubClient) noteFailure(err error) error {
 		case k.wake <- struct{}{}:
 		default:
 		}
+	}
+	if !unsent && !errors.Is(err, accountpkg.ErrHubAccountNotRegistered) {
+		return err
 	}
 	return fmt.Errorf("%w (%w)", err, accountpkg.ErrHubUnavailable)
 }
@@ -80,9 +85,16 @@ func (c *HubClient) stopKeeping() {
 	}
 }
 
+// stopwatch returns the wall-clock time elapsed since this call.
+func stopwatch() func() time.Duration {
+	start := time.Now()
+	return func() time.Duration { return time.Since(start) }
+}
+
 func (c *HubClient) keep(ctx context.Context, k *hubKeeper, account ledger.AccountKey, register func(context.Context) error) {
 	wait, backoff := HubKeepInterval, time.Second
-	var since time.Time
+	// lostFor is how long the account has been lost; nil while it is held
+	var lostFor func() time.Duration
 	reported := false
 	for {
 		select {
@@ -104,8 +116,8 @@ func (c *HubClient) keep(ctx context.Context, k *hubKeeper, account ledger.Accou
 				continue
 			}
 		}
-		if since.IsZero() {
-			since = time.Now()
+		if lostFor == nil {
+			lostFor = stopwatch()
 			log.Warn("account hub lost: registering the account again", zap.String("account", account.Account))
 		}
 		err := register(ctx)
@@ -114,11 +126,11 @@ func (c *HubClient) keep(ctx context.Context, k *hubKeeper, account ledger.Accou
 		}
 		if err == nil {
 			k.lost.Store(false)
-			log.Info("account registered with the hub again", zap.String("account", account.Account), zap.Duration("after", time.Since(since)))
+			log.Info("account registered with the hub again", zap.String("account", account.Account), zap.Duration("after", lostFor()))
 			if reported {
 				botstatus.Clear(botstatus.HubUnavailable, account.Account)
 			}
-			since, reported = time.Time{}, false
+			lostFor, reported = nil, false
 			wait, backoff = HubKeepInterval, time.Second
 			continue
 		}
@@ -126,7 +138,7 @@ func (c *HubClient) keep(ctx context.Context, k *hubKeeper, account ledger.Accou
 		if errors.Is(err, ErrHubRequestFailed) {
 			what = "unreachable"
 		}
-		if reported || time.Since(since) >= HubKeepGrace {
+		if reported || lostFor() >= HubKeepGrace {
 			botstatus.Set(botstatus.HubUnavailable, account.Account,
 				"account hub unavailable: exits and stops cannot be placed and new entries are held",
 				map[string]any{"what": what})

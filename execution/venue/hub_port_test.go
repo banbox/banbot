@@ -82,6 +82,9 @@ func classifyPortError(err error) string {
 		return "canceled"
 	case errors.Is(err, context.DeadlineExceeded):
 		return "deadline"
+	case errors.Is(err, account.ErrHubAccountNotRegistered):
+		// robot code branches on it (it registers again); the text stays fixed
+		return "not_registered:" + err.Error()
 	}
 	if code, ok := account.RejectionCode(err); ok {
 		return "rejected:" + code
@@ -163,7 +166,7 @@ func TestLocalHubPortMatchesSocketClassification(t *testing.T) {
 			other.Account = other.Account + "-unknown"
 			_, err := p.Snapshot(context.Background(), other)
 			return err
-		}, genericHubFailure},
+		}, "not_registered:execution: hub operation failed; inspect account recovery state before retrying (cause: execution: hub account is not registered)"},
 		{"canceled context", nil, func(h *portHub, p hubpkg.HubPort) error {
 			ctx, cancel := context.WithCancel(context.Background())
 			cancel()

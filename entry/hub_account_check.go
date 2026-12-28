@@ -27,9 +27,9 @@ import (
 // treats it: the unknown capability does not block registration (the adapter
 // still rejects a venue position of the wrong shape). Settled cash versus
 // declared strategy capital is enforced by BootstrapCapital on first
-// registration; every registration additionally holds the account to the sanity floor of the capital the robot
-// declares for it (a third of it in the settlement currency, as the embedded start and `tool check-account` do). Dry-run accounts have no credentials and
-// are never checked.
+// registration; the registration that creates an account's declaration additionally holds it to the sanity floor of
+// the capital the robot declares for it (a third of it in the settlement currency, as the embedded start and
+// `tool check-account` do). Dry-run accounts have no credentials and are never checked.
 func verifyHubProductionAccount(exchange banexg.Venue, request hub.HubAccountRegistration, credential *config.AccountConfig, exchangeName, positionPolicy string) error {
 	return verifyHubProductionAccountFor(exchange, request, credential, exchangeName, positionPolicy, dnum.Zero)
 }

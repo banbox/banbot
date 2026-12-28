@@ -61,7 +61,8 @@ A running robot does this by itself. Its client is kept (`HubClient.Keep`, `hub_
 it asks the Hub every `HubKeepInterval` (2 s) and on every failed call whether the account is still held, and after a
 restart sends the same registration again, one attempt at a time with backoff up to 10 s. Everything else the account
 needs (orders, lots, protections, writer claims, lease bindings, policies) is in the ledger. Until it succeeds every
-command fails with `account.ErrHubUnavailable` (`ErrHubAccountNotRegistered` when the Hub answers without the account),
+command fails with `account.ErrHubUnavailable` (`ErrHubAccountNotRegistered` when the Hub answers without the account;
+a request whose answer is late or lost on a Hub that was reached fails without it and uses up its attempt),
 so entries are refused or wait, exits stay journaled and are resent under their own command identity (at most 5 s
 apart), and edits spend none of their attempts. Lost for longer than `HubKeepGrace` (5 s), the run sets the
 `hub_unavailable` condition and logs one error; both end with the registration. A robot built before the client was

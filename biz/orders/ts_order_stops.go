@@ -21,7 +21,7 @@ const protectedStopsTimeout = 5 * time.Second
 // it holds none. The robot's order views are not the authority: they fall back to the entry request.
 func (m *TSOrderMgr) ProtectedStops() (func(strategy, lot string) float64, error) {
 	// also read while the run stops, when m.Ctx is already cancelled: the "bot is stopping" notice counts these stops
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(m.Ctx), protectedStopsTimeout)
+	ctx, cancel := context.WithTimeout(m.Deps.Core.ExitContext(), protectedStopsTimeout)
 	defer cancel()
 	definitions, err := m.Config.Client.PendingOrders(ctx, m.Config.Account)
 	if err != nil {

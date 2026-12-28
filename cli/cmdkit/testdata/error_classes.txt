@@ -96,8 +96,10 @@ var entry/preflight.ErrUnknownAccount internal
 var entry/preflight.ErrUnknownMarketType internal
 var execution/account.ErrAccountQuoteNotVisible internal
 var execution/account.ErrCapitalExceedsBalance low_funds
+var execution/account.ErrHubAccountNotRegistered internal
 var execution/account.ErrHubOperationFailed internal
 var execution/account.ErrHubRequestFailed internal
+var execution/account.ErrHubUnavailable internal
 var execution/account.ErrLeaseBound internal
 var execution/account.ErrOrderLifecycleLimit internal
 var execution/account.ErrOrderLifecycleUnavailable internal

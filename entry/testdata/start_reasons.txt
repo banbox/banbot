@@ -89,8 +89,10 @@ var entry/preflight.ErrUnknownAccount -
 var entry/preflight.ErrUnknownMarketType -
 var execution/account.ErrAccountQuoteNotVisible -
 var execution/account.ErrCapitalExceedsBalance capital_exceeds_balance
+var execution/account.ErrHubAccountNotRegistered -
 var execution/account.ErrHubOperationFailed -
 var execution/account.ErrHubRequestFailed -
+var execution/account.ErrHubUnavailable -
 var execution/account.ErrLeaseBound lease_bound
 var execution/account.ErrOrderLifecycleLimit -
 var execution/account.ErrOrderLifecycleUnavailable -
