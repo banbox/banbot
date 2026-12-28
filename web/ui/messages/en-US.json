@@ -3004,6 +3004,7 @@
 	"mm_reject_admission_limit": "Admission limit",
 	"mm_reject_account_not_ready": "Account not ready",
 	"mm_reject_stale_entry": "Stale entry",
+	"mm_reject_entry_before_unfreeze": "Submitted before the freeze was lifted",
 	"mm_reject_fx_unavailable": "FX rate unavailable",
 	"mm_reject_value_unavailable": "Value unavailable",
 	"mm_reject_rounds_to_zero": "Quantity rounds to zero",

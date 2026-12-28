@@ -318,6 +318,8 @@ func (m *TSOrderMgr) buildEntryLocked(e *hubEntry) error {
 		return err
 	}
 	e.command.StrategyEpoch, e.command.StrategySequence = e.epoch, e.sequence
+	// read before the command was built: the owner refuses it if a risk freeze is lifted from here on
+	e.command.RiskLifts = e.snapshot.RiskLifts
 	return nil
 }
 

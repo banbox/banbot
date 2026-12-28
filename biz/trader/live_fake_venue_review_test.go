@@ -3,12 +3,15 @@ package trader
 import (
 	"context"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/banbox/banbot/core"
+	exacct "github.com/banbox/banbot/execution/account"
 	"github.com/banbox/banbot/execution/dnum"
 	"github.com/banbox/banbot/execution/ledger"
+	"github.com/banbox/banbot/execution/testkit"
 	"github.com/banbox/banbot/strat"
 	"github.com/banbox/banbot/strat/engine"
 	"github.com/banbox/banexg"
@@ -182,31 +185,62 @@ func TestLiveFakeVenueExternalCancelOfAPartlyFilledEntryKeepsItsStop(t *testing.
 	fvEventually(t, "the stop-loss to close the filled part", func() bool { return v.position(alignSym) == 0 })
 }
 
-// While the account is frozen no entry is sent, and unfreezing does not send what was refused meanwhile.
+// fvHeldPort is the robot's hub port; while hold is set, entry commands wait for it to close, as a slow hub
+// would make them.
+type fvHeldPort struct {
+	*testkit.LocalHubPort
+	hold atomic.Pointer[chan struct{}]
+}
+
+func (p *fvHeldPort) ApplyPendingCommand(ctx context.Context, key ledger.AccountKey, command exacct.PendingCommand) (int64, error) {
+	if release := p.hold.Load(); release != nil {
+		<-*release
+	}
+	return p.LocalHubPort.ApplyPendingCommand(ctx, key, command)
+}
+
+// Entries submitted while the account is frozen are never sent, also when the owner only sees them after the
+// unfreeze; they are recorded as refused, and an entry submitted after the unfreeze is sent.
 func TestLiveFakeVenueFrozenAccountSendsNothingAndKeepsNoIntent(t *testing.T) {
 	_, rt, v, a := alignRig(t)
+	a.mgr.Deps.Strategies.EnableRefusalLog()
+	release := make(chan struct{})
+	a.port.hold.Store(&release)
 	if err := a.borrow.FreezeFailureWithCause("test", nil, 1); err != nil {
 		t.Fatal(err)
 	}
 	creates := len(v.createLog())
 	for _, at := range []string{"2030-03-06 10:00", "2030-03-06 11:00"} {
 		fvBar(rt, alignSym, at, 90, func(job *strat.StratJob) {
-			err := engine.Of(job).SubmitEnter(&strat.EnterReq{Tag: "more", Amount: 1})
-			t.Log("enter while frozen:", err)
-			err2 := engine.Of(job).SubmitEnter(&strat.EnterReq{Tag: "lim", Amount: 1, Limit: 80})
-			t.Log("limit while frozen:", err2)
+			for _, req := range []*strat.EnterReq{{Tag: "more", Amount: 1}, {Tag: "lim", Amount: 1, Limit: 80}} {
+				if err := engine.Of(job).SubmitEnter(req); err != nil {
+					t.Error("enter while frozen:", err)
+				}
+			}
 		})
 	}
-	time.Sleep(300 * time.Millisecond)
 	if err := a.borrow.Unfreeze(context.Background(), "admin"); err != nil {
 		t.Fatal(err)
 	}
-	fvBar(rt, alignSym, "2030-03-06 12:00", 75, nil)
-	fvReady(t, a)
-	time.Sleep(500 * time.Millisecond)
+	close(release)
+	if !a.mgr.FlushSends(60 * time.Second) {
+		t.Fatal("the sender never finished")
+	}
+	rows := a.mgr.Deps.Strategies.Refusals(a.mgr.Deps.DefaultAccount).Records
+	for _, row := range rows {
+		if row.Code != exacct.RejectEntryBeforeUnfreeze {
+			t.Fatalf("refusal %+v", row)
+		}
+	}
+	if len(rows) != 4 {
+		t.Fatalf("recorded %d refusals: %+v", len(rows), rows)
+	}
 	if n := len(v.createLog()); n != creates {
 		t.Fatalf("sent after the freeze: %+v", v.createLog()[creates:])
 	}
+	fvReady(t, a)
+	fvBar(rt, alignSym, "2030-03-06 12:00", 90, fvOpenLong(t, "after", 1))
+	fvEventually(t, "the entry submitted after the unfreeze", func() bool { return len(v.createLog()) == creates+1 })
 }
 
 // Trades the user made just before the robot's first start are part of its opening balance: the history window
@@ -322,10 +356,14 @@ func TestLiveFakeVenueCashRounding(t *testing.T) {
 	if err != nil || len(preview.Blockers) != 0 {
 		t.Fatalf("preview %+v %v", preview, err)
 	}
+	lifts := fvFrozenSnapshot(t, a).RiskLifts
 	if done, err := a.borrow.ApplyAlignment(context.Background(), preview.Digest, "admin"); err != nil || !done.Applied {
 		t.Fatalf("apply %+v %v", done, err)
 	}
 	fvReady(t, a)
+	if lifted := fvFrozenSnapshot(t, a).RiskLifts; lifted != lifts+1 {
+		t.Fatalf("an applied alignment lifts the freeze once, counted %d after %d", lifted, lifts)
+	}
 	drift(-1e-8)
 	if err := a.borrow.Reconcile("rounding", 2); err != nil {
 		t.Fatal(err)

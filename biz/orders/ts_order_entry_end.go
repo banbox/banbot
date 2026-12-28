@@ -225,8 +225,9 @@ func (m *TSOrderMgr) queueCommandDropLocked(command *HubFrozenCommand, code stri
 	}
 	// max_open_orders / max_simul_open refusals are silent in SimBroker (no
 	// order, no callback); the owner's account-wide limit is the same gate.
-	if code == account.RejectAdmissionLimit {
-		// silent for the strategy, as in the simulated ledger, but listed on the dashboard
+	manual := command.Pending.Metadata.EnterTag == core.EnterTagUserOpen // its refusal must reach the operator
+	if code == account.RejectAdmissionLimit || code == account.RejectEntryBeforeUnfreeze && !manual {
+		// silent for the strategy (as the simulated ledger is for the account limits), but listed on the dashboard
 		m.noteAdmissionRefusal(command, code)
 		return
 	}

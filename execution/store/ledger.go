@@ -598,6 +598,11 @@ func (s *Store) Snapshot(ctx context.Context) (ledger.AccountSnapshot, error) {
 		}
 		snapshot.AccountSettledCash, snapshot.UnassignedCash, snapshot.PnLReclassification = row.Cash, row.Unassigned, row.PnLReclassification
 		snapshot.RiskFrozen, snapshot.Checkpoint = row.Frozen, row.Checkpoint
+		lift, err := riskLiftIn(tx)
+		if err != nil {
+			return err
+		}
+		snapshot.RiskLifts = lift.Count
 		cashes, err := tx.Repo.StrategyCashes()
 		if err != nil {
 			return err

@@ -68,6 +68,9 @@ type PendingCommand struct {
 	Limit            dnum.Dec
 	Protections      []ledger.PositionProtection
 	Metadata         *store.TimeSeriesMetadata `json:",omitempty"`
+	// RiskLifts is the account's lift count (ledger.AccountSnapshot.RiskLifts) read before a time-series create
+	// was built. The owner refuses the create when a risk freeze was lifted since.
+	RiskLifts uint64 `json:",omitempty"`
 }
 
 type pendingCommandReceipt struct {
@@ -354,7 +357,13 @@ func (s *SharedAccount) admitPendingCommand(ctx context.Context, c PendingComman
 	if err != nil {
 		return nil, err
 	}
-	return ordering, AdmitPendingGate(c, policy.StrategyGrossLimits[c.Strategy].IsPositive(), s.Ready, now, gate)
+	var lift store.RiskLift
+	if c.Create != nil && c.Metadata != nil {
+		if lift, err = s.AccountStore.LoadRiskLift(ctx); err != nil {
+			return nil, err
+		}
+	}
+	return ordering, AdmitPendingGate(c, policy.StrategyGrossLimits[c.Strategy].IsPositive(), s.Ready, now, gate, lift.Count)
 }
 
 // checkCommandMetadata validates the time-series metadata of a command against the entry it belongs to.

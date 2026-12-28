@@ -332,6 +332,7 @@ export const rejectCodes = [
 	'entries_closed',
 	'account_not_ready',
 	'stale_entry',
+	'entry_before_unfreeze',
 	'fx_unavailable',
 	'value_unavailable',
 	'rounds_to_zero',

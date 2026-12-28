@@ -453,6 +453,7 @@ type AccountSnapshot struct {
 	AccountSettledCash    dnum.Dec
 	UnassignedCash        dnum.Dec
 	RiskFrozen            bool
+	RiskLifts             uint64                  `json:",omitempty"` // risk freezes lifted so far; an entry command carries it (PendingCommand.RiskLifts)
 	SyntheticStrategyCash map[StrategyID]dnum.Dec // capital + perpetual realized PnL or signed option cash flows - fee + funding; never a venue withdrawal balance
 	PnLReclassification   dnum.Dec                // synthetic + unassigned cash minus actual settled cash
 	Lots                  []VirtualLot

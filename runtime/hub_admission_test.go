@@ -74,7 +74,12 @@ func (r *hubAdmissionRig) peerEnter(t *testing.T, lot, tf string, createdMS int6
 	t.Helper()
 	r.nextID++
 	r.sequence++
-	_, err := r.f.client.ApplyPendingCommand(context.Background(), r.f.owner.key, account.PendingCommand{ID: "peer-" + lot, Strategy: "other", StrategyEpoch: r.epoch, StrategySequence: r.sequence, Lot: ledger.VirtualLotID(lot), Action: account.PendingCreate,
+	// like a real robot, the peer reads the account's lift count before building its entry
+	snapshot, err := r.f.client.Snapshot(context.Background(), r.f.owner.key)
+	if err != nil {
+		return err
+	}
+	_, err = r.f.client.ApplyPendingCommand(context.Background(), r.f.owner.key, account.PendingCommand{RiskLifts: snapshot.RiskLifts, ID: "peer-" + lot, Strategy: "other", StrategyEpoch: r.epoch, StrategySequence: r.sequence, Lot: ledger.VirtualLotID(lot), Action: account.PendingCreate,
 		Create:   &account.PendingCreateSpec{Instrument: "BTC", Side: ledger.Buy, QuantitySteps: 10, Conditions: ledger.IntentConditions{Limit: dnum.NewFromInt(50)}},
 		Metadata: &store.TimeSeriesMetadata{OrderID: 900 + r.nextID, StrategyName: "other", Symbol: "BTC", TimeFrame: tf, CreatedMS: createdMS}})
 	return err
