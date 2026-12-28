@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"crypto/rand"
 	"crypto/sha256"
 	"database/sql"
 	"encoding/hex"
@@ -11,6 +12,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"strconv"
 	"sync"
 	"sync/atomic"
 
@@ -29,8 +31,10 @@ type Store struct {
 	readStmts    *stmtCache   // statements of the read pool
 	life         sync.RWMutex // held shared by every read-pool use; Close takes it exclusively
 	readClosed   atomic.Bool
-	policyOpened atomic.Bool       // this open of the store registered a policy already (RegisterAccountPolicy)
-	commits      atomic.Uint64     // durable write transactions committed (one WAL fsync each)
+	policyOpened atomic.Bool   // this open of the store registered a policy already (RegisterAccountPolicy)
+	commits      atomic.Uint64 // durable write transactions committed (one WAL fsync each)
+	opened       string        // random identity of this open of the store (Version)
+	decodedBook  atomic.Pointer[decodedPendingBook]
 	Memory       *memoryState      `json:"-"`
 	Key          ledger.AccountKey `json:"-"`
 	AccountID    string            `json:"-"`
@@ -136,7 +140,7 @@ func OpenStoreWithLeaseDir(path string, key ledger.AccountKey, leaseDir string) 
 	}
 	db.SetMaxOpenConns(1)
 	db.SetMaxIdleConns(1)
-	s := &Store{Db: db, stmts: &stmtCache{db: db}, Key: key, AccountID: accountID, ReleaseLease: release}
+	s := &Store{Db: db, stmts: &stmtCache{db: db}, Key: key, AccountID: accountID, ReleaseLease: release, opened: rand.Text()}
 	if err := s.Transaction(context.Background(), func(tx *sql.Tx) error {
 		if err := checkExecutionSchema(tx); err != nil {
 			return err
@@ -173,6 +177,15 @@ func (s *Store) Account() ledger.AccountKey { return s.Key }
 
 // DurableCommits counts the write transactions this durable store has committed; each is one WAL sync.
 func (s *Store) DurableCommits() uint64 { return s.commits.Load() }
+
+// Version changes whenever the durable records may have: after every committed write and on every new open. It
+// is "" for a store that cannot tell.
+func (s *Store) Version() string {
+	if s.Memory != nil || s.opened == "" {
+		return ""
+	}
+	return s.opened + "." + strconv.FormatUint(s.commits.Load(), 10)
+}
 
 // LatestPlanSequence is account wide; a strategy's own sequence must not be
 // reused as the sequence of a combined account plan. Empty stores return -1.

@@ -11,6 +11,8 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"reflect"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -168,7 +170,22 @@ type HubClient struct {
 	local *HubCore
 	// keeper registers the account again after the Hub lost it (Keep).
 	keeper atomic.Pointer[hubKeeper]
+	// projections keeps the last projection page per account and consumer, to reuse while the Hub says it is
+	// unchanged.
+	projections sync.Map // hubProjectionKey -> *hubProjection
 }
+
+type hubProjectionKey struct {
+	account ledger.AccountKey
+	name    string
+}
+
+type hubProjection struct {
+	request accountpkg.TimeSeriesProjectionRequest // without Since
+	page    accountpkg.TimeSeriesProjectionPage    // never handed out: callers get a copy
+}
+
+var cloneProjectionPage = HubCloner[accountpkg.TimeSeriesProjectionPage]()
 
 // NewHubClient returns a client of the Hub socket. It owns one keep-alive transport: calls from any number of
 // goroutines reuse its connections.
@@ -352,8 +369,33 @@ func (c *HubClient) BindTimeSeriesTakeover(ctx context.Context, account ledger.A
 	return err
 }
 
+// TimeSeriesProjection reads a projection page. An idle consumer asks many times a second for a page whose size
+// follows the account's history, so an unchanged one is not sent again.
 func (c *HubClient) TimeSeriesProjection(ctx context.Context, account ledger.AccountKey, request accountpkg.TimeSeriesProjectionRequest) (accountpkg.TimeSeriesProjectionPage, error) {
-	return CallHub(ctx, c, routeTSProjection, HubAccountCmd[accountpkg.TimeSeriesProjectionRequest]{account, request})
+	key := hubProjectionKey{account, request.Name}
+	var held *hubProjection
+	if value, ok := c.projections.Load(key); ok {
+		held = value.(*hubProjection)
+	}
+	request.Since = ""
+	if held != nil && reflect.DeepEqual(held.request, request) {
+		request.Since = held.page.Token
+	}
+	page, err := CallHub(ctx, c, routeTSProjection, HubAccountCmd[accountpkg.TimeSeriesProjectionRequest]{account, request})
+	if err != nil {
+		c.projections.Delete(key) // the Hub may have been replaced by one that does not know Since
+		return page, err
+	}
+	if page.Unchanged && request.Since != "" && page.Token == request.Since {
+		page = held.page
+	} else if page.Token != "" {
+		request.Since = ""
+		request.Lots, request.Takeovers = slices.Clone(request.Lots), slices.Clone(request.Takeovers)
+		c.projections.Store(key, &hubProjection{request: request, page: page})
+	}
+	page = cloneProjectionPage(page)
+	page.Token = ""
+	return page, nil
 }
 
 func (c *HubClient) ClaimStrategyWriter(ctx context.Context, account ledger.AccountKey, request accountpkg.StrategyWriterClaim) (accountpkg.StrategyWriterLease, error) {

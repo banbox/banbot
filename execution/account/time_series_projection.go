@@ -2,7 +2,9 @@ package account
 
 import (
 	"context"
+	"crypto/sha256"
 	"database/sql"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"sort"
@@ -25,6 +27,9 @@ type TimeSeriesProjectionRequest struct {
 	// Takeovers lists the strategies whose adopted external positions the
 	// caller renders. Empty (the default) returns none.
 	Takeovers []ledger.StrategyID `json:",omitempty"`
+	// Since is the Token of a page the caller still holds for this request: while nothing changed the Hub
+	// answers Unchanged instead of the page. A caller sends it only to a Hub that returned a Token.
+	Since string `json:",omitempty"`
 }
 
 type TimeSeriesProjectionRecord struct {
@@ -45,6 +50,10 @@ type TimeSeriesProjectionPage struct {
 	// Takeovers are the automatic-takeover records of the requested
 	// strategies. Additive: empty unless the request asked for them.
 	Takeovers []store.AutoTakeoverRecord `json:",omitempty"`
+	// Token identifies the state this page was read from; Unchanged reports that the state named by
+	// request.Since is still current, and the page then carries nothing else.
+	Token     string `json:",omitempty"`
+	Unchanged bool   `json:",omitempty"`
 }
 
 // TimeSeriesProjectionPort is the robot-facing seam. Implementations never
@@ -149,6 +158,40 @@ func (b *SharedAccountBorrow) TimeSeriesProjection(ctx context.Context, request 
 		})
 	})
 	return page, err
+}
+
+// TimeSeriesProjectionToken identifies everything a projection page is read from. It is far cheaper than the
+// page, which decodes the whole pending book and reads one record per lot. "" means the state has no identity.
+func (b *SharedAccountBorrow) TimeSeriesProjectionToken(ctx context.Context, request TimeSeriesProjectionRequest) (string, error) {
+	var token string
+	request.Since = ""
+	err := b.Use(func(s *SharedAccount) error {
+		return s.Owner.DoLocal(s.Owner.Token(), func(ownerCtx context.Context) error {
+			scope, done := JoinedOperationContext(ownerCtx, ctx)
+			defer done()
+			version := s.AccountStore.Version() // first: a later write only makes the token older than the page
+			if version == "" {
+				return nil
+			}
+			snapshot, err := s.AccountStore.Snapshot(scope) // carries the FX rates' effect, which no write records
+			if err != nil {
+				return err
+			}
+			body, err := json.Marshal(struct {
+				Version  string
+				Ready    bool
+				Request  TimeSeriesProjectionRequest
+				Snapshot ledger.AccountSnapshot
+			}{version, s.Ready, request, snapshot})
+			if err != nil {
+				return err
+			}
+			sum := sha256.Sum256(body)
+			token = hex.EncodeToString(sum[:16])
+			return nil
+		})
+	})
+	return token, err
 }
 
 var _ TimeSeriesProjectionPort = (*SharedAccountBorrow)(nil)

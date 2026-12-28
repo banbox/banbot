@@ -36,7 +36,7 @@ var layerOf = map[string]int{
 	"factor": 4,
 	"lab":    8,
 	"data":   3, "execution": 3,
-	"orm/derive": 2, "orm": 2, "orm/sqlitex": 0, "rtenv": 2, "series": 2, "execution/dnum": 2,
+	"orm/derive": 2, "orm": 2, "orm/sqlitex": 0, "rtenv": 2, "series": 2, "execution/dnum": 2, "execution/wireclone": 2,
 	"opt/metrics": 2, "opt/report": 2, "opt/tools": 2,
 	"market/calendar": 1, "exg": 1, "exg/venue": 1, "exg/market": 1, "exg/calendarsync": 1, "exg/rulemap": 1, "market/pricing": 1,
 	"marketstate": 2,
@@ -310,18 +310,19 @@ func TestExecutionDoesNotDependOnORM(t *testing.T) {
 
 // executionMayImport is the one-way dependency order inside execution/:
 //
-//	dnum <- ledger <- store <- account <- {hub, venue}      sim sits beside them and may import all of them
+//	dnum <- {ledger, wireclone} <- store <- account <- {hub, venue}      sim sits beside them and may import all of them
 //
 // hub and venue are siblings and never import each other; nothing below sim imports it.
 var executionMayImport = map[string][]string{
-	"execution/dnum":    {},
-	"execution/ledger":  {"execution/dnum"},
-	"execution/store":   {"execution/dnum", "execution/ledger"},
-	"execution/account": {"execution/dnum", "execution/ledger", "execution/store"},
-	"execution/hub":     {"execution/dnum", "execution/ledger", "execution/store", "execution/account"},
-	"execution/venue":   {"execution/dnum", "execution/ledger", "execution/store", "execution/account"},
-	"execution/sim":     {"execution/dnum", "execution/ledger", "execution/store", "execution/account", "execution/hub", "execution/venue"},
-	"execution/testkit": {"execution/dnum", "execution/ledger", "execution/store", "execution/account", "execution/hub", "execution/venue"},
+	"execution/dnum":      {},
+	"execution/wireclone": {"execution/dnum"},
+	"execution/ledger":    {"execution/dnum"},
+	"execution/store":     {"execution/dnum", "execution/wireclone", "execution/ledger"},
+	"execution/account":   {"execution/dnum", "execution/ledger", "execution/store"},
+	"execution/hub":       {"execution/dnum", "execution/wireclone", "execution/ledger", "execution/store", "execution/account"},
+	"execution/venue":     {"execution/dnum", "execution/ledger", "execution/store", "execution/account"},
+	"execution/sim":       {"execution/dnum", "execution/ledger", "execution/store", "execution/account", "execution/hub", "execution/venue"},
+	"execution/testkit":   {"execution/dnum", "execution/ledger", "execution/store", "execution/account", "execution/hub", "execution/venue"},
 }
 
 func TestExecutionLayering(t *testing.T) {

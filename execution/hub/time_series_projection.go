@@ -10,9 +10,17 @@ import (
 
 func (h *Hub) TimeSeriesProjection(ctx context.Context, key ledger.AccountKey, request account.TimeSeriesProjectionRequest) (account.TimeSeriesProjectionPage, error) {
 	var page account.TimeSeriesProjectionPage
-	err := h.Use(ctx, key, func(account *account.SharedAccountBorrow) error {
-		var err error
-		page, err = account.TimeSeriesProjection(ctx, request)
+	err := h.Use(ctx, key, func(borrow *account.SharedAccountBorrow) error {
+		token, err := borrow.TimeSeriesProjectionToken(ctx, request)
+		if err != nil {
+			return err
+		}
+		if token != "" && request.Since == token {
+			page = account.TimeSeriesProjectionPage{Token: token, Unchanged: true}
+			return nil
+		}
+		page, err = borrow.TimeSeriesProjection(ctx, request)
+		page.Token = token
 		return err
 	})
 	return page, err

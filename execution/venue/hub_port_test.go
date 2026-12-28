@@ -21,11 +21,17 @@ type portHub struct {
 	local    *hubpkg.LocalHubPort
 	recorder *hubErrorRecorder
 	key      ledger.AccountKey
+	hub      *hubpkg.Hub
 }
 
 func newPortHub(t testing.TB, mutate func(*ledger.Instrument)) *portHub {
 	t.Helper()
-	b, _ := strategyService(t, true)
+	return newPortHubOn(t, true, mutate)
+}
+
+func newPortHubOn(t testing.TB, memory bool, mutate func(*ledger.Instrument)) *portHub {
+	t.Helper()
+	b, _ := strategyService(t, memory)
 	market := b.Service().Markets["BTC"]
 	if mutate != nil {
 		mutate(&market.Instrument)
@@ -60,7 +66,7 @@ func newPortHub(t testing.TB, mutate func(*ledger.Instrument)) *portHub {
 	if _, err := local.ClaimStrategyWriter(ctx, key, account.StrategyWriterClaim{Strategy: "a", WriterID: "session-a"}); err != nil {
 		t.Fatal(err)
 	}
-	return &portHub{socket: socket, local: local, recorder: recorder, key: key}
+	return &portHub{socket: socket, local: local, recorder: recorder, key: key, hub: hub}
 }
 
 func (h *portHub) ports() map[string]hubpkg.HubPort {

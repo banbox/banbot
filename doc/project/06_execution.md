@@ -28,9 +28,10 @@ dnum ← ledger ← store ← account ← {hub, venue}        sim、testkit（�
 | `execution/ledger` | 纯内存记账内核：零 I/O、无墙钟 | 领域类型（`AccountKey`、`Plan`、`OrderIntent`、`StoredOrder`、`FillReport`、`VirtualLot`、`EligibleIntent`、pending 订单与公共时钟 feed）；多资产 `Book` 与事件（现金、仓位、保证金、债券、现金欧式期权、增量估值）；品种策略接口 `Valuation`/`MarginModel`/`SettlementModel`/`Lifecycle` 与 `NewInstrument`；`Ledger` 接口及 `Sleeve`（float64 快实现）/`BookLedger`；`LedgerEnv`；订单状态机转移表（`ledger/orderfsm.go`）；纯规划（`PlanFill`、`ledger/rebalance_plan.go`）与结算事件发射 `SettleEmitter`；撮合守卫 `GuardFill` |
 | `execution/store` | 账户级持久化 | `Store`（SQLite 与内存）、类型化 `Repository`（`store/repository.go` 契约、`store/repository_sql.go`/`store/repository_sql_buf.go`/`store/repository_memory.go` 实现、契约测试）、建表（仅接受 `exec_schema` 版本 6，其他版本拒绝打开）、事务边界 `Store.Commit`（读为 `ReadRecord`）、发送方租约 `store_lock*.go`、已提交事件归档、冷历史、策略检查点/准入/亏损熔断/熔断等持久化记录 |
 | `execution/account` | 账户服务：单写入者与其串行边界内的一切 | `AccountOwner`/`AccountHandle`/`OwnerExecutor`、`SharedAccount`/`SharedAccountBorrow`、报告循环与对账、`ExecutionAdapter` 与 `SimulatedVenue` 契约、pending 引擎（`pending_*`）、时序命令与投影（`time_series_*`）、策略政策（接受、准入、亏损熔断、订单熔断、重开）、提交失败策略 `SubmitGuard`、结算端口 `SettlePort`/`RemoteSettle`、结算宿主 `SettleHost`（`settle_host.go`）、启动恢复、只读状态（账户视图、订单生命周期、仪表盘）、**业务层边界**（`ports.go` 能力接口、`records.go` 记录词汇与 `RecordStore`、`valuation.go` 估值） |
-| `execution/hub` | 进程外宿主：把账户经 RPC 提供给其他进程 | `Hub`、`HubServer`（Unix socket）/`HubClient`、`LocalHubPort`（同进程直通）、泛型路由 `hubRoute[Req,Resp]` 与全部命令声明、拒绝码线格式、深拷贝 `HubCloner`、远程结算传输 |
+| `execution/hub` | 进程外宿主：把账户经 RPC 提供给其他进程 | `Hub`、`HubServer`（Unix socket）/`HubClient`、`LocalHubPort`（同进程直通）、泛型路由 `hubRoute[Req,Resp]` 与全部命令声明、拒绝码线格式、深拷贝 `HubCloner`（实现在 `execution/wireclone`）、远程结算传输 |
 | `execution/venue` | 执行适配器实现 | `BanexgAdapter`（能力证明、提交/撤单/查询/快照、私有报告流、资金费与现金恢复）、`StartBanexgMarketStream`、`FencedSender`、`PaperAdapter`（确定性模拟盘，可选持久日志）、`CrossVenuePaper`、`SettleHost` 构造器（类型在 `execution/account`）；另承载经模拟盘驱动整栈的跨层场景测试 |
 | `execution/sim` | 回测专用 OHLC 撮合核与回测记账规则；模拟盘门面 | `OHLCProfile`、`MatchPendingGuarded`、资金费/空洞/退市定价；`paper.go` 以别名/构造器向 factor 暴露 `PaperAdapter`（`NewPaperAdapter[WithFillModel]`）；撮合核不与 `PaperAdapter` 合并 |
+| `execution/wireclone` | 按 JSON 视图做深拷贝 | `Cloner[T]`；Hub 进程内直通与挂单簿缓存共用 |
 | `execution/testkit` | 仅测试用的真实执行栈夹具构造器 | `NewPaperAdapter`/`OpenStore`/`NewHub`/`NewHubClient`/`NewLocalHubPort`/`NewEmbeddedHub`/`ListenHubUnix`/`NewBanexgAdapter`/`NewSettleHost` 及对应类型别名；禁止非测试代码导入 |
 
 调用方直接导入需要的子包（`biz`、`runtime`、`entry`、`factor/runner`、`web/live`、`opt` 等）；`execution/` 根目录没有 Go 代码，也没有门面包。
@@ -272,7 +273,7 @@ dnum ← ledger ← store ← account ← {hub, venue}        sim、testkit（�
 - **factor/runner/**：`account_sink.go`、`live_policy.go`、`policy_run.go`、`policy_scope.go` 使用政策接受与账户 sink。
 - **banexg（外部 SDK）**：只能经 `venue/banexg_adapter.go`、`banexg_*.go`、`venue/fenced_sender.go` 访问；`venue/banexg_transport.go` 规定 SDK 调用必须在 owner 上下文中同步执行。
 - **orm（`DataSeries` / `SeriesOHLCV`）**：仅 `execution/sim` 在回测撮合中读取 OHLC 兼容视图；执行核心不依赖 OHLC 字段，符合 AGENTS.md 中"DataSeries.Values 为统一模型"的约束。
-- **时序投影**：策略通过 `TimeSeriesProjectionPort` 获得投影，三种实现（借用者、Hub 本地、Hub RPC）语义一致（`account/time_series_projection.go`）。
+- **时序投影**：策略通过 `TimeSeriesProjectionPort` 获得投影，三种实现（借用者、Hub 本地、Hub RPC）语义一致（`account/time_series_projection.go`）。机器人空闲时每 100ms 读一次投影，而页面大小随账户历史增长（已结束 lot 的挂单定义仍在账本里），所以 Hub 按状态标识应答：`Hub.TimeSeriesProjection` 给页面带 `Token`（账户库版本 `Store.Version`、就绪状态、账户快照与请求），请求带回同一 `Since` 且状态未变时只回 `Unchanged`；`HubClient` 按账户与消费者保留上一页并返回其副本，只向回过 `Token` 的 Hub 发 `Since`（新旧两端可混跑）。内存账户库没有版本，页面总是完整发送。挂单簿另按持久化字节缓存解码结果（`Store.LoadPendingBook`，每次返回副本），行情 tick 与 feed 轮询不重复解码。
 
 ## 扩展与修改指南
 

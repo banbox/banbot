@@ -1,6 +1,7 @@
 package store
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -9,6 +10,7 @@ import (
 	"sort"
 
 	"github.com/banbox/banbot/execution/ledger"
+	"github.com/banbox/banbot/execution/wireclone"
 )
 
 const (
@@ -18,6 +20,9 @@ const (
 
 // LoadPendingBook reads the authoritative execution state, not facade metadata.
 // An absent checkpoint is an empty book, including on accounts predating it.
+//
+// The book grows with every finished lot and is read on every quote tick, so an unchanged payload is decoded and
+// validated once; each caller gets its own copy.
 func (s *Store) LoadPendingBook(ctx context.Context) ([]ledger.PendingDefinition, error) {
 	body, err := s.StrategyCheckpoint(ctx, PendingBookStrategy, PendingBookName)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -25,6 +30,9 @@ func (s *Store) LoadPendingBook(ctx context.Context) ([]ledger.PendingDefinition
 	}
 	if err != nil {
 		return nil, err
+	}
+	if last := s.decodedBook.Load(); last != nil && bytes.Equal(last.body, body) {
+		return clonePendingBook(last.definitions), nil
 	}
 	var definitions []ledger.PendingDefinition
 	if err := json.Unmarshal(body, &definitions); err != nil {
@@ -38,8 +46,16 @@ func (s *Store) LoadPendingBook(ctx context.Context) ([]ledger.PendingDefinition
 			return nil, errors.New("execution: pending book belongs to another account")
 		}
 	}
-	return definitions, nil
+	s.decodedBook.Store(&decodedPendingBook{body: body, definitions: definitions})
+	return clonePendingBook(definitions), nil
 }
+
+type decodedPendingBook struct {
+	body        []byte
+	definitions []ledger.PendingDefinition // never handed out: callers get a copy
+}
+
+var clonePendingBook = wireclone.Cloner[[]ledger.PendingDefinition]()
 
 // PendingBookCheckpoint is committed with the plan that advanced its state.
 func PendingBookCheckpoint(definitions []ledger.PendingDefinition) (StrategyCheckpoint, error) {
