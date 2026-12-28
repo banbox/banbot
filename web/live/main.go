@@ -19,6 +19,7 @@ import (
 	"github.com/banbox/banbot/pkg/sysx"
 	"github.com/banbox/banbot/web/approval"
 	"github.com/banbox/banbot/web/base"
+	"github.com/banbox/banbot/web/credential"
 	"github.com/banbox/banbot/web/live/advice"
 	"github.com/banbox/banbot/web/live/common"
 	"github.com/banbox/banbot/web/live/dashboard"
@@ -291,6 +292,7 @@ func (s *apiServer) newMember(lifecycle ServerLifecycle, cfg *config.APIServerCo
 	h.InitApprovals(cfg.MCP)
 	h.Lifecycle, _ = lifecycle.(common.DashboardLifecycle)
 	s.plainLog.Do(func() {
+		warnExposedPasswords(cfg.BindIPAddr, h.ApiUsers())
 		for _, user := range h.ApiUsers() {
 			if user != nil && user.Password != "" && user.PasswordHash == "" {
 				log.Warn("api_server uses plaintext passwords. Migrate pwd credentials to bcrypt pwd_hash", zap.String("user", user.Username))
@@ -302,6 +304,25 @@ func (s *apiServer) newMember(lifecycle ServerLifecycle, cfg *config.APIServerCo
 	m.market = h.mountAccount(inner, cfg, deps)
 	m.serve = inner.Handler()
 	return m
+}
+
+// warnExposedPasswords warns about logins anyone on the network can guess: the template password or none on a
+// non-loopback bind. The server still starts, so existing deployments keep running.
+func warnExposedPasswords(bind string, users []*config.UserConfig) {
+	if base.IsLoopbackHost(bind) {
+		return
+	}
+	for _, user := range users {
+		if user == nil {
+			continue
+		}
+		reason := credential.WeakPassword(user.Username, user.Password, user.PasswordHash)
+		if reason == credential.PasswordIsEmpty || reason == credential.PasswordIsTemplate {
+			log.Warn("SECURITY: the dashboard listens beyond this machine and a login password "+reason+
+				": set api_server.users[].pwd_hash or bind api_server.bind_ip to 127.0.0.1",
+				zap.String("user", user.Username), zap.String("bind_ip", bind))
+		}
+	}
 }
 
 // start mounts the shared routes on a new app built around the first account and starts listening.

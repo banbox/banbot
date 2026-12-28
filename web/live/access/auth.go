@@ -4,8 +4,6 @@ import (
 	"context"
 	"crypto/sha256"
 	"crypto/subtle"
-	"database/sql"
-	"errors"
 	"fmt"
 	"github.com/banbox/banbot/strat/engine"
 	"strconv"
@@ -458,34 +456,30 @@ func (h *Access) accountToShow(ctx context.Context, sess *ormo.Queries, account 
 		}
 		defer conn.Close()
 	}
+	owner := ""
 	if taskID <= 0 {
-		taskName := cfg.Name
 		if h.Deps.Core == nil {
 			return false, errs.NewMsg(core.ErrBadConfig, "runtime core is required")
 		}
-		envReal, runMode := h.Deps.Core.IsReal(), h.Deps.Core.Mode().String()
-		if envReal {
-			taskName += "/" + account
-		}
-		task, err := sess.FindTask(ctx, ormo.FindTaskParams{
-			Mode: runMode,
-			Name: taskName,
-		})
-		if err != nil {
-			if errors.Is(err, sql.ErrNoRows) {
-				return false, nil
-			}
+		real := h.Deps.Core.IsReal()
+		task, err := ormo.FindLiveTask(ctx, sess, cfg.Name, account, real)
+		if err != nil || task == nil {
 			return false, err
 		}
 		taskID = task.ID
+		if !real {
+			// the task named after the bot may hold rows of other accounts
+			owner = account
+		}
 	}
 	if taskID <= 0 {
 		return false, nil
 	}
 	orders, err := sess.GetOrders(ctx, ormo.GetOrdersArgs{
-		TaskID: taskID,
-		Status: 2, // 已完成订单
-		Limit:  1,
+		TaskID:  taskID,
+		Account: owner,
+		Status:  2, // 已完成订单
+		Limit:   1,
 	})
 	if err != nil {
 		return false, err

@@ -34,6 +34,7 @@ orm/series/bar_enrich_gap.go 1  # WithoutCancel: the enrich-gap marker of bars a
 orm/series/kline.go 1  # WithoutCancel: the pending-insert (ins_kline) row is removed after the coverage wait even when ctx was canceled meanwhile, so no stale marker remains
 orm/series/ohlcv_series.go 2  # WithoutCancel: bounded (5s) transaction rollback/cleanup after a canceled OHLCV write
 orm/sqlitex/sqlitex.go 1  # Registry lifetime root of the write pools' space maintenance (NewRegistry has no caller ctx); cancelled by Close
+orm/sqlitex/tx.go 1  # WithoutCancel: the rollback must run after the transaction ctx ended, the connection goes back to the pool
 orm/storage/ilp.go 1  # WithoutCancel: the ILP sender is closed (flushing its buffer) even when the write ctx is canceled
 orm/storage/schema_lock.go 2  # WithoutCancel: the advisory schema lock is released with a bounded ctx even when the holder ctx is canceled, otherwise the lock would leak until the connection dies
 notify/channel/channel.go 2  # channel lifecycle root

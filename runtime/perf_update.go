@@ -153,6 +153,15 @@ func (t *perfTracker) safeHandle(od *ormo.InOutOrder) {
 	t.handle(od)
 }
 
+// perfScope is whose score file the runtime uses: its bot, environment and account.
+func perfScope(deps *biz.RuntimeDeps) core.PerfScope {
+	scope := core.PerfScope{Env: deps.Core.EnvKind().String(), Account: deps.DefaultAccount}
+	if cfg := deps.ConfigView(); cfg != nil {
+		scope.Bot = cfg.Name
+	}
+	return scope
+}
+
 // perfOrderKey is the stable identity of a closed lot within its job: the lot
 // ID shared by both managers' views (and the suffix of the Hub archive key).
 func perfOrderKey(od *ormo.InOutOrder) string {
@@ -225,10 +234,9 @@ func (t *perfTracker) handle(od *ormo.InOutOrder) {
 		return
 	}
 	t.calcs.Add(1)
-	// Same persistence as the process-global in-process path: strat_perfs.yml is
-	// what bindLiveHooks loads at the next start.
+	// bindLiveHooks loads this file at the next start.
 	if deps.Core.IsLive() && deps.Config != nil && deps.Config.DataDir() != "" {
-		deps.Core.DumpPerfs(deps.Config.DataDir())
+		deps.Core.DumpScopedPerfs(deps.Config.DataDir(), perfScope(deps))
 	}
 }
 
@@ -247,8 +255,8 @@ func (j *perfJobHist) add(key string, od *ormo.InOutOrder, limit int) {
 // once per job; a missing task or database leaves the ring to fill from
 // callbacks only (Shared does not archive).
 //
-// The dry-run accounts of a bot share one history task, so a dry run skips the
-// rows archived for another account (GetOrdersArgs.Account). Only the account
+// A task the dry-run accounts once shared holds rows of several, so a dry run
+// skips the rows archived for another account (GetOrdersArgs.Account). Only the account
 // name is compared: a venue or settlement change keeps the history. Rows
 // without an archive key are kept.
 func (t *perfTracker) seed(deps *biz.RuntimeDeps, job *perfJobHist, od *ormo.InOutOrder, limit int) {

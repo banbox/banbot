@@ -6,7 +6,6 @@ package sqlitex
 import (
 	"context"
 	"database/sql"
-	"errors"
 	"fmt"
 	"path/filepath"
 	"strings"
@@ -20,7 +19,6 @@ import (
 	"github.com/banbox/banexg/log"
 	"go.uber.org/zap"
 	_ "modernc.org/sqlite"
-	sqlite3 "modernc.org/sqlite/lib"
 )
 
 // Source describes the schema of one kind of database file. Trade and publication databases may point at the
@@ -206,7 +204,7 @@ func (r *Registry) openPool(ctx context.Context, src *Source, path string, write
 		}
 	case write:
 		log.Info("init sqlite structure", zap.String("path", path))
-		if _, err_ = db.Exec(src.Schema); err_ != nil {
+		if err_ = createSchema(ctx, db, src, time.Duration(timeoutMs)*time.Millisecond); err_ != nil {
 			_ = db.Close()
 			return nil, errs.New(core.ErrDbExecFail, err_)
 		}
@@ -225,13 +223,21 @@ func (r *Registry) openPool(ctx context.Context, src *Source, path string, write
 	return db, nil
 }
 
-type errorCoder interface {
-	Code() int
+// createSchema initializes a new file once, even when another registry or process opens it at the same time.
+func createSchema(ctx context.Context, db *sql.DB, src *Source, timeout time.Duration) error {
+	return WithImmediateTx(ctx, db, timeout, func(conn *sql.Conn) error {
+		var count int
+		err := conn.QueryRowContext(ctx, "SELECT COUNT(*) FROM sqlite_schema WHERE type='table' AND name=?;", src.Probe).Scan(&count)
+		if err != nil || count > 0 {
+			return err
+		}
+		_, err = conn.ExecContext(ctx, src.Schema)
+		return err
+	})
 }
 
-func isBusy(err error) bool {
-	var coder errorCoder
-	return errors.As(err, &coder) && coder.Code()&0xff == sqlite3.SQLITE_BUSY
+type errorCoder interface {
+	Code() int
 }
 
 func enableWAL(ctx context.Context, db *sql.DB, timeout time.Duration) error {

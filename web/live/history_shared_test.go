@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/banbox/banbot/core"
+	"github.com/banbox/banbot/orm/ormo"
 	"github.com/gofiber/fiber/v2"
 )
 
@@ -93,7 +94,14 @@ func TestDryRunHistoryReadsAreScopedOrFlagged(t *testing.T) {
 	if _, _, _, err := h.LookupLifecycleOrder(context.Background(), "acc", theirs); !errors.Is(err, fiber.ErrNotFound) {
 		t.Errorf("another account's lifecycle lookup = %v", err)
 	}
-	// the equity curve is stored per task only: it cannot be split by account
+	// an account's own task has its own curve
+	for _, path := range []string{"/equity_curve?kind=bot", "/strategy_equity"} {
+		if code, out := getAs(t, f, "acc", path); code != http.StatusOK || shared(out) {
+			t.Errorf("%s of an own task = %d %v", path, code, out)
+		}
+	}
+	// a task the accounts once shared is stored per task only: its curve cannot be split by account
+	f.deps.Orders.SetTask("acc", &ormo.BotTask{ID: 1, Info: `{"account":"acc","shared_since":1}`})
 	for _, path := range []string{"/equity_curve?kind=bot", "/strategy_equity"} {
 		if code, out := getAs(t, f, "acc", path); code != http.StatusOK || !shared(out) {
 			t.Errorf("%s = %d %v", path, code, out)
@@ -160,5 +168,48 @@ json_object('archive_key','venue|'||case when x%2=0 then 'acc' else 'other' end|
 	}
 	if _, out = getAs(t, f, "acc", "/task_pairs?start_ms=100000&end_ms=200000"); fmt.Sprint(out["pairs"]) != "[]" {
 		t.Errorf("window: %v", out)
+	}
+}
+
+// An account that got a task of its own still reads, on every surface, the orders it wrote to the shared one.
+func TestPaperAccountReadsItsEarlierOrders(t *testing.T) {
+	f := newHistoryFixture(t, "acc", "aaa") // "aaa" sorts first and gets the shared task
+	exitMS := f.deps.Clock.TimeMS() - 1000
+	theirs := f.archive(t, "aaa", "ts/a/1", 2, exitMS)
+	mine := f.archive(t, "acc", "ts/b/1", 1, exitMS)
+	// the task as an earlier version left it
+	_, conn, err := f.deps.Orders.Conn(context.Background(), true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := conn.ExecContext(context.Background(), `insert into bottask(id,mode,name,create_at,start_at,stop_at,info) values(1,'live','bot',1,1,0,'')`); err != nil {
+		t.Fatal(err)
+	}
+	conn.Close()
+	if err := ormo.InitLiveTasksWithState(context.Background(), f.deps.Orders, []string{"acc", "aaa"}, "bot", false); err != nil {
+		t.Fatal(err)
+	}
+	if f.deps.Orders.GetTaskID("acc") == 1 {
+		t.Fatal("acc has no task of its own")
+	}
+	code, out := getAs(t, f, "acc", "/statistics")
+	if code != http.StatusOK || out["doneOrderNum"].(float64) != 1 || out["doneProfitSum"].(float64) != 1 {
+		t.Errorf("statistics = %d %v", code, out)
+	}
+	if _, pairs := getAs(t, f, "acc", "/task_pairs"); fmt.Sprint(pairs["pairs"]) != "[A/USDT]" {
+		t.Errorf("task_pairs = %v", pairs)
+	}
+	if code, out = getAs(t, f, "acc", fmt.Sprintf("/order_detail?order_id=%d", mine)); code != http.StatusOK {
+		t.Errorf("order_detail = %d %v", code, out)
+	}
+	if code, out = getAs(t, f, "acc", fmt.Sprintf("/order_detail?order_id=%d", theirs)); code != http.StatusNotFound {
+		t.Errorf("another account's order_detail = %d %v", code, out)
+	}
+	h := newAPIHandlers(f.deps)
+	if _, _, _, err := h.LookupLifecycleOrder(context.Background(), "acc", mine); err != nil {
+		t.Errorf("own earlier order lifecycle: %v", err)
+	}
+	if _, _, _, err := h.LookupLifecycleOrder(context.Background(), "acc", theirs); !errors.Is(err, fiber.ErrNotFound) {
+		t.Errorf("another account's lifecycle lookup = %v", err)
 	}
 }

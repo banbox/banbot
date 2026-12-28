@@ -547,7 +547,7 @@ func (a *API) closedOrders(ctx context.Context, account string, sinceMS int64) (
 		return nil, unavailable("the order history cannot be read")
 	}
 	out := make(map[string]*ormo.InOutOrder, len(orders))
-	// the paper accounts of a bot share one history task, so the task alone does not tell the account of an order
+	// a task that paper accounts once shared does not tell the account of an order by itself
 	owner, owned := a.core.Deps.OwnerAccount()
 	mine := strings.Join([]string{owner.VenueSessionIdentity, owner.Account, owner.SettlementDomain, ""}, "|")
 	for _, od := range orders {

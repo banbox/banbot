@@ -247,7 +247,7 @@ Day-to-day checks and control:
 - **Is it running**: every dashboard page shows the bot, account and environment (Dry run / Test / Production) in the top bar and the tab title. When the bot stops answering, a banner gives the time of the last answer; the figures below it are old.
 - **Pause**: "Pause or close" on the overview jumps to the entry control. A pause stops new entries for that account only; open positions stay and can still exit, and 0 hours lifts it. To close positions, use Close on the Orders page: it lists what would be closed before anything is sent. Stopping the bot itself is done where its process runs.
 - **What it did**: the Orders page shows each order's entry and exit reason (built-in exit tags are explained, a strategy's own tags are shown as written); the order detail shows the stop-loss and take-profit triggers, or "Not set".
-- **Dry run with several accounts**: they can share order and equity history, so statistics and order rows may include another account's.
+- **Dry run with several accounts**: each account has its own order and equity history. Only a history recorded by an earlier version, which the accounts shared, can hold another account's rows; see [Dashboard API](./dashboard_api.md#multiple-accounts).
 
 The web service mentioned above is started with HTTP. It is recommended that you set the `bind_ip` to the local or intranet IP of the server to prevent unauthorized access.
 
@@ -391,6 +391,25 @@ Set the optional `disk_path` for a same-host filesystem on Linux or macOS. An op
 To send alerts from the scheduled process, pass `--services-config inspect-services.yml`. The file accepts the existing `rpc_channels` and `mail` settings for WeWork and email. Scope recipients with each channel's `accounts` filter and inject secrets with `${ENV_VAR}`. Alerts include the source node, account, snapshot time and a link that resolves against the browser's registered robot accounts. The optional `--summary-model` uses `llm_models` from that file. It requires `agent_share_trading_data: true` on the selected model and sends only rule codes and counts.
 
 Keep `results_dir` across restarts and use one scheduled inspector per target. A persistent finding can alert again when `repeat_after` elapses. If the inspector cannot read or write deduplication state, it still publishes snapshots and skips alerts for that target in the current sweep.
+
+## Behaviour on upgrade: paper history and performance scores {#upgrade-history-scores}
+
+This applies to a bot upgraded from a version in which `dry_run` accounts shared one order history and all runs of a data directory shared `strat_perfs.yml`.
+
+**Order history of dry-run accounts**
+
+- Each account now has its own history. The old one stays with one account: the first by name that has orders in it. Nothing is moved or deleted; every other account still sees the orders it had written there, and its new ones are separate.
+- The equity curve recorded before the upgrade stays with that one account and may mix several accounts (marked `history_shared_across_accounts`).
+- A renamed account is a new account with an empty history.
+- One bot run as separate processes, one account each: the first process takes the old history. If it has no orders of its own there (for example it was renamed), it shows the old orders until the process of the account that wrote them has started once; from then on each account sees its own.
+
+**Strategy performance scores (`strat_perf`)**
+
+- Live runs, dry runs included, write `<data dir>/strat_perfs/<bot>.<env>.<account>.yml`. Long names are shortened and end in a hash. A job without a score in that file is still sized from `strat_perfs.yml`; on `prod` and `test` the log lists those jobs once at start-up. Moving `strat_perfs.yml` away starts them at 1.0.
+- Each account of a multi-account bot now learns separately.
+- Renaming a bot or an account falls back to the scores of `strat_perfs.yml`. Moving from `test` to `prod` carries no scores over.
+- Scores of strategies with `_` in their name are now saved. After the first write and the next restart such jobs start from the saved score instead of 1.0.
+- `strat_perfs.yml` no longer changes. Backtests with `strat_perf` and scripts that copy it see the old scores; the current ones are in `strat_perfs/`.
 
 ## Factor and cross-sectional engine
 

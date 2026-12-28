@@ -39,7 +39,7 @@ title: "Dashboard 与统计 API 载荷"
 - 审批日志在多个可交易账户时按账户分目录（`<数据目录>/approvals/<账户>`）；每个账户各有审批服务，规则按 `rules[].account` 加载，批准一个账户的申请不会放行另一个账户的；真实账户的 MCP 审批对每个账户各自要求 `allow_real_account` 与硬限额规则。
 - 反向注册节点（`gateway_link`）一次连接上报全部账户，节点令牌与 `grants` 须覆盖这些账户；`gateway_read` 按 `X-Account` 选择账户的读取器。
 
-`dry_run` 机器人的各账户共用一份订单历史。按账户读取历史时只返回 `archive_key` 指向该账户的已平仓订单（订单列表、详情与生命周期、交易摘要、当日统计、历史统计、交易品种、分组统计、绩效）。无法归属的部分带 `history_shared_across_accounts: true`：键里没有账户的记录，以及按全部账户合并存储快照的权益曲线和分策略权益。DashBoard 在这些位置提示“历史共用”。实盘账户各自独立记录历史。
+每个账户有自己的订单历史、统计和权益曲线，`dry_run` 与 `prod`、`test` 一样。从“各账户共用一份历史”的版本升级的 `dry_run` 机器人，无法归属的部分带 `history_shared_across_accounts: true`（键里没有账户的记录，以及共用历史里记录的权益曲线和分策略权益），DashBoard 在这些位置提示“历史共用”。见[升级后的行为变化](./live_trading.md#upgrade-history-scores)。
 
 ## 登录
 

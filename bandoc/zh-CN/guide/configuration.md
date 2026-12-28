@@ -193,6 +193,8 @@ run_policy:  # 运行的策略，可以多个策略同时运行；也可以一�
       enable: false
 strat_perf:
   enable: false # 是否启用策略币对效果追踪，自动降低亏损较多的币种开单金额
+  # 评分按机器人名、环境和账户分别保存在 <数据目录>/strat_perfs/，模拟盘不会改写实盘的评分。
+  # 数据目录里旧版本的 strat_perfs.yml 仍会读取（用于还没有自己评分的任务），实盘不再改写它。
   min_od_num: 5 # 最小5，默认5，少于5个不计算性能
   max_od_num: 30 # 最大job订单数，最小8，默认30
   min_job_num: 10 # 最小标的数量，默认10，最小7
@@ -268,7 +270,7 @@ accounts:
       - name: wx_bot
         to_user: ChannelUserID
     api_server:  # 通过Dashboard访问的密码和角色
-      pwd: abc
+      pwd_hash: "<bcrypt hash>"
       role: admin  # 可选admin/guest
 database:  # 数据库配置，支持 QuestDB 和 TimescaleDB
   max_pool_size: 50  # 连接池最大大小
@@ -352,7 +354,7 @@ api_server:  # 供外部通过api控制机器人
   CORS_origins: []  # 通过 banweb 访问时，需在此加入其来源地址
   users:
     - user: ban
-      pwd: "123"
+      pwd_hash: "<bcrypt hash>"  # htpasswd -nBC 12 ban 输出中冒号后的内容
       allow_ips: []
       exp_hours: 168  # token 过期小时数，默认168
       acc_roles:

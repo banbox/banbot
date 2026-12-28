@@ -2,7 +2,9 @@
 package datadir
 
 import (
+	"bytes"
 	"embed"
+	"fmt"
 	"os"
 	"path"
 	"path/filepath"
@@ -29,8 +31,51 @@ var enUSData embed.FS
 // ConfigTemplate is the default config.yml written into a new data directory.
 func ConfigTemplate() []byte { return configData }
 
-// InitDataDirAt creates the developer data layout at an explicit directory.
-func InitDataDirAt(dataDir string) *errs.Error {
+// Sample is the strategy a new config.local.yml starts with.
+type Sample struct {
+	Name, Timeframe, Params string
+}
+
+// samples are tried in order: the strategy of the project template, then the built-in example.
+var samples = []Sample{
+	{Name: "ma:demo", Timeframe: "8h", Params: "{atr: 15}"},
+	{Name: "examples:ma_cross", Timeframe: "1h", Params: "{fast: 5, slow: 20}"},
+}
+
+// PickSample returns the first sample strategy registered reports, or false when the binary has none of them.
+func PickSample(registered func(name string) bool) (Sample, bool) {
+	for _, s := range samples {
+		if registered(s.Name) {
+			return s, true
+		}
+	}
+	return Sample{}, false
+}
+
+const emptyRunPolicy = "run_policy: []\n"
+
+// LoginUser is the dashboard login `bot init` writes.
+const LoginUser = "ban"
+
+func localConfig(sample *Sample, passwordHash string) []byte {
+	block := "# No sample strategy is registered in this binary: add yours (`bot list-strats` lists them).\n" + emptyRunPolicy
+	if sample != nil {
+		block = fmt.Sprintf("run_policy:\n  - name: %s\n    run_timeframes: [%s]\n    # pairs: [BTC]\n    params: %s\n",
+			sample.Name, sample.Timeframe, sample.Params)
+	}
+	if passwordHash != "" {
+		block += fmt.Sprintf("# Dashboard login. `bot init` showed the password once; only its bcrypt hash is kept here.\n"+
+			"api_server:\n  users:\n    - user: %s\n      pwd_hash: '%s'\n      allow_ips: []\n      acc_roles: {default: admin, user1: admin}\n",
+			LoginUser, passwordHash)
+	}
+	return bytes.Replace(configLocalData, []byte(emptyRunPolicy), []byte(block), 1)
+}
+
+// InitDataDirAt creates the developer data layout at an explicit directory with no sample strategy and no login.
+func InitDataDirAt(dataDir string) *errs.Error { return InitDataDirWith(dataDir, nil, "") }
+
+// InitDataDirWith is InitDataDirAt writing sample and the login of passwordHash (bcrypt) into a new config.local.yml.
+func InitDataDirWith(dataDir string, sample *Sample, passwordHash string) *errs.Error {
 	if dataDir == "" {
 		return errs.NewMsg(errs.CodeParamRequired, "-datadir or env `BanDataDir` is required")
 	}
@@ -47,7 +92,7 @@ func InitDataDirAt(dataDir string) *errs.Error {
 			return err
 		}
 		log.Info("init done", zap.String("p", configPath))
-		err = fsx.WriteFile(configLocalPath, configLocalData)
+		err = fsx.WriteFile(configLocalPath, localConfig(sample, passwordHash))
 		log.Info("init done", zap.String("p", configLocalPath))
 		if err != nil {
 			return err

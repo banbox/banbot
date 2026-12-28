@@ -111,6 +111,8 @@ type LiveEnv struct {
 	closers      []func() error
 	clients      []*hub.HubClient
 	state        map[string]any
+	// historyAccounts are the accounts whose robots keep a history in the order database.
+	historyAccounts []string
 }
 
 // SetState stores the engine's private per-run state.

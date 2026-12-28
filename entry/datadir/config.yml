@@ -1,5 +1,5 @@
 name: ban
-env: prod
+env: dry_run  # paper trading; set prod or test for real or testnet accounts
 leverage: 2
 limit_vol_secs: 5
 markets:
@@ -141,8 +141,6 @@ api_server:
   # pow_captcha: {enable: false, max_number: 300000, ttl_seconds: 120, challenge_per_minute: 30}  # built-in proof-of-work login captcha, no registration; mutually exclusive with turnstile
   # turnstile: {enable: false, site_key: '', secret_env: BANBOT_TURNSTILE_SECRET}
   # login_guard: {max_failures: 5, window_seconds: 900, lock_seconds: 30, max_lock_seconds: 3600, global_per_minute: 120}
-  users:
-    - user: ban
-      pwd: '123'
-      allow_ips: []
-      acc_roles: {user1: admin}
+  # Login users. `bot init` writes one with a random password into config.local.yml; a list there replaces this one.
+  # Each needs pwd_hash (bcrypt: `htpasswd -nBC 12 <user>`) or pwd (plaintext, 12 or more characters).
+  users: []

@@ -412,18 +412,11 @@ func (h *Portfolio) taskPairsCore(ctx context.Context, acc string, data taskPair
 		data.Stop = math.MaxInt64
 	}
 	query := ormo.GetTaskPairsParams{TaskID: taskId, EnterAt: data.Start, EnterAt_2: data.Stop}
-	if account := h.HistoryAccount(acc); account != "" {
-		pairs, unattributed, err := sess.AccountTaskPairs(ctx, query, account)
-		if err != nil {
-			return nil, err
-		}
-		return &taskPairsOut{SchemaVersion: common.SchemaTaskPairs, Pairs: pairs, HistoryShared: unattributed}, nil
-	}
-	pairs, pairsErr := sess.GetTaskPairs(ctx, query)
+	pairs, unattributed, pairsErr := sess.AccountTaskPairs(ctx, query, h.HistoryAccount(acc))
 	if pairsErr != nil {
 		return nil, pairsErr
 	}
-	return &taskPairsOut{SchemaVersion: common.SchemaTaskPairs, Pairs: pairs}, nil
+	return &taskPairsOut{SchemaVersion: common.SchemaTaskPairs, Pairs: pairs, HistoryShared: unattributed}, nil
 }
 
 type GroupItem struct {

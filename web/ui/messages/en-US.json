@@ -3912,7 +3912,7 @@
 	"ux23_take_profit_trigger": "Take-profit trigger",
 	"ux23_trailing_stop": "Trailing callback",
 	"ux23_not_set": "Not set",
-	"ux23_shared_history": "Dry-run accounts of one bot can share order and equity history, so rows here may include another account's.",
+	"ux23_shared_history": "Some of this history was recorded while the dry-run accounts of this bot shared one, so it may include another account's.",
 	"ux23_exit_cancel": "Cancelled",
 	"ux23_exit_stop_loss": "Stop-loss",
 	"ux23_exit_take_profit": "Take-profit",

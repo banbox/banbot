@@ -39,7 +39,7 @@ When one robot runs several accounts (live; in paper mode a policy must name `ru
 - With more than one tradable account the approval journal lives per account (`<data dir>/approvals/<account>`); every account has its own approval service, rules load per `rules[].account`, and approving one account's request never releases another account's; MCP approvals on a real account need `allow_real_account` and hard-limit rules for each account separately.
 - The reverse node link (`gateway_link`) announces every account over one connection, so the node token and `grants` must cover them; `gateway_read` picks the account's reader by `X-Account`.
 
-In a `dry_run` bot the accounts share one order history. History reads of an account return only the closed orders its `archive_key` names (orders, order detail and lifecycle, trade summary, today, statistics, traded symbols, group statistics, performance). What cannot be attributed is marked `history_shared_across_accounts: true`: rows without an account in the key, and the equity curve and per-strategy equity, whose snapshots are stored for all accounts together. The Dashboard shows a "shared history" note there. Real accounts keep separate histories.
+Every account has its own order history, statistics and equity curve, in `dry_run` as in `prod` and `test`. A `dry_run` bot upgraded from a version in which its accounts shared one history still marks what cannot be attributed with `history_shared_across_accounts: true` (rows without an account in the key, and the equity curve and per-strategy equity recorded in the shared history), and the Dashboard shows a "shared history" note there. See [behaviour on upgrade](./live_trading.md#upgrade-history-scores).
 
 ## Login
 

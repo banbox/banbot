@@ -139,7 +139,7 @@ accounts:
       - name: wx_bot
         to_user: ChannelUserID
     api_server:  # ${m.cfg_acc_api_server()}
-      pwd: abc
+      pwd_hash: "<bcrypt hash>"
       role: admin
 venues:
   binance:  # ${m.cfg_exg_options()}
@@ -180,7 +180,7 @@ api_server:  # ${m.cfg_api_server()}
   jwt_secret_key: fn234njkcu89234nbf
   users:
     - user: ban
-      pwd: 123
+      pwd_hash: "<bcrypt hash>"
       allow_ips: []
       acc_roles: {user1: admin}
 `;

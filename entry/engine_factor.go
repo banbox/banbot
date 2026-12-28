@@ -149,6 +149,7 @@ func (factorEngine) BindLive(ctx context.Context, env *LiveEnv, account string) 
 		return err
 	}
 	st.bindings[account] = binding
+	env.noteOrderHistory(account, binding)
 	return nil
 }
 
@@ -173,6 +174,7 @@ func (st *factorLiveState) registerHub(ctx context.Context, env *LiveEnv, accoun
 		return err
 	}
 	st.bindings[account], st.clients[account] = binding, client
+	env.noteOrderHistory(account, binding)
 	return nil
 }
 

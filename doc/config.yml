@@ -415,8 +415,8 @@ api_server:  # 供外部通过api控制机器人
     #   write_actions: [close_order]  # 接受经网关提交申请的写工具；为空则不接受写申请
   users:
     - user: ban
-      pwd: "123" # 兼容明文。设置 pwd_hash 后删除 pwd。
-      # pwd_hash: "<bcrypt hash>" # 用 htpasswd -nB -C 12 banbot 交互生成，填冒号后的哈希，登录仍输入原密码
+      pwd_hash: "<bcrypt hash>" # 用 htpasswd -nBC 12 ban 交互生成，填冒号后的哈希，登录仍输入原密码
+      # pwd: "<12 个字符以上>" # 明文写法；设置了 pwd_hash 时忽略
       exp_hours: 168 # 登录 token 有效小时数
       allow_ips: []
       acc_roles: {user1: admin} # 写接口始终按账户角色校验：admin 可执行全部写动作，trade 可平仓、延迟入场、重算盈亏，operate 可刷新钱包及发起交易记录下载。

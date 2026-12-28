@@ -194,6 +194,9 @@ run_policy:  # The strategy to run, multiple strategies can run simultaneously o
     strat_perf:  # Same as root-level strat_perf configuration
       enable: false
 strat_perf:
+  # Scores are kept per bot name, environment and account in <data dir>/strat_perfs/, so a paper run never
+  # writes the scores of a real one. A strat_perfs.yml of an earlier version in the data directory is still read
+  # for jobs without a score of their own; live runs no longer change it.
   enable: false  # Whether to enable strategy symbol performance tracking, automatically reduces order size for symbols with significant losses
   min_od_num: 5  # Minimum of 5 orders, default is 5; performance will not be calculated if fewer than 5
   max_od_num: 30  # Maximum number of orders in a job, minimum is 8, default is 30
@@ -270,7 +273,7 @@ accounts:
       - name: wx_bot
         to_user: ChannelUserID
     api_server:  # password & role for dashboard ui
-      pwd: abc
+      pwd_hash: "<bcrypt hash>"
       role: admin  # admin/guest
 database:  # Database configuration, supports QuestDB and TimescaleDB
   max_pool_size: 50
@@ -354,7 +357,7 @@ api_server:  # For external control of the bot or access to dashboard via API
   CORS_origins: []  # When accessed through banweb, add banweb's origin here
   users:
     - user: ban
-      pwd: "123"
+      pwd_hash: "<bcrypt hash>"  # from htpasswd -nBC 12 ban (the text after the colon)
       allow_ips: []
       exp_hours: 168  # Token expiry in hours, default 168
       acc_roles:
