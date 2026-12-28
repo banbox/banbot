@@ -65,6 +65,7 @@ name: my-bot                       # paper 必填；每个机器人各不相同
 env: dry_run
 markets:
   crypto: {venue: binance, type: linear}
+base_currency: USDT
 pairs: ['BTC/USDT:USDT', 'ETH/USDT:USDT']
 wallet_amounts: {USDT: 10000}
 stake_amount: 500

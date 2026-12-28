@@ -42,7 +42,7 @@ webhook:
 | 字段 | 含义 |
 | --- | --- |
 | `disable` | 禁用该渠道 |
-| `msg_types` | 允许的消息类型，留空允许全部；包括 `status`、`exception`、`startup`、`entry`、`exit`、`market`、`script_notify`、`approval_notify` |
+| `msg_types` | 允许的消息类型，留空允许全部；包括 `status`、`exception`、`startup`、`entry`、`exit`、`market`、`script_notify`、`approval_notify`。每个新的实盘审批请求及其结果都会发送 `approval_notify`，模拟与真实账户相同（见[模拟交易审批](../advanced/mcp.md#模拟交易审批)） |
 | `accounts` | 允许的账户名，留空允许全部 |
 | `keywords` | 消息关键词筛选 |
 | `min_intv_secs` | 最小发送间隔，秒 |

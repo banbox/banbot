@@ -321,6 +321,64 @@ llm_models:
 
 助手默认在浏览器内显示订单、余额、持仓等交易数据，读取到的策略源码同样默认只在浏览器。聊天消息仍发送给模型。需要让模型读取时，在助手选用的模型下显式设置 `agent_share_trading_data: true`（交易数据）或 `agent_share_strategy_source: true`（策略源码）并重启服务，两者互不影响。保存的会话只含模型收到过的内容，被挡下的结果在刷新后不可查看。抽屉显示当前设置。开发助手的下载任务引用可打开品种、时间窗和状态详情。
 
+## 让 AI 客户端配合模拟交易 {#paper-ai}
+
+一份完整的模拟交易配置：AI 客户端可以查看运行情况，经你批准后暂停开仓或平仓。使用公开行情，不需要交易所密钥或模型密钥。
+
+```yaml title="paper_ai.yml"
+name: my-bot                       # 每个机器人取不同的值
+env: dry_run                       # 模拟账户，不下真实订单
+markets:
+  crypto: {venue: binance, type: linear}
+base_currency: USDT
+pairs: ['BTC/USDT:USDT', 'ETH/USDT:USDT']
+wallet_amounts: {USDT: 10000}
+stake_amount: 100
+leverage: 2
+run_policy:
+  - {name: 'examples:ma_cross', engine: time_series, run_timeframes: [1m]}
+accounts:
+  user1: {}
+database:
+  db_type: timescale
+  url: ${BOT_DATABASE_URL}
+  auto_create: true
+api_server:
+  enable: true
+  bind_ip: 127.0.0.1
+  port: 8001
+  jwt_secret_key: ${BOT_JWT_SECRET}
+  users:
+    - {user: user1, pwd: '${BOT_PASSWORD}', acc_roles: {user1: admin}, mcp_level: operate}
+  mcp:
+    enable: true
+    level: operate
+    gateway_link:
+      dashboard_url: http://127.0.0.1:8001   # 使审批链接为完整地址
+    approvals:
+      enable: true
+      node: my-bot
+      rules:
+        - principal: "agent:*"     # 所有配对密钥
+          account: user1
+          actions: [pause_entries, close_order]
+          pairs: ['BTC/USDT:USDT', 'ETH/USDT:USDT']
+          strategies: ['examples:ma_cross']
+          max_order: {USDT: 200}
+          max_cumulative: {USDT: 400}
+          max_calls: 10
+          max_in_flight: 1
+          daily_max_calls: 20
+```
+
+```sh
+export BOT_DATABASE_URL='postgresql://user:password@127.0.0.1:5432/banbot?sslmode=disable'
+export BOT_JWT_SECRET="$(openssl rand -base64 48)" BOT_PASSWORD='自行设定'
+./bot trade --datadir "$PWD/data" --no-default --config paper_ai.yml
+```
+
+然后在 `http://127.0.0.1:8001` 用 `user1` 登录（界面需先用同一 `--datadir` 执行一次 `bot tool install-ui`），打开「连接 AI」，选择 `operate`，把生成的提示词交给 AI 客户端。它的平仓、暂停请求出现在「审批」页，由你输入密码决定。
+
 ## 模拟交易审批
 
 实盘 MCP 写工具和仪表盘助手可在使用运行时依赖且 `env: dry_run` 的机器人上发起审批。真实账户还需设置 `api_server.mcp.allow_real_account: true`、运行时恰有一个可交易账户，且每条规则带齐 `max_order`、`max_cumulative`、`daily_max_notional`、`daily_max_calls`、`max_calls`、`max_in_flight`、`pairs`、`strategies` 和不超过 30 天后的 `valid_until`；否则审批保持关闭，启动日志说明原因。开放申请时，将 `api_server.mcp.enable`和 `api_server.mcp.approvals.enable` 都设为 `true`，并为 `api_server.mcp.approvals.node` 设置稳定标识，长度为 1–64，只能使用 ASCII 字母、数字、下划线或连字符。
@@ -342,7 +400,7 @@ api_server:
         - principal: "agent:*"
           account: acc
           actions: [pause_entries, close_order]
-          pairs: [BTC/USDT]
+          pairs: ['BTC/USDT:USDT']
           strategies: [my_strategy]
           max_order: {USDT: 100}
           max_cumulative: {USDT: 300}

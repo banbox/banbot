@@ -65,6 +65,7 @@ name: my-bot                       # required by paper; different for every bot
 env: dry_run
 markets:
   crypto: {venue: binance, type: linear}
+base_currency: USDT
 pairs: ['BTC/USDT:USDT', 'ETH/USDT:USDT']
 wallet_amounts: {USDT: 10000}
 stake_amount: 500

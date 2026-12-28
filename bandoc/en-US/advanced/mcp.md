@@ -321,6 +321,64 @@ Under each answer a line lists the tools queried for it, or says that no data wa
 
 Orders, balances, positions and related tool results stay in the browser by default, and so does strategy source read by the assistant. Chat messages are sent to the model. To share them, explicitly set `agent_share_trading_data: true` (trading results) or `agent_share_strategy_source: true` (strategy source) on the selected model and restart the server; each is independent. Saved conversations contain only what the model received, so a withheld result is not available after a reload. The assistant shows the active settings. Developer assistant download references open the task status, symbols and requested time window.
 
+## Paper trading with an AI client {#paper-ai}
+
+A complete configuration for a dry run that an AI client can watch and, with your approval, pause or close positions on. It uses public market data and needs no exchange key or model key.
+
+```yaml title="paper_ai.yml"
+name: my-bot                       # different for every bot
+env: dry_run                       # paper account: no real orders
+markets:
+  crypto: {venue: binance, type: linear}
+base_currency: USDT
+pairs: ['BTC/USDT:USDT', 'ETH/USDT:USDT']
+wallet_amounts: {USDT: 10000}
+stake_amount: 100
+leverage: 2
+run_policy:
+  - {name: 'examples:ma_cross', engine: time_series, run_timeframes: [1m]}
+accounts:
+  user1: {}
+database:
+  db_type: timescale
+  url: ${BOT_DATABASE_URL}
+  auto_create: true
+api_server:
+  enable: true
+  bind_ip: 127.0.0.1
+  port: 8001
+  jwt_secret_key: ${BOT_JWT_SECRET}
+  users:
+    - {user: user1, pwd: '${BOT_PASSWORD}', acc_roles: {user1: admin}, mcp_level: operate}
+  mcp:
+    enable: true
+    level: operate
+    gateway_link:
+      dashboard_url: http://127.0.0.1:8001   # makes approval links absolute
+    approvals:
+      enable: true
+      node: my-bot
+      rules:
+        - principal: "agent:*"     # every paired key
+          account: user1
+          actions: [pause_entries, close_order]
+          pairs: ['BTC/USDT:USDT', 'ETH/USDT:USDT']
+          strategies: ['examples:ma_cross']
+          max_order: {USDT: 200}
+          max_cumulative: {USDT: 400}
+          max_calls: 10
+          max_in_flight: 1
+          daily_max_calls: 20
+```
+
+```sh
+export BOT_DATABASE_URL='postgresql://user:password@127.0.0.1:5432/banbot?sslmode=disable'
+export BOT_JWT_SECRET="$(openssl rand -base64 48)" BOT_PASSWORD='choose-one'
+./bot trade --datadir "$PWD/data" --no-default --config paper_ai.yml
+```
+
+Then sign in at `http://127.0.0.1:8001` as `user1` (the UI needs `bot tool install-ui` once, with the same `--datadir`), open **Connect AI**, pick `operate`, and give the generated prompt to your AI client. Its close and pause requests appear under **Approvals**, where you decide them with your password.
+
 ## Dry-run approvals
 
 Live MCP write tools and the dashboard assistant can request approval on a runtime-backed bot with `env: dry_run`. A real account also needs `api_server.mcp.allow_real_account: true`, a runtime with exactly one tradable account, and on every rule `max_order`, `max_cumulative`, `daily_max_notional`, `daily_max_calls`, `max_calls`, `max_in_flight`, `pairs`, `strategies` and a `valid_until` at most 30 days ahead; otherwise approvals stay off and the start-up log says why. To allow requests, set `api_server.mcp.enable` and `api_server.mcp.approvals.enable` to `true`. Set `api_server.mcp.approvals.node` to a stable identifier of 1–64 ASCII letters, digits, underscores or hyphens.
@@ -342,7 +400,7 @@ api_server:
         - principal: "agent:*"
           account: acc
           actions: [pause_entries, close_order]
-          pairs: [BTC/USDT]
+          pairs: ['BTC/USDT:USDT']
           strategies: [my_strategy]
           max_order: {USDT: 100}
           max_cumulative: {USDT: 300}
