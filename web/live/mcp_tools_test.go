@@ -19,6 +19,7 @@ import (
 	"github.com/banbox/banbot/marketstate"
 	"github.com/banbox/banbot/orm/ormo"
 	"github.com/banbox/banbot/strat"
+	"github.com/banbox/banbot/web/approval"
 	"github.com/banbox/banbot/web/base"
 	"github.com/banbox/banbot/web/live/access"
 	"github.com/banbox/banbot/web/live/common"
@@ -88,7 +89,7 @@ func liveMCPTestAppWith(t *testing.T, cfg config.LiveMCPConfig, dataDir string, 
 	h.InitApprovals(cfg)
 	if h.Approvals != nil && h.Approvals.Store != nil {
 		t.Cleanup(h.Approvals.Close)
-	} else if cfg.Enable && cfg.Approvals.Enable {
+	} else if cfg.Enable && cfg.Approvals.Enable && approval.ValidNode(cfg.Approvals.Node) {
 		t.Fatal("expected the approval store to initialize")
 	}
 	app := fiber.New(fiber.Config{ErrorHandler: base.ErrHandler})

@@ -65,6 +65,7 @@ name: my-bot                       # paper 必填；每个机器人各不相同
 env: dry_run
 markets:
   crypto: {venue: binance, type: linear}
+base_currency: USDT
 pairs: ['BTC/USDT:USDT', 'ETH/USDT:USDT']
 wallet_amounts: {USDT: 10000}
 stake_amount: 500
@@ -255,6 +256,8 @@ ai_advice:
 - **范围外**无从得知。`on_miss: error` 使回测失败，并给出录制范围和第一个缺失的时刻；`block` 跳过这些开仓，报告以 `ADVICE_REPLAY_PARTIAL` 警告标出数量。
 
 录制时以 `shadow` 模式得到的姿态在回放中同样生效，因此可以先只记录、再评估它若生效会怎样。`replay` 不能与 `relay_sim_unfinish` 同用。`backtest --separate` 会逐个策略单独回测：`policies` 覆盖到的策略回放录制，其余按没有 AI 建议运行。
+
+`replay.file` 指向的文件不存在时，回测预检与回测本身都会失败，并给出实际查找的路径（`$/` 或 `@/` 表示数据目录）。
 
 ## 回放的报告 {#replay_report}
 

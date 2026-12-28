@@ -179,3 +179,31 @@ func TestUIStaticPreflightDefersOnlyArchiveDerivedFunding(t *testing.T) {
 		t.Fatalf("invalid explicit policy accepted: %v", err)
 	}
 }
+
+func TestBacktestPreflightNeedsTheAdviceRecording(t *testing.T) {
+	dir := t.TempDir()
+	const name = "ma:advice_preflight"
+	strat.RegisterStrategy(name, func(*config.RunPolicyConfig) *strat.TradeStrat { return nil })
+	t.Cleanup(func() { engine.UnregisterStrategy(name) })
+	spec, loadErr := config.LoadSpec(&config.LoadOptions{NoDefault: true, DataDir: dir, ConfigData: "time_start: '20250101'\ntime_end: '20250701'\n" +
+		"run_policy: [{name: " + name + ", run_timeframes: [1h]}]\nai_advice: {mode: replay, replay: {file: $/advice.jsonl}}\n"}, false)
+	if loadErr != nil {
+		t.Fatal(loadErr)
+	}
+	path := filepath.Join(dir, "advice.jsonl")
+	_, inspectErr := InspectBacktestRunSpec(spec)
+	for _, err := range []error{inspectErr, ValidateBacktestRunSpec(spec)} {
+		if err == nil || !strings.Contains(err.Error(), path) || !strings.Contains(err.Error(), "ai_advice.replay.file") {
+			t.Fatalf("preflight error = %v, want the missing path %s", err, path)
+		}
+	}
+	if err := os.WriteFile(path, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := InspectBacktestRunSpec(spec); err != nil {
+		t.Fatal(err)
+	}
+	if err := ValidateBacktestRunSpec(spec); err != nil {
+		t.Fatal(err)
+	}
+}

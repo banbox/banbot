@@ -101,13 +101,13 @@ func runWebWithFactory(ag *CmdArgs, factory ServerFactory) error {
 	if !server.SetupOnly {
 		defer devapi.MountMarket(app, server.Data, server.DataDir())()
 	}
-	regPing(app)
+	regPing(app, func() string { return server.McpURL })
 	server.RegAPI(app.Group("/api/dev"))
 	if err := server.serveStatic(app); err != nil {
-		if !server.SetupOnly {
-			return err
-		}
-		server.Logger().Warn("setup API is available without Web UI assets", zap.Error(err))
+		// the API and the MCP endpoint do not need the UI, so start without it
+		server.Logger().Warn("Web UI assets are not installed; serving the API and MCP without the UI: run `bot tool install-ui`",
+			zap.Error(err))
+		ui.ServeMissing(app)
 	}
 	if ag.MCP && !server.SetupOnly {
 		stopMCP, err := server.listenMCP(ag)
@@ -138,8 +138,15 @@ var openBrowser = cliui.OpenBrowser
 
 // regPing answers the address a bot also answers, so the overview page can tell the two apart without a
 // failed request. The status differs from a bot's "pong", which the deployment health check requires.
-func regPing(app *fiber.App) {
-	app.Get("/api/ping", func(c *fiber.Ctx) error { return c.JSON(fiber.Map{"status": "dev"}) })
+// `mcp connect` reads "mcp" to name the right port when it is pointed at the Web UI.
+func regPing(app *fiber.App, mcpURL func() string) {
+	app.Get("/api/ping", func(c *fiber.Ctx) error {
+		out := fiber.Map{"status": "dev"}
+		if url := mcpURL(); url != "" {
+			out["mcp"] = url
+		}
+		return c.JSON(out)
+	})
 }
 
 func (server *DevServer) serveStatic(app *fiber.App) error {

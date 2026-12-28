@@ -68,6 +68,8 @@ banbot web --datadir /path/to/data
 
 Set the client transport to Streamable HTTP and the endpoint to `http://127.0.0.1:8001/api/mcp`. When Web starts with `--password`, configure HTTP Basic Auth on every request using the username `banbot` and the same password.
 
+A request that sends a credential must pass the check. A wrong or revoked key, a wrong password, or an `Authorization` header with an unset variable such as `Bearer ${BANBOT_MCP_TOKEN}` gets `401`; it is never treated as an anonymous local client. Without `--password`, remove the header (or set the variable) to connect. The same applies to the Web UI port: without a password it refuses every request that carries `Authorization`, so a reverse proxy that adds its own Basic Auth in front of it must strip the header (nginx: `proxy_set_header Authorization "";`).
+
 ```json
 {
   "mcpServers": {
@@ -84,7 +86,7 @@ Set the client transport to Streamable HTTP and the endpoint to `http://127.0.0.
 A non-technical user opens the **Connect AI** page of the research Web UI or the live dashboard, picks an access level and a client, and pastes the generated one-sentence prompt into Claude Code, Codex, Cursor, Claude Desktop, VS Code, Gemini CLI, Windsurf or any other MCP-capable Agent. The Agent then runs the commands below to write its configuration. The prompt contains only a pairing code that is valid for 15 minutes and works once, never a long-lived token.
 
 - Fixed entry names keep several servers apart in one Agent: `banbot-research`, `banbot-live-<name>` for one live robot, `banbot-fleet` for the gateway.
-- A pairing code must be created by a signed-in person: the research Web UI (`banbot web`, MCP is on by default), or on the live side a dashboard user with the `admin` role on the account who re-enters the password. The level cannot exceed the creator's (live: the lower of `api_server.mcp.level` and the user's `mcp_level`). Research tokens top out at `operate`; what a research client without a token can do is described under [Research workflow](#research-workflow). A token is only a channel: live `trade` is still subject to approvals and real-account restrictions.
+- A pairing code must be created by a signed-in person: the research Web UI (`banbot web`, MCP is on by default), or on the live side a dashboard user with the `admin` role on the account who re-enters the password. The level cannot exceed the creator's (live: the lower of `api_server.mcp.level` and the user's `mcp_level`, both `read` when unset; a refusal names the one in the way). Research tokens top out at `operate`; what a research client without a token can do is described under [Research workflow](#research-workflow). A token is only a channel: live `trade` is still subject to approvals and real-account restrictions.
 - A key from a connect code reads with the access of the administrator who created it, but its requests are its own: the applicant is `agent:<key id>`, a principal with no account roles. It can only ask. An approval rule must name `agent:*` (every paired key) or `agent:<key id>` (see [Dry-run approvals](#dry-run-approvals)); any administrator of the account, the key's creator included, then approves each request by entering their dashboard password. The key itself can approve nothing and cannot change rules, keys or passwords. Keys issued earlier behave the same way; pairing again is not needed. Revoking a key, its expiry, or its creator losing the `admin` role also stops its pending requests from being approved and turns off the key's write tools. Script proposals need a rule too; what a key can do directly is listed under [What an AI client key can do](#key-limits).
 - Default lifetimes: `read` 7 days, `operate` 24 hours, `trade` 8 hours; `operate`/`trade` are capped at 24 hours. Only SHA-256 digests are stored in `mcp/tokens.json` under the data directory (0600). The UI lists tokens redacted and revokes them immediately. Live tokens also honor the user's `allow_ips`.
 
@@ -96,6 +98,8 @@ bot mcp connect <code> --client auto --from <server URL> --apply    # redeem, wr
 bot mcp doctor --name banbot-research [--client codex]               # handshake, server name, tools and level, token expiry; with --client it also confirms that AI client's config lists the connection
 bot mcp skills install --client claude-code                          # install skills (codex too; other clients need --dir)
 ```
+
+`--from` is the address that serves MCP: the MCP port of `bot web` (default `http://127.0.0.1:8001`, not the Web UI port 8000) or the dashboard address of a live bot. Pointed at another address, `connect` says what it found there and which to use; the code stays unused.
 
 `--client` is `claude-code`, `codex`, `cursor`, `claude-desktop`, `vscode`, `gemini`, `windsurf`, `generic` (prints a snippet; with `--apply` it needs `--token-env VAR`, otherwise it refuses and leaves the code unused) or `auto` (detect installed clients). By default the token is written in plain text to the client's user-level config (mode 0600) and to `~/.banbot/mcp/<name>.token`; With `--token-env VAR` the client config holds only an environment-variable reference (`connect` still saves the token file). Project-level configs may be committed, so a project-level write of a plain token is refused without `--force`. This includes VS Code, whose default location is the project's `.vscode/mcp.json`: pass `--token-env VAR` (the file then holds only `${env:VAR}`; set the variable in the environment VS Code starts from), or `--force` and keep that file out of git. With `--client auto`, only VS Code is skipped and the other clients are configured. `--skills` installs for `claude-code` and `codex` only. Plain http to a non-local host needs `--allow-insecure-http`; prefer https.
 
@@ -142,7 +146,7 @@ All keys are under `api_server.mcp` in the robot configuration.
 | `gateway_link.url`, `node_id` | none | Gateway origin (`wss://`; `ws://` only for loopback) and the node ID bound to the node token |
 | `gateway_link.label` | empty | Display name in `list_nodes` |
 | `gateway_link.token_env` / `token_file` | none | Node token; one of the two is required |
-| `gateway_link.dashboard_url` | empty | Public dashboard origin used in approval links |
+| `gateway_link.dashboard_url` | empty | Public dashboard origin used in approval links and notifications; read even when the link is off |
 | `gateway_link.grants` | empty | Optional subject → accounts allowlist; empty accepts any subject the gateway authorizes |
 | `gateway_link.write_actions` | empty | Write tools accepted as approval requests from the gateway; empty rejects them |
 
@@ -319,6 +323,64 @@ Under each answer a line lists the tools queried for it, or says that no data wa
 
 Orders, balances, positions and related tool results stay in the browser by default, and so does strategy source read by the assistant. Chat messages are sent to the model. To share them, explicitly set `agent_share_trading_data: true` (trading results) or `agent_share_strategy_source: true` (strategy source) on the selected model and restart the server; each is independent. Saved conversations contain only what the model received, so a withheld result is not available after a reload. The assistant shows the active settings. Developer assistant download references open the task status, symbols and requested time window.
 
+## Paper trading with an AI client {#paper-ai}
+
+A complete configuration for a dry run that an AI client can watch and, with your approval, pause or close positions on. It uses public market data and needs no exchange key or model key.
+
+```yaml title="paper_ai.yml"
+name: my-bot                       # different for every bot
+env: dry_run                       # paper account: no real orders
+markets:
+  crypto: {venue: binance, type: linear}
+base_currency: USDT
+pairs: ['BTC/USDT:USDT', 'ETH/USDT:USDT']
+wallet_amounts: {USDT: 10000}
+stake_amount: 100
+leverage: 2
+run_policy:
+  - {name: 'examples:ma_cross', engine: time_series, run_timeframes: [1m]}
+accounts:
+  user1: {}
+database:
+  db_type: timescale
+  url: ${BOT_DATABASE_URL}
+  auto_create: true
+api_server:
+  enable: true
+  bind_ip: 127.0.0.1
+  port: 8001
+  jwt_secret_key: ${BOT_JWT_SECRET}
+  users:
+    - {user: user1, pwd: '${BOT_PASSWORD}', acc_roles: {user1: admin}, mcp_level: operate}
+  mcp:
+    enable: true
+    level: operate
+    gateway_link:
+      dashboard_url: http://127.0.0.1:8001   # makes approval links absolute
+    approvals:
+      enable: true
+      node: my-bot
+      rules:
+        - principal: "agent:*"     # every paired key
+          account: user1
+          actions: [pause_entries, close_order]
+          pairs: ['BTC/USDT:USDT', 'ETH/USDT:USDT']
+          strategies: ['examples:ma_cross']
+          max_order: {USDT: 200}
+          max_cumulative: {USDT: 400}
+          max_calls: 10
+          max_in_flight: 1
+          daily_max_calls: 20
+```
+
+```sh
+export BOT_DATABASE_URL='postgresql://user:password@127.0.0.1:5432/banbot?sslmode=disable'
+export BOT_JWT_SECRET="$(openssl rand -base64 48)" BOT_PASSWORD='choose-one'
+./bot trade --datadir "$PWD/data" --no-default --config paper_ai.yml
+```
+
+Then sign in at `http://127.0.0.1:8001` as `user1` (the UI needs `bot tool install-ui` once, with the same `--datadir`), open **Connect AI**, pick `operate`, and give the generated prompt to your AI client. Its close and pause requests appear under **Approvals**, where you decide them with your password.
+
 ## Dry-run approvals
 
 Live MCP write tools and the dashboard assistant can request approval on a runtime-backed bot with `env: dry_run`. A real account also needs `api_server.mcp.allow_real_account: true`, a runtime with exactly one tradable account, and on every rule `max_order`, `max_cumulative`, `daily_max_notional`, `daily_max_calls`, `max_calls`, `max_in_flight`, `pairs`, `strategies` and a `valid_until` at most 30 days ahead; otherwise approvals stay off and the start-up log says why. To allow requests, set `api_server.mcp.enable` and `api_server.mcp.approvals.enable` to `true`. Set `api_server.mcp.approvals.node` to a stable identifier of 1–64 ASCII letters, digits, underscores or hyphens.
@@ -340,13 +402,15 @@ api_server:
         - principal: "agent:*"
           account: acc
           actions: [pause_entries, close_order]
-          pairs: [BTC/USDT]
+          pairs: ['BTC/USDT:USDT']
           strategies: [my_strategy]
           max_order: {USDT: 100}
           max_cumulative: {USDT: 300}
           max_calls: 10
           max_in_flight: 1
 ```
+
+A refused request says why: the configuration key that stops it and the offending value of that request (key id, pair, strategy, or a limit with what is already used), naming only the rule that applies to the requester. Pairs match the bot's symbols exactly: a linear contract is `BTC/USDT:USDT`, not `BTC/USDT`.
 
 The server's `api_server.mcp.level`, and for a key also its level and its creator's `mcp_level`, must allow the requested actions. Review requests with a dashboard login that has the `admin` role for the account. `refresh_wallet` and `start_trade_download` run without approval and need the `operate` or `admin` account role for a JWT login; for paired keys see the next section.
 
@@ -361,7 +425,7 @@ The server's `api_server.mcp.level`, and for a key also its level and its creato
 
 Allow exact symbol and strategy names through `pairs` and `strategies`. For actions involving notional, set positive `max_order` and `max_cumulative` limits by currency. Closes use the symbol's quote currency. Manual entries use `legal`. `max_order` caps each target and `max_cumulative` caps the total preview notional reserved for dispatch over the last hour. `max_calls` (1–600) caps both requests and dispatches, counted separately over the last hour. `max_in_flight` (1–8) caps dispatches awaiting a recorded result. Each applicant may have up to 10 unexpired pending requests per node and account.
 
-1. Request a write using a paired AI client or the dashboard assistant, or call the live `POST /api/mcp` with `X-Authorization: Bearer <JWT>` and `X-Account`. Use an `idempotency_key` of up to 128 bytes with no whitespace or control characters. The response includes `approval_id`, an `approval_url` under `/dash/approvals`, a preview and a two-minute expiry. Identical requests with the same key return the existing approval. `confirm: true` is rejected.
+1. Request a write using a paired AI client or the dashboard assistant, or call the live `POST /api/mcp` with `X-Authorization: Bearer <JWT>` and `X-Account`. Use an `idempotency_key` of up to 128 bytes with no whitespace or control characters. The response includes `approval_id`, `approval_url`, a preview and a two-minute expiry. The link is absolute when `api_server.mcp.gateway_link.dashboard_url` names the address people open the dashboard at (it is read even with the link disabled); otherwise it is the path, with `approval_url_note` saying so. New requests and their outcomes are sent as `approval_notify` messages on dry-run and real accounts alike (dry-run text starts with `[dry run]`); a notification channel delivers them only if its `msg_types` is empty or lists `approval_notify`. Identical requests with the same key return the existing approval. `confirm: true` is rejected.
 2. Open **Approvals** in the dashboard, or follow **Review approval** from the assistant, as an administrator of the same account who is not the applicant. For a key's request the page names the key and who created it, and the creator may decide it. Review the account, action, parameters, targets and notional, then re-enter your own dashboard password to approve or reject. A changed target set or increased exposure can make a preview stale. The assistant shows the preview in the browser and sends only the approval reference and confirmation flag to the model as the write tool result.
 3. Refresh the approval detail or use the applicant's `get_operation` tool with the approval ID. The bot checks interrupted dispatches at startup and periodically. After two minutes, an interrupted dispatch with insufficient evidence releases its concurrency slot and shows **Needs review**. The original approval remains on disk and reconciliation sends no orders.
 4. For **Needs review**, compare the approval detail with the bot's orders. An administrator for the same account who is not the applicant can select **Manually mark as verified** and re-enter their dashboard password. The approval records who verified it and when. Order fills remain visible in the orders view.
@@ -407,7 +471,9 @@ User and account names may not start with `agent:`, and a rule principal that lo
 
 ## Agent settings
 
-Open **Agent settings** from the developer navigation, dashboard sidebar or assistant panel. The page shows the selected account, visible tools, permission levels, configured models with the reason any of them is unavailable, and both data sharing switches. **Test connection** sends a fixed message to the configured model and reports a failure category. External MCP clients manage their own use of tool results.
+Open **Agent settings** from the developer navigation, dashboard sidebar or assistant panel. The page shows the selected account, visible tools, permission levels, configured models with the reason any of them is unavailable, and both data sharing switches. **Test connection** sends a fixed message to the configured model and reports a failure category.
+
+When a chat fails, the assistant says which kind of failure it was: credentials refused, model or endpoint not found, provider unreachable, rate limit, timeout or an unusable answer. The server log has one `assistant request failed` line with the model entry and HTTP status, never the key. A model whose `api_key` is missing, including an unset environment variable, is shown as unavailable and the assistant is not ready. Only an endpoint on this machine or a private network (such as a local Ollama) may go without a key. External MCP clients manage their own use of tool results.
 
 Select the client (Claude Code, Claude Desktop for stdio, Codex, Cursor, VS Code, Gemini CLI, Windsurf or a generic one) and copy the configuration into the indicated file. Merge the entry into any existing client configuration. Developer Web offers stdio and Streamable HTTP (on by default; disable with `--mcp=false`). For protected developer HTTP, supply `BANBOT_MCP_AUTHORIZATION` in the client environment as `Basic ` followed by the Base64 encoding of `banbot:<Web password>`. For live MCP, enable `api_server.mcp` on the bot and restart. Supply `BANBOT_MCP_AUTHORIZATION` as `Bearer ` followed by a valid JWT and set `BANBOT_MCP_ACCOUNT` to the selected account.
 

@@ -52,7 +52,26 @@ func assetState(uiDistDir string) (reDown int, errMsg string) {
 
 // missingAssetsError builds the typed error of an absent UI distribution that nothing may download.
 func missingAssetsError(uiDistDir string) error {
-	return errs.NewMsg(core.ErrIOReadFail, "Web UI assets are not installed in %s and this command never downloads them: run `bot tool install-ui` once (needs network), or start `bot web`", uiDistDir)
+	return errs.NewMsg(core.ErrIOReadFail, "Web UI assets are not installed in %s and this command never downloads them: run `bot tool install-ui` once (needs network)", uiDistDir)
+}
+
+const missingPage = `<!doctype html><meta charset="utf-8"><title>Banbot: UI assets not installed</title>
+<h1>UI assets not installed</h1>
+<p>Run <code>bot tool install-ui</code> (needs network; pass the same <code>--datadir</code>), then restart this server.
+The API and the MCP endpoint are running.</p>
+<p lang="zh-CN">界面资源未安装。请执行 <code>bot tool install-ui</code>（需要网络，<code>--datadir</code> 与本服务一致）后重启。API 与 MCP 端点正常运行。</p>
+`
+
+// ServeMissing answers UI page requests with how to install the assets. /api paths pass through.
+func ServeMissing(app *fiber.App) {
+	app.Use(func(c *fiber.Ctx) error {
+		method := c.Method()
+		if p := c.Path(); p == "/api" || strings.HasPrefix(p, "/api/") || method != fiber.MethodGet && method != fiber.MethodHead {
+			return c.Next()
+		}
+		c.Set(fiber.HeaderContentType, fiber.MIMETextHTMLCharsetUTF8)
+		return c.Status(fiber.StatusServiceUnavailable).SendString(missingPage)
+	})
 }
 
 // ServeStaticAt serves UI assets from a runtime-owned data directory. Each caller passes the data directory of

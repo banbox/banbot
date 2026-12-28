@@ -34,6 +34,8 @@ type Principal struct {
 	// KeyID is the paired API key behind an MCP caller; empty for a person or another service. User is then
 	// the key's own principal, which holds no roles.
 	KeyID string
+	// External marks an MCP client outside the dashboard: it cannot follow a relative link.
+	External bool
 }
 
 // Can reports whether the principal may use level on account. An empty account

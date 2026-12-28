@@ -60,7 +60,7 @@ bot backtest --datadir /path/to/data --config experiment.yml
 bot backtest --datadir /path/to/data --no-default --config experiment.yml
 ```
 
-常见参数为 `--logfile`、`--level`、`--max-pool-size`；诊断参数包括 `--cpu-profile`、`--mem-profile`、`--net-off`。支持的命令还提供 `--dlock`。`--net-off` 不等于数据覆盖校验，也不补齐缺失历史数据。它保证不下载、不安装任何软件（QuestDB、Web UI 资源）：缺少存储后端时以 `storage_backend_missing` 报错，不发出请求。任何命令（不论有无 `--net-off`）都不会隐式安装软件，安装只经显式命令 `bot tool install-questdb` 与 `bot tool install-ui`（均接受 `--net-off`，此时在请求前拒绝）。`trade` 缺少 Web UI 资源时只提供 API，不下载；`bot web` 联网时会自行取得 UI 资源。
+常见参数为 `--logfile`、`--level`、`--max-pool-size`；诊断参数包括 `--cpu-profile`、`--mem-profile`、`--net-off`。支持的命令还提供 `--dlock`。`--net-off` 不等于数据覆盖校验，也不补齐缺失历史数据。它保证不下载、不安装任何软件（QuestDB、Web UI 资源）：缺少存储后端时以 `storage_backend_missing` 报错，不发出请求。任何命令（不论有无 `--net-off`）都不会隐式安装软件，安装只经显式命令 `bot tool install-questdb` 与 `bot tool install-ui`（均接受 `--net-off`，此时在请求前拒绝）。`trade` 缺少 Web UI 资源时只提供 API，不下载；`bot web` 联网时会自行取得 UI 资源；拿不到时（`--net-off` 或下载失败）仍提供 API 与 MCP，页面提示执行 `bot tool install-ui`，装好后重启。
 
 ## 开发 WebUI 与 Hub
 
@@ -89,7 +89,7 @@ stdio 命令 `bot mcp` 的 `--mcp-write` 仍默认关闭。接入方式见 [MCP 
 
 按 `Cmd/Ctrl+K` 或点击搜索图标打开命令面板。可搜索页面、策略文件、任务类型或 ID、交易品种和帮助文档。「新建回测」和「模拟部署」打开对应表单，「构建」和「打开日志」复用开发端已有操作。仪表盘搜索按当前账户显示策略任务、品种及可访问的页面，包括审批、巡检和 Agent 设置。
 
-`hub`（兼容别名 `spider`）提供公共行情和本地账户执行服务。公共行情地址由 `spider_addr` 控制，默认 `127.0.0.1:6789`；私有执行 socket 默认位于 `<datadir>/execution/hub.sock`，可用 `--execution-socket` 覆盖。Hub 只接受 `prod` / `dry_run` 环境；回测在进程内运行。配置公共行情监听地址不能代替私有账户授权。
+`hub`（兼容别名 `spider`）提供公共行情和本地账户执行服务。公共行情地址由 `spider_addr` 控制，默认 `127.0.0.1:6789`；私有执行 socket 默认位于 `<datadir>/execution/hub.sock`，可用 `--execution-socket` 覆盖。Hub 接受 `prod` / `test` / `dry_run` 环境；回测在进程内运行。配置公共行情监听地址不能代替私有账户授权。
 
 ## 交易、回测与研究
 
@@ -103,7 +103,7 @@ bot research --datadir /path/to/data --config factor.yml --out /path/to/run
 
 `backtest` / `trade` 按 `run_policy[].engine` 分派时序、因子或混合策略。省略 `engine` 为旧时序语义；新配置建议明确声明。
 
-时序、因子和混合策略的默认实时入口均使用共享 Hub。未设 `execution.hub_socket` 的时序运行不需要独立进程（`bot trade` 承载 Hub）；因子和混合运行，或设了 `hub_socket` 时，先启动 `hub`。使用 `env: dry_run` 进行 Hub paper 实时模拟，或用 `env: prod` 生产交易。默认入口要求完整执行声明，每个账户一种结算币；现货、股票、线性与反向合约按品种注册，不支持 `test`、期权和实物交割合约。`--spider` 不能替代私有执行 Hub，Hub 缺失会失败而不回退本地发送。完整配置、限制和恢复步骤见[共享账户与 Hub](./execution.md)。交易 Dashboard 另需 `api_server` 用户和账户角色，见[实盘指南](./live_trading.md)。
+默认实时入口都经 Hub 交易。纯时序的 `trade` 未配置 `execution.hub_socket` 时在自身进程内托管 Hub，无需另外启动；因子与混合策略、以及配置了 `hub_socket` 的运行，需要先启动 `bot hub`。`env: dry_run` 为模拟实时交易，`env: test` 连场所测试网，`env: prod` 为生产交易。每个账户一种结算币；现货、股票、线性与反向合约按品种注册，不支持期权和实物交割合约。纯时序运行不必手写执行声明（由普通配置推导）。`--spider` 不能替代私有执行 Hub，Hub 缺失会失败而不回退本地发送。完整配置、限制和恢复步骤见[共享账户与 Hub](./execution.md)。交易 Dashboard 另需 `api_server` 用户和账户角色，见[实盘指南](./live_trading.md)。
 
 因子回测的 `--mode weights|events` 覆盖根 `execution.mode`，都未设置时默认 `events`。混合回测只支持 `events`。因子/混合 `trade --dry-run` 是历史 events 回放；它不是时序实时模拟开关。真实因子/混合交易可使用 `--live-provider`，缺少经过验证的会话能力会预检失败，不回退为模拟交易。
 

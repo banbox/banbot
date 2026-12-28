@@ -100,7 +100,7 @@
 | 进程与启动 | `root.go`、`process_setup.go`、`lifecycle.go`、`script_host.go` | `Root`：进程所有者，持有熔断开关、`runtime.Process` 登记（`NewProcess`/`StopAndWaitProcesses`）、脚本存储集 `script.SharedSet` 与脚本主机接线；`cli.App` 创建唯一一个，经命令上下文与 `Process.Root` 下传，没有包级默认，独立 Root 互不共享。`SetupProcess`（UTC、时间周期、系统语言的显式进程初始化）；机器人生命周期 journal（`openRobotLifecycle`，`internal/lifecycle`）；实盘脚本宿主（`scriptShared`，经 `scriptmcp.BindLiveEnv` 安装脚本 MCP 环境）。所有权树：`cli.App` → `entry.Root` → `runtime.Process` → `Runtime`。 |
 | | `run_plan.go`、`launcher.go` | `RunPlan`：由 `Spec` + `Command` 得到的纯数据（`Profile`、`Engine`（引擎名，混合为 `a+b`）、`Topology`、账户、场所、`Services`）；`NewRunPlan` 调用 `config.ValidateLiveEnv`/`ValidateLiveTopology`，不创建资源。`Launcher`：固定阶段 compose → attach → verify → sync → prepare → bind → start，之后 run/shutdown 由引擎循环与 `LiveHandle.Shutdown` 承担；测试替身经 `LaunchHooks{Verify, Sync, StartWeb, Trace}` 注入会话，没有包级变量。`openRuntime(Profile, snapshot)`/`withRuntime(Profile, snapshot, fn)` 按 Profile 取运行模式、是否带场所与起始时间，`withRuntime` 在 `fn` 返回后 `Runtime.Shutdown`；回测、报告、因子回测、下载、优化试验共用。详见「启动架构」。 |
 | | `runtime_notify.go` | `attachRuntimeNotifications`：execution 机器人的通知会话装配（后台启动 rpc 渠道、异常告警 core 并入 runtime logger、返回关停时发送 `bot stop` 的函数）。 |
-| 预检 | `ui_preflight.go`、`ui_deploy.go` | Web 回测预检 `InspectBacktestRunSpec`；`InspectBacktestRunSpecWith(spec, InspectOptions{SkipStrategyNames})` 跳过需要已编译策略的检查，错误携带类型化 `config.Issue`（`strategy_not_found`、`definition_not_found`、`run_policy_required`）；`ExecSchemaVersion`（执行库 schema 版本，供 `version --json`）；开发端受管模拟盘的预检 `inspectManagedPaper`。 |
+| 预检 | `ui_preflight.go`、`ui_deploy.go` | Web 回测预检 `InspectBacktestRunSpec`；`InspectBacktestRunSpecWith(spec, InspectOptions{SkipStrategyNames})` 跳过需要已编译策略的检查，错误携带类型化 `config.Issue`（`strategy_not_found`、`definition_not_found`、`run_policy_required`）；`ExecSchemaVersion`（执行库 schema 版本，供 `version --json`）；开发端受管模拟盘的预检 `inspectManagedPaper`。`ai_advice.mode: replay` 时提交与静态预检都要求 `replay.file` 指向存在的文件（`validateAdviceRecording`，错误带解析后的路径）。 |
 | | `live_inspect.go`、`live_inspect_venue.go`、`account_check_report.go`、`position_mode.go` | `InspectLiveRunSpec`（`validate-config --for live` 的静态预检，见 CLI JSON 表；`inspectVenueBinding` 是账户绑定检查）、`CheckAccounts`（`tool check-account`）、`SwitchPositionMode`（`tool position-mode`）；`position_mode.go`：账户生效持仓模式 `accountVenue.bindPositionMode` 与合约规则层 `positionModeLayer`。 |
 | 子包 | `preflight/`、`datadir/` | `entry/preflight`：实盘启动前账户体检（`VerifyLiveAccounts`，`Launcher` verify 阶段的默认实现）与 `CheckAccounts` 报告；`entry/datadir`：为新数据目录写入默认配置与消息目录（`init`）。两者说明见 [05](05_biz_orders_live.md)。 |
 
@@ -985,7 +985,7 @@ binance,BTC/USDT:USDT,2022-01-01,5,0.001,0.0004
 - **分页**：`limit` 默认 100（`SignalPageDefault`），最多 500（`SignalPageMax`）。每页最多扫描 1 MiB 的记录，单行缓冲区为 64 KiB。若有未扫描的内容，即使当前页没有匹配项也会返回 `next_cursor`。继续查询时使用相同筛选条件，将该十进制字符串原样传入 `cursor`，直到响应省略 `next_cursor`。游标是同一份报告的字节偏移，须落在行首，否则报 `invalid_argument`。守护测试：`web/dev/backtest/backtest_signals_test.go`、`biz/trader/backtest_signals_test.go`、`opt/backtest_signals_test.go`。
 
 ### 4.7 实盘 API
-1. `/api/bot` 和实盘图表接口默认复用 JWT、当前用户和允许 IP 校验。请求头为 `X-Authorization: Bearer <JWT>`。`/api/kline` 含 CSV 的上传、列表及数据接口。浏览器在 `/api/ws/ohlcv` 子协议中提供 `banbot.ohlcv.v1` 与 `bearer.<JWT>`，服务器仅协商固定协议，连接在 JWT 到期时关闭。`api_server.allow_unauthenticated_chart_api: true` 只放开 `/api/kline/*` 与 `/api/ws/ohlcv` 的登录，CSV 上传仍须登录并持有任一账户的 `operate`、`trade` 或 `admin` 角色（`web/live/access/market_auth.go`，`TestWP12ChartAPIAuthentication`）。
+1. `/api/bot` 和实盘图表接口默认复用 JWT、当前用户和允许 IP 校验。请求头为 `X-Authorization: Bearer <JWT>`。`/api/kline` 含 CSV 的上传、列表及数据接口。浏览器在 `/api/ws/ohlcv` 子协议中提供 `banbot.ohlcv.v1` 与 `bearer.<JWT>`，服务器仅协商固定协议，连接在 JWT 到期时关闭。`api_server.allow_unauthenticated_chart_api: true` 只放开 `/api/kline/*` 与 `/api/ws/ohlcv` 的登录，CSV 上传仍须登录并持有任一账户的 `operate`、`trade` 或 `admin` 角色；请求只要带了 `X-Authorization`（含 WebSocket 子协议里的 `bearer.`）就照常校验，无效即 401，不按匿名放行（`web/live/access/market_auth.go`，`TestWP12ChartAPIAuthentication`）。
 2. 登录与凭据：
    - `/api/login` 检查密码及 `allow_ips`，签发 HS256 JWT（`exp_hours` 缺省 168 小时）。登录响应为 `{schema_version, name, token, env, markets, accounts}`：`markets` 是运行时各市场的 `core.MarketRef` 清单（`label`、`profile`、`data_venue`、`trade_venue`、`type`），`accounts` 只含有已完成订单的账户或配置中的账户；`/api/bot/statistics` 同样带 `markets`，没有 `exchange`/`market` 字段。
    - 用户配置及账户自动生成用户均可用 `pwd_hash` 存储 bcrypt 哈希，客户端仍提交原密码，最多 72 字节。可运行 `htpasswd -nB -C 12 banbot` 交互生成哈希，复制冒号后的值并删除 `pwd`。`pwd_hash` 优先；旧 `pwd` 以固定长度摘要做常量时间比较，使用旧值时服务启动日志提示迁移。脱敏配置隐藏两种凭据。
@@ -1275,7 +1275,7 @@ binance,BTC/USDT:USDT,2022-01-01,5,0.001,0.0004
 | account-write | `calc_profits`、`close_exg_pos`、`delay_entry`、`exit_order`（`trade`）；`refresh_wallet`、`start_trade_download`（`operate`）；`set_position_mode`（`admin`，`POST /position_mode`，另有只读 `get_position_mode`，仅看板路由不是 MCP 工具）；`open_gate`（`operate` 或 `trade`）；`force_enter`、`set_entry_pause`、`set_job_enabled`、`set_job_params`（仅 `admin`）；`advice/posture`（`admin`，仅 `dry_run`，见「AI 决策接口」） | 前三组经 `AccountWriteOp`/`AccountWriteOpAny`：要求该角色或 `admin`；最后一组经 `adminOnly`。都在解码输入之前检查 | 只读角色 403（含无授权账户 403） |
 | account-self | `kill_switch`、`order_halt`、`risk_freeze`、`config_edit_preview/apply`、`approval/{approve,reject,verify}`、`script_approvals/*`、`script_preauth*`、`settings_notifications_test`、`connect/code`、`agent/chat`、`agent/ui_result`、`/mcp` | 账户归属由适配器检查；角色在处理函数内判定（管理员加密码、写角色，或 MCP 令牌等级与 Agent 的 MCP 等级封顶），各自的专项测试（`approval_api_test`、`script_preauth_api_test`、`order_halt_api_test`、`config_edit_test`、`connect_api_test`、`agent_api_test`、`mcp_*_test`）覆盖角色拒绝 | 无令牌 401、无授权账户 403 |
 
-开发 `/api/dev` 路由只有一个信任等级（机器所有者）：每个请求先过 `NewGuardedApp`（设置密码时全部要 Basic Auth，无密码时仅回环主机名；写请求与 WebSocket 升级强制同源），再由 `op.Fiber` 以 `base.OwnerPrincipal` 解析。`web/dev/route_audit_test.go` 遍历 `RegAPI` 注册的全部路由：`TestDevRoutesRequireAuthenticationAndSameOriginWrites` 断言无凭据或错误用户 401、带正确凭据的跨来源或 `Sec-Fetch-Site: cross-site` 写请求 403，`TestDevRoutesRefuseNonLoopbackAuthorityWithoutPassword` 断言无密码时非回环主机名 403。
+开发 `/api/dev` 路由只有一个信任等级（机器所有者）：每个请求先过 `NewGuardedApp`（设置密码时全部要 Basic Auth，无密码时仅回环主机名，且带 `Authorization` 头的请求一律 401；写请求与 WebSocket 升级强制同源），再由 `op.Fiber` 以 `base.OwnerPrincipal` 解析。`web/dev/route_audit_test.go` 遍历 `RegAPI` 注册的全部路由：`TestDevRoutesRequireAuthenticationAndSameOriginWrites` 断言无凭据或错误用户 401、带正确凭据的跨来源或 `Sec-Fetch-Site: cross-site` 写请求 403，`TestDevRoutesRefuseNonLoopbackAuthorityWithoutPassword` 断言无密码时非回环主机名 403。
 
 不经 `op.Fiber` 的手写路由同样在上述中间件之内：实盘为 `POST /api/strat_call`（自由 JSON 体）、CSV 上传（multipart）、三个 WebSocket 升级、`/api/bot/openapi.json`、Agent 路由（`agent/status`、`agent/chat` 的 SSE 对话、`agent/ui_result`、`agent/settings`、`agent/model_test`）与 `/api/mcp` 传输，都列在上表；开发端的手写路由清单及原因见下文。
 
@@ -1300,7 +1300,7 @@ binance,BTC/USDT:USDT,2022-01-01,5,0.001,0.0004
 **账本 `Store`**。方法：`Create`、`Get`、`GetByKey`、`List`、`Transition`、`Reconcile`、`Verify`、`Unresolved`、`DailyUsage`、`WindowUsage`、`PausedApproval`。
 
 - 主键 `(node, account, id)`，幂等唯一键 `(node, account, applicant, idempotency_key)`；记录整体存为 JSON `payload`，人工核实另写 `approval_verification_audit` 行。文件权限 0600，单连接。
-- `Create` 在同一事务内去重（同键同指纹返回原记录，异指纹 `ErrConflict`）并限流：额度主体（规则的 `principal`；`agent:*` 按全部配对密钥合计）滚动一小时内的申请数不超过规则 `max_calls`，未过期的待审批不超过 10 条，超出为 `ErrLimit`。
+- `Create` 在同一事务内去重（同键同指纹返回原记录，异指纹 `ErrConflict`）并限流：额度主体（规则的 `principal`；`agent:*` 按全部配对密钥合计）滚动一小时内的申请数不超过规则 `max_calls`，未过期的待审批不超过 10 条，超出为 `LimitError`（`errors.Is(ErrLimit)`，日额度另匹配 `ErrDaily`），带键名（`max_calls`、`max_cumulative.<币种>`、`daily_max_calls` 等）、上限和已用量。
 - `List` 以账本行号为键集游标倒序分页，`MaxListLimit=50`，同时返回未过期待审批数（`TestStoreListPaging`）。
 - `Transition(record, from, limits)` 是唯一的状态迁移入口；迁移到 `dispatching`（派发认领）时在同一事务内检查 `DispatchLimits`：UTC 日调用数与名义金额、`max_in_flight`、滚动窗口内的调用数与累计名义金额，因此并发批准不会超额（`TestApprovalStoreDispatchBudgetAndExpiry`、`TestApprovalStoreCrossConnectionRaces`、`TestRealApprovalDailyQuotas`）。
 - 额度口径：日额度统计当日已派发且状态不是 `failed`/`stale`/`expired`/`rejected` 的记录（`dispatching`、`unknown` 持续占用到对账，`TestRealApprovalDailyQuotaReleasesNonExecuted`）；滚动窗口统计窗口内全部已派发记录，不看状态。`DailyUsage`/`WindowUsage` 与认领事务使用同一查询。
@@ -1311,6 +1311,8 @@ binance,BTC/USDT:USDT,2022-01-01,5,0.001,0.0004
 
 **规则匹配 `Service.Rule`**。记录的节点须等于 `Policy.Node`，账户须是运行时唯一账户（真实账户时为 `RealAccount`）；动作等级（`ActionLevel`）不超过服务等级。登录用户须是已配置用户、`mcp_level` 足够、对该账户有角色，且在任何账户上都不持有 `admin`/`operate`/`trade` 角色；配对密钥须通过 `PairedKey` 且级别足够。`configuredRule` 取同 `account` 且 `principal` 等于申请人的唯一规则；配对密钥没有专属规则时取 `agent:*` 规则。规则须含该动作，`max_calls` 在 1–600、`max_in_flight` 在 1–8。任一不满足即无规则。
 
+**拒绝理由**（`ruleFor`、`violation`、`limitDetail`、`safeguard.fileApproval`）返回给申请方，写明挡住它的配置键与它自己这次请求的值：审批未启用时为 `api_server.mcp.approvals.enable`/`node` 等（`ApprovalsOff`），阻断时为 `approvals.blocked` 或标记文件名，之后是级别、密钥级别、缺少规则或动作、交易对、策略、限额及其已用量。只含申请人自身与适用于它的那条规则（按 `principal` 指称），不含他人规则。
+
 **策略与预览**。
 
 - `ReadPreview` 生成预览：平仓逐笔定价（数量为未退出的已成交量，名义金额乘 `1+滑点缓冲`，按订单 ID 排序，超过 `MaxTargets` 或无法定价即拒绝）；账户入场开关以当前暂停截止时间为目标状态；策略任务以任务控制状态的 SHA-256 为目标状态，`force_enter` 另附暂停截止时间、按 `legal` 记请求金额并加滑点缓冲，真实账户要求交易对有当前价；`set_job_params` 经 `ValidJobParams` 限定在策略声明区间（至多 64 个参数）。
@@ -1320,6 +1322,8 @@ binance,BTC/USDT:USDT,2022-01-01,5,0.001,0.0004
 - `ReasonCode` 把记录的 `reason` 归一为稳定代码（`TestApprovalReasonCodes`），取值见审批 JSON API。
 
 **流程**。
+
+交给 MCP 客户端的链接（`approval_url`，脚本审批为 `/dash/ai/safety?id=…`）对仪表盘外的客户端（`op.Principal.External`，实盘 `/api/mcp`）拼上 `LiveMCPConfig.DashboardOrigin`（`gateway_link.dashboard_url`，连接未启用时也读取）；未配置时返回路径并附 `approval_url_note`（`safeguard.dashboardLink`）。仪表盘助手与网关链路仍收相对路径，网关自行改写。
 
 1. `Request(Identity, key, cmd)`：校验幂等键、熔断、环境与阻断、规则、申请人暂停，按幂等键返回已有记录，否则生成预览并经 `Violation` 检查后 `Create` 待审批记录。不派发。
 2. `Decide(account, user, id, admin, approve, authenticate)`：只有非申请人的管理员可决定（密钥是独立申请人，其创建人可以决定），记录须待审批且未过期，随后才调用宿主传入的 `authenticate`（密码重验）。拒绝直接记 `rejected`。批准依次检查环境/阻断、规则、申请人暂停、`CurrentCheck`（不通过即结案为 `stale` 或 `failed`），占用派发并发槽（进程内 8 个）和派发守卫，先登记活动派发再提交认领事务，然后异步派发。
@@ -1369,7 +1373,7 @@ binance,BTC/USDT:USDT,2022-01-01,5,0.001,0.0004
 审批与熔断事件的 `approval_notify` 取值见 [真实账户审批与熔断](05_biz_orders_live.md#真实账户审批与熔断)。
 
 ### 4.9 前端静态资源
-`ServeStaticAt`（`web/ui/run.go`）从数据目录的 `uidist` 提供前端：`uidist/index.html` 不存在或 `version.txt` 与 `core.UIVersion`（`core/data.go`）不一致时，仅在 `Options.Download` 为真时调用 `downNewUI` 下载 `releases/download/{UIVersion}/dist.zip` 并解压到 `uidist`，再写入 `version.txt`；`Download` 只有 `bot web`（`web/dev`，核心未 `NetDisabled`）设置。`trade`（`web/live`）传零值 `Options{}`：不下载，`uidist` 缺失时 `ServeStaticAt` 返回 `core.ErrIOReadFail` 类型化错误（名为 `bot tool install-ui`），live 服务只记警告并仅提供 API，过期的 `uidist` 照常使用并告警。`InstallAt` 供 `bot tool install-ui [--datadir] [--net-off]`，`--net-off` 在请求前返回 `errs.CodeNetDisable`。简体中文环境（`zh-CN`）优先 Gitee，Gitee 返回 404 时回退 GitHub。`bot web` 下载失败而旧 `uidist` 仍在时记警告并继续使用旧版，否则启动返回错误。构建与发布步骤见 [7.8 修改前端 web/ui](#78-修改前端-webui)。
+`ServeStaticAt`（`web/ui/run.go`）从数据目录的 `uidist` 提供前端：`uidist/index.html` 不存在或 `version.txt` 与 `core.UIVersion`（`core/data.go`）不一致时，仅在 `Options.Download` 为真时调用 `downNewUI` 下载 `releases/download/{UIVersion}/dist.zip` 并解压到 `uidist`，再写入 `version.txt`；`Download` 只有 `bot web`（`web/dev`，核心未 `NetDisabled`）设置。`trade`（`web/live`）传零值 `Options{}`：不下载，`uidist` 缺失时 `ServeStaticAt` 返回 `core.ErrIOReadFail` 类型化错误（名为 `bot tool install-ui`），live 服务只记警告并仅提供 API，过期的 `uidist` 照常使用并告警。`InstallAt` 供 `bot tool install-ui [--datadir] [--net-off]`，`--net-off` 在请求前返回 `errs.CodeNetDisable`。简体中文环境（`zh-CN`）优先 Gitee，Gitee 返回 404 时回退 GitHub。`bot web` 下载失败而旧 `uidist` 仍在时记警告并继续使用旧版；`uidist` 缺失且拿不到（`--net-off` 或下载失败）时照常启动 API 与 MCP，界面页面由 `ui.ServeMissing` 回 503 说明页（提示 `bot tool install-ui`，装好后重启生效），`/api` 路径不受影响。构建与发布步骤见 [7.8 修改前端 web/ui](#78-修改前端-webui)。
 
 前端页面结构、主题与外壳、导航分组、数值与时间格式、命令面板、K 线图与各页行为约定见 [web/ui/README.md](../../web/ui/README.md)。与后端契约相关的约束：
 
@@ -1408,7 +1412,7 @@ binance,BTC/USDT:USDT,2022-01-01,5,0.001,0.0004
 
 - **stdio**：`banbot mcp` 复用开发 Web 的运行时装配，协议消息走 stdout，诊断走 stderr。初始化需要可用的研究配置和运行时；无效配置或无法装配运行时会终止启动并返回脱敏错误。配置恢复模式只属于开发 Web（`SetupOnly`，不启动 MCP 监听器）。
 - **Streamable HTTP**：`banbot web` 默认在独立的 `net/http` 监听器提供 `/api/mcp`，固定绑定 `127.0.0.1`，默认端口 `8001`。`--mcp-port` 改端口，`--mcp=false` 关闭。默认端口被占用时仅告警并继续启动 Web；显式指定 `--mcp` 或 `--mcp-port` 时占用则启动失败。
-- **认证**：不设 `--password` 时回环直连的无令牌客户端权限高于研究 API 令牌，令牌不构成沙箱。设置 `web --password` 时，MCP 的每个请求使用同一组 Basic Auth 凭据，用户名为 `banbot`。请求带浏览器 `Origin` 头一律拒绝，请求体上限 4 MiB。HTTP 还接受 `Authorization: Bearer bbk_...` API 令牌（见「一键连接」）。
+- **认证**：不设 `--password` 时回环直连的无令牌客户端权限高于研究 API 令牌，令牌不构成沙箱。设置 `web --password` 时，MCP 的每个请求使用同一组 Basic Auth 凭据，用户名为 `banbot`。请求带浏览器 `Origin` 头一律拒绝，请求体上限 4 MiB。HTTP 还接受 `Authorization: Bearer bbk_...` API 令牌（见「一键连接」）。请求只要带了 `Authorization` 或 `X-Authorization` 就必须校验通过（有效令牌，或设了密码时正确的 Basic Auth），否则 401，从不退回匿名权限（`web/mcp/transport.go:authenticatedHTTP`）；免密匿名只给不带这两个头的回环直连客户端，MCP 监听本身固定在 `127.0.0.1`。
 
 #### 权限、传输与注册表
 
@@ -1519,13 +1523,13 @@ binance,BTC/USDT:USDT,2022-01-01,5,0.001,0.0004
 
 - **兑换**：`POST {base}/api/connect/exchange`，请求 `{code, preview?}`，响应 `{server_name,url,auth:{type,token},level,role,node?,account?,expires_at}`；`preview:true` 只返回将授予的内容而不消耗配对码、不含令牌。研究端兑换接口挂在 `--mcp` 监听器上（`web/connect/service.go` 的 `WithExchange`，请求体上限 4096 字节、限流来源为 TCP 对端地址、响应 `no-store`），实盘端为公开的 `/api/connect/exchange`（`web/live/access/connect_api.go`）。
 - **研究端管理**（沿用 Web 登录与同源检查）：`POST /api/dev/connect/code`、`GET /api/dev/connect/tokens`、`POST /api/dev/connect/revoke`（`web/dev/deploy/ops_setup.go`、`web/workspace/access/keys.go`）。研究端创建者固定为 `web-ui`，上限 `operate`；MCP 地址在每次调用时读取（`bot web` 先注册路由、后启动 MCP 监听），MCP HTTP 未监听时创建配对码返回 `conflict`。
-- **实盘端管理**：`POST /api/bot/connect/code`（JWT 须为刚登录验证过的会话，账户角色 `admin`，body 带 `password` 重新验证并受登录限流；`api_server.mcp.enable` 必须开启；级别不超过 `min(api_server.mcp.level, 用户 mcp_level)`，scope 默认当前账户，其中每个账户都须是调用者管理的账户）、`GET /api/bot/connect/tokens`（仅自己创建的）、`POST /api/bot/connect/revoke`（同样要求刚登录验证过的会话）。
+- **实盘端管理**：`POST /api/bot/connect/code`（JWT 须为刚登录验证过的会话，账户角色 `admin`，body 带 `password` 重新验证并受登录限流；`api_server.mcp.enable` 必须开启；级别不超过 `min(api_server.mcp.level, 用户 mcp_level)`，超限时 403 指出限制它的键 `api_server.mcp.level` 或该用户的 `mcp_level` 及现值（`levelRefusal`）；scope 默认当前账户，其中每个账户都须是调用者管理的账户）、`GET /api/bot/connect/tokens`（仅自己创建的）、`POST /api/bot/connect/revoke`（同样要求刚登录验证过的会话）。
 - **创建响应**：`{code,expires_at,token_ttl_seconds,level,role,client,server_name,url,prompt}`。
 - **MCP 传输**：研究端见上文「API 令牌」。实盘端经 `mcpTokenAuth`（`Access.McpTokenAuth`，仅用于 `/api/mcp`），令牌以创建者身份运行，受用户 `allow_ips`、`mcp_level`、`acc_roles`、令牌 scope 与 `api_server.mcp.level` 约束，不带 JWT 过期与验证标记，因而不能审批、创建令牌或访问其它仪表盘接口。
 
 **CLI**（`cli/mcp/mcp_connect.go`、`mcp_install.go`、`mcp_skills.go`）
 
-- **`bot mcp connect <code|URL> [--client auto|…] [--from BASE] [--apply|--yes] [--token-env V] [--scope user|project] [--skills]`**：默认只预览（不消耗配对码），`--no-doctor` 跳过自检。应用时先对所有目标做预检再兑换；`--client generic --apply` 不带 `--token-env` 时在任何请求前拒绝（没有配置文件可写，避免白白用掉配对码）；令牌写入用户级客户端配置（0600）与 `~/.banbot/mcp/<name>.token`（目录可由 `BANBOT_MCP_HOME` 改），并记录 `connections/<name>.json`（不含令牌）。`--from` 缺省为 `http://127.0.0.1:8001` 或 `$BANBOT_CONNECT_URL`。服务端返回的 MCP 主机必须与签发主机一致，非本机明文 http 须 `--allow-insecure-http`；项目级配置写明文令牌须 `--force`。VS Code 的默认写入位置是项目的 `.vscode/mcp.json`，按项目级处理：用 `--token-env`（写 `${env:V}` 引用）或 `--force`，否则在兑换前拒绝；`auto` 下只跳过 VS Code 并继续配置其他客户端；写了明文时提示文件位置并要求不纳入版本控制。
+- **`bot mcp connect <code|URL> [--client auto|…] [--from BASE] [--apply|--yes] [--token-env V] [--scope user|project] [--skills]`**：默认只预览（不消耗配对码），`--no-doctor` 跳过自检。应用时先对所有目标做预检再兑换；`--client generic --apply` 不带 `--token-env` 时在任何请求前拒绝（没有配置文件可写，避免白白用掉配对码）；令牌写入用户级客户端配置（0600）与 `~/.banbot/mcp/<name>.token`（目录可由 `BANBOT_MCP_HOME` 改），并记录 `connections/<name>.json`（不含令牌）。`--from` 缺省为 `http://127.0.0.1:8001` 或 `$BANBOT_CONNECT_URL`。兑换请求被拒且回应不是兑换接口的（401 JSON 错误）时，用免登录的 `GET /api/ping` 辨认对端并说明配对码未消耗：研究 Web 界面端口（`{"status":"dev","mcp":…}` 或 `realm="BanBot WebUI"` 的 401）给出应用的 MCP 地址，MCP 关闭的机器人仪表盘（`pong`）指出 `api_server.mcp.enable`，其它地址指出端口不对。服务端返回的 MCP 主机必须与签发主机一致，非本机明文 http 须 `--allow-insecure-http`；项目级配置写明文令牌须 `--force`。VS Code 的默认写入位置是项目的 `.vscode/mcp.json`，按项目级处理：用 `--token-env`（写 `${env:V}` 引用）或 `--force`，否则在兑换前拒绝；`auto` 下只跳过 VS Code 并继续配置其他客户端；写了明文时提示文件位置并要求不纳入版本控制。
 - **`bot mcp install --role/--name/--url/--token-env/--token-file/--scope --client auto|vscode|gemini|windsurf|…`**：复用同一安全编辑器（拒绝符号链接、锁文件、备份、原子替换）。HTTP 条目仅在名称为 `banbot-*` 且 URL 以 `/api/mcp` 结尾时视为受管，其它同名条目保留并报错；Codex 用 `# BEGIN/END BANBOT MCP <name>` 标记块。
 - **`bot mcp doctor --url/--name`**：检查 HTTP 握手、服务名前缀 `banbot`、工具集（`readOnlyHint` 为 `false` 的工具计入可写；缺少该声明的旧服务端按研究注册表同名工具的等级判定）和令牌有效期。`--name <条目> --client <客户端>` 在握手通过后还会确认该客户端自己的配置文件里确实包含该条目（`generic`/`auto` 无固定文件则跳过）。
 - **`bot mcp status [--datadir] [--config …] [--account A] [--expect read|operate|trade] [--url BASE] [--json]`**（`cli/mcp/access.go:buildAccessReport`）：不需要运行中的服务。用与 `trade` 相同的加载器和静态预检读配置，读 `<datadir>/mcp/tokens.json`（不创建、不显示密钥），输出环境类型、MCP/审批状态、用户与密钥，以及每个账户上 `agent:*` 与每个可用 `agent:<id>` 可申请的动作、品种/策略/限额、脚本动作、通知是否能到达人和问题列表。规则选择用 `web/approval/select.go:ConfiguredRule`（服务自身的 `configuredRule`），其余按 `InitApprovals` 与 `Violation` 的条件判断；熔断、暂停、脚本预授权等运行期状态不读。纸面环境不发 `approval_notify`。弱口令是问题项（`users[].weak_password`）：默认 warning，仪表盘绑定非回环地址时、或非纸面且 `--expect trade` 时为 error，error 使 `--expect` 失败。`--url` 另探测公开的 `/api/ping` 与仅在 MCP 开启时挂载的 `/api/connect/exchange`。`--expect` 做不到时退出码 2。
@@ -1675,7 +1679,7 @@ binance,BTC/USDT:USDT,2022-01-01,5,0.001,0.0004
 - 设置响应包括 `model_configured`、`share_trading_data`、`share_strategy_source`、`default_model`、`models`、`account`、`level`、`tools`、`mcp` 与 `mcp_snippets`。
 - 开发端设置与连通性测试路由经 `AgentLocalGuard`：沿用 Web Basic Auth 或无密码的回环访问，并拒绝跨源浏览器请求；开发端助手工具的写权限随 `--mcp-write`（源码编辑与构建工具）。
 - 实盘请求沿用 JWT 和当前账户授权；助手工具的权限上限取 `api_server.mcp.level` 与用户 `mcp_level` 的较小者，`api_server.mcp.enable` 关闭时 `Access.Registry` 为空，状态为 `access_disabled`。
-- 连通性测试使用助手选中的服务端模型，发送一条固定消息，占用助手的并发配额，受模型超时和 10 秒上限约束，探测时不带 `payload` 覆盖。结果仅含 `ok` 和 `reason`；`reason` 为 `model_unconfigured`、`busy`、`timeout`、`authentication_failed`、`rate_limited`、`provider_unavailable` 或 `model_error`。
+- 连通性测试使用助手选中的服务端模型，发送一条固定消息，占用助手的并发配额，受模型超时和 10 秒上限约束，探测时不带 `payload` 覆盖。结果仅含 `ok` 和 `reason`；`reason` 为 `model_unconfigured`、`model_key_missing`、`model_unsupported`、`busy`、`timeout`、`authentication_failed`、`model_not_found`、`rate_limited`、`provider_unavailable` 或 `model_error`。
 
 **模型配置**（`config/llm_models.go` 的 `LLMModelConfig`，配置键 `llm_models.<名>`，示例见 `doc/config.yml`）：
 
@@ -1683,9 +1687,10 @@ binance,BTC/USDT:USDT,2022-01-01,5,0.001,0.0004
 - `api_type: anthropic` 与无法加载的条目列为不可用并带原因（`anthropic_chat_unsupported`、`invalid_entry`），不会被默认选中；显式选择返回状态 `model_unsupported`，没有可对话条目但存在条目时状态接口同样返回 `model_unsupported`。
 - `extend` 继承按非零值合并；`agent_share_trading_data` 与 `agent_share_strategy_source` 不继承，须在实际选用的模型项上显式设置。
 - `api_type: glm-plan` 走 GLM 适配器（`llm/glm.go`，流式工具调用；密钥与地址缺省时读 `ZAI_API_KEY`/`ZAI_CODING_API_KEY`/`GLM_API_KEY`、`ZAI_API_BASE_URL`）；`anthropic` 只支持结构化调用（§2.5），助手不使用；其它值走 eino-ext 的 OpenAI 兼容适配器（`temperature`、`payload` 作为额外字段透传）。`llm/model_dependency_test.go` 守护 eino 依赖的兼容性。
+- 缺 `api_key`（含引用的环境变量未设置或为空）的条目列为不可用（`api_key_missing`，`llm/model.go:MissingAPIKey`），显式选择或没有其它可用条目时状态为 `ready: false` + `model_key_missing`。`base_url` 指向本机或私网（回环、私有地址、单段主机名、`.local`/`.internal`）的条目允许无密钥；`glm-plan` 先取上述环境变量。
 - 无模型配置时，状态接口返回 `model_unconfigured` 配置引导。
 
-**对话循环**（`web/agent/agent.go`）。聊天请求体至多 128 KiB，`messages` 至多 24 条、每条至多 16 KiB 且最后一条为用户消息；`Server.run` 经 Eino 流式接口与 `web/mcp.Registry` 循环交互：把当前权限可见的 MCP 工具、页面 UI 工具和 `agent_result_page` 作为工具交给模型，单次回复至多 2048 个 token、64 KiB。超出模型轮数或工具调用次数返回 `step_limit`；总超时返回 `timeout`；并发配额用尽返回 `busy`；其它失败为 `chat_failed`。SSE 事件为 `text`、`tool_call`、`tool_result`、`ui_cmd`、`sources`、`status`、`error` 与 `done`，会话模式另有 `session`、`user`、`notice` 与 `idle`。请求带 `share_trading_data`/`share_strategy_source` 且与服务端设定不一致时返回 409 `sharing_policy_changed`。
+**对话循环**（`web/agent/agent.go`）。聊天请求体至多 128 KiB，`messages` 至多 24 条、每条至多 16 KiB 且最后一条为用户消息；`Server.run` 经 Eino 流式接口与 `web/mcp.Registry` 循环交互：把当前权限可见的 MCP 工具、页面 UI 工具和 `agent_result_page` 作为工具交给模型，单次回复至多 2048 个 token、64 KiB。超出模型轮数或工具调用次数返回 `step_limit`；总超时返回 `timeout`；并发配额用尽返回 `busy`；模型服务失败按连通性测试的类别返回（`authentication_failed`、`model_not_found`、网络不通与 5xx 为 `provider_unavailable`、`rate_limited`、应答无法使用为 `model_error`、`timeout`）；其它失败为 `chat_failed`。每次失败写一条 warn 日志（`web/agent/runs.go:finished`：模型条目、类别、HTTP 状态、错误），密钥与 URL 中的凭据会替换掉，认证失败不记服务商应答原文。SSE 事件为 `text`、`tool_call`、`tool_result`、`ui_cmd`、`sources`、`status`、`error` 与 `done`，会话模式另有 `session`、`user`、`notice` 与 `idle`。请求带 `share_trading_data`/`share_strategy_source` 且与服务端设定不一致时返回 409 `sharing_policy_changed`。
 
 - 无会话请求（不带 `session_id`/`new_session`）：请求自带历史，随请求结束而结束，不保存；最多 8 轮模型调用、12 次工具调用，总超时同单次模型调用超时。
 - 会话请求（`new_session:true` 或 `session_id`，`messages` 只含一条新问题）：运行脱离请求（`runs.go`），最多 16 轮、32 次工具调用、总计 5 分钟，断开浏览器不停止，`POST /agent/cancel` 或服务停止时结束（错误码 `cancelled`）。发起请求的连接一旦断开（监听连接关闭，写失败亦同），运行在此后只能用 `Registry.ReadOnly()` 内的工具且不能调用 UI 工具：其余调用返回 `forbidden`（`needs you present — reopen the page to continue this step`）并记录 `paused` 事件，不排队、重连也不恢复写权限；断开时已在执行的调用照常完成。未发 FIN 的静默断网要到写失败才能发现。一个会话同时只有一个运行。事件按会话内递增的 `seq` 编号（文本按批合并），`GET /agent/events` 返回 `after` 之后的已存事件并跟随进行中的运行，结束时发 `idle`。
@@ -1823,7 +1828,7 @@ binance,BTC/USDT:USDT,2022-01-01,5,0.001,0.0004
 - `optimize` / `bt-opt`：`--sampler`（默认 `bayes`，`cli/opt`）、`--opt-rounds`、`--concur`、`--parallel`、`--picker`、`--each-pairs`；`bt-opt` 另有 `--review-period`、`--run-period`、`--alpha`、`--pair-picker`。
 - `web`：
   - 监听：`--host`（默认 `127.0.0.1`，Docker 下为 `0.0.0.0`）和 `--port`（默认 8000）。
-  - 认证：`localhost` 和回环地址可省略 `--password`，其它绑定地址必须指定密码。设置密码时，含 K 线、CSV 和 WebSocket 的开发端路由共用 Basic Auth，并同样套用全局同源检查（跨站携带凭据的写请求返回 403），不发送任何 CORS 头；用户名固定为 `banbot`，密码摘要以常量时间比较。认证失败返回 `401` 和 `WWW-Authenticate: Basic realm="BanBot WebUI"`。
+  - 认证：`localhost` 和回环地址可省略 `--password`，其它绑定地址必须指定密码。设置密码时，含 K 线、CSV 和 WebSocket 的开发端路由共用 Basic Auth，并同样套用全局同源检查（跨站携带凭据的写请求返回 403），不发送任何 CORS 头；用户名固定为 `banbot`，密码摘要以常量时间比较。认证失败返回 `401` 和 `WWW-Authenticate: Basic realm="BanBot WebUI"`。不设密码时服务只能绑定回环地址，且没有可校验的凭证，带 `Authorization` 头的请求返回 401。
   - `--open`（默认开）：`runWebWithFactory`（`web/dev/main.go`）经 Fiber `OnListen` 钩子在监听成功后调用 `cliui.OpenBrowser` 打开 WebUI（系统语言为 zh-CN 时带 `/zh-CN`）；`base.OpenURL` 仅在回环地址、非 Docker、有桌面会话（Windows/macOS，或其他系统设置了 `DISPLAY`/`WAYLAND_DISPLAY`）时返回地址，否则不打开。
   - MCP：`--mcp`（默认开）、`--mcp-port`（默认 8001，只监听 `127.0.0.1`）和 `--mcp-write`（默认开）。
   - `--env-expand`（默认关）：允许经 Web UI 或 API 提交的配置里的 `${VAR}` 读取服务端环境；服务自己的 `--config` 文件始终展开。

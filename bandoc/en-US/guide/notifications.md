@@ -42,7 +42,7 @@ webhook:
 | Field | Meaning |
 | --- | --- |
 | `disable` | Disable the channel |
-| `msg_types` | Allowed message types; empty allows all, including `status`, `exception`, `startup`, `entry`, `exit`, `market`, `script_notify`, `approval_notify` |
+| `msg_types` | Allowed message types; empty allows all, including `status`, `exception`, `startup`, `entry`, `exit`, `market`, `script_notify`, `approval_notify` `approval_notify` is sent for every new live approval request and its outcome, on dry-run and real accounts alike (see [Dry-run approvals](../advanced/mcp.md#dry-run-approvals)) |
 | `accounts` | Allowed account names; empty allows all |
 | `keywords` | Message keyword filtering |
 | `min_intv_secs` | Minimum send interval, seconds |

@@ -59,12 +59,15 @@ func TestLiveConnectCodeRequiresHumanAdminPasswordAndLevel(t *testing.T) {
 		t.Fatalf("wrong password: %d", code)
 	}
 	// Server cap (operate) bounds a user who may do trade.
-	if code, _ := post("trading-admin", "acc", map[string]any{"password": "mock-admin-password", "level": "trade"}); code != http.StatusForbidden {
-		t.Fatalf("level above server cap: %d", code)
+	if code, body := post("trading-admin", "acc", map[string]any{"password": "mock-admin-password", "level": "trade"}); code != http.StatusForbidden ||
+		!strings.Contains(string(body), "api_server.mcp.level is `operate`") || strings.Contains(string(body), "mcp_level of user") {
+		t.Fatalf("level above server cap: %d %s", code, body)
 	}
 	// An admin whose own mcp_level is read cannot mint operate keys.
-	if code, _ := post("approver", "acc", map[string]any{"password": liveApprovalPassword, "level": "operate"}); code != http.StatusForbidden {
-		t.Fatalf("level above user cap: %d", code)
+	if code, body := post("approver", "acc", map[string]any{"password": liveApprovalPassword, "level": "operate"}); code != http.StatusForbidden ||
+		!strings.Contains(string(body), "mcp_level of user \\\"approver\\\" in api_server.users is `read`") ||
+		strings.Contains(string(body), "api_server.mcp.level") {
+		t.Fatalf("level above user cap: %d %s", code, body)
 	}
 	if code, _ := post("trading-admin", "acc", map[string]any{"password": "mock-admin-password", "level": "read", "scope": []string{"foreign"}}); code != http.StatusForbidden {
 		t.Fatalf("foreign scope: %d", code)
@@ -184,5 +187,14 @@ func TestLiveConnectTokensWithMCPOff(t *testing.T) {
 	}
 	if st, _ = connectCall(t, app, http.MethodPost, "/api/bot/connect/code", "trading-admin", "acc", map[string]any{}, nil); st != http.StatusNotFound {
 		t.Fatalf("code route mounted: %d", st)
+	}
+}
+
+func TestLiveConnectCodeNamesTheRobotLevel(t *testing.T) {
+	app, _ := liveMCPTestApp(t, config.LiveMCPConfig{Enable: true, Level: "read"})
+	code, body := connectCall(t, app, http.MethodPost, "/api/bot/connect/code", "trading-admin", "acc",
+		map[string]any{"password": "mock-admin-password", "level": "operate"}, nil)
+	if code != http.StatusForbidden || !strings.Contains(string(body), "api_server.mcp.level is `read`") {
+		t.Fatalf("operate on a read robot: %d %s", code, body)
 	}
 }

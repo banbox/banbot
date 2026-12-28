@@ -6,7 +6,9 @@ import (
 
 	"github.com/banbox/banbot/config"
 	agentmodel "github.com/banbox/banbot/llm"
+	"github.com/banbox/banexg/log"
 	"github.com/cloudwego/eino/components/model"
+	"go.uber.org/zap"
 )
 
 // Why an llm_models entry cannot serve the assistant.
@@ -14,6 +16,7 @@ const (
 	reasonInvalidEntry = "invalid_entry"
 	// reasonAnthropic: the native Claude client only answers one-off structured calls.
 	reasonAnthropic = "anthropic_chat_unsupported"
+	reasonNoKey     = "api_key_missing"
 )
 
 const (
@@ -56,6 +59,8 @@ type modelEntry struct {
 	slots   chan struct{}
 	timeout time.Duration // bounds one model call, and one request without a session
 	policy  policy
+	// secret is the entry's key, only to keep it out of the log.
+	secret string
 }
 
 func (s *Server) policy() policy {
@@ -81,12 +86,20 @@ func (s *Server) loadModels(cfg interface {
 			s.models = append(s.models, info)
 			continue
 		}
+		if agentmodel.MissingAPIKey(item) {
+			info.Reason = reasonNoKey
+			log.Warn("assistant model has no API key; set llm_models.<name>.api_key or the variable it references",
+				zap.String("model", name))
+			s.models = append(s.models, info)
+			continue
+		}
 		info.Available = true
 		entry := s.newEntry(name, item)
 		if s.defaultName == "" {
 			info.DefaultedEntry = true
 			s.defaultName = name
 			s.factory, s.probeFactory, s.slots, s.timeout = entry.factory, entry.probe, entry.slots, entry.timeout
+			s.secret = entry.secret
 			s.shareTradingData, s.shareStrategySource = entry.policy.trading, entry.policy.source
 		} else {
 			s.others[name] = entry
@@ -96,7 +109,7 @@ func (s *Server) loadModels(cfg interface {
 }
 
 func (s *Server) newEntry(name string, item *config.LLMModelConfig) *modelEntry {
-	e := &modelEntry{name: name, timeout: defaultTimeout, slots: make(chan struct{}, maxSlots),
+	e := &modelEntry{name: name, secret: item.APIKey, timeout: defaultTimeout, slots: make(chan struct{}, maxSlots),
 		policy: policy{trading: item.AgentShareTradingData, source: item.AgentShareStrategySource}}
 	if item.Concurrency > 0 && item.Concurrency < maxSlots {
 		e.slots = make(chan struct{}, item.Concurrency)
@@ -127,6 +140,9 @@ func (s *Server) pick(name string) (*modelEntry, string) {
 		}
 		for _, m := range s.models {
 			if m.Name == name && !m.Available {
+				if m.Reason == reasonNoKey {
+					return nil, "model_key_missing"
+				}
 				return nil, "model_unsupported"
 			}
 		}
@@ -135,11 +151,17 @@ func (s *Server) pick(name string) (*modelEntry, string) {
 	if s.factory == nil {
 		return nil, s.unconfigured()
 	}
-	return &modelEntry{name: s.defaultName, factory: s.factory, slots: s.slots, timeout: s.timeout, policy: s.policy()}, ""
+	return &modelEntry{name: s.defaultName, factory: s.factory, slots: s.slots, timeout: s.timeout, policy: s.policy(),
+		secret: s.secret}, ""
 }
 
 // unconfigured distinguishes no model from models the assistant cannot use.
 func (s *Server) unconfigured() string {
+	for _, m := range s.models {
+		if m.Reason == reasonNoKey {
+			return "model_key_missing"
+		}
+	}
 	if len(s.models) > 0 {
 		return "model_unsupported"
 	}

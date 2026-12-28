@@ -66,6 +66,8 @@ type Options struct {
 	Real        bool
 	RealAccount string
 	Notifier    notify.Notifier
+	// DashboardURL is the public origin of the dashboard for links in notifications; empty leaves paths.
+	DashboardURL string
 }
 
 // Service owns the journal and the dispatch machinery of one robot.
@@ -77,6 +79,8 @@ type Service struct {
 	Real        bool
 	RealAccount string
 	Notifier    notify.Notifier
+	// DashboardURL prefixes the links of notifications.
+	DashboardURL string
 	// PasswordSlots bounds concurrent password verifications of approvers.
 	PasswordSlots chan struct{}
 
@@ -97,11 +101,14 @@ func New(opts Options, ports Ports) (*Service, error) {
 		return nil, err
 	}
 	return &Service{Policy: opts.Policy, Level: opts.Level, Store: store, Real: opts.Real, RealAccount: opts.RealAccount,
-		Notifier: opts.Notifier, ports: ports,
+		Notifier: opts.Notifier, DashboardURL: opts.DashboardURL, ports: ports,
 		blockFile:     filepath.Join(opts.DataDir, "mcp-approvals.block"),
 		dispatchDir:   filepath.Join(opts.DataDir, ".live-approval-dispatch"),
 		dispatchSlots: make(chan struct{}, 8), PasswordSlots: make(chan struct{}, 2)}, nil
 }
+
+// ApprovalPath is the dashboard page of one approval.
+func ApprovalPath(id string) string { return "/dash/approvals?id=" + id }
 
 // Slippage is the buffer added to estimated notionals.
 func (a *Service) Slippage() float64 {
@@ -123,6 +130,19 @@ func (a *Service) kill() *core.KillSwitch {
 		return nil
 	}
 	return a.ports.Kill()
+}
+
+// blockedReason is why no new request is taken now, or "". The kill switch is reported by the caller.
+func (a *Service) blockedReason() string {
+	switch {
+	case !a.EnvOK():
+		return "the real account is not ready for approvals yet"
+	case a.Policy.Blocked:
+		return "api_server.mcp.approvals.blocked is true"
+	case a.MarkerBlocked():
+		return "the file " + filepath.Base(a.blockFile) + " in the bot's data directory blocks them; an operator must remove it"
+	}
+	return ""
 }
 
 // Blocked is true while the kill switch is tripped, the config sets blocked, or the marker file exists.
@@ -173,9 +193,9 @@ func ToolError(err error) *mcp.ToolError {
 	case errors.Is(err, ErrConflict), errors.Is(err, ErrExpired):
 		return &mcp.ToolError{Code: mcp.CodeConflict, Stage: "state", Field: "id", Reason: "approval is not in a decidable state"}
 	case errors.Is(err, ErrDaily):
-		return &mcp.ToolError{Code: mcp.CodeRateLimited, Stage: "limit", Reason: "daily_limit"}
+		return &mcp.ToolError{Code: mcp.CodeRateLimited, Stage: "limit", Reason: "daily_limit" + limitDetail(err, "")}
 	case errors.Is(err, ErrLimit):
-		return &mcp.ToolError{Code: mcp.CodeRateLimited, Stage: "limit", Reason: "approval limit reached"}
+		return &mcp.ToolError{Code: mcp.CodeRateLimited, Stage: "limit", Reason: "approval limit reached" + limitDetail(err, "")}
 	default:
 		return &mcp.ToolError{Code: mcp.CodeUnavailable, Stage: "lookup", Reason: "approval journal unavailable"}
 	}

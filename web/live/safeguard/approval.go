@@ -1,6 +1,7 @@
 package safeguard
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"github.com/banbox/banbot/biz/control"
@@ -18,6 +19,7 @@ import (
 	"github.com/banbox/banbot/web/live/common"
 	"github.com/banbox/banbot/web/mcp"
 	"github.com/banbox/banbot/web/mcp/pairing"
+	"github.com/banbox/banbot/web/op"
 	"github.com/banbox/banexg/log"
 	"go.uber.org/zap"
 )
@@ -25,24 +27,42 @@ import (
 func (h *Safeguard) InitApprovals(cfg config.LiveMCPConfig) {
 	h.InitKillSwitch()
 	policy := cfg.Approvals
-	if !cfg.Enable || !policy.Enable || !approval.ValidNode(policy.Node) || h.Deps.Core == nil || h.Deps.Config == nil {
+	switch {
+	case !cfg.Enable:
+		h.ApprovalsOff = "api_server.mcp.enable is false"
+	case !policy.Enable:
+		h.ApprovalsOff = "api_server.mcp.approvals.enable is false"
+	case policy.Node == "":
+		h.ApprovalsOff = "api_server.mcp.approvals.node is missing"
+	case !approval.ValidNode(policy.Node):
+		h.ApprovalsOff = fmt.Sprintf("api_server.mcp.approvals.node %q is invalid: use 1-64 letters, digits, - or _", policy.Node)
+	case h.Deps.Core == nil || h.Deps.Config == nil:
+		h.ApprovalsOff = "the robot runtime is not ready"
+	}
+	if h.ApprovalsOff != "" {
 		return
 	}
 	real := !h.ApprovalDryRun()
 	realAccount := ""
 	if real {
 		if policy.Rules, realAccount = h.realApprovalPolicy(cfg); realAccount == "" {
+			h.ApprovalsOff = "approvals stay off on this real account: it needs api_server.mcp.allow_real_account, one tradable " +
+				"account and a rule with every real-account limit (the server log names what is missing)"
 			return
 		}
 	}
+	journalOff := "the approval journal is unavailable (see the server log)"
 	dir, dirErr := h.approvalDir()
 	if dirErr != nil {
+		h.ApprovalsOff = journalOff
 		log.Warn("live approval journal unavailable")
 		return
 	}
 	svc, err := approval.New(approval.Options{Policy: policy, Level: common.LiveMCPLevel(cfg.Level), DataDir: dir,
-		Real: real, RealAccount: realAccount, Notifier: h.Deps.Notifications}, approvalPorts{h})
+		Real: real, RealAccount: realAccount, Notifier: h.Deps.Notifications,
+		DashboardURL: cfg.DashboardOrigin()}, approvalPorts{h})
 	if err != nil {
+		h.ApprovalsOff = journalOff
 		log.Warn("live approval journal unavailable")
 		return
 	}
@@ -239,4 +259,19 @@ func (p approvalPorts) Kill() *core.KillSwitch { return p.h.Deps.Kill }
 
 func (p approvalPorts) TripKillSwitch(reason, by, account string) {
 	p.h.tripKillSwitch(control.RemoteSourceSystem, reason, by, account)
+}
+
+// dashboardLink is path as the caller of ctx can follow it. An MCP client outside the dashboard gets it on the
+// configured dashboard origin, or the path with a note saying that none is configured.
+func (h *Safeguard) dashboardLink(ctx context.Context, path string) (link, note string) {
+	if p, ok := op.PrincipalFrom(ctx); !ok || !p.External {
+		return path, ""
+	}
+	if view := h.ConfigView(); view != nil && view.APIServer != nil {
+		if origin := view.APIServer.MCP.DashboardOrigin(); origin != "" {
+			return origin + path, ""
+		}
+	}
+	return path, "no dashboard address is configured (api_server.mcp.gateway_link.dashboard_url); " +
+		"tell the user to open this path on the bot's dashboard"
 }

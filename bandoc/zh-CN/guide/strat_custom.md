@@ -13,9 +13,12 @@ title: "自定义策略"
 
 下面我们看看在策略函数中应该如何实现我们的自定义逻辑。
 
-:::tip
-强烈推荐您使用我们的在线AI助手辅助开发：[链接](https://www.banbot.site/zh-CN/backtest/new){target="_self"}。  
-AI助手虽然很方便，但依然会犯错，您必须检查并理解AI输出的策略代码，确保符合您的逻辑，否则后续回测和实盘没有意义。
+:::tip[用你的 AI 客户端开发]
+Claude Code、Codex、Cursor 等 AI 客户端可以直接在你的项目上编写和验证策略。在策略项目目录执行 `./bot mcp install --client claude-code --datadir /path/to/research-data --skills --apply`（Codex 用 `--client codex`）：它通过 MCP 把客户端接到 banbot 的研究工具，并安装随 banbot 发布的工作流 skills。客户端可调用 `get_strategy_research_guide` 获取研究步骤。见 [MCP 服务](../advanced/mcp.md)。
+
+也可以使用我们的[在线 AI 助手](https://www.banbot.site/zh-CN/backtest/new){target="_self"}。
+
+AI 依然会犯错，您必须检查并理解它写出的策略代码，否则后续回测和实盘没有意义。
 :::
 
 :::tip[统计套利与截面策略]

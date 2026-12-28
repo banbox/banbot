@@ -505,6 +505,9 @@ func redeemCode(ctx context.Context, base string, req pairing.ExchangeRequest, a
 	case res.StatusCode == http.StatusTooManyRequests:
 		return resp, fmt.Errorf("too many attempts; wait %ss and ask for a new pairing code", res.Header.Get("Retry-After"))
 	case res.StatusCode == http.StatusUnauthorized || res.StatusCode == http.StatusNotFound:
+		if !fromExchange(res, raw) {
+			return resp, notExchange(ctx, client, base, res)
+		}
 		return resp, fmt.Errorf("the pairing code is invalid, expired or already used; ask the user to generate a new one")
 	case res.StatusCode != http.StatusOK:
 		return resp, fmt.Errorf("pairing failed with HTTP %d", res.StatusCode)
@@ -518,6 +521,49 @@ func redeemCode(ctx context.Context, base string, req pairing.ExchangeRequest, a
 		return resp, fmt.Errorf("the server returned an MCP address on a different host; refusing")
 	}
 	return resp, nil
+}
+
+// fromExchange reports whether a refusal came from the pairing endpoint, which answers 401 with a JSON
+// error. Anything else is some other server, or a route that is not there.
+func fromExchange(res *http.Response, raw []byte) bool {
+	var body struct {
+		Error any `json:"error"`
+	}
+	return res.StatusCode == http.StatusUnauthorized && json.Unmarshal(raw, &body) == nil && body.Error != nil
+}
+
+// notExchange says what answers at base instead of the pairing endpoint, using the unauthenticated
+// ping that the Web UI and a bot's dashboard both serve. The code has not been spent.
+func notExchange(ctx context.Context, client *http.Client, base string, res *http.Response) error {
+	var ping struct {
+		Status string `json:"status"`
+		MCP    string `json:"mcp"`
+	}
+	webUI := strings.Contains(res.Header.Get("WWW-Authenticate"), `realm="BanBot WebUI"`)
+	if req, err := http.NewRequestWithContext(ctx, http.MethodGet, base+"/api/ping", nil); err == nil && !webUI {
+		if got, err := client.Do(req); err == nil {
+			defer got.Body.Close()
+			if got.StatusCode == http.StatusOK {
+				_ = json.NewDecoder(io.LimitReader(got.Body, 4<<10)).Decode(&ping)
+			}
+			webUI = ping.Status == "dev"
+		}
+	}
+	switch {
+	case webUI:
+		port := "http://127.0.0.1:8001 (the default MCP port of `bot web`; --mcp-port changes it)"
+		if u, err := url.Parse(ping.MCP); err == nil && u.Host != "" {
+			port = u.Scheme + "://" + u.Host
+		}
+		return fmt.Errorf("%s is the Banbot Web UI, not its MCP endpoint, so it cannot exchange pairing codes; "+
+			"the code is still unused. Re-run with --from %s", base, port)
+	case ping.Status == "pong":
+		return fmt.Errorf("%s is a Banbot bot's dashboard without a pairing endpoint: MCP is off there "+
+			"(set api_server.mcp.enable: true and restart the bot); the code is still unused", base)
+	}
+	return fmt.Errorf("%s has no pairing endpoint (HTTP %d): it is not a Banbot MCP address, probably a wrong port. "+
+		"Use --from with the MCP port of `bot web` (default http://127.0.0.1:8001) or the dashboard address of a live bot",
+		base, res.StatusCode)
 }
 
 func newMCPConnectCommand() *cobra.Command {

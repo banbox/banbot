@@ -6,5 +6,6 @@ import "github.com/banbox/banbot/config"
 // nil. It is the selection the service itself uses, for tools that describe a configuration without a running
 // robot; the applicant's level and account roles are judged by the caller.
 func ConfiguredRule(policy config.LiveMCPApprovalConfig, account, applicant, action string) *config.LiveMCPApprovalRule {
-	return (&Service{Policy: policy}).configuredRule(Record{Account: account, Applicant: applicant, Action: action})
+	rule, _ := (&Service{Policy: policy}).configuredRule(Record{Account: account, Applicant: applicant, Action: action})
+	return rule
 }

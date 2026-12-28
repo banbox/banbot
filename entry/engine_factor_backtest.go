@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"github.com/banbox/banbot/internal/fsroot"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -57,7 +58,34 @@ func validateBacktestRunSpec(spec *config.Spec, known func(string) bool) error {
 	if _, err := engine.Plan(spec, CommandBacktest); err != nil {
 		return err
 	}
+	if err := validateAdviceRecording(spec); err != nil {
+		return err
+	}
 	return validateBacktestStrategyNames(spec, known)
+}
+
+// validateAdviceRecording refuses a backtest that replays a recording which is not there.
+func validateAdviceRecording(spec *config.Spec) error {
+	cfg := spec.View()
+	if cfg.AdviceMode() != config.AdviceReplay || cfg.AIAdvice.Replay.File == "" {
+		return nil
+	}
+	path := spec.ParsePath(cfg.AIAdvice.Replay.File)
+	info, err := os.Stat(path)
+	if err == nil && !info.IsDir() {
+		return nil
+	}
+	if abs, absErr := filepath.Abs(path); absErr == nil {
+		path = abs
+	}
+	reason := "is a directory"
+	if errors.Is(err, fs.ErrNotExist) {
+		reason = "does not exist"
+	} else if err != nil {
+		reason = "cannot be read"
+	}
+	return errs.New(core.ErrBadConfig, config.NewIssue(config.CodeInvalidValue, "ai_advice.replay.file",
+		"ai_advice.replay.file: the advice recording %s %s; mode replay applies an exported recording (JSONL)", path, reason))
 }
 
 func validateBacktestStrategyNames(spec *config.Spec, known func(string) bool) error {

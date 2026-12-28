@@ -13,9 +13,12 @@ Second, you only need to register this strategy in the current go package's `ini
 
 Let's see how to implement our custom logic in the strategy function.
 
-:::tip
-We strongly recommend that you use our online AI assistant to aid in development: [Link](https://www.banbot.site/en-US/backtest/new){target="_self"}.  
-While the AI assistant is very convenient, it can still make mistakes. You must check and understand the strategy code output by the AI to ensure it aligns with your logic; otherwise, the subsequent backtesting and live trading will be meaningless.
+:::tip[Develop with your AI client]
+Claude Code, Codex, Cursor and other AI clients can write and test strategies against your own project. In the strategy project, run `./bot mcp install --client claude-code --datadir /path/to/research-data --skills --apply` (`--client codex` for Codex): it connects the client to banbot's research tools over MCP and installs the workflow skills that ship with banbot. The `get_strategy_research_guide` tool gives the client the research steps. See [MCP server](../advanced/mcp.md).
+
+Alternatively, use our [online AI assistant](https://www.banbot.site/en-US/backtest/new){target="_self"}.
+
+AI can still make mistakes. Check and understand the strategy code it writes; otherwise the backtests and live trading that follow are meaningless.
 :::
 
 :::tip[Statistical arbitrage and cross-sectional strategies]

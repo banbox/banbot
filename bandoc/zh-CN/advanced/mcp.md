@@ -68,6 +68,8 @@ banbot web --datadir /path/to/data
 
 客户端类型选 Streamable HTTP，地址填 `http://127.0.0.1:8001/api/mcp`。如果 Web 启动参数带有 `--password`，客户端需为每个请求配置 HTTP Basic Auth，用户名为 `banbot`，密码与开发 Web 相同。
 
+请求只要带了凭证就必须校验通过。错误或已吊销的密钥、错误的密码，或变量未设置的 `Authorization` 头（如原样发出的 `Bearer ${BANBOT_MCP_TOKEN}`）都返回 `401`，不会当作匿名本机客户端。未设 `--password` 时，删掉该请求头（或设置好变量）即可连接。Web 界面端口同理：未设密码时拒绝一切带 `Authorization` 的请求，因此在它前面加了 Basic Auth 的反向代理须去掉该头（nginx：`proxy_set_header Authorization "";`）。
+
 ```json
 {
   "mcpServers": {
@@ -84,7 +86,7 @@ banbot web --datadir /path/to/data
 不懂技术的用户只需在研究端 Web 或实盘仪表盘的「连接 AI」页里选择权限级别和客户端，复制生成的「一句话提示词」粘贴给 Claude Code、Codex、Cursor、Claude Desktop、VS Code、Gemini CLI、Windsurf 或其它支持 MCP 的 Agent，Agent 随后执行下面的命令写入自己的配置。提示词里只有 15 分钟有效、只能用一次的配对码，不含长期令牌。
 
 - 条目名固定：研究端 `banbot-research`，单个实盘机器人 `banbot-live-<名称>`，网关 `banbot-fleet`，同一 Agent 同时接入多端互不覆盖。
-- 配对码必须由已登录的人创建：研究端为已登录 Web UI（`banbot web`，MCP 默认开启），实盘端为 dashboard 中对该账户有 `admin` 角色的用户并重新输入密码。令牌级别不能超过创建者权限（实盘为 `api_server.mcp.level` 与用户 `mcp_level` 的较小值）。研究端令牌最高 `operate`；不带令牌的研究端客户端能做什么见[研究流程](#研究流程)。令牌只是通道：实盘 `trade` 仍受审批和真实账户限制。
+- 配对码必须由已登录的人创建：研究端为已登录 Web UI（`banbot web`，MCP 默认开启），实盘端为 dashboard 中对该账户有 `admin` 角色的用户并重新输入密码。令牌级别不能超过创建者权限（实盘为 `api_server.mcp.level` 与用户 `mcp_level` 的较小值，未设置即为 `read`；被拒时会指出是哪一项挡住）。研究端令牌最高 `operate`；不带令牌的研究端客户端能做什么见[研究流程](#研究流程)。令牌只是通道：实盘 `trade` 仍受审批和真实账户限制。
 - 由连接码得到的密钥，读取权限与创建它的管理员相同，但它提出的申请属于它自己：申请人是 `agent:<密钥 id>`，一个不持有任何账户角色的身份。它只能提出申请。审批规则须写明 `agent:*`（所有配对密钥）或 `agent:<密钥 id>`（见[模拟交易审批](#模拟交易审批)）；之后由该账户的任一管理员（包括密钥创建人）输入自己的 dashboard 密码逐条批准。密钥本身不能批准任何事项，也不能修改规则、密钥或密码。此前签发的密钥按同样方式处理，无需重新配对。吊销密钥、密钥过期或创建人失去 `admin` 角色后，它待审批的申请也不能再批准，密钥的写工具一并失效。脚本提案同样需要规则；密钥能直接做什么见[AI 客户端密钥的范围](#key-limits)。
 - 令牌默认有效期：`read` 7 天，`operate` 24 小时，`trade` 8 小时，`operate`/`trade` 最长 24 小时。令牌只以 SHA-256 摘要存放在数据目录 `mcp/tokens.json`（0600），可在 UI 中查看（脱敏）并撤销，撤销立即生效。令牌也受实盘用户的 `allow_ips` 约束。
 
@@ -96,6 +98,8 @@ bot mcp connect <配对码> --client auto --from <服务地址> --apply    # 换
 bot mcp doctor --name banbot-research [--client codex]               # 再次检查：握手、服务名、工具集与级别、令牌有效期；加 --client 会同时确认该 AI 客户端的配置里确实有这个连接
 bot mcp skills install --client claude-code                          # 安装 skills（codex 同理，其它客户端用 --dir）
 ```
+
+`--from` 是提供 MCP 的地址：`bot web` 的 MCP 端口（默认 `http://127.0.0.1:8001`，不是 Web 界面的 8000 端口），或实盘机器人的仪表盘地址。指向别处时，`connect` 会说明那里是什么、该用哪个地址，配对码不会被消耗。
 
 `--client` 取 `claude-code`、`codex`、`cursor`、`claude-desktop`、`vscode`、`gemini`、`windsurf`、`generic`（只输出配置片段；加 `--apply` 时必须带 `--token-env VAR`，否则拒绝且不消耗配对码）或 `auto`（探测本机已装客户端）。令牌默认以明文写入客户端用户级配置（文件权限 0600，并保存到 `~/.banbot/mcp/<名称>.token`）；加 `--token-env VAR` 则客户端配置里只写环境变量引用（`connect` 仍会保存令牌文件）。项目级配置可能被提交到 git，因此向项目级配置写明文令牌须显式加 `--force`。VS Code 也一样（它的默认位置就是项目内的 `.vscode/mcp.json`）：加 `--token-env VAR`（文件里只写 `${env:VAR}`，并在启动 VS Code 的环境中设置该变量），或加 `--force` 并避免把该文件提交到 git。`--client auto` 时只跳过 VS Code，其他客户端照常配置。`--skills` 只支持 `claude-code` 和 `codex`。非本机的 http 地址须加 `--allow-insecure-http`，建议使用 https。
 
@@ -142,7 +146,7 @@ bot mcp skills install --client claude-code                          # 安装 sk
 | `gateway_link.url`、`node_id` | 无 | 网关地址（`wss://`；`ws://` 仅限回环）和节点令牌绑定的节点 ID |
 | `gateway_link.label` | 空 | `list_nodes` 中的显示名 |
 | `gateway_link.token_env` / `token_file` | 无 | 节点令牌，二者必填其一 |
-| `gateway_link.dashboard_url` | 空 | 审批链接使用的仪表盘公开地址 |
+| `gateway_link.dashboard_url` | 空 | 审批链接与通知使用的仪表盘公开地址；连接未启用时也生效 |
 | `gateway_link.grants` | 空 | 可选的主体 → 账户白名单；空表示接受网关授权的任意主体 |
 | `gateway_link.write_actions` | 空 | 接受网关作为审批申请提交的写工具；空则全部拒绝 |
 
@@ -319,6 +323,64 @@ llm_models:
 
 助手默认在浏览器内显示订单、余额、持仓等交易数据，读取到的策略源码同样默认只在浏览器。聊天消息仍发送给模型。需要让模型读取时，在助手选用的模型下显式设置 `agent_share_trading_data: true`（交易数据）或 `agent_share_strategy_source: true`（策略源码）并重启服务，两者互不影响。保存的会话只含模型收到过的内容，被挡下的结果在刷新后不可查看。抽屉显示当前设置。开发助手的下载任务引用可打开品种、时间窗和状态详情。
 
+## 让 AI 客户端配合模拟交易 {#paper-ai}
+
+一份完整的模拟交易配置：AI 客户端可以查看运行情况，经你批准后暂停开仓或平仓。使用公开行情，不需要交易所密钥或模型密钥。
+
+```yaml title="paper_ai.yml"
+name: my-bot                       # 每个机器人取不同的值
+env: dry_run                       # 模拟账户，不下真实订单
+markets:
+  crypto: {venue: binance, type: linear}
+base_currency: USDT
+pairs: ['BTC/USDT:USDT', 'ETH/USDT:USDT']
+wallet_amounts: {USDT: 10000}
+stake_amount: 100
+leverage: 2
+run_policy:
+  - {name: 'examples:ma_cross', engine: time_series, run_timeframes: [1m]}
+accounts:
+  user1: {}
+database:
+  db_type: timescale
+  url: ${BOT_DATABASE_URL}
+  auto_create: true
+api_server:
+  enable: true
+  bind_ip: 127.0.0.1
+  port: 8001
+  jwt_secret_key: ${BOT_JWT_SECRET}
+  users:
+    - {user: user1, pwd: '${BOT_PASSWORD}', acc_roles: {user1: admin}, mcp_level: operate}
+  mcp:
+    enable: true
+    level: operate
+    gateway_link:
+      dashboard_url: http://127.0.0.1:8001   # 使审批链接为完整地址
+    approvals:
+      enable: true
+      node: my-bot
+      rules:
+        - principal: "agent:*"     # 所有配对密钥
+          account: user1
+          actions: [pause_entries, close_order]
+          pairs: ['BTC/USDT:USDT', 'ETH/USDT:USDT']
+          strategies: ['examples:ma_cross']
+          max_order: {USDT: 200}
+          max_cumulative: {USDT: 400}
+          max_calls: 10
+          max_in_flight: 1
+          daily_max_calls: 20
+```
+
+```sh
+export BOT_DATABASE_URL='postgresql://user:password@127.0.0.1:5432/banbot?sslmode=disable'
+export BOT_JWT_SECRET="$(openssl rand -base64 48)" BOT_PASSWORD='自行设定'
+./bot trade --datadir "$PWD/data" --no-default --config paper_ai.yml
+```
+
+然后在 `http://127.0.0.1:8001` 用 `user1` 登录（界面需先用同一 `--datadir` 执行一次 `bot tool install-ui`），打开「连接 AI」，选择 `operate`，把生成的提示词交给 AI 客户端。它的平仓、暂停请求出现在「审批」页，由你输入密码决定。
+
 ## 模拟交易审批
 
 实盘 MCP 写工具和仪表盘助手可在使用运行时依赖且 `env: dry_run` 的机器人上发起审批。真实账户还需设置 `api_server.mcp.allow_real_account: true`、运行时恰有一个可交易账户，且每条规则带齐 `max_order`、`max_cumulative`、`daily_max_notional`、`daily_max_calls`、`max_calls`、`max_in_flight`、`pairs`、`strategies` 和不超过 30 天后的 `valid_until`；否则审批保持关闭，启动日志说明原因。开放申请时，将 `api_server.mcp.enable`和 `api_server.mcp.approvals.enable` 都设为 `true`，并为 `api_server.mcp.approvals.node` 设置稳定标识，长度为 1–64，只能使用 ASCII 字母、数字、下划线或连字符。
@@ -340,13 +402,15 @@ api_server:
         - principal: "agent:*"
           account: acc
           actions: [pause_entries, close_order]
-          pairs: [BTC/USDT]
+          pairs: ['BTC/USDT:USDT']
           strategies: [my_strategy]
           max_order: {USDT: 100}
           max_cumulative: {USDT: 300}
           max_calls: 10
           max_in_flight: 1
 ```
+
+请求被拒时会说明原因：挡住它的配置键和本次请求中违规的值（密钥 id、交易对、策略，或某项限额及已用量），只提及适用于申请人的那条规则。交易对与机器人的品种名精确匹配：U 本位永续是 `BTC/USDT:USDT`，不是 `BTC/USDT`。
 
 服务器的 `api_server.mcp.level` 须允许所请求的动作；密钥还受密钥级别和创建人 `mcp_level` 限制。处理审批需要对该账户有 `admin` 角色的仪表盘登录。`refresh_wallet` 和 `start_trade_download` 不经审批即执行，JWT 登录调用它们需要账户角色 `operate` 或 `admin`，配对密钥见下节。
 
@@ -361,7 +425,7 @@ api_server:
 
 在 `pairs` 和 `strategies` 中填写允许的确切品种和策略名。涉及名义金额的操作需按币种设置正数 `max_order` 和 `max_cumulative`。平仓使用品种的报价币，手动入场使用 `legal`。`max_order` 限制单个目标，`max_cumulative` 限制过去一小时内占用派发额度的预览名义金额之和。`max_calls`（1–600）分别限制过去一小时内的申请数与派发数。`max_in_flight`（1–8）限制尚未记录结果的派发数。每个节点和账户下，每位申请人最多同时持有 10 条未过期的待审批请求。
 
-1. 通过配对的 AI 客户端或仪表盘助手申请写操作，或携带 `X-Authorization: Bearer <JWT>` 和 `X-Account` 调用实盘 `POST /api/mcp`。传入最长 128 字节且不含空白或控制字符的 `idempotency_key`。响应包含 `approval_id`、指向 `/dash/approvals` 的 `approval_url`、影响预览及两分钟有效期。同键且相同的请求返回原审批。`confirm: true` 会被拒绝。
+1. 通过配对的 AI 客户端或仪表盘助手申请写操作，或携带 `X-Authorization: Bearer <JWT>` 和 `X-Account` 调用实盘 `POST /api/mcp`。传入最长 128 字节且不含空白或控制字符的 `idempotency_key`。响应包含 `approval_id`、`approval_url`、影响预览及两分钟有效期。`api_server.mcp.gateway_link.dashboard_url` 填了打开仪表盘用的地址时（连接未启用也生效）链接为绝对地址；否则只给路径，并在 `approval_url_note` 中说明。新申请及其结果以 `approval_notify` 消息发送，模拟和真实账户都发（模拟账户文本以 `[dry run]` 开头）；通知渠道的 `msg_types` 留空或包含 `approval_notify` 时才会送达。同键且相同的请求返回原审批。`confirm: true` 会被拒绝。
 2. 以同账户、且不是申请人的管理员身份，从仪表盘打开「审批」，或通过助手的「查看审批」进入详情。密钥提出的申请会写明是哪个密钥、由谁创建，创建人本人可以处理。核对账户、动作、参数、目标和名义金额，然后重新输入自己的仪表盘密码以批准或拒绝。目标集合变化或风险敞口增加可使预览失效。助手在浏览器内显示预览，作为写工具结果发给模型的只有审批引用和待确认标记。
 3. 刷新审批详情，或由申请人用 `get_operation` 按审批 ID 查询。机器人启动时及运行期间会对账。派发中断且两分钟后仍缺少证据时，释放该派发的并发额度并显示**需人工核实**。原审批保留在账本中，对账不会重发订单。
 4. 对于**需人工核实**，核对审批详情和机器人订单。不是申请人的同账户管理员可点击**人工标记已核实**并重新输入仪表盘密码。审批详情记录核实人和时间，成交以订单视图为准。
@@ -407,7 +471,9 @@ api_server:
 
 ## Agent 设置
 
-从开发导航、仪表盘侧栏或助手面板中打开「Agent 设置」。页面显示所选账户、可见工具、权限级别、已配置的模型（不可用时注明原因）与两个数据外发开关。「测试连接」向已配置模型发送固定消息，并在失败时显示原因类别。外部 MCP 客户端自行决定如何使用工具结果。
+从开发导航、仪表盘侧栏或助手面板中打开「Agent 设置」。页面显示所选账户、可见工具、权限级别、已配置的模型（不可用时注明原因）与两个数据外发开关。「测试连接」向已配置模型发送固定消息，并在失败时显示原因类别。
+
+对话失败时，助手会说明失败类型：凭据被拒、找不到模型或接口地址、服务不可达、限流、超时或应答无法使用。服务器日志有一条 `assistant request failed`，包含模型条目和 HTTP 状态，不含密钥。缺少 `api_key` 的模型（包括引用的环境变量未设置）显示为不可用，助手不会显示为就绪。只有本机或私网内的接口（如本地 Ollama）可以不填密钥。外部 MCP 客户端自行决定如何使用工具结果。
 
 选择客户端（Claude Code、仅 stdio 的 Claude Desktop、Codex、Cursor、VS Code、Gemini CLI、Windsurf 或通用客户端），将复制的条目合并到对应配置文件。开发端支持本机 stdio，默认启动的 Streamable HTTP 也可生成片段（`--mcp=false` 关闭）。开发 HTTP 启用密码时，在客户端环境中将 `BANBOT_MCP_AUTHORIZATION` 设为 `Basic ` 拼接 `banbot:<Web 密码>` 的 Base64 编码。实盘 MCP 需在机器人配置中启用 `api_server.mcp` 并重启。将 `BANBOT_MCP_AUTHORIZATION` 设为 `Bearer ` 拼接有效的 JWT，并将 `BANBOT_MCP_ACCOUNT` 设为所选账户。
 

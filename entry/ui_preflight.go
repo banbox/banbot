@@ -92,6 +92,9 @@ func InspectBacktestRunSpecWith(spec *config.Spec, opts InspectOptions) (*dev.Ba
 	} else if err := validateNoColdHistory(spec); err != nil {
 		return nil, err
 	}
+	if err := validateAdviceRecording(spec); err != nil {
+		return nil, err
+	}
 	if !opts.SkipStrategyNames {
 		if err := validateBacktestStrategyNames(spec, opts.KnownStrategy); err != nil {
 			return nil, err

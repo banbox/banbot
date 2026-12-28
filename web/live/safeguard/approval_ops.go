@@ -297,6 +297,7 @@ type approvalRequest struct {
 	ConfirmationRequired bool             `json:"confirmation_required"`
 	ApprovalID           string           `json:"approval_id"`
 	ApprovalURL          string           `json:"approval_url"`
+	ApprovalURLNote      string           `json:"approval_url_note,omitempty"`
 	ExpiresAtMS          int64            `json:"expires_at_ms"`
 	Preview              approval.Preview `json:"preview"`
 	Status               string           `json:"status"`
@@ -418,15 +419,20 @@ func (h *Safeguard) fileApproval(ctx context.Context, in confirmationIn, cmd con
 		if h.Deps.Kill.Tripped() {
 			return approvalRequest{}, common.LiveToolError("authorization", "kill_switch", "kill switch tripped: agent writes are stopped until an admin resets it")
 		}
-		return approvalRequest{}, common.LiveToolError("authorization", "action", "approvals are disabled or blocked for this account")
+		reason := "approvals are disabled for this account"
+		if h.ApprovalsOff != "" {
+			reason += ": " + h.ApprovalsOff
+		}
+		return approvalRequest{}, common.LiveToolError("authorization", "action", reason)
 	}
 	record, err := a.Request(approval.Identity{User: id.User, Actor: id.Actor, Account: id.Account, KeyID: id.KeyID}, in.IdempotencyKey, cmd)
 	if err != nil {
 		return approvalRequest{}, err
 	}
 	status, _ := a.OperationStatus(record)
+	link, note := h.dashboardLink(ctx, approval.ApprovalPath(record.ID))
 	return approvalRequest{Account: record.Account, Node: record.Node, Action: record.Action, ConfirmationRequired: true,
-		ApprovalID: record.ID, ApprovalURL: "/dash/approvals?id=" + record.ID, ExpiresAtMS: record.ExpiresAtMS,
+		ApprovalID: record.ID, ApprovalURL: link, ApprovalURLNote: note, ExpiresAtMS: record.ExpiresAtMS,
 		Preview: record.Preview, Status: status}, nil
 }
 

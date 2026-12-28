@@ -129,7 +129,7 @@ const modelProbePrompt = "Reply with OK."
 
 func (s *Server) probe() string {
 	if s.probeFactory == nil {
-		return "model_unconfigured"
+		return s.unconfigured()
 	}
 	select {
 	case s.slots <- struct{}{}:
@@ -173,6 +173,8 @@ func probeReason(err error) string {
 	switch status := probeHTTPStatus(err); {
 	case status == http.StatusUnauthorized || status == http.StatusForbidden:
 		return "authentication_failed"
+	case status == http.StatusNotFound:
+		return "model_not_found"
 	case status == http.StatusTooManyRequests:
 		return "rate_limited"
 	case status == http.StatusRequestTimeout || status == http.StatusGatewayTimeout:

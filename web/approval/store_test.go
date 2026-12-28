@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 )
@@ -309,5 +310,24 @@ func TestStoreListPaging(t *testing.T) {
 	want := []string{"op4", "op3", "op2", "op1", "op0"}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("paged order %v, want %v", got, want)
+	}
+}
+
+func TestDispatchLimitErrorsNameTheQuota(t *testing.T) {
+	store := openTestApprovalJournal(t, t.TempDir())
+	record := createJournalFixture(t, store, journalApprovalFixture("one"))
+	record.Status = "dispatching"
+	record.Preview.Notional = map[string]float64{"USDT": 30}
+	for want, limits := range map[string]DispatchLimits{
+		"max_cumulative.USDT is 20 and 0 is already used":     {Window: time.Hour, MaxCumulative: map[string]float64{"USDT": 20}},
+		"daily_max_notional.USDT is 25 and 0 is already used": {DailyNotional: map[string]float64{"USDT": 25}},
+	} {
+		err := store.Transition(record, "pending", &limits)
+		if !errors.Is(err, ErrLimit) || !strings.Contains(err.Error(), want) || !strings.Contains(ToolError(err).Reason, want) {
+			t.Fatalf("want %q, got %v", want, err)
+		}
+		if errors.Is(err, ErrDaily) != strings.HasPrefix(ToolError(err).Reason, "daily_limit") {
+			t.Fatalf("daily marker of %v = %q", err, ToolError(err).Reason)
+		}
 	}
 }

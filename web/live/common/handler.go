@@ -23,8 +23,10 @@ type Core struct {
 	StrategyStatus strategyStatusTracker
 	Lifecycle      DashboardLifecycle
 	Approvals      *approval.Service
-	Events         *wshub.Hub[string]
-	journal        mcp.Idempotency // MCP write idempotency journal of this handler set
+	// ApprovalsOff says why Approvals is nil, naming the configuration keys, for a caller that asks to write.
+	ApprovalsOff string
+	Events       *wshub.Hub[string]
+	journal      mcp.Idempotency // MCP write idempotency journal of this handler set
 	// MCPCalls records the tool calls of the live MCP endpoint; nil when the endpoint is off.
 	MCPCalls *calllog.Log
 	LazyMu   sync.Mutex // guards scriptEnvCache and connectSvc

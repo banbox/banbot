@@ -169,15 +169,22 @@ func (a *Service) CurrentWithin(record Record, rule *config.LiveMCPApprovalRule)
 }
 
 func (a *Service) Notify(event string, r Record, detail string) {
-	if a == nil || !a.Real {
+	if a == nil {
 		return
 	}
 	text := Summary(r)
+	if !a.Real {
+		text = "[dry run] " + text
+	}
 	if detail != "" {
 		text += "\n" + detail
 	}
+	link := a.DashboardURL + ApprovalPath(r.ID)
+	if event == "requested" {
+		text += "\n" + link
+	}
 	control.NotifyApproval(a.Notifier, event, r.Account, text, map[string]any{"approval_id": r.ID, "action": r.Action,
-		"applicant": r.Applicant, "status": r.Status})
+		"applicant": r.Applicant, "status": r.Status, "approval_url": link, "dry_run": !a.Real})
 }
 
 func (a *Service) PrincipalPaused(r Record) string {
@@ -215,7 +222,7 @@ func (a *Service) AfterDispatch(r Record) {
 	if r.Reason != "" {
 		detail += " reason=" + r.Reason
 	}
-	if r.Status == "unknown" {
+	if r.Status == "unknown" && a.Real {
 		detail += "; this principal is paused until an admin verifies the outcome"
 	}
 	a.Notify(event, r, detail)
@@ -232,44 +239,65 @@ func (a *Service) AfterDispatch(r Record) {
 // Rule is the rule that lets the applicant of r ask for its action now, or nil. A login user must hold the account
 // without any admin, operate or trade role; a paired key holds no role of its own and must still be usable.
 func (a *Service) Rule(r Record) *config.LiveMCPApprovalRule {
+	rule, _ := a.ruleFor(r)
+	return rule
+}
+
+// ruleFor is Rule with the reason of a refusal. The reason states only facts about the applicant and the
+// rule that applies to it, naming the configuration keys.
+func (a *Service) ruleFor(r Record) (*config.LiveMCPApprovalRule, string) {
+	no := func(format string, args ...any) (*config.LiveMCPApprovalRule, string) {
+		return nil, fmt.Sprintf(format, args...)
+	}
 	if a == nil || r.Node != a.Policy.Node || r.Account == "" || r.Applicant == "" ||
 		a.ports.DefaultAccount() != "" && a.ports.DefaultAccount() != r.Account {
-		return nil
+		return no("this robot takes no approvals for the account")
 	}
 	if a.Real && r.Account != a.RealAccount {
-		return nil
+		return no("approvals on a real account serve only the tradable account %q", a.RealAccount)
 	}
 	level := ActionLevel(r.Action)
-	if level == mcp.Read || level > a.Level {
-		return nil
+	if level == mcp.Read {
+		return no("%q is not an action that goes through approvals", r.Action)
+	}
+	if level > a.Level {
+		return no("api_server.mcp.level is %s and %s needs %s", levelName(a.Level), r.Action, levelName(level))
 	}
 	if strings.HasPrefix(r.Applicant, config.PairedPrincipalPrefix) {
 		id := strings.TrimPrefix(r.Applicant, config.PairedPrincipalPrefix)
-		if key, ok := a.ports.PairedKey(id, r.Account); !ok || key.Level < level {
-			return nil
+		key, ok := a.ports.PairedKey(id, r.Account)
+		if !ok {
+			return no("key %s is revoked, expired, not scoped to the account or its creator no longer administers it", id)
+		}
+		if key.Level < level {
+			return no("key %s may use %s at most (its own level and its creator's mcp_level) and %s needs %s",
+				id, levelName(key.Level), r.Action, levelName(level))
 		}
 		return a.configuredRule(r)
 	}
 	for _, u := range a.ports.Users() {
 		if u != nil && u.Username == r.Applicant {
-			if _, allowed := u.AccRoles[r.Account]; !allowed || a.ports.LevelOf(u.MCPLevel) < level {
-				return nil
+			if _, allowed := u.AccRoles[r.Account]; !allowed {
+				return no("your user has no acc_roles entry for the account")
+			}
+			if a.ports.LevelOf(u.MCPLevel) < level {
+				return no("your user's mcp_level is %s and %s needs %s", levelName(a.ports.LevelOf(u.MCPLevel)), r.Action, levelName(level))
 			}
 			for _, role := range u.AccRoles {
 				switch strings.ToLower(role) {
 				case "admin", "operate", "trade":
-					return nil
+					return no("approval requests are for users without an admin, operate or trade role in acc_roles; yours has one")
 				}
 			}
 			return a.configuredRule(r)
 		}
 	}
-	return nil
+	return no("the applicant is not a configured user")
 }
 
 // configuredRule is the one rule naming the applicant and account, without judging the applicant. A paired key
 // without a rule of its own falls under the rule of all paired keys.
-func (a *Service) configuredRule(r Record) *config.LiveMCPApprovalRule {
+func (a *Service) configuredRule(r Record) (*config.LiveMCPApprovalRule, string) {
 	var own, group []*config.LiveMCPApprovalRule
 	paired := strings.HasPrefix(r.Applicant, config.PairedPrincipalPrefix)
 	for i := range a.Policy.Rules {
@@ -285,15 +313,41 @@ func (a *Service) configuredRule(r Record) *config.LiveMCPApprovalRule {
 	if len(own) == 0 {
 		own = group
 	}
-	if len(own) != 1 {
-		return nil
+	names := r.Applicant
+	if paired {
+		names += " or " + config.PairedKeysPrincipal
+	}
+	if len(own) == 0 {
+		hint := ""
+		if a.Real {
+			hint = "; on a real account a rule without every required limit is not loaded (see the server log)"
+		}
+		return nil, fmt.Sprintf("no rule in api_server.mcp.approvals.rules names %s for account %q (an approval rule must name %s)%s",
+			r.Applicant, r.Account, names, hint)
 	}
 	rule := own[0]
-	if !slices.Contains(rule.Actions, r.Action) || rule.MaxCalls <= 0 || rule.MaxCalls > 600 ||
-		rule.MaxInFlight <= 0 || rule.MaxInFlight > 8 {
-		return nil
+	prefix := "the rule for " + rule.Principal + " in api_server.mcp.approvals.rules"
+	switch {
+	case len(own) > 1:
+		return nil, fmt.Sprintf("%d rules in api_server.mcp.approvals.rules name %s for the account; keep one", len(own), rule.Principal)
+	case !slices.Contains(rule.Actions, r.Action):
+		return nil, fmt.Sprintf("%s lacks %s in actions", prefix, r.Action)
+	case rule.MaxCalls <= 0 || rule.MaxCalls > 600:
+		return nil, fmt.Sprintf("%s has max_calls %d; it must be in 1..600", prefix, rule.MaxCalls)
+	case rule.MaxInFlight <= 0 || rule.MaxInFlight > 8:
+		return nil, fmt.Sprintf("%s has max_in_flight %d; it must be in 1..8", prefix, rule.MaxInFlight)
 	}
-	return rule
+	return rule, ""
+}
+
+func levelName(level mcp.Level) string {
+	switch level {
+	case mcp.Trade:
+		return "trade"
+	case mcp.Operate:
+		return "operate"
+	}
+	return "read"
 }
 
 // refusalReason names a dispatch whose entry the order manager dropped: nothing was placed, so it failed for sure.

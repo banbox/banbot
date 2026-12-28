@@ -77,6 +77,11 @@
 		return 'badge-ghost';
 	}
 
+	function unavailable(reason?: string) {
+		if (reason === 'anthropic_chat_unsupported') return m.agt_model_anthropic();
+		return reason === 'api_key_missing' ? m.agt_model_no_key() : m.agt_model_invalid();
+	}
+
 	function requestError(code: number) {
 		if (code === 401 || code === 403) return m.agent_settings_denied();
 		if (code === 429) return m.agent_probe_rate_limit();
@@ -87,6 +92,10 @@
 		switch (reason) {
 			case 'model_unconfigured':
 				return m.agent_model_unconfigured();
+			case 'model_key_missing':
+				return m.agent_model_key_missing();
+			case 'model_not_found':
+				return m.agent_probe_not_found();
 			case 'timeout':
 				return m.agent_probe_timeout();
 			case 'authentication_failed':
@@ -213,9 +222,7 @@
 												class="badge badge-soft badge-xs">{m.agt_model_default()}</span
 											>{/if}
 										{#if !item.available}<span class="text-xs text-warning"
-												>{item.reason === 'anthropic_chat_unsupported'
-													? m.agt_model_anthropic()
-													: m.agt_model_invalid()}</span
+												>{unavailable(item.reason)}</span
 											>{/if}
 									</li>
 								{/each}

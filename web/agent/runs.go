@@ -7,6 +7,7 @@ import (
 	"io"
 	"net"
 	"os"
+	"regexp"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -269,7 +270,7 @@ func (s *Server) start(access Access, sess session.Session, entry *modelEntry, q
 		r.mu.Lock()
 		cancelled := r.cancelled
 		r.mu.Unlock()
-		_ = r.publish(ending(cancelled, ctx.Err(), err))
+		_ = r.publish(finished(entry, cancelled, ctx.Err(), err))
 	})
 	return r, userSeq, ""
 }
@@ -293,9 +294,44 @@ func (s *Server) runGuarded(ctx context.Context, entry *modelEntry, access Acces
 	}()
 	chat, err := entry.factory()
 	if err != nil {
-		return err
+		return &modelError{err}
 	}
 	return s.run(ctx, chat, access, t, emit)
+}
+
+// modelError is a failure of the model or its provider, as opposed to one of the run itself.
+type modelError struct{ err error }
+
+func (e *modelError) Error() string { return e.err.Error() }
+func (e *modelError) Unwrap() error { return e.err }
+
+// finished is the terminal event of a run; a failure is logged with what an operator needs to fix it.
+func finished(entry *modelEntry, cancelled bool, ctxErr, err error) event {
+	e := ending(cancelled, ctxErr, err)
+	if e.Type != "error" || e.Code == "cancelled" || e.Code == "step_limit" || err == nil {
+		return e
+	}
+	fields := []zap.Field{zap.String("model", entry.name), zap.String("reason", e.Code)}
+	if status := probeHTTPStatus(err); status != 0 {
+		fields = append(fields, zap.Int("status", status))
+	}
+	// A provider may quote the key back when it refuses it, so that reply stays out of the log.
+	if e.Code != "authentication_failed" {
+		fields = append(fields, zap.String("error", redact(err.Error(), entry.secret)))
+	}
+	log.Warn("assistant request failed", fields...)
+	return e
+}
+
+var urlSecrets = regexp.MustCompile(`(https?://)[^/\s"@]+@|([?&][A-Za-z_-]*(?i:key|token|secret|auth)[A-Za-z_-]*=)[^&\s"]+`)
+
+// redact removes the key and any credential in a URL from a log line.
+func redact(text, secret string) string {
+	if secret != "" {
+		text = strings.ReplaceAll(text, secret, "***")
+	}
+	text = urlSecrets.ReplaceAllString(text, "${1}${2}***")
+	return text[:utf8Cut(text, 500)]
 }
 
 // ending is the terminal event of a run.
@@ -307,6 +343,8 @@ func ending(cancelled bool, ctxErr, err error) event {
 		return event{Type: "error", Code: "timeout"}
 	case errors.Is(err, errSteps):
 		return event{Type: "error", Code: "step_limit"}
+	case errors.As(err, new(*modelError)):
+		return event{Type: "error", Code: probeReason(err)}
 	case err != nil:
 		return event{Type: "error", Code: "chat_failed"}
 	}

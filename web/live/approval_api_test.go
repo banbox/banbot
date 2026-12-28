@@ -2,6 +2,7 @@ package live
 
 import (
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -125,7 +126,7 @@ func liveApprovalCreation(t *testing.T, raw string) (string, map[string]any) {
 	}
 	id, _ := data["approval_id"].(string)
 	preview, ok := data["preview"].(map[string]any)
-	if !liveApprovalIDPattern.MatchString(id) || data["approval_url"] != "/dash/approvals?id="+id ||
+	if !liveApprovalIDPattern.MatchString(id) || !strings.HasSuffix(fmt.Sprint(data["approval_url"]), "/dash/approvals?id="+id) ||
 		data["confirmation_required"] != true || data["account"] != "acc" || !ok {
 		t.Fatalf("invalid approval receipt: %s", raw)
 	}

@@ -57,7 +57,7 @@ func (h *apiHandlers) regMCP(app *fiber.App, auth fiber.Handler, cfg config.Live
 				level = min(level, max(mcp.Read, h.PairedKeyLevel(keyID, account)))
 			}
 			c.Locals(calllog.ContextKey, calllog.Client{KeyID: keyID, Label: strings.Clone(label)})
-			c.Locals(op.PrincipalKey{}, op.Principal{Account: strings.Clone(account), Actor: principal + "/" + client, User: principal, KeyID: keyID, Level: level})
+			c.Locals(op.PrincipalKey{}, op.Principal{Account: strings.Clone(account), Actor: principal + "/" + client, User: principal, KeyID: keyID, Level: level, External: true})
 			return transports[level](c)
 		})
 	})

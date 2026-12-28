@@ -33,6 +33,7 @@ func NewApp() *fiber.App {
 // NewGuardedApp builds the app of the developer Web UI. With a password every request needs Basic
 // auth and every write the same origin; without one only loopback hosts are served. No CORS is
 // offered: a credentialed wildcard policy would let any site drive the authenticated session.
+// Either way a request whose credential does not verify is answered 401, never served anonymously.
 func NewGuardedApp(password string) *fiber.App {
 	app := NewApp()
 	if password != "" {
@@ -81,7 +82,12 @@ func SameOriginWrites(c *fiber.Ctx) error {
 }
 
 // LoopbackOnly serves only requests addressed to a loopback authority, then applies SameOriginWrites.
+// It has no password to check a credential against, so a request that sends one is refused.
 func LoopbackOnly(c *fiber.Ctx) error {
+	if len(c.Request().Header.PeekAll(fiber.HeaderAuthorization)) > 0 {
+		return fiber.NewError(fiber.StatusUnauthorized,
+			"this server has no password, so it accepts no Authorization header; remove it")
+	}
 	host := string(c.Context().Host())
 	authority, err := url.Parse("http://" + host)
 	if err != nil || authority.Host != host || authority.User != nil ||

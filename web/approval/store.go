@@ -193,7 +193,7 @@ func (s *Store) Create(record Record, scope string, window time.Duration, maxReq
 		if maxRequests > 0 && window <= 0 {
 			return ErrLimit
 		}
-		within := func(who string, maxRequests, maxPending int) error {
+		within := func(who, share string, maxRequests, maxPending int) error {
 			var count int
 			if maxRequests > 0 {
 				recent := `SELECT count(*) FROM approvals
@@ -202,7 +202,7 @@ func (s *Store) Create(record Record, scope string, window time.Duration, maxReq
 					return err
 				}
 				if count >= maxRequests {
-					return ErrLimit
+					return &LimitError{Key: share + "max_calls", Limit: float64(maxRequests), Used: float64(count)}
 				}
 			}
 			if maxPending > 0 {
@@ -212,18 +212,18 @@ func (s *Store) Create(record Record, scope string, window time.Duration, maxReq
 					return err
 				}
 				if count >= maxPending {
-					return ErrLimit
+					return &LimitError{Key: share + "the fixed limit of requests waiting for a decision", Limit: float64(maxPending), Used: float64(count)}
 				}
 			}
 			return nil
 		}
-		if err := within(scope, maxRequests, maxPending); err != nil {
+		if err := within(scope, "", maxRequests, maxPending); err != nil {
 			return err
 		}
 		// Under a shared scope one requester must not use up what the others share.
 		if scope != record.Applicant {
 			calls, pending := SharedLimits(maxRequests, maxPending)
-			if err := within(record.Applicant, calls, pending); err != nil {
+			if err := within(record.Applicant, "this key's share of ", calls, pending); err != nil {
 				return err
 			}
 		}
@@ -468,7 +468,7 @@ func checkDispatchLimits(tx *sql.Tx, record Record, now time.Time, limits *Dispa
 			return err
 		}
 		if count >= limits.MaxInFlight {
-			return ErrLimit
+			return &LimitError{Key: "max_in_flight", Limit: float64(limits.MaxInFlight), Used: float64(count)}
 		}
 	}
 	if limits.MaxCalls <= 0 && len(limits.MaxCumulative) == 0 {
@@ -485,7 +485,7 @@ func checkDispatchLimits(tx *sql.Tx, record Record, now time.Time, limits *Dispa
 			return err
 		}
 		if count >= limits.MaxCalls {
-			return ErrLimit
+			return &LimitError{Key: "max_calls", Limit: float64(limits.MaxCalls), Used: float64(count)}
 		}
 	}
 	if len(limits.MaxCumulative) == 0 {
@@ -508,14 +508,13 @@ func checkDispatchLimits(tx *sql.Tx, record Record, now time.Time, limits *Dispa
 			}
 			budget = budget.Sub(dnum.NewFromFloat(amount))
 			if budget.IsNegative() {
-				return ErrLimit
+				maximum := limits.MaxCumulative[currency]
+				used := dnum.NewFromFloat(maximum).Sub(budget.Add(dnum.NewFromFloat(amount)))
+				return &LimitError{Key: "max_cumulative." + currency, Limit: maximum, Used: used.Decimal().InexactFloat64()}
 			}
 			remaining[currency] = budget
 		}
 		return nil
-	}
-	if err := subtract(record.Preview.Notional); err != nil {
-		return err
 	}
 	priors, err := windowRecords(tx, record.Node, record.Account, principal, after)
 	if err != nil {
@@ -526,7 +525,7 @@ func checkDispatchLimits(tx *sql.Tx, record Record, now time.Time, limits *Dispa
 			return err
 		}
 	}
-	return nil
+	return subtract(record.Preview.Notional)
 }
 
 // querier is satisfied by *sql.DB and *sql.Tx, so the dispatch check and the read-only usage views share
@@ -636,7 +635,9 @@ func checkDailyLimits(tx *sql.Tx, record Record, principal string, now time.Time
 			// A currency without a daily cap is refused outright: remaining defaults to zero.
 			left := remaining[currency].Sub(dnum.NewFromFloat(amount))
 			if left.IsNegative() {
-				return ErrDaily
+				maximum := limits.DailyNotional[currency]
+				used := dnum.NewFromFloat(maximum).Sub(remaining[currency])
+				return &LimitError{Key: "daily_max_notional." + currency, Limit: maximum, Used: used.Decimal().InexactFloat64(), Daily: true}
 			}
 			remaining[currency] = left
 		}
@@ -649,7 +650,7 @@ func checkDailyLimits(tx *sql.Tx, record Record, principal string, now time.Time
 		}
 	}
 	if limits.DailyCalls > 0 && calls >= limits.DailyCalls {
-		return ErrDaily
+		return &LimitError{Key: "daily_max_calls", Limit: float64(limits.DailyCalls), Used: float64(calls), Daily: true}
 	}
 	return subtract(record.Preview.Notional)
 }
