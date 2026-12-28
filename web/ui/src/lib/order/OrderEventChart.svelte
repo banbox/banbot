@@ -2,6 +2,7 @@
 	import { dispose, init } from 'klinecharts';
 	import type { Chart } from 'klinecharts';
 	import { displayTimezone } from '$lib/stores/timezone';
+	import ChartSummary from '$lib/kline/ChartSummary.svelte';
 	import { makePeriod } from '$lib/kline/coms';
 	import MyDatafeed from '$lib/kline/mydatafeed';
 	import * as m from '$lib/paraglide/messages';
@@ -21,6 +22,8 @@
 		focus: number;
 	} = $props();
 
+	const summaryId = $props.id();
+	let showTable = $state(false);
 	const feed = new MyDatafeed();
 	let host = $state<HTMLDivElement>();
 	let chart = $state<Chart | null>(null);
@@ -30,6 +33,8 @@
 		if (!host) return;
 		const element = host;
 		chart = init(element);
+		// klinecharts 用 tabindex="1"，会把图表排到整页 Tab 序列最前
+		for (const node of element.querySelectorAll<HTMLElement>('[tabindex]')) node.tabIndex = 0;
 		const observer = new ResizeObserver(() => chart?.resize());
 		observer.observe(element);
 		return () => {
@@ -101,11 +106,26 @@
 	});
 </script>
 
-<div class="relative mt-2 border border-base-300 rounded-sm">
-	<div bind:this={host} class="h-64 w-full" role="img" aria-label={m.wp16_event_candles()}></div>
+<div class="mt-2 flex justify-end">
+	<button
+		type="button"
+		class="btn btn-xs btn-ghost"
+		disabled={status === 'loading'}
+		onclick={() => (showTable = true)}>{m.a11y2_chart_table()}</button
+	>
+</div>
+<div class="relative border border-base-300 rounded-sm">
+	<div
+		bind:this={host}
+		class="h-64 w-full"
+		role="img"
+		aria-label={m.wp16_event_candles()}
+		aria-describedby={summaryId}
+	></div>
 	{#if status !== 'ready'}
 		<p class="absolute top-2 left-2 bg-base-100 px-2 py-1 text-xs" role="status">
 			{status === 'loading' ? m.loading() : m.wp16_candle_missing()}
 		</p>
 	{/if}
 </div>
+<ChartSummary id={summaryId} {chart} {symbol} period={timeframe} bind:show={showTable} />

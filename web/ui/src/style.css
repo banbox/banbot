@@ -366,6 +366,10 @@ th.num {
  * 表格里的勾选框：元素本身 24px 好点中，可见方块仍是 14px（透明边框留白，内描边代替边框），
  * 负外边距抵消多出的尺寸，版面不变。
  */
+/* 行高不足 24px 时相邻行的命中区会互相压住 */
+table tr:has(.checkbox) {
+	height: 25px;
+}
 table .checkbox[type='checkbox'] {
 	width: 24px;
 	height: 24px;
@@ -937,7 +941,9 @@ a.bb-kpi:hover {
 	color: var(--bb-subtle);
 }
 /* 选中行的底色上，次要文字用 muted 才够 4.5:1 */
-tr.is-selected {
+tr.is-selected,
+.bg-\(--bb-selected\),
+.bg-\[var\(--bb-selected\)\] {
 	--bb-subtle: var(--bb-muted);
 }
 

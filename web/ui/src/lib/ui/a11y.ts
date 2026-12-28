@@ -301,10 +301,13 @@ export function toastFocus(node: HTMLElement) {
 }
 
 const scrollName = (node: HTMLElement, fallback: string) => {
-	const title = node
+	const heading = node
 		.closest('section, details, [role="dialog"], aside')
-		?.querySelector('h1, h2, h3, h4, summary')
-		?.textContent?.replace(/\s+/g, ' ')
+		?.querySelector('h1, h2, h3, h4, summary');
+	// 逐个子节点拼接，标题后的计数徽标不会和文字粘在一起
+	const title = Array.from(heading?.childNodes ?? [], (child) => child.textContent)
+		.join(' ')
+		.replace(/\s+/g, ' ')
 		.trim();
 	return title ? `${fallback}: ${title.slice(0, 80)}` : fallback;
 };

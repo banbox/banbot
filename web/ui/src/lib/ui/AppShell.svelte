@@ -167,7 +167,9 @@
 									class="bb-nav-item"
 									class:is-active={active}
 									aria-current={active ? 'page' : undefined}
-									aria-label={item.badge ? `${item.label} (${item.badge})` : item.label}
+									aria-label={item.badge
+										? `${item.label} ${item.badge > 99 ? '99+' : item.badge}`
+										: item.label}
 									title={collapsed ? item.label : undefined}
 									target={item.external ? '_blank' : undefined}
 									rel={item.external ? 'noreferrer' : undefined}

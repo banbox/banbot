@@ -172,6 +172,12 @@
 		resumeButton?.focus();
 	}
 
+	/** the form and its button go away with the state change: hand focus to the opposite control */
+	async function focusIfLost(target: () => HTMLElement | undefined) {
+		await tick();
+		if (document.activeElement === document.body) target()?.focus();
+	}
+
 	async function trip() {
 		if (tripBusy) return;
 		tripBusy = true;
@@ -182,6 +188,7 @@
 			tripOpen = false;
 			tripReason = '';
 			resetNote = false;
+			await focusIfLost(() => resumeButton);
 		} else {
 			tripError = killErrors[killErrorKey(r.code)];
 		}
@@ -198,6 +205,7 @@
 		if (r.code === 200) {
 			resetOpen = false;
 			resetNote = true;
+			await focusIfLost(() => stopButton);
 			void loadAll();
 		} else {
 			resetError = killErrors[killErrorKey(r.code)];
@@ -436,6 +444,16 @@
 	let resumePassword = $state('');
 	let resumeBusy = $state(false);
 	let resumeError = $state('');
+	let scriptResumeButton = $state<HTMLButtonElement>();
+
+	async function cancelScriptResume() {
+		if (resumeBusy) return;
+		resumeOpen = false;
+		resumePassword = '';
+		resumeError = '';
+		await tick();
+		scriptResumeButton?.focus();
+	}
 
 	async function resumeScripts() {
 		if (resumeBusy || !resumePassword) return;
@@ -1046,7 +1064,7 @@
 					<table class="table table-sm bb-cards">
 						<thead>
 							<tr>
-								<th class="w-8 pl-4"></th>
+								<th class="w-8 pl-4"><span class="sr-only">{m.details()}</span></th>
 								<th>{m.ais_rcol_principal()}</th><th>{m.ais_rcol_actions()}</th>
 								<th class="num">{m.ais_col_today_amount()}</th><th class="num"
 									>{m.ais_col_today_count()}</th
@@ -1228,6 +1246,7 @@
 							type="button"
 							class="btn btn-sm mt-2"
 							disabled={view.on}
+							bind:this={scriptResumeButton}
 							onclick={() => {
 								resumeOpen = true;
 								resumeError = '';
@@ -1236,6 +1255,7 @@
 					{:else}
 						<form
 							class="mt-2 flex flex-wrap items-end gap-3"
+							use:escapeCancels={cancelScriptResume}
 							onsubmit={(e) => {
 								e.preventDefault();
 								void resumeScripts();
@@ -1268,11 +1288,7 @@
 								type="button"
 								class="btn btn-sm btn-ghost"
 								disabled={resumeBusy}
-								onclick={() => {
-									resumeOpen = false;
-									resumePassword = '';
-									resumeError = '';
-								}}>{m.cancel()}</button
+								onclick={cancelScriptResume}>{m.cancel()}</button
 							>
 						</form>
 						{#if resumeError}<p class="mt-2 text-[0.8125rem] text-error" role="alert">
