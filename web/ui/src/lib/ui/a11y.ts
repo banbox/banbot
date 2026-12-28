@@ -4,10 +4,14 @@
  *   use:trapFocus={{ active, onEscape }}   常驻 DOM 的弹层（daisyUI drawer），由 active 开关
  *   use:tabKeys                            role="tablist"：方向键/Home/End 切换，选中项进 Tab 序列
  *   use:closeOnEscape                      原生 <details> 下拉：Esc 收起并把焦点还给 summary
+ *   use:escapeCancels={cancel}             行内表单：Esc 取消（焦点归还由 cancel 负责）
+ *   use:toastFocus                         toast 容器：关掉带焦点的一条后焦点不掉到 body
  */
 
 const focusableSelector =
 	'a[href], button:not([disabled]), input:not([disabled]):not([type="hidden"]), select:not([disabled]), textarea:not([disabled]), summary, [tabindex]:not([tabindex="-1"])';
+
+const focusableTags = 'a[href], button, input, select, textarea, summary';
 
 export function focusables(node: HTMLElement): HTMLElement[] {
 	return [...node.querySelectorAll<HTMLElement>(focusableSelector)].filter(
@@ -234,5 +238,145 @@ export function menuKeys(node: HTMLElement, close: () => void) {
 			clearTimeout(timer);
 			node.removeEventListener('keydown', onKey);
 		}
+	};
+}
+
+export function escapeCancels(node: HTMLElement, cancel: () => void) {
+	function onKey(event: KeyboardEvent) {
+		if (event.key !== 'Escape' || event.isComposing || event.defaultPrevented) return;
+		event.preventDefault();
+		event.stopPropagation();
+		cancel();
+	}
+	node.addEventListener('keydown', onKey);
+	return { destroy: () => node.removeEventListener('keydown', onKey) };
+}
+
+/** 焦点所在的 toast 被移除后：给下一条的按钮，否则回到进入 toast 区之前的元素 */
+export function toastFocus(node: HTMLElement) {
+	let before: HTMLElement | null = null;
+	let held: HTMLElement | null = null;
+	let index = -1;
+
+	function onIn(event: FocusEvent) {
+		const from = event.relatedTarget as HTMLElement | null;
+		if (from && !node.contains(from)) before = from;
+		held = event.target as HTMLElement;
+		index = [...node.children].findIndex((child) => child.contains(held));
+	}
+	function onOut(event: FocusEvent) {
+		const to = event.relatedTarget as HTMLElement | null;
+		if (to && !node.contains(to)) held = null;
+		// 没有去处：元素还在就是用户自己移开了，被移除则留给下面处理
+		else if (!to)
+			queueMicrotask(() => {
+				if (held?.isConnected && document.activeElement !== held) held = null;
+			});
+	}
+	const observer = new MutationObserver(() => {
+		if (!held) return;
+		if (held.isConnected) {
+			index = [...node.children].findIndex((child) => child.contains(held));
+			return;
+		}
+		held = null;
+		const at = document.activeElement;
+		if (at && at !== document.body) return;
+		const buttons = [...node.children].map((child) => child.querySelector<HTMLElement>('button'));
+		const target =
+			buttons[index] ?? (before?.isConnected ? before : buttons.filter(Boolean).at(-1));
+		target?.focus({ preventScroll: true });
+	});
+
+	node.addEventListener('focusin', onIn);
+	node.addEventListener('focusout', onOut);
+	observer.observe(node, { childList: true, subtree: true });
+	return {
+		destroy() {
+			observer.disconnect();
+			node.removeEventListener('focusin', onIn);
+			node.removeEventListener('focusout', onOut);
+		}
+	};
+}
+
+const scrollName = (node: HTMLElement, fallback: string) => {
+	const title = node
+		.closest('section, details, [role="dialog"], aside')
+		?.querySelector('h1, h2, h3, h4, summary')
+		?.textContent?.replace(/\s+/g, ' ')
+		.trim();
+	return title ? `${fallback}: ${title.slice(0, 80)}` : fallback;
+};
+
+/**
+ * 出现滚动条、内部又没有可聚焦控件的区域，进 Tab 序列并命名，键盘才能滚动（Chrome 之外不会自动聚焦）。
+ * 不再溢出时撤掉。根布局挂一次覆盖全部页面；内容持续变化时最多每 `delay` 毫秒扫一遍。
+ */
+export function keepScrollersFocusable(
+	label: string,
+	root: HTMLElement = document.body,
+	delay = 500
+) {
+	const added = new Map<HTMLElement, string[]>();
+	let timer: ReturnType<typeof setTimeout> | undefined;
+
+	const scrolls = (node: HTMLElement) => {
+		const x = node.scrollWidth > node.clientWidth + 1;
+		const y = node.scrollHeight > node.clientHeight + 1;
+		if (!x && !y) return false;
+		const style = getComputedStyle(node);
+		const can = (value: string) => value === 'auto' || value === 'scroll';
+		return (x && can(style.overflowX)) || (y && can(style.overflowY));
+	};
+	function release(node: HTMLElement) {
+		for (const name of added.get(node) ?? []) node.removeAttribute(name);
+		added.delete(node);
+	}
+	function scan() {
+		timer = undefined;
+		for (const node of added.keys()) if (!node.isConnected) added.delete(node);
+		for (const node of root.querySelectorAll<HTMLElement>('*')) {
+			const mine = added.has(node);
+			// 代码编辑器自己管理键盘
+			if (!mine && (node.hasAttribute('tabindex') || node.closest('.cm-editor'))) continue;
+			const wanted = scrolls(node) && !node.matches(focusableTags) && !focusables(node).length;
+			if (!wanted) {
+				if (mine && node !== document.activeElement) release(node);
+				continue;
+			}
+			if (mine) continue;
+			const names = ['tabindex'];
+			node.tabIndex = 0;
+			if (!node.hasAttribute('aria-label') && !node.hasAttribute('aria-labelledby')) {
+				node.setAttribute('aria-label', scrollName(node, label));
+				names.push('aria-label');
+			}
+			if (!node.hasAttribute('role') && node.matches('div, pre, p, span')) {
+				node.setAttribute('role', 'group');
+				names.push('role');
+			}
+			added.set(node, names);
+		}
+	}
+	const schedule = () => {
+		timer ??= setTimeout(scan, delay);
+	};
+
+	const observer = new MutationObserver(schedule);
+	observer.observe(root, {
+		subtree: true,
+		childList: true,
+		characterData: true,
+		attributes: true,
+		attributeFilter: ['class', 'style', 'open', 'hidden']
+	});
+	window.addEventListener('resize', schedule);
+	schedule();
+	return () => {
+		observer.disconnect();
+		window.removeEventListener('resize', schedule);
+		clearTimeout(timer);
+		for (const node of [...added.keys()]) release(node);
 	};
 }

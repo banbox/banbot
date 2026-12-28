@@ -40,9 +40,11 @@ npm run preview
 - 云端指标：后端提供 `/kline/all_inds` 与 `/kline/calc_ind`，参数见 `src/lib/kline/indicators/cloudInds.ts`。
 - 键盘与无障碍（共享行为在 `src/lib/ui/a11y.ts`）：
   - 弹层用 `use:trapFocus`（焦点移入、Tab 循环、Esc 关闭、还给触发元素）；`Modal` 带「取消」按钮时焦点从取消开始，自绘确认区用 `use:focusOnMount` 放在取消上；危险表单的输入框加 `use:noEnterSubmit`。
-  - `role="tablist"` 用 `use:tabKeys`，`role="menu"` 用 `use:menuKeys`，原生下拉用 `use:closeOnEscape`。根布局的 `keepFocusWhenBusy` 在按钮忙碌结束后归还焦点。
+  - `role="tablist"` 用 `use:tabKeys`，`role="menu"` 用 `use:menuKeys`，原生下拉用 `use:closeOnEscape`，行内表单用 `use:escapeCancels`（取消后把焦点还给打开它的按钮），toast 容器用 `use:toastFocus`。根布局的 `keepFocusWhenBusy` 在按钮忙碌结束后归还焦点；`keepScrollersFocusable` 让出现滚动条且没有可聚焦控件的区域进入 Tab 序列并命名，新增滚动区无须单独处理。
+  - `summary` 内不放交互控件；`Disclosure` 带 `hint` 或 `actions` 时改用独立的开关按钮。
+  - K 线画布的文字替代在 `lib/kline/ChartSummary.svelte`：读屏可达的摘要（不逐笔播报）与工具条「以表格查看」最近 200 根 K 线。
   - 外壳提供「跳到主要内容」链接，实盘另有直达暂停/平仓控制的链接。每页一个 `h1`；只有图标的控件带 `aria-label`，可见文字须包含在可访问名称里。
-  - 文字对比度不低于 4.5:1、状态不只靠颜色；点击目标不小于 24px，手机上的暂停/平仓类主操作加 `bb-tap`（44px）。
+  - 文字对比度不低于 4.5:1、状态不只靠颜色；点击目标不小于 24px（根字号为 15px，尺寸下限用 `min-h-[24px]` 这类像素值，不用 `min-h-6`；表格内 `.checkbox` 已由全局样式放大命中区），手机上的暂停/平仓类主操作加 `bb-tap`（44px）。
 
 ## 源码结构
 

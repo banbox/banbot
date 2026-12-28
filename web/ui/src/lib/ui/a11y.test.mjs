@@ -3,16 +3,20 @@ import test, { after, before } from 'node:test';
 import { GlobalRegistrator } from '@happy-dom/global-registrator';
 import {
 	closeOnEscape,
+	escapeCancels,
 	focusables,
 	keepFocusWhenBusy,
+	keepScrollersFocusable,
 	menuKeys,
 	noEnterSubmit,
 	tabKeys,
+	toastFocus,
 	trapFocus
 } from './a11y.ts';
 
 before(() => {
 	GlobalRegistrator.register();
+	globalThis.MutationObserver = window.MutationObserver;
 	// happy-dom has no layout: every element counts as rendered
 	window.HTMLElement.prototype.getClientRects = () => [{}];
 });
@@ -161,5 +165,66 @@ test('a button that was disabled while busy gets the focus back, unless the user
 	a.disabled = false;
 	await wait();
 	assert.equal(document.activeElement, b);
+	stop();
+});
+
+test('Esc cancels an inline form, except while composing', () => {
+	const form = mount('<form><input /></form>');
+	let cancelled = 0;
+	const action = escapeCancels(form, () => cancelled++);
+	key(form.firstElementChild, 'Escape', { isComposing: true });
+	key(form.firstElementChild, 'Escape');
+	assert.equal(cancelled, 1);
+	action.destroy();
+});
+
+test('closing the focused toast moves to the next one, then back to where the focus was', async () => {
+	mount(
+		'<div><button id="page"></button><div id="toasts"><div><button id="a"></button></div><div><button id="b"></button></div></div></div>'
+	);
+	const toasts = document.getElementById('toasts');
+	const action = toastFocus(toasts);
+	const page = document.getElementById('page');
+	const enter = (el, from) => {
+		el.focus();
+		el.dispatchEvent(new window.FocusEvent('focusin', { bubbles: true, relatedTarget: from }));
+	};
+	const a = document.getElementById('a');
+	const b = document.getElementById('b');
+	page.focus();
+	enter(a, page);
+	a.blur();
+	a.parentElement.remove();
+	await wait();
+	assert.equal(document.activeElement, b);
+	enter(b, null);
+	b.blur();
+	b.parentElement.remove();
+	await wait();
+	assert.equal(document.activeElement, page);
+	action.destroy();
+});
+
+test('only an overflowing box without controls enters the Tab order, and leaves it again', async () => {
+	mount(
+		'<section><h2>Logs</h2><pre style="overflow-x: auto; overflow-y: auto">x</pre><div style="overflow-x: auto; overflow-y: auto"><button></button></div></section>'
+	);
+	const boxes = [document.querySelector('pre'), document.querySelector('div')];
+	let height = 500;
+	for (const box of boxes) {
+		Object.defineProperty(box, 'scrollHeight', { get: () => height, configurable: true });
+		Object.defineProperty(box, 'clientHeight', { get: () => 100, configurable: true });
+	}
+	const stop = keepScrollersFocusable('Scrollable', document.body, 10);
+	await wait();
+	assert.equal(boxes[0].getAttribute('tabindex'), '0');
+	assert.equal(boxes[0].getAttribute('aria-label'), 'Scrollable: Logs');
+	assert.equal(boxes[0].getAttribute('role'), 'group');
+	assert.equal(boxes[1].hasAttribute('tabindex'), false);
+	height = 100;
+	boxes[0].textContent = 'y';
+	await wait();
+	assert.equal(boxes[0].hasAttribute('tabindex'), false);
+	assert.equal(boxes[0].hasAttribute('role'), false);
 	stop();
 });

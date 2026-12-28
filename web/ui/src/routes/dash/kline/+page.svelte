@@ -843,7 +843,11 @@ ${m.holding()}: ${fmtDuration(Math.max(0, exitMS - enterMS) / 1000)}`;
 	<!-- 订单详情弹窗 -->
 	<InOutOrderDetail bind:show={showOrderModal} order={detailOrder} editable={false}>
 		{#snippet diagnostics(order)}
-			<DiagnosticLinks current="kline" selection={linkedOrderDiagnostics(order, linked)} />
+			<DiagnosticLinks
+				current="kline"
+				name="{m.order()} #{order.id}"
+				selection={linkedOrderDiagnostics(order, linked)}
+			/>
 		{/snippet}
 	</InOutOrderDetail>
 </div>

@@ -3945,5 +3945,19 @@
 	"a11y_editor_tab_hint": "Press Esc, then Tab, to leave the editor",
 	"a11y_skip_to_controls": "Skip to pause and close controls",
 	"a11y_tasks_active": "Active tasks: {count}",
-	"a11y_skip_links": "Skip links"
+	"a11y_skip_links": "Skip links",
+	"a11y2_scroll_region": "Scrollable content",
+	"a11y2_chart_summary": "{symbol} {period} candlestick chart. Showing {from} to {to}; {count} bars loaded. Last bar {time}: open {open}, high {high}, low {low}, close {close}, volume {volume}, change {change} ({pct}) from the previous bar.",
+	"a11y2_chart_empty": "{symbol} {period} candlestick chart: no bars loaded.",
+	"a11y2_chart_loaded": "Chart loaded: {symbol} {period}",
+	"a11y2_chart_table": "View as table",
+	"a11y2_chart_table_title": "{symbol} {period} recent bars",
+	"a11y2_chart_table_caption": "Latest {count} bars, newest first",
+	"a11y2_col_time": "Time",
+	"a11y2_col_open": "Open",
+	"a11y2_col_high": "High",
+	"a11y2_col_low": "Low",
+	"a11y2_col_close": "Close",
+	"a11y2_col_volume": "Volume",
+	"a11y2_col_change": "Change"
 }

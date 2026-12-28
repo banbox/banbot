@@ -34,6 +34,7 @@
 	import type { Writable } from 'svelte/store';
 	import { derived, writable } from 'svelte/store';
 	import MenuBar from './MenuBar.svelte';
+	import ChartSummary from './ChartSummary.svelte';
 	import _ from 'lodash';
 	import { get } from 'svelte/store';
 	import { registerUIHandler, UI_OPS, type UIOutcome } from '../agent/uibus';
@@ -104,6 +105,10 @@
 	}
 
 	let chartRef: HTMLElement;
+	const summaryId = $props.id();
+	// what the bars on the canvas belong to, for the chart's text alternative
+	let shown = $state.raw<{ symbol: string; period: string }>();
+	let showTable = $state(false);
 	let drawBarRef = $state<DrawBar>();
 	const chart: Writable<Nullable<kc.Chart>> = writable(null);
 	const batchNum = 500;
@@ -321,6 +326,7 @@
 		}
 		const hasMore = loadMore && klines.length > 0;
 		chartObj.applyNewData(klines, hasMore);
+		shown = { symbol: symbol.shortName || symbol.ticker, period: period.timeframe };
 		avoidLegend();
 		if (kdata.lays && kdata.lays.length > 0 && !!drawBarRef) {
 			kdata.lays.forEach((o) => {
@@ -437,7 +443,8 @@
 	});
 
 	/** Drops pending and running loads, for bars that come from somewhere else (an opened file). */
-	function holdLoads() {
+	function holdLoads(name: string) {
+		shown = { symbol: name, period: get(save).period.timeframe };
 		clearTimeout(loadTimer);
 		historyRequest++;
 		datafeed.unsubscribe();
@@ -716,7 +723,7 @@
 </script>
 
 <div class="kline-main {className}" onclick={() => ($ctx.clickChart += 1)}>
-	<MenuBar {homeLink} />
+	<MenuBar {homeLink} onTable={() => (showTable = true)} />
 	{#if $save.curSymbols?.length}
 		<div class="agent-watch" role="group" aria-label={m.sc_watchlist()}>
 			{#each $save.curSymbols as item (`${item.exchange}/${item.market}/${item.ticker}`)}
@@ -747,9 +754,17 @@
 			class="kline-widget"
 			role="application"
 			aria-label={m.kline()}
+			aria-describedby={summaryId}
 			onkeydown={(e) => e.key === 'Delete' && drawBarRef?.clickRemove()}
 		></div>
 	</div>
+	<ChartSummary
+		id={summaryId}
+		chart={$chart}
+		symbol={shown?.symbol ?? ($save.symbol.shortName || $save.symbol.ticker)}
+		period={shown?.period ?? $save.period.timeframe}
+		bind:show={showTable}
+	/>
 </div>
 
 <style>

@@ -21,13 +21,13 @@
 	import ModalScreenShot from './ModalScreenShot.svelte';
 	import ModalTimezone from './ModalTimezone.svelte';
 	// Props
-	let { homeLink = false } = $props();
+	let { homeLink = false, onTable }: { homeLink?: boolean; onTable: () => void } = $props();
 
 	// Context
 	const chart = getContext('chart') as Writable<Nullable<Chart>>;
 	const ctx = getContext('ctx') as Writable<ChartCtx>;
 	const save = getContext('save') as Writable<ChartSave>;
-	const holdLoads = getContext('holdLoads') as () => void;
+	const holdLoads = getContext('holdLoads') as (name: string) => void;
 
 	function isFullscreen() {
 		if (!browser) return false;
@@ -126,7 +126,7 @@
 					$save.period = makePeriod(secsToTF(min_intv / 1000));
 				}
 				// the file's bars must not be replaced by the reload its period change would start
-				holdLoads();
+				holdLoads(name);
 				if (karr.length > 0) {
 					const pricePrec =
 						GetNumberDotOffset(Math.min(karr[0].low, karr[karr.length - 1].low)) + 3;
@@ -295,11 +295,12 @@
 			class:is-on={!inQuick}
 			class:kl-period-compact={inQuick}
 			title={m.kline_more_periods()}
-			aria-label={`${m.kline_more_periods()} (${$save.period.timeframe})`}
 			aria-haspopup="dialog"
 			onclick={() => (showPeriodModal = true)}
 		>
+			<!-- the name starts with whatever text is visible: the period, or nothing when it is hidden -->
 			<span class="kl-period-current">{$save.period.timeframe}</span>
+			<span class="sr-only">{m.kline_more_periods()}</span>
 			<Icon name="chevron-down" class="size-3.5" />
 		</button>
 
@@ -351,6 +352,10 @@
 		{@render IconButton(() => (showSettingModal = true), 'setting', m.setting())}
 
 		<span class="ml-auto"></span>
+
+		<button type="button" class="btn btn-ghost btn-sm px-2" aria-haspopup="dialog" onclick={onTable}
+			>{m.a11y2_chart_table()}</button
+		>
 
 		{@render IconButton(clickScreenShot, 'screenShot', m.screenshot())}
 		{@render IconButton(

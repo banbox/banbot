@@ -1,6 +1,6 @@
 <script lang="ts">
-	import { noEnterSubmit } from '$lib/ui/a11y';
-	import { onMount } from 'svelte';
+	import { escapeCancels, noEnterSubmit } from '$lib/ui/a11y';
+	import { onMount, tick } from 'svelte';
 	import Icon from '$lib/Icon.svelte';
 	import { PageHeader, EmptyState, Kpi, Notice, Tip } from '$lib/ui';
 	import { localizeHref, getLocale } from '$lib/paraglide/runtime';
@@ -151,6 +151,26 @@
 		network: m.ais_err_network(),
 		other: m.ais_err_other()
 	});
+
+	let stopButton = $state<HTMLButtonElement>();
+	let resumeButton = $state<HTMLButtonElement>();
+
+	async function cancelTrip() {
+		if (tripBusy) return;
+		tripOpen = false;
+		tripError = '';
+		await tick();
+		stopButton?.focus();
+	}
+
+	async function cancelReset() {
+		if (resetBusy) return;
+		resetOpen = false;
+		resetPassword = '';
+		resetError = '';
+		await tick();
+		resumeButton?.focus();
+	}
 
 	async function trip() {
 		if (tripBusy) return;
@@ -640,6 +660,7 @@
 						<button
 							type="button"
 							class="btn btn-error btn-sm bb-tap"
+							bind:this={stopButton}
 							disabled={!canWrite}
 							onclick={() => {
 								tripOpen = true;
@@ -652,6 +673,7 @@
 						<button
 							type="button"
 							class="btn btn-primary btn-sm"
+							bind:this={resumeButton}
 							onclick={() => {
 								resetOpen = true;
 								resetError = '';
@@ -669,6 +691,7 @@
 						{#if tripOpen}
 							<form
 								class="mt-3 flex flex-col gap-3 border-t border-base-300 pt-3"
+								use:escapeCancels={cancelTrip}
 								onsubmit={(e) => {
 									e.preventDefault();
 									void trip();
@@ -703,10 +726,7 @@
 										type="button"
 										class="btn btn-ghost"
 										disabled={tripBusy}
-										onclick={() => {
-											tripOpen = false;
-											tripError = '';
-										}}>{m.cancel()}</button
+										onclick={cancelTrip}>{m.cancel()}</button
 									>
 								</div>
 							</form>
@@ -716,6 +736,7 @@
 					{:else if resetOpen}
 						<form
 							class="mt-3 flex flex-col gap-3 border-t border-base-300 pt-3"
+							use:escapeCancels={cancelReset}
 							onsubmit={(e) => {
 								e.preventDefault();
 								void reset();
@@ -749,11 +770,7 @@
 									type="button"
 									class="btn btn-ghost"
 									disabled={resetBusy}
-									onclick={() => {
-										resetOpen = false;
-										resetPassword = '';
-										resetError = '';
-									}}>{m.cancel()}</button
+									onclick={cancelReset}>{m.cancel()}</button
 								>
 							</div>
 						</form>

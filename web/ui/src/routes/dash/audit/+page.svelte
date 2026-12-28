@@ -453,6 +453,7 @@
 															<DiagnosticLinks
 																current="audit"
 																compact
+																name={fmtTime(record.time_ms, $displayTimezone)}
 																targets={['order']}
 																selection={{ order_id: String(record.order_id) }}
 															/>

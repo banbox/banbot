@@ -362,6 +362,26 @@ th.num {
 .radio {
 	border-color: var(--bb-field-border);
 }
+/*
+ * 表格里的勾选框：元素本身 24px 好点中，可见方块仍是 14px（透明边框留白，内描边代替边框），
+ * 负外边距抵消多出的尺寸，版面不变。
+ */
+table .checkbox[type='checkbox'] {
+	width: 24px;
+	height: 24px;
+	margin: -5px;
+	padding: 3px;
+	border: 5px solid transparent;
+	border-radius: 8px;
+	background-clip: padding-box;
+	box-shadow: inset 0 0 0 1px var(--bb-field-border);
+}
+table .checkbox[type='checkbox']:is(:checked, :indeterminate) {
+	box-shadow: inset 0 0 0 1px var(--input-color, var(--color-base-content));
+}
+table .checkbox[type='checkbox']:focus-visible {
+	outline-offset: -3px;
+}
 .input[aria-invalid='true'],
 .select[aria-invalid='true'],
 .textarea[aria-invalid='true'] {
@@ -916,6 +936,10 @@ a.bb-kpi:hover {
 .bb-subtle {
 	color: var(--bb-subtle);
 }
+/* 选中行的底色上，次要文字用 muted 才够 4.5:1 */
+tr.is-selected {
+	--bb-subtle: var(--bb-muted);
+}
 
 /* 实时数值变化时闪一次 */
 @keyframes bb-flash {
@@ -981,7 +1005,8 @@ a.bb-kpi:hover {
 }
 
 /* ---------- 折叠区（原生 details） ---------- */
-.bb-disc > summary {
+.bb-disc > summary,
+.bb-disc-toggle {
 	display: flex;
 	align-items: center;
 	gap: 0.375rem;
@@ -995,7 +1020,8 @@ a.bb-kpi:hover {
 .bb-disc > summary::-webkit-details-marker {
 	display: none;
 }
-.bb-disc > summary::before {
+.bb-disc > summary::before,
+.bb-disc-toggle::before {
 	content: '';
 	flex: none;
 	width: 0.4375rem;
@@ -1005,10 +1031,12 @@ a.bb-kpi:hover {
 	transform: rotate(-45deg);
 	transition: transform 150ms var(--bb-ease);
 }
-.bb-disc[open] > summary::before {
+.bb-disc[open] > summary::before,
+.bb-disc-toggle[aria-expanded='true']::before {
 	transform: rotate(45deg);
 }
-.bb-disc > summary:hover {
+.bb-disc > summary:hover,
+.bb-disc-toggle:hover {
 	color: var(--color-base-content);
 }
 .bb-disc-section {

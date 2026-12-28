@@ -3945,5 +3945,19 @@
 	"a11y_editor_tab_hint": "按 Esc 后再按 Tab 可移出编辑器",
 	"a11y_skip_to_controls": "跳到暂停与平仓控制",
 	"a11y_tasks_active": "进行中的任务：{count}",
-	"a11y_skip_links": "快速跳转"
+	"a11y_skip_links": "快速跳转",
+	"a11y2_scroll_region": "可滚动内容",
+	"a11y2_chart_summary": "{symbol} {period} K 线图。当前显示 {from} 至 {to}，共已载入 {count} 根。最新一根 {time}：开 {open}，高 {high}，低 {low}，收 {close}，成交量 {volume}，较前一根 {change}（{pct}）。",
+	"a11y2_chart_empty": "{symbol} {period} K 线图：尚未载入 K 线。",
+	"a11y2_chart_loaded": "K 线图已载入：{symbol} {period}",
+	"a11y2_chart_table": "以表格查看",
+	"a11y2_chart_table_title": "{symbol} {period} 最近 K 线",
+	"a11y2_chart_table_caption": "最近 {count} 根 K 线，最新的在前",
+	"a11y2_col_time": "时间",
+	"a11y2_col_open": "开盘价",
+	"a11y2_col_high": "最高价",
+	"a11y2_col_low": "最低价",
+	"a11y2_col_close": "收盘价",
+	"a11y2_col_volume": "成交量",
+	"a11y2_col_change": "涨跌幅"
 }

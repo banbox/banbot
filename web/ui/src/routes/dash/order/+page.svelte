@@ -1314,7 +1314,11 @@
 		: undefined}
 >
 	{#snippet diagnostics(order)}
-		<DiagnosticLinks current="order" selection={linkedOrderDiagnostics(order, linked)} />
+		<DiagnosticLinks
+			current="order"
+			name="{m.order()} #{order.id}"
+			selection={linkedOrderDiagnostics(order, linked)}
+		/>
 	{/snippet}
 </InOutOrderDetail>
 {#if $acc.env !== 'dry_run'}

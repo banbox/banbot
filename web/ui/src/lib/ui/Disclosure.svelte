@@ -18,7 +18,7 @@
 		storageKey?: string;
 		variant?: 'plain' | 'section' | 'panel';
 		class?: string;
-		/** summary 右侧的操作（点击不会触发折叠） */
+		/** 头部右侧的操作；与 hint 一样排在 summary 之外，和折叠开关是相互独立的控件 */
 		actions?: Snippet;
 		children: Snippet;
 	}
@@ -34,6 +34,10 @@
 		children
 	}: Props = $props();
 
+	const frame = $derived(
+		variant === 'panel' ? 'bb-panel' : variant === 'section' ? 'bb-disc-section' : ''
+	);
+
 	const key = $derived(storageKey ? `bb-disc:${storageKey}` : '');
 	onMount(() => {
 		if (!key) return;
@@ -45,6 +49,8 @@
 			/* 隐私模式下忽略 */
 		}
 	});
+	const extras = $derived(!!(hint || actions));
+	const bodyId = $props.id();
 	function toggled() {
 		if (!key) return;
 		try {
@@ -55,26 +61,46 @@
 	}
 </script>
 
-<details
-	class="bb-disc {variant === 'panel' ? 'bb-panel' : ''} {variant === 'section'
-		? 'bb-disc-section'
-		: ''} {classes}"
-	bind:open
-	ontoggle={toggled}
->
-	<summary class={variant === 'panel' ? 'bb-panel-head bb-disc-head' : 'bb-disc-head'}>
-		<span class="bb-disc-title">{title}</span>
-		{#if badge !== undefined && badge !== ''}<span class="badge badge-ghost badge-sm num"
-				>{badge}</span
-			>{/if}
-		{#if hint}<Tip text={hint} />{/if}
-		{#if actions}
-			<!-- svelte-ignore a11y_no_static_element_interactions, a11y_click_events_have_key_events -->
-			<span class="bb-disc-actions" onclick={(e) => e.preventDefault()}>{@render actions()}</span>
-		{/if}
-	</summary>
+{#snippet label()}
+	<span class="bb-disc-title">{title}</span>
+	{#if badge !== undefined && badge !== ''}<span class="badge badge-ghost badge-sm num"
+			>{badge}</span
+		>{/if}
+{/snippet}
+
+{#snippet body()}
 	<div class={variant === 'panel' ? 'bb-panel-body' : 'bb-disc-body'}>{@render children()}</div>
-</details>
+{/snippet}
+
+{#if extras}
+	<!-- 头部另有控件时不能放进 summary：改用独立的开关按钮，Tab 顺序为开关、附加控件、内容 -->
+	<div class="bb-disc {frame} {classes}" class:is-open={open}>
+		<div class={variant === 'panel' ? 'bb-panel-head bb-disc-row' : 'bb-disc-row'}>
+			<button
+				type="button"
+				class="bb-disc-head bb-disc-toggle"
+				aria-expanded={open}
+				aria-controls={bodyId}
+				onclick={() => {
+					open = !open;
+					toggled();
+				}}>{@render label()}</button
+			>
+			<span class="bb-disc-extras">
+				{#if hint}<Tip text={hint} />{/if}
+				{#if actions}<span class="bb-disc-actions">{@render actions()}</span>{/if}
+			</span>
+		</div>
+		<div id={bodyId} hidden={!open}>{@render body()}</div>
+	</div>
+{:else}
+	<details class="bb-disc {frame} {classes}" bind:open ontoggle={toggled}>
+		<summary class={variant === 'panel' ? 'bb-panel-head bb-disc-head' : 'bb-disc-head'}>
+			{@render label()}
+		</summary>
+		{@render body()}
+	</details>
+{/if}
 
 <style>
 	.bb-disc-title {
@@ -82,6 +108,18 @@
 		overflow: hidden;
 		text-overflow: ellipsis;
 		white-space: nowrap;
+	}
+	.bb-disc-row {
+		display: flex;
+		align-items: center;
+		gap: 0.375rem;
+		flex-wrap: nowrap;
+	}
+	.bb-disc-extras {
+		display: flex;
+		flex: 1;
+		align-items: center;
+		gap: 0.375rem;
 	}
 	.bb-disc-actions {
 		margin-left: auto;
@@ -92,17 +130,21 @@
 	.bb-disc-body {
 		padding-block: 0.5rem 0.25rem;
 	}
-	.bb-disc-section > .bb-disc-head {
+	.bb-disc-section > .bb-disc-head,
+	.bb-disc-section > .bb-disc-row {
 		padding-inline: 0.25rem;
 	}
-	.bb-disc-section > .bb-disc-body {
+	.bb-disc-section > .bb-disc-body,
+	.bb-disc-section > div > .bb-disc-body {
 		padding-inline: 0.25rem;
 		padding-bottom: 0.75rem;
 	}
-	.bb-disc:not([open]).bb-panel > .bb-panel-head {
+	details.bb-disc:not([open]).bb-panel > .bb-panel-head,
+	div.bb-disc:not(.is-open).bb-panel > .bb-panel-head {
 		border-bottom-color: transparent;
 	}
-	.bb-disc.bb-panel > summary {
+	.bb-disc.bb-panel > summary,
+	.bb-disc.bb-panel .bb-disc-toggle {
 		color: var(--color-base-content);
 	}
 </style>
