@@ -635,6 +635,17 @@ args=ok,no,no,no
   --project-dir short="" type=string default="" hidden=false noopt="" usage="project directory for project scope"
   --scope short="" type=string default="user" hidden=false noopt="" usage="user or project (claude-code)"
   --uninstall short="" type=bool default="false" hidden=false noopt="true" usage="remove skills installed by this command"
+## banbot mcp status
+use="status" short="show what an AI client can do with this workspace, and what stops it" aliases=[] hidden=false runnable=true
+long="Read the configuration the live robot would load (no running server is needed) and print whether MCP and\napprovals are on, the paired keys, what each AI principal may ask for, and every problem found.\nWith --expect the command exits 2 when that intent cannot work." example=""
+args=ok,no,no,no
+  --account short="" type=string default="" hidden=false noopt="" usage="only this account"
+  --config short="" type=stringArray default="[]" hidden=false noopt="" usage="extra config path the robot is started with; may be repeated"
+  --datadir short="" type=string default="" hidden=false noopt="" usage="data directory (defaults to BanDataDir)"
+  --expect short="" type=string default="" hidden=false noopt="" usage="exit 2 unless an AI client can do this: read, operate or trade"
+  --json short="" type=bool default="false" hidden=false noopt="true" usage="emit a versioned JSON result on stdout"
+  --no-env-expand short="" type=bool default="false" hidden=false noopt="true" usage="reject ${VAR} references in the configuration (env_expand_disabled) instead of reading the process environment"
+  --url short="" type=string default="" hidden=false noopt="" usage="also check the running robot at this dashboard address"
 ## banbot mcp token
 use="token" short="manage local research API tokens (a person at the keyboard only)" aliases=[] hidden=false runnable=false
   --datadir short="" type=string default="" hidden=false noopt="" usage="research data directory (defaults to BanDataDir)"
