@@ -1,6 +1,7 @@
 package opt
 
 import (
+	"cmp"
 	"strconv"
 	"strings"
 
@@ -24,11 +25,14 @@ type AdviceProposals struct {
 	Drifted int `json:"drifted"` // recorded with the same market data, another account state
 	Miss    int `json:"miss"`    // not recorded, or other market data or facts
 	None    int `json:"none"`    // recorded answers that allow no entry
-	Entered int `json:"entered"` // became orders
+	Entered int `json:"entered"` // became entry orders; one that never filled is not in the order history
 }
 
 // proposalEntry starts the entry ID of an order made from a proposal.
 const proposalEntry = "proposal:"
+
+// keptProposals is how many tickets of one job are kept: ProposeSpec.ValidBars is at most 3, plus the newest one.
+const keptProposals = 4
 
 type proposalReplayed struct {
 	answer strat.ProposalAnswer
@@ -55,7 +59,7 @@ func (a *adviceReplay) AskProposal(q engine.ProposalQuestion) (string, string) {
 	switch match {
 	case advice.Miss:
 		count.Miss++
-		got.answer.Reason = "miss"
+		got.answer.Reason = strat.ProposalMiss
 		if a.report.FirstMissMS == 0 {
 			a.report.FirstMissMS = q.NowMS
 		}
@@ -67,9 +71,19 @@ func (a *adviceReplay) AskProposal(q engine.ProposalQuestion) (string, string) {
 		count.Hit++
 	case advice.Drifted:
 		count.Drifted++
+	case advice.NotInForce:
+		if rec.AccountHash == frozen.AccountHash {
+			count.Hit++
+		} else {
+			count.Drifted++
+		}
 	}
 	if match != advice.Miss {
 		got.answer = replayedProposal(rec, bounds)
+		if match == advice.NotInForce {
+			// recorded, but its answer never was in force: no entry, whatever the record says
+			got.answer = strat.ProposalAnswer{RecordID: rec.ID, Note: rec.Reason, Reason: cmp.Or(got.answer.Reason, strat.ProposalTimeout)}
+		}
 		if got.answer.Reason != "" {
 			count.None++
 		}
@@ -77,6 +91,14 @@ func (a *adviceReplay) AskProposal(q engine.ProposalQuestion) (string, string) {
 	a.asked++
 	ticket := strconv.Itoa(a.asked)
 	a.proposals[ticket] = got
+	// a job asks at most once a bar and an answer lasts a few bars: older tickets can no longer be entered
+	subject := [4]string{pt.Policy, pt.Account, pt.Instrument, pt.TimeFrame}
+	live := append(a.live[subject], ticket)
+	if len(live) > keptProposals {
+		delete(a.proposals, live[0])
+		live = live[1:]
+	}
+	a.live[subject] = live
 	return ticket, ""
 }
 

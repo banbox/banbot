@@ -228,7 +228,7 @@ return &strat.TradeStrat{
 - Exits stay the strategy's own; `ProposalTakeProfit` adds a take-profit price.
 - With a posture source configured the posture also gates proposed entries; for proposals alone set `posture.source: off`.
 
-Replay: set `mode: replay` and `propose.enabled: true`. The model sees price ratios, relative volume, the strategy's `Facts` and account ratios; a replay looks the recording up by the same input, so changed `Facts` or data are not found (`on_miss: error` fails the backtest, `block` skips). `proposals` in `advice.json` counts hits, other account states, misses, answers without entry and orders.
+Replay: set `mode: replay` and `propose.enabled: true`. The model sees price ratios, relative volume, the strategy's `Facts` and account ratios; a replay looks the recording up by the same input, so changed `Facts` or data are not found (`on_miss: error` fails the backtest, `block` skips). `proposals` in `advice.json` counts hits, other account states, misses, answers without entry and entry orders placed (`entered` includes orders that never filled, which the order history does not keep).
 
 ## Replay in a Backtest
 

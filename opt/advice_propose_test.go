@@ -344,3 +344,41 @@ func TestReplayedProposalUnderNewBounds(t *testing.T) {
 		}
 	}
 }
+
+// A recorded question whose answer never was in force opens nothing, and only the tickets an entry can still name
+// are kept.
+func TestProposalReplayNotInForceAndPruning(t *testing.T) {
+	_, path := recordProposals(t, proposing(emptyRecording(t)))
+	// without the entries the account differs from the recorded one, and later bars ask what was never recorded
+	bt, err := newOfflineBackTest(t, proposeStrat, proposing(path, blockOnMiss))
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := bt.advice.answered
+	bt.advice.answered = func(pt advice.Point, snap advice.Snapshot, f advice.Frozen, b advice.Bounds) (advice.Record, advice.Match) {
+		rec, match := found(pt, snap, f, b)
+		if match != advice.Miss {
+			match = advice.NotInForce
+		}
+		return rec, match
+	}
+	if err := bt.RunContext(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	p := bt.advice.report.Proposals
+	if len(bt.historyOrders()) != 0 || p.Entered != 0 || p.Hit+p.Drifted == 0 || p.None != p.Hit+p.Drifted {
+		t.Fatalf("%d orders, %+v", len(bt.historyOrders()), p)
+	}
+	if jobs := len(bt.advice.live); jobs == 0 || len(bt.advice.proposals) > jobs*keptProposals {
+		t.Fatalf("%d tickets of %d jobs", len(bt.advice.proposals), jobs)
+	}
+}
+
+func TestProposalReplayReviewApplyWarns(t *testing.T) {
+	for _, apply := range []bool{true, false} {
+		run := runOffline(t, proposeStrat, proposing(emptyRecording(t), blockOnMiss, func(cfg *config.Config) { cfg.AIAdvice.Review.Apply = apply }))
+		if (run.warning(DistAdviceReviewApplyIgnored) != nil) != apply {
+			t.Fatal("apply", apply, run.warning(DistAdviceReviewApplyIgnored))
+		}
+	}
+}

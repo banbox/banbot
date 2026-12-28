@@ -228,7 +228,7 @@ return &strat.TradeStrat{
 - 只需要平仓规则时照常用策略自己的止盈和平仓；`ProposalTakeProfit` 可附加止盈价。
 - 配置了姿态来源时，姿态同样约束提议开仓；只用提议时可设 `posture.source: off`。
 
-回放：配置 `mode: replay`、`propose.enabled: true`。模型看到的是价格比例、成交量相对值、策略的 `Facts` 与账户比例；回放按同样的输入查录制，所以改动策略的 `Facts` 或数据会查不到（`on_miss: error` 使回测失败，`block` 跳过）。`advice.json` 的 `proposals` 给出命中、账户不同、缺失、不开仓与成单数。
+回放：配置 `mode: replay`、`propose.enabled: true`。模型看到的是价格比例、成交量相对值、策略的 `Facts` 与账户比例；回放按同样的输入查录制，所以改动策略的 `Facts` 或数据会查不到（`on_miss: error` 使回测失败，`block` 跳过）。`advice.json` 的 `proposals` 给出命中、账户不同、缺失、不开仓与下单数（`entered` 含从未成交的开仓单，订单历史不保留它们）。
 
 ## 在回测中回放
 

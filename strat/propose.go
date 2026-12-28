@@ -23,6 +23,8 @@ const ProposalBars = 48
 const (
 	maxProposalFacts = 16
 	maxProposalValid = 3
+	// stopDistSlack forgives the float rounding of a stop at exactly a distance limit, as llm/advice does
+	stopDistSlack = 1e-12
 )
 
 // Reasons a proposal brought no entry that the engine decides. The others come from whoever answers.
@@ -38,6 +40,7 @@ const (
 	ProposalNoData        = "no_data" // fewer than ProposalBars closed bars with prices
 	ProposalTooLarge      = "input_too_large"
 	ProposalModelNone     = "model_none"
+	ProposalMiss          = "miss" // a backtest replay: the recording has no answer
 	ProposalTimeout       = "timeout"
 	ProposalStaleBar      = "stale_bar" // the answer or the entry comes too late
 	ProposalStalePrice    = "stale_price"
@@ -79,7 +82,7 @@ type Proposal struct {
 	askedBar       int
 	askedTime      int64 // open time of the bar of the question
 	factor         float64
-	used           bool
+	used           *bool // shared by copies of the value, so that a copy cannot be entered again
 }
 
 // Action is "long", "short" or "none".
@@ -189,7 +192,7 @@ type jobProposals struct {
 	pending *Proposal
 }
 
-var proposalFactKey = regexp.MustCompile(`^[A-Za-z0-9_]{1,40}$`)
+var proposalFactKey = regexp.MustCompile(`^[a-z0-9_]{1,40}$`)
 
 // proposalSpec checks a spec and returns it with its defaults.
 func proposalSpec(spec ProposeSpec) (ProposeSpec, string, bool) {
@@ -264,7 +267,7 @@ func (s *StratJob) Propose(spec ProposeSpec) (ok bool, reason string) {
 		return false, reason
 	}
 	p.pending = &Proposal{job: s, ticket: ticket, tag: spec.Tag, sizeRate: spec.SizeRate, minDist: spec.MinStopDist,
-		maxDist: spec.MaxStopDist, validBars: spec.ValidBars, askedBar: s.Env.BarNum, askedTime: p.barTime, factor: p.factor}
+		maxDist: spec.MaxStopDist, validBars: spec.ValidBars, askedBar: s.Env.BarNum, used: new(bool), askedTime: p.barTime, factor: p.factor}
 	return true, ""
 }
 
@@ -312,7 +315,8 @@ func (s *StratJob) proposalBar(timeMS int64, factor float64, warm bool) {
 	p.phase, p.barTime, p.factor, p.warm = proposalClosed, timeMS, factor, warm
 	expired := p.expired
 	p.expired = false
-	if warm || p.pending == nil {
+	// an answer is for a later bar: the same bar delivered again changes nothing
+	if warm || p.pending == nil || timeMS <= p.pending.askedTime {
 		return
 	}
 	s.deliverProposal(p, expired)
@@ -375,9 +379,9 @@ func (s *StratJob) EnterProposal(prop *Proposal, opts ...ProposalOpt) *errs.Erro
 	switch {
 	case !has:
 		return refuse(ProposalDisabled)
-	case prop == nil || prop.job != s || prop.ticket == "":
+	case prop == nil || prop.job != s || prop.ticket == "" || prop.used == nil:
 		return refuse(ProposalBadSpec)
-	case prop.used:
+	case *prop.used:
 		return refuse(ProposalUsed)
 	case prop.action == "":
 		if prop.reason == "" {
@@ -395,6 +399,8 @@ func (s *StratJob) EnterProposal(prop *Proposal, opts ...ProposalOpt) *errs.Erro
 		return refuse(ProposalRescaled)
 	case s.barsSince(prop, p) > prop.validBars:
 		return refuse(ProposalStaleBar)
+	case p.barTime <= prop.askedTime || s.barsSince(prop, p) < 1:
+		return refuse(ProposalWrongPhase) // not on the bar of the question
 	case s.holdsOrders():
 		return refuse(ProposalPositionOpen)
 	}
@@ -410,12 +416,12 @@ func (s *StratJob) EnterProposal(prop *Proposal, opts ...ProposalOpt) *errs.Erro
 	}
 	// the price the entry is expected at, as openOrder resolves a limit
 	enter := ref
-	if cur := s.currentPrice(side); cur > 0 && (cur-enter)*dir < 0 {
-		enter = cur
+	if cur := s.currentPrice(side); cur > 0 {
+		enter = limitEnterPrice(ref, cur, dir)
 	}
 	within := func(price, minDist float64) bool {
 		dist := (price - answer.Stop) * dir
-		return dist > 0 && dist >= minDist*price && dist <= prop.maxDist*price
+		return dist > 0 && dist >= (minDist-stopDistSlack)*price && dist <= (prop.maxDist+stopDistSlack)*price
 	}
 	if !usableProposal(answer) || answer.Side != prop.action || !finiteFloat(ref) || ref <= 0 ||
 		!within(ref, prop.minDist) || !within(enter, 0) {
@@ -443,7 +449,7 @@ func (s *StratJob) EnterProposal(prop *Proposal, opts ...ProposalOpt) *errs.Erro
 		// a request without a size would be read as one of the default size
 		return refuse(RejectRoundsToZero)
 	}
-	prop.used = true
+	*prop.used = true
 	return s.submitEntryFrom(req, false)
 }
 

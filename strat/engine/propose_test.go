@@ -169,6 +169,7 @@ func TestProposeRefusals(t *testing.T) {
 		"nan size":      {want: strat.ProposalBadSpec, spec: spec(func(s *strat.ProposeSpec) { s.SizeRate = math.NaN() })},
 		"long validity": {want: strat.ProposalBadSpec, spec: spec(func(s *strat.ProposeSpec) { s.ValidBars = 4 })},
 		"bad fact key":  {want: strat.ProposalBadSpec, spec: spec(func(s *strat.ProposeSpec) { s.Facts = map[string]float64{"a b": 1} })},
+		"upper fact":    {want: strat.ProposalBadSpec, spec: spec(func(s *strat.ProposeSpec) { s.Facts = map[string]float64{"Trend": 1} })},
 		"nan fact":      {want: strat.ProposalBadSpec, spec: spec(func(s *strat.ProposeSpec) { s.Facts = map[string]float64{"a": math.NaN()} })},
 		"bad side":      {want: strat.ProposalBadSpec, spec: spec(func(s *strat.ProposeSpec) { s.Sides = 7 })},
 	} {
@@ -405,6 +406,87 @@ func TestEnterProposalRefusals(t *testing.T) {
 			r.bar(tc.price)
 			if queued := Of(r.job).PendingEntryCount(); queued != map[bool]int{true: 1}[tc.want == ""] {
 				t.Fatal(queued, "queued")
+			}
+		})
+	}
+}
+
+// A copy of a proposal, made before or after it is entered, is the same proposal.
+func TestProposalCopyIsSingleUse(t *testing.T) {
+	r := newProposalRig(t)
+	spec := goodSpec
+	spec.ValidBars = 3
+	r.ask(spec)
+	var before, after strat.Proposal
+	r.answer = func(s *strat.StratJob, p *strat.Proposal) {
+		before = *p
+		if err := s.EnterProposal(p); err != nil {
+			t.Fatal(err)
+		}
+		after = *p
+	}
+	r.bar(2000)
+	if n := len(Of(r.job).Eng().DropEntryRequests()); n != 1 {
+		t.Fatal(n, "requests")
+	}
+	r.onBar = func(s *strat.StratJob) {
+		for _, cp := range []*strat.Proposal{&before, &after} {
+			if err := s.EnterProposal(cp); err == nil || !strings.Contains(err.Short(), strat.ProposalUsed) {
+				t.Error("a copy was not refused as used:", err)
+			}
+		}
+	}
+	r.bar(2000)
+	if n := Of(r.job).PendingEntryCount(); n != 0 {
+		t.Fatal(n, "queued through a copy")
+	}
+}
+
+// Delivering the bar of the question again brings no answer and no entry; the next bar does.
+func TestProposalNeedsALaterBar(t *testing.T) {
+	r := newProposalRig(t)
+	r.answer = func(s *strat.StratJob, p *strat.Proposal) {
+		if err := s.EnterProposal(p); err != nil {
+			t.Error(err)
+		}
+	}
+	r.onBar = func(s *strat.StratJob) { s.Propose(goodSpec); r.onBar = nil }
+	bar := r.push(2000)
+	eng := Of(r.job).Eng()
+	Of(r.job).SetWarmUp(false)
+	for range 3 {
+		eng.BeforeBar(bar)
+		eng.DeliverMain(nil)
+		eng.AfterBar(bar)
+	}
+	if len(r.got) != 0 || Of(r.job).PendingEntryCount() != 0 {
+		t.Fatal(len(r.got), "answers,", Of(r.job).PendingEntryCount(), "queued on the bar of the question")
+	}
+	r.bar(2000)
+	if len(r.got) != 1 || Of(r.job).PendingEntryCount() != 1 {
+		t.Fatal(len(r.got), "answers,", Of(r.job).PendingEntryCount(), "queued")
+	}
+}
+
+// A stop at exactly a distance limit survives float rounding; one beyond it does not.
+func TestEnterProposalStopAtTheLimit(t *testing.T) {
+	for name, tc := range map[string]struct {
+		price, stop float64
+		entered     bool
+	}{
+		"at max":     {2000.3, 2000.3 * (1 - 0.05), true},
+		"at min":     {2000.3, 2000.3 * (1 - 0.01), true},
+		"beyond max": {2000.3, 2000.3 * (1 - 0.0500001), false},
+		"inside min": {2000.3, 2000.3 * (1 - 0.0099999), false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := newProposalRig(t)
+			r.port.answer.Stop = tc.stop
+			r.ask(goodSpec)
+			r.answer = func(s *strat.StratJob, p *strat.Proposal) { _ = s.EnterProposal(p) }
+			r.bar(tc.price)
+			if got := Of(r.job).PendingEntryCount() == 1; got != tc.entered {
+				t.Fatal("entered:", got)
 			}
 		})
 	}

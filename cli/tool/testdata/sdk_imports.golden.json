@@ -4968,6 +4968,7 @@
         "ProposalError",
         "ProposalExitTag",
         "ProposalInFlight",
+        "ProposalMiss",
         "ProposalModelNone",
         "ProposalNoData",
         "ProposalNotCovered",
@@ -5202,6 +5203,10 @@
         {
           "kind": "const",
           "name": "ProposalInFlight"
+        },
+        {
+          "kind": "const",
+          "name": "ProposalMiss"
         },
         {
           "kind": "const",

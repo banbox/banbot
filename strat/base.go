@@ -449,6 +449,14 @@ func (s *StratJob) checkEnterReqValues(req *EnterReq) *errs.Error {
 	return nil
 }
 
+// limitEnterPrice is the price a limit entry is expected at: its limit, or the current price when that is better.
+func limitEnterPrice(limit, curPrice, dirFlag float64) float64 {
+	if (limit-curPrice)*dirFlag < 0 {
+		return limit
+	}
+	return curPrice
+}
+
 // resolveEnterPrice derives the expected entry price from the current price and the Limit/Stop fields,
 // normalising req.Limit/req.Stop on the way.
 func (s *StratJob) resolveEnterPrice(req *EnterReq, curPrice, dirFlag float64) float64 {
@@ -475,9 +483,7 @@ func (s *StratJob) resolveEnterPrice(req *EnterReq, curPrice, dirFlag float64) f
 			}
 		}
 	} else if req.Limit > 0 {
-		if (req.Limit-enterPrice)*dirFlag < 0 {
-			enterPrice = req.Limit
-		}
+		enterPrice = limitEnterPrice(req.Limit, enterPrice, dirFlag)
 	} else if req.Stop > 0 {
 		legacyIntrabar := false
 		if s.Strat.runtimeConfig != nil {

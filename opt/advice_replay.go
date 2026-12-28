@@ -84,7 +84,8 @@ type adviceReplay struct {
 	// AI-proposed entries, see advice_propose.go
 	proposals map[string]*proposalReplayed // by ticket
 	asked     int
-	recorded  int // proposal records in the recording
+	live      map[[4]string][]string // the newest tickets of a job
+	recorded  int                    // proposal records in the recording
 	// answered finds the record of a proposal; a test replaces it with a model that records
 	answered func(advice.Point, advice.Snapshot, advice.Frozen, advice.Bounds) (advice.Record, advice.Match)
 }
@@ -166,7 +167,7 @@ func loadAdviceReplay(path string, cfg *config.Config) (*adviceReplay, error) {
 		}
 	}
 	if a.cfg.Propose.Enabled {
-		a.proposals, a.report.Proposals = map[string]*proposalReplayed{}, &AdviceProposals{}
+		a.proposals, a.live, a.report.Proposals = map[string]*proposalReplayed{}, map[[4]string][]string{}, &AdviceProposals{}
 		a.answered = func(pt advice.Point, _ advice.Snapshot, f advice.Frozen, _ advice.Bounds) (advice.Record, advice.Match) {
 			return a.recording.Proposal(pt, f)
 		}
@@ -398,6 +399,11 @@ func (b *BackTest) finishAdvice() {
 			Message:   fmt.Sprintf("the recording holds %d AI entry proposals, but ai_advice.propose.enabled is false: none was applied, so this is not the recorded run", b.advice.recorded),
 			MessageZh: fmt.Sprintf("录制中有 %d 条 AI 开仓提议，但 ai_advice.propose.enabled 为 false：均未应用，结果不是录制时的运行", b.advice.recorded),
 			Detail:    map[string]any{"records": b.advice.recorded}})
+	}
+	if cfg.AIAdvice.Review.Apply && cfg.AIAdvice.PostureSource() == config.PostureOff {
+		b.addDistortion(DistortionWarning{Code: DistAdviceReviewApplyIgnored, Severity: SevLow,
+			Message:   "ai_advice.review.apply has no effect in a backtest: reviews are not replayed",
+			MessageZh: "ai_advice.review.apply 在回测中不生效：复核结果不参与回放"})
 	}
 	if p := rep.Proposals; p != nil && p.Miss > 0 {
 		b.addDistortion(DistortionWarning{Code: DistAdviceProposalMiss, Severity: SevHigh,

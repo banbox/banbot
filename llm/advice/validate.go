@@ -522,6 +522,9 @@ func checkStopRange(b Bounds) error {
 	return nil
 }
 
+// stopDistSlack forgives the float rounding of a stop at exactly a distance limit; anything further out is refused.
+const stopDistSlack = 1e-12
+
 func proposeVerdict(a Answer, b Bounds) (Verdict, error) {
 	if a.Action == "none" {
 		return Verdict{}, nil
@@ -540,7 +543,7 @@ func proposeVerdict(a Answer, b Bounds) (Verdict, error) {
 	if err = checkStopRange(b); err != nil {
 		return Verdict{}, err
 	}
-	if dist := math.Abs(b.RefPrice - stop); dist > b.MaxStopDist*b.RefPrice || dist < b.MinStopDist*b.RefPrice {
+	if dist := math.Abs(b.RefPrice - stop); dist > (b.MaxStopDist+stopDistSlack)*b.RefPrice || dist < (b.MinStopDist-stopDistSlack)*b.RefPrice {
 		return Verdict{}, coded(CodeBadStopDistance, errors.New("stop is outside the allowed distance"))
 	}
 	return Verdict{Kind: KindPropose, Allow: true, Ratio: ratio, StopPrice: stop, Side: a.Action,

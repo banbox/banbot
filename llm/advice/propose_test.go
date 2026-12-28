@@ -4,7 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"math"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -183,7 +185,7 @@ func FuzzProposalBounds(f *testing.F) {
 		if v.Side == SideShort {
 			dist = -dist
 		}
-		if !(v.StopPrice > 0 && dist > 0 && dist >= minDist*ref && dist <= maxDist*ref && maxDist < 1 && minDist > 0) || math.IsNaN(dist) {
+		if !(v.StopPrice > 0 && dist > 0 && dist >= (minDist-stopDistSlack)*ref && dist <= (maxDist+stopDistSlack)*ref && maxDist < 1 && minDist > 0) || math.IsNaN(dist) {
 			t.Fatalf("stop %g of %g outside [%g,%g]", v.StopPrice, ref, minDist, maxDist)
 		}
 		var decoded Answer
@@ -226,4 +228,34 @@ func TestReplayProposal(t *testing.T) {
 	check(proposeSnap, Exact, answered.ID)
 	check(drifted, Drifted, answered.ID)
 	check(other, Miss, "")
+}
+
+// A stop at exactly a distance limit survives float rounding; one beyond it does not.
+func TestProposalStopAtTheLimit(t *testing.T) {
+	refused := 0
+	for _, ref := range []float64{100, 2000.3, 0.070001, 65432.1, 3.3e-6} {
+		b := Bounds{RefPrice: ref, MinStopDist: 0.01, MaxStopDist: 0.05}
+		for _, tc := range []struct {
+			side string
+			dist float64
+			ok   bool
+		}{{"long", 0.05, true}, {"long", 0.01, true}, {"short", 0.05, true}, {"short", 0.01, true},
+			{"long", 0.0500001, false}, {"long", 0.0099999, false}, {"short", 0.0500001, false}, {"short", 0.0099999, false}} {
+			stop := ref * (1 - tc.dist)
+			if tc.side == "short" {
+				stop = ref * (1 + tc.dist)
+			}
+			if d := math.Abs(ref - stop); tc.ok && (d > b.MaxStopDist*ref || d < b.MinStopDist*ref) {
+				refused++ // an exact comparison would refuse it
+			}
+			answer := fmt.Sprintf(`{"action":%q,"ratio":1,"stop_price":%s,"confidence":0.5,"reason":"x"}`, tc.side, strconv.FormatFloat(stop, 'g', -1, 64))
+			_, v, err := Validate(KindPropose, []byte(answer), b)
+			if (err == nil && v.Allow) != tc.ok {
+				t.Errorf("ref %g %s %g: %v", ref, tc.side, tc.dist, err)
+			}
+		}
+	}
+	if refused == 0 {
+		t.Fatal("no case exercises the rounding")
+	}
 }
