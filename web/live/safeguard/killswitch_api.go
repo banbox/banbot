@@ -8,6 +8,7 @@ import (
 	"github.com/banbox/banbot/biz/control"
 
 	"github.com/banbox/banbot/core"
+	"github.com/banbox/banbot/web/mcp"
 	"github.com/banbox/banbot/web/op"
 	"github.com/banbox/banexg/log"
 	"github.com/gofiber/fiber/v2"
@@ -65,6 +66,7 @@ func cleanKillReason(reason string) string {
 		}
 		return r
 	}, strings.TrimSpace(reason))
+	reason = mcp.PlainText(reason)
 	if runes := []rune(reason); len(runes) > maxKillReasonRunes {
 		reason = string(runes[:maxKillReasonRunes])
 	}

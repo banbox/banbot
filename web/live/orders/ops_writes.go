@@ -35,6 +35,9 @@ func (h *Orders) AccountWriteOps() []op.Op {
 		common.AccountWriteOp(h.Core, "operate", op.Meta{Name: "refresh_wallet", Path: "/refresh_wallet", Method: "POST", Level: op.Operate,
 			Summary: "Re-read the account wallet balances from the exchange and return them. Use it when get_balance looks stale; it does not trade"},
 			func(ctx context.Context, account string, _ struct{}) (*portfolio.BalancePayload, error) {
+				if err := h.limitKey(ctx, "refresh_wallet"); err != nil {
+					return nil, err
+				}
 				return h.refreshWalletCore(ctx, account)
 			}),
 		common.AccountWriteOp(h.Core, "operate", op.Meta{Name: "start_trade_download", Path: "/start_trade_download", Method: "POST", Level: op.Operate,
@@ -43,6 +46,10 @@ func (h *Orders) AccountWriteOps() []op.Op {
 		common.AccountOp(h.Core, op.Meta{Name: "get_trade_download", Path: "/trade_download", Level: op.Read, Idempotent: true,
 			Summary: "Read the state of a statement requested with start_trade_download, including its download link when ready"},
 			func(ctx context.Context, account string, in tradeDownloadIn) (json.RawMessage, error) {
+				// the reply carries the statement's download link
+				if err := h.limitKey(ctx, "get_trade_download"); err != nil {
+					return nil, err
+				}
 				return h.downTradeCore(ctx, account, downloadReadArgs{ID: in.ID, Source: in.Source})
 			}),
 	}
@@ -326,6 +333,9 @@ func (in *startTradeDownloadIn) Validate() error {
 }
 
 func (h *Orders) startTradeDownload(ctx context.Context, acc string, in startTradeDownloadIn) (json.RawMessage, error) {
+	if err := h.limitKey(ctx, "start_trade_download"); err != nil {
+		return nil, err
+	}
 	run := func() (any, error) {
 		return h.startDownTradeCore(ctx, acc, downloadStartArgs{Source: in.Source, StartTime: in.StartTime, EndTime: in.EndTime, Timezone: in.Timezone})
 	}

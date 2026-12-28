@@ -50,6 +50,20 @@ func (r *Registry) callerOf(req *protocol.CallToolRequest) Caller {
 	return Caller{}
 }
 
+// PlainText drops control and invisible formatting characters (bidirectional overrides among them) from text
+// an AI client wrote for a person to read; line breaks and tabs become spaces.
+func PlainText(text string) string {
+	return strings.TrimSpace(strings.Map(func(r rune) rune {
+		switch {
+		case r == '\n' || r == '\t' || r == '\r' || unicode.Is(unicode.Zl, r) || unicode.Is(unicode.Zp, r):
+			return ' '
+		case unicode.IsControl(r) || unicode.Is(unicode.Cf, r):
+			return -1
+		}
+		return r
+	}, text))
+}
+
 // displayName drops control and invisible formatting characters and bounds the length.
 func displayName(name string) string {
 	name = strings.TrimSpace(strings.Map(func(r rune) rune {

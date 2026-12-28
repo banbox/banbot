@@ -119,3 +119,21 @@ func TestApprovalRulePairedKeyPrincipals(t *testing.T) {
 		}
 	}
 }
+
+func TestPairedPrefixIsReserved(t *testing.T) {
+	for _, principal := range []string{"Agent:*", " agent:*", "agent:* ", "agent\uff1a*", "AGENT:tk_0123abcd", "agent : *", "agent:bob", " trader"} {
+		if (LiveMCPApprovalRule{Principal: principal}).ValidateStatic() == nil {
+			t.Errorf("principal %q accepted", principal)
+		}
+	}
+	for _, principal := range []string{"agent:*", "agent:tk_0123abcd", "trader", "agent-bot"} {
+		if err := (LiveMCPApprovalRule{Principal: principal}).ValidateStatic(); err != nil {
+			t.Errorf("principal %q: %v", principal, err)
+		}
+	}
+	for _, name := range []string{"agent:tk_0123abcd", "Agent:me"} {
+		if (&APIServerConfig{Users: []*UserConfig{{Username: name}}}).Validate() == nil {
+			t.Errorf("user %q accepted", name)
+		}
+	}
+}

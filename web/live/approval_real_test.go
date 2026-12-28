@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"github.com/banbox/banbot/biz"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -79,6 +80,7 @@ type realOpts struct {
 	extraTradable   bool
 	paperRuntime    bool
 	skipApprovalsOn bool
+	bind            func(*biz.RuntimeDeps)
 }
 
 func realApprovalConfig() config.LiveMCPConfig {
@@ -101,6 +103,9 @@ func realApprovalApp(t *testing.T, cfg config.LiveMCPConfig, opts realOpts) (*fi
 		opts.dir = t.TempDir()
 	}
 	deps := testHandlerDeps(t)
+	if opts.bind != nil {
+		opts.bind(deps)
+	}
 	deps.Core.SetMode(core.ModeLive)
 	if opts.paperRuntime {
 		deps.Core.SetEnv(core.EnvDryRun)

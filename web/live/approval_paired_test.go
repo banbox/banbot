@@ -3,11 +3,16 @@ package live
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/banbox/banbot/orm/ormo"
+	"github.com/banbox/banbot/strat"
 
 	"github.com/banbox/banbot/biz/control"
 	"github.com/banbox/banbot/config"
@@ -291,7 +296,7 @@ func TestPairedPrincipalIsReservedAndAdminsStillCannotRequest(t *testing.T) {
 
 // Nothing a key can call changes rules, keys, logins or decisions.
 func TestPairedKeyCannotEscalate(t *testing.T) {
-	app, _, _ := pairedApp(t, pairedApprovalConfig())
+	app, _ := installLiveScriptEnv(t).app(t, pairedApprovalConfig())
 	key := pairKey(t, app, "trade")
 	session, ctx := keySession(t, app, key)
 	forbidden := regexp.MustCompile(`approve|reject|verify|password|connect|token|pairing|reset|set_config|apply_config|user|create_script_preauth|resume_script`)
@@ -309,14 +314,18 @@ func TestPairedKeyCannotEscalate(t *testing.T) {
 	}
 	allowed := map[string]bool{"set_trading_switch": true, "close_order": true, "close_all_orders": true, "force_enter": true,
 		"set_job_params": true, "set_job_enabled": true, "trip_kill_switch": true,
-		// direct maintenance any MCP caller of the level has: neither places orders nor changes settings
-		"refresh_wallet": true, "start_trade_download": true}
+		// direct maintenance, operate level and a budget per key: neither places orders nor changes settings
+		"refresh_wallet": true, "start_trade_download": true,
+		// scripts: storing and dry runs trade nothing; a change needing confirmation and every pre-authorization
+		// wait for a person and an approval rule; revoking a rule only lowers privileges
+		"put_script": true, "script_run": true, "activate_script": true, "rollback_script": true, "disable_script": true,
+		"propose_script_preauth": true, "revoke_script_preauth": true}
 	for name := range writes {
 		if !allowed[name] {
 			t.Fatalf("unreviewed write tool for a key: %s", name)
 		}
 	}
-	if !writes["force_enter"] {
+	if !writes["force_enter"] || !writes["put_script"] {
 		t.Fatalf("trade key should see the request tools: %v", writes)
 	}
 	for _, path := range []string{"/api/bot/connect/code", "/api/bot/connect/revoke", "/api/bot/config_edit_preview",
@@ -326,5 +335,115 @@ func TestPairedKeyCannotEscalate(t *testing.T) {
 		if status != http.StatusUnauthorized {
 			t.Fatalf("%s with a key returned %d %s", path, status, body)
 		}
+	}
+}
+
+// Writes that need no approval follow the creator too: a key whose creator lost the account or the level only reads.
+func TestDemotedCreatorsKeyOnlyReads(t *testing.T) {
+	for name, demote := range map[string]func(*config.UserConfig){
+		"guest": func(u *config.UserConfig) { u.AccRoles = map[string]string{"acc": "guest"} },
+		"level": func(u *config.UserConfig) { u.MCPLevel = "read" },
+	} {
+		t.Run(name, func(t *testing.T) {
+			scripts := installLiveScriptEnv(t)
+			app, h := scripts.app(t, config.LiveMCPConfig{Enable: true, Level: "trade"})
+			key := pairKey(t, app, "trade")
+			for _, u := range h.ApiUsers() {
+				if u.Username == "trading-admin" {
+					demote(u)
+				}
+			}
+			session, ctx := keySession(t, app, key)
+			for tool, err := range session.Tools(ctx, nil) {
+				if err != nil {
+					t.Fatal(err)
+				}
+				if tool.Annotations == nil || !tool.Annotations.ReadOnlyHint {
+					t.Errorf("write tool %s offered", tool.Name)
+				}
+			}
+			for tool, args := range map[string]map[string]any{
+				"put_script":       {"name": "al", "source": liveAlertSrc, "idempotency_key": "1"},
+				"disable_script":   {"name": "al", "idempotency_key": "2"},
+				"trip_kill_switch": {"reason": "no"},
+				"refresh_wallet":   {},
+			} {
+				if _, failed, raw := callLiveMCP(t, ctx, session, tool, args); !failed {
+					t.Errorf("%s ran: %s", tool, raw)
+				}
+			}
+			if h.Deps.Kill.Tripped() {
+				t.Fatal("the kill switch was tripped")
+			}
+		})
+	}
+}
+
+func TestPairedKeyRevokedAfterApproval(t *testing.T) {
+	for _, when := range []string{"before the decision", "during dispatch"} {
+		t.Run(when, func(t *testing.T) {
+			app, h := liveMCPTestApp(t, pairedApprovalConfig())
+			var key pairedKey
+			revoke := func() {
+				st, err := h.ConnectService().Store()
+				if err == nil {
+					err = st.Revoke(pairing.Creator{Name: "trading-admin", Human: true}, key.id)
+				}
+				if err != nil {
+					t.Error(err)
+				}
+			}
+			manager := &liveMCPOrderManager{}
+			if when == "during dispatch" {
+				manager.onExit = func(order *ormo.InOutOrder, _ *strat.ExitReq) {
+					if order.ID == 1 {
+						revoke()
+					}
+				}
+			}
+			seedLiveApprovalOrders(h, manager, 1, 2)
+			key = pairKey(t, app, "trade")
+			session, ctx := keySession(t, app, key)
+			_, failed, raw := callLiveMCP(t, ctx, session, "close_all_orders", map[string]any{"idempotency_key": "all"})
+			if failed {
+				t.Fatal(raw)
+			}
+			id, _ := liveApprovalCreation(t, raw)
+			if when != "during dispatch" {
+				revoke()
+				if got := approveAs(t, app, id, "approver", liveApprovalPassword); got == http.StatusOK || got == http.StatusAccepted {
+					t.Fatalf("approved a revoked key's request: %d", got)
+				}
+				if exits := manager.exitIDs(); len(exits) != 0 {
+					t.Fatalf("executed %v", exits)
+				}
+				return
+			}
+			if got := approveAs(t, app, id, "approver", liveApprovalPassword); got != http.StatusOK && got != http.StatusAccepted {
+				t.Fatalf("approve returned %d", got)
+			}
+			record := waitLiveApproval(t, app, id)
+			if exits := manager.exitIDs(); !slices.Equal(exits, []int64{1}) || record["status"] != "partial" || record["reason"] != "authorization_changed" {
+				t.Fatalf("receipt %+v exits %v", record, exits)
+			}
+		})
+	}
+}
+
+// Under one rule for all keys, one key cannot use up the slots and calls the others share.
+func TestPairedKeyShareOfTheSharedRule(t *testing.T) {
+	app, _, _ := pairedApp(t, pairedApprovalConfig())
+	first, second := pairKey(t, app, "operate"), pairKey(t, app, "operate")
+	for i := range 4 {
+		if id, raw := keyClose(t, app, first, fmt.Sprint("f", i), 1); id == "" {
+			t.Fatal(raw)
+		}
+	}
+	if id, raw := keyClose(t, app, first, "f4", 1); id != "" {
+		t.Fatalf("a fifth pending request was filed: %s", raw)
+	}
+	id, raw := keyClose(t, app, second, "s0", 2)
+	if id == "" {
+		t.Fatalf("another key is blocked: %s", raw)
 	}
 }

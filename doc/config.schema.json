@@ -670,7 +670,7 @@
                             "null"
                           ]
                         },
-                        "description": "Allowed actions: pause_entries, resume_entries, close_order, close_all_orders, force_enter, set_job_params, enable_job, disable_job."
+                        "description": "Allowed actions: pause_entries, resume_entries, close_order, close_all_orders, force_enter, set_job_params, enable_job, disable_job; script_preauth and script_change let a paired key file script pre-authorization proposals and script changes that need confirmation."
                       },
                       "allow_params": {
                         "type": [

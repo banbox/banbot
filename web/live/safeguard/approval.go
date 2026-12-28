@@ -51,6 +51,12 @@ func (h *Safeguard) InitApprovals(cfg config.LiveMCPConfig) {
 		h.Remote.SetRealAccountApprovals(true)
 		h.Approvals.SyncBlockMarker()
 		log.Warn("agent approvals are ENABLED on a real account", zap.String("account", realAccount), zap.Int("rules", len(policy.Rules)))
+		for _, rule := range policy.Rules {
+			if rule.Principal == config.PairedKeysPrincipal {
+				log.Warn("a real-account approval rule covers every current and future AI client key (principal "+config.PairedKeysPrincipal+")",
+					zap.String("account", rule.Account), zap.Strings("actions", rule.Actions))
+			}
+		}
 	}
 }
 
@@ -159,6 +165,16 @@ func (p approvalPorts) LevelOf(name string) mcp.Level { return common.LiveMCPLev
 
 func (p approvalPorts) PairedKey(id, account string) (approval.PairedKey, bool) {
 	return p.h.pairedKey(id, account)
+}
+
+// PairedKeyLevel is the level a paired key may still write with on account: Read once it is revoked, expired,
+// out of scope or its creator no longer administers the account.
+func (h *Safeguard) PairedKeyLevel(id, account string) mcp.Level {
+	key, ok := h.pairedKey(id, account)
+	if !ok {
+		return mcp.Read
+	}
+	return key.Level
 }
 
 // pairedKey is the usable paired key behind an agent principal of account: not revoked or expired, scoped to the

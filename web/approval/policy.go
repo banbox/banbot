@@ -21,7 +21,8 @@ func ActionLevel(action string) mcp.Level {
 	switch action {
 	case "pause_entries", "resume_entries", "close_order":
 		return mcp.Operate
-	case "close_all_orders", "force_enter", "set_job_params", "enable_job", "disable_job":
+	case "close_all_orders", "force_enter", "set_job_params", "enable_job", "disable_job",
+		config.ActionScriptPreAuth, config.ActionScriptChange:
 		return mcp.Trade
 	default:
 		return mcp.Read

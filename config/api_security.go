@@ -113,6 +113,11 @@ func (c *APIServerConfig) Validate() error {
 			}
 		}
 	}
+	for i, user := range c.Users {
+		if user != nil && looksPaired(user.Username) {
+			return fmt.Errorf("api_server.users[%d]: the user name %q is reserved: %q names paired AI client keys", i, user.Username, PairedPrincipalPrefix)
+		}
+	}
 	if err := c.MCP.Approvals.ValidateStatic(); err != nil {
 		return err
 	}

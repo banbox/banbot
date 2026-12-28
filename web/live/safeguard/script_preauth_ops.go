@@ -158,7 +158,7 @@ func (h *Safeguard) ScriptPreAuthOps() []op.Op {
 				if cerr != nil {
 					return control.ScriptPreAuth{}, op.Invalid("rule", cerr.Error())
 				}
-				h.afterRuleCreated(p.Account, p.User, created)
+				h.afterRuleCreated(p.Account, p.User, "", created)
 				return created, nil
 			},
 		}.Bind(h),
@@ -313,9 +313,13 @@ func (h *Safeguard) executeScriptApproval(ctx context.Context, store *ScriptProp
 	if h.Deps.Kill.Tripped() {
 		return fail("stale", "the kill switch is tripped", mcp.CodeConflict)
 	}
+	// The key, its creator's role and level, and the rule are judged again: any of them may have been lowered.
 	if it.Key != nil {
 		if _, ok := h.pairedKey(it.Key.ID, account); !ok {
 			return fail("stale", "the AI client key behind the request was revoked or expired", mcp.CodeConflict)
+		}
+		if _, why := h.keyScriptQuota(it.Key.ID, account, it.scriptRequest()); why != "" {
+			return fail("stale", why, mcp.CodeConflict)
 		}
 	}
 	if it.Kind == "preauth" {
@@ -333,7 +337,7 @@ func (h *Safeguard) executeScriptApproval(ctx context.Context, store *ScriptProp
 		if err != nil {
 			return fail("failed", err.Error(), mcp.CodeInvalidArgument)
 		}
-		h.afterRuleCreated(account, user, created)
+		h.afterRuleCreated(account, user, it.Applicant, created)
 		return store.finish(it.ID, "approved", "", &created), nil
 	}
 	fp, err := it.recheck(ctx)
@@ -343,7 +347,8 @@ func (h *Safeguard) executeScriptApproval(ctx context.Context, store *ScriptProp
 	if err := it.apply(ctx); err != nil {
 		return fail("failed", "apply failed: "+err.Error(), mcp.CodeConflict)
 	}
-	h.recordScriptControl(control.RemoteSourceWeb, account, user, "script_"+it.Kind, it.Script)
+	// The applicant of a paired key is agent:<key id>, so the row names the key.
+	h.recordScriptControl(control.RemoteSourceWeb, account, user, "script_"+it.Kind, it.Script+" requested_by="+it.Applicant)
 	control.NotifyApproval(h.Deps.Notifications, "script_"+it.Kind+"_approved", account, it.Kind+" of script "+it.Script+" approved by "+user, map[string]any{"approval_id": it.ID})
 	return store.finish(it.ID, "approved", "", nil), nil
 }
@@ -366,8 +371,14 @@ func (h *Safeguard) scriptHashKnown(ctx context.Context, name, hash string) bool
 	return false
 }
 
-func (h *Safeguard) afterRuleCreated(account, user string, r control.ScriptPreAuth) {
-	h.recordScriptControl(control.RemoteSourceWeb, account, user, "script_preauth_created", r.ID)
+// afterRuleCreated records and announces a new rule; applicant is who proposed it, "" for a rule an
+// administrator wrote.
+func (h *Safeguard) afterRuleCreated(account, user, applicant string, r control.ScriptPreAuth) {
+	target := r.ID
+	if applicant != "" {
+		target += " requested_by=" + applicant
+	}
+	h.recordScriptControl(control.RemoteSourceWeb, account, user, "script_preauth_created", target)
 	control.NotifyApproval(h.Deps.Notifications, "script_preauth_created", account, "script_preauth created: "+r.Summary()+" by "+user,
 		map[string]any{"script": r.Script, "approval_id": r.ID})
 }

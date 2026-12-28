@@ -31,9 +31,23 @@ func PairedPrincipal(keyID string) string { return PairedPrincipalPrefix + keyID
 
 var pairedRulePrincipal = regexp.MustCompile(`^agent:(\*|tk_[0-9a-f]{8})$`)
 
+// The script action classes: they let a paired API key ask for a script pre-authorization rule, or for a
+// script change that needs confirmation.
+const (
+	ActionScriptPreAuth = "script_preauth"
+	ActionScriptChange  = "script_change"
+)
+
+// looksPaired reports a name in the namespace of paired keys, typos of it included: another case, spaces around
+// it or a full-width colon would otherwise match nothing without a word.
+func looksPaired(name string) bool {
+	name = strings.ToLower(strings.TrimSpace(strings.ReplaceAll(name, "\uff1a", ":")))
+	return strings.HasPrefix(strings.Replace(name, " :", ":", 1), PairedPrincipalPrefix)
+}
+
 // ApprovalActions lists every action an approval rule may allow.
 var ApprovalActions = []string{"pause_entries", "resume_entries", "close_order", "close_all_orders",
-	"force_enter", "set_job_params", "enable_job", "disable_job"}
+	"force_enter", "set_job_params", "enable_job", "disable_job", ActionScriptPreAuth, ActionScriptChange}
 
 // ApprovalReducingActions are the actions a reduce_only rule may allow.
 var ApprovalReducingActions = []string{"pause_entries", "close_order", "close_all_orders", "disable_job"}
@@ -82,7 +96,10 @@ func (r LiveMCPApprovalRule) ValidateStatic() error {
 	if _, _, err := r.Window(); err != nil {
 		return err
 	}
-	if strings.HasPrefix(r.Principal, PairedPrincipalPrefix) && !pairedRulePrincipal.MatchString(r.Principal) {
+	if r.Principal != strings.TrimSpace(r.Principal) {
+		return fmt.Errorf("principal %q must not start or end with spaces", r.Principal)
+	}
+	if looksPaired(r.Principal) && !pairedRulePrincipal.MatchString(r.Principal) {
 		return fmt.Errorf("principal %q must be %q or %q followed by a key id", r.Principal, PairedKeysPrincipal, PairedPrincipalPrefix)
 	}
 	if r.DailyMaxCalls < 0 {

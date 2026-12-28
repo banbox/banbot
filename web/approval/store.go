@@ -190,29 +190,41 @@ func (s *Store) Create(record Record, scope string, window time.Duration, maxReq
 		if record.ExpiresAtMS <= now.UnixMilli() {
 			return ErrExpired
 		}
-		if maxRequests > 0 {
-			if window <= 0 {
-				return ErrLimit
-			}
-			recent := `SELECT count(*) FROM approvals
-				WHERE node=? AND account=? AND ` + byPrincipal(scope) + ` AND created_at>?`
-			var count int
-			if err := tx.QueryRow(recent, record.Node, record.Account, scope, now.Add(-window).UnixMilli()).Scan(&count); err != nil {
-				return err
-			}
-			if count >= maxRequests {
-				return ErrLimit
-			}
+		if maxRequests > 0 && window <= 0 {
+			return ErrLimit
 		}
-		if maxPending > 0 {
-			pending := `SELECT count(*) FROM approvals WHERE node=? AND account=? AND ` + byPrincipal(scope) + `
-				AND status IN ('pending', 'approved') AND expires_at>?`
+		within := func(who string, maxRequests, maxPending int) error {
 			var count int
-			if err := tx.QueryRow(pending, record.Node, record.Account, scope, now.UnixMilli()).Scan(&count); err != nil {
-				return err
+			if maxRequests > 0 {
+				recent := `SELECT count(*) FROM approvals
+					WHERE node=? AND account=? AND ` + byPrincipal(who) + ` AND created_at>?`
+				if err := tx.QueryRow(recent, record.Node, record.Account, who, now.Add(-window).UnixMilli()).Scan(&count); err != nil {
+					return err
+				}
+				if count >= maxRequests {
+					return ErrLimit
+				}
 			}
-			if count >= maxPending {
-				return ErrLimit
+			if maxPending > 0 {
+				pending := `SELECT count(*) FROM approvals WHERE node=? AND account=? AND ` + byPrincipal(who) + `
+					AND status IN ('pending', 'approved') AND expires_at>?`
+				if err := tx.QueryRow(pending, record.Node, record.Account, who, now.UnixMilli()).Scan(&count); err != nil {
+					return err
+				}
+				if count >= maxPending {
+					return ErrLimit
+				}
+			}
+			return nil
+		}
+		if err := within(scope, maxRequests, maxPending); err != nil {
+			return err
+		}
+		// Under a shared scope one requester must not use up what the others share.
+		if scope != record.Applicant {
+			calls, pending := SharedLimits(maxRequests, maxPending)
+			if err := within(record.Applicant, calls, pending); err != nil {
+				return err
 			}
 		}
 
@@ -232,6 +244,18 @@ func (s *Store) Create(record Record, scope string, window time.Duration, maxReq
 		return Record{}, err
 	}
 	return record, nil
+}
+
+// SharedLimits is what one key may use of the limits all paired keys share: half of the hourly calls and
+// two fifths of the pending slots, at least one of each. Zero stays unlimited.
+func SharedLimits(maxRequests, maxPending int) (calls, pending int) {
+	if maxRequests > 0 {
+		calls = max(1, maxRequests/2)
+	}
+	if maxPending > 0 {
+		pending = max(1, maxPending*2/5)
+	}
+	return calls, pending
 }
 
 const approvalByID = `SELECT payload FROM approvals WHERE node=? AND account=? AND id=?`

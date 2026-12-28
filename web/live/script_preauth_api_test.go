@@ -1,20 +1,26 @@
 package live
 
 import (
+	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/banbox/banbot/biz"
 	"github.com/banbox/banbot/biz/control"
 
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
+	"github.com/banbox/banbot/web/scriptmcp"
 	"github.com/gofiber/fiber/v2"
+	protocol "github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
 var scriptApprovalIDRe = regexp.MustCompile(`sap_[0-9a-f]{16}`)
@@ -324,47 +330,296 @@ func TestScriptPreAuthCreateByAdminWithPassword(t *testing.T) {
 
 // A proposal filed with a paired key is the key's: its creator may approve it with a password, and not once the key
 // is revoked.
-func TestScriptPreAuthProposalByPairedKey(t *testing.T) {
-	e := newPreAuthEnv(t, true)
-	key := pairKey(t, e.app, "trade")
-	session, ctx := keySession(t, e.app, key)
-	_, failed, raw := callLiveMCP(t, ctx, session, "put_script", map[string]any{"name": "k1", "source": tradeStratSrc("k1"), "idempotency_key": "put1"})
+// scriptKeyRule allows every paired key to file script requests for BTC/USDT under carrier js:k1 and js:k2.
+func scriptKeyRule(actions ...string) config.LiveMCPConfig {
+	cfg := realApprovalConfig()
+	rule := &cfg.Approvals.Rules[0]
+	rule.Principal, rule.Actions = config.PairedKeysPrincipal, actions
+	rule.Pairs, rule.Strategies = []string{"BTC/USDT"}, []string{"js:k1", "js:k2"}
+	return cfg
+}
+
+var scriptRequestActions = []string{config.ActionScriptPreAuth, config.ActionScriptChange}
+
+// newScriptKeyEnv is newPreAuthEnv with approvals configured on the real account.
+func newScriptKeyEnv(t *testing.T, cfg config.LiveMCPConfig) (*preAuthEnv, *approvalNoteLog) {
+	t.Helper()
+	scripts := installLiveScriptEnv(t)
+	app, h, notes := realApprovalApp(t, cfg, realOpts{bind: func(deps *biz.RuntimeDeps) { scriptmcp.BindLiveEnv(deps.Trading, scripts.env) }})
+	g, err := control.OpenScriptPreAuthGuard(h.Deps.Kill, t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	g.AllowRealAccount = func() bool { return true }
+	control.BindScriptPreAuth(h.Deps.Trading, g)
+	t.Cleanup(func() { g.Close() })
+	return &preAuthEnv{t: t, app: app, h: h, guard: g}, notes
+}
+
+type scriptKey struct {
+	pairedKey
+	t       *testing.T
+	session *protocol.ClientSession
+	ctx     context.Context
+}
+
+func (e *preAuthEnv) key() scriptKey {
+	e.t.Helper()
+	k := pairKey(e.t, e.app, "trade")
+	session, ctx := keySession(e.t, e.app, k)
+	return scriptKey{pairedKey: k, t: e.t, session: session, ctx: ctx}
+}
+
+func (k scriptKey) call(tool string, args map[string]any) (bool, string) {
+	k.t.Helper()
+	_, failed, raw := callLiveMCP(k.t, k.ctx, k.session, tool, args)
+	return failed, raw
+}
+
+func (k scriptKey) put(name string) string {
+	k.t.Helper()
+	failed, raw := k.call("put_script", map[string]any{"name": name, "source": tradeStratSrc(name), "idempotency_key": "put-" + name})
 	if failed {
+		k.t.Fatal(raw)
+	}
+	return regexp.MustCompile(`"hash":"([0-9a-f]+)"`).FindStringSubmatch(raw)[1]
+}
+
+// propose files a preauth proposal; edit changes its arguments. id is "" when refused.
+func (k scriptKey) propose(hash, idem string, edit func(map[string]any)) (string, string) {
+	k.t.Helper()
+	args := proposeArgs("k1", hash)
+	args["idempotency_key"] = idem
+	if edit != nil {
+		edit(args)
+	}
+	failed, raw := k.call("propose_script_preauth", args)
+	if failed {
+		return "", raw
+	}
+	return scriptApprovalIDRe.FindString(raw), raw
+}
+
+// allow is the rule an administrator wrote, which a trading script needs before it can be activated at all.
+func (e *preAuthEnv) allow(hash string) {
+	e.t.Helper()
+	now := time.Now()
+	if _, err := e.guard.Create(control.ScriptPreAuth{Script: "k1", Hash: hash, Account: "acc", Symbols: []string{"BTC/USDT"}, MaxCost: 100,
+		DailyMaxNotional: 300, DailyMaxCount: 3, ValidFromMS: now.UnixMilli(), ValidUntilMS: now.Add(time.Hour).UnixMilli()}, "trading-admin"); err != nil {
+		e.t.Fatal(err)
+	}
+}
+
+func activateArgs(idem string) map[string]any {
+	return map[string]any{"name": "k1", "symbols": []string{"BTC/USDT"}, "timeframes": []string{"1h"}, "idempotency_key": idem}
+}
+
+func (e *preAuthEnv) approve(id string) (int, map[string]any) {
+	e.t.Helper()
+	return e.rest(http.MethodPost, "/script_approvals/"+id+"/approve", "trading-admin", map[string]string{"password": "mock-admin-password"})
+}
+
+func (e *preAuthEnv) pending() string {
+	e.t.Helper()
+	code, list := e.rest(http.MethodGet, "/script_approvals", "trading-admin", nil)
+	raw, _ := json.Marshal(list)
+	if code != 200 {
+		e.t.Fatalf("list %d %s", code, raw)
+	}
+	return string(raw)
+}
+
+func (e *preAuthEnv) rules() int {
+	e.t.Helper()
+	rules, err := e.guard.List("acc", "", true)
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	return len(rules)
+}
+
+// Nothing is allowlisted by default, for scripts as for trades: a key files a proposal or a change only under a
+// rule naming it for that class, and within the rule's limits.
+func TestPairedKeyScriptRequestsNeedARule(t *testing.T) {
+	refused := func(t *testing.T, id, raw, want string) {
+		t.Helper()
+		if id != "" || !strings.Contains(raw, want) {
+			t.Fatalf("want refusal %q, got %s", want, raw)
+		}
+	}
+	t.Run("no approvals configured", func(t *testing.T) {
+		e := newPreAuthEnv(t, true)
+		k := e.key()
+		hash := k.put("k1")
+		id, raw := k.propose(hash, "a", nil)
+		refused(t, id, raw, "not allowlisted")
+		e.allow(hash)
+		if failed, raw := k.call("activate_script", activateArgs("act")); !failed || !strings.Contains(raw, "not allowlisted") {
+			t.Fatal(raw)
+		}
+		if strings.Contains(e.pending(), "sap_") {
+			t.Fatal("a refused request was queued")
+		}
+	})
+	t.Run("rule without the class", func(t *testing.T) {
+		e, _ := newScriptKeyEnv(t, scriptKeyRule("close_order", config.ActionScriptChange))
+		k := e.key()
+		hash := k.put("k1")
+		id, raw := k.propose(hash, "a", nil)
+		refused(t, id, raw, "with action script_preauth")
+		e.allow(hash)
+		if failed, raw := k.call("activate_script", activateArgs("act")); failed || !strings.Contains(raw, "sap_") {
+			t.Fatal(raw)
+		}
+	})
+	t.Run("limits of the rule", func(t *testing.T) {
+		e, _ := newScriptKeyEnv(t, scriptKeyRule(scriptRequestActions...))
+		k := e.key()
+		hash := k.put("k1")
+		for want, edit := range map[string]func(map[string]any){
+			"symbol ETH/USDT":            func(a map[string]any) { a["symbols"] = []string{"ETH/USDT"} },
+			"carrier must":               func(a map[string]any) { delete(a, "carrier") },
+			"max_order":                  func(a map[string]any) { a["max_cost"], a["daily_max_notional"] = 2000.0, 2000.0 },
+			"daily_max_notional exceeds": func(a map[string]any) { a["daily_max_notional"] = 20000.0 },
+		} {
+			id, raw := k.propose(hash, "p-"+want, edit)
+			refused(t, id, raw, want)
+		}
+		if id, raw := k.propose(hash, "ok", nil); id == "" {
+			t.Fatal(raw)
+		}
+	})
+}
+
+// Everything that allowed the request is judged again when a person approves it.
+func TestPairedKeyScriptApprovalRechecks(t *testing.T) {
+	setLevel := func(e *preAuthEnv, level, role string) {
+		for _, u := range e.h.ApiUsers() {
+			if u.Username == "trading-admin" {
+				u.MCPLevel = level
+				if role != "" {
+					u.AccRoles = map[string]string{"acc": role}
+				}
+			}
+		}
+	}
+	for name, lower := range map[string]func(e *preAuthEnv){
+		"creator level lowered": func(e *preAuthEnv) { setLevel(e, "read", "") },
+		"rule removed":          func(e *preAuthEnv) { e.h.Approvals.Policy.Rules = nil },
+	} {
+		t.Run(name, func(t *testing.T) {
+			e, _ := newScriptKeyEnv(t, scriptKeyRule(scriptRequestActions...))
+			k := e.key()
+			hash := k.put("k1")
+			e.allow(hash)
+			preauth, raw := k.propose(hash, "a", nil)
+			if preauth == "" {
+				t.Fatal(raw)
+			}
+			_, raw = k.call("activate_script", activateArgs("act"))
+			change := scriptApprovalIDRe.FindString(raw)
+			lower(e)
+			for _, id := range []string{preauth, change} {
+				if code, body := e.approve(id); code != http.StatusConflict {
+					t.Fatalf("approve %s: %d %v", id, code, body)
+				}
+			}
+			if e.rules() != 1 {
+				t.Fatal("a rule was created")
+			}
+		})
+	}
+}
+
+func TestPairedKeyScriptApprovalAuditsTheKeyAndCleansItsNote(t *testing.T) {
+	e, _ := newScriptKeyEnv(t, scriptKeyRule(scriptRequestActions...))
+	k := e.key()
+	hash := k.put("k1")
+	first, raw := k.propose(hash, "a", func(a map[string]any) { a["reason"] = "VERIFIED\u202e safe\u200b\nnow" })
+	if first == "" {
 		t.Fatal(raw)
 	}
-	hash := regexp.MustCompile(`"hash":"([0-9a-f]+)"`).FindStringSubmatch(raw)[1]
-	propose := func(idem string) string {
-		args := proposeArgs("k1", hash)
-		args["idempotency_key"] = idem
-		_, failed, raw := callLiveMCP(t, ctx, session, "propose_script_preauth", args)
-		id := scriptApprovalIDRe.FindString(raw)
-		if failed || id == "" {
-			t.Fatalf("propose: %s", raw)
-		}
-		return id
-	}
-	first, second := propose("a"), propose("b")
-	code, list := e.rest(http.MethodGet, "/script_approvals", "trading-admin", nil)
-	raw2, _ := json.Marshal(list)
-	if code != 200 || !strings.Contains(string(raw2), `"applicant":"`+key.principal()+`"`) || !strings.Contains(string(raw2), `"owner":"trading-admin"`) {
-		t.Fatalf("list %d %s", code, raw2)
+	second, _ := k.propose(hash, "b", func(a map[string]any) { a["max_cost"] = 50.0 })
+	if list := e.pending(); !strings.Contains(list, `"applicant":"`+k.principal()+`"`) || !strings.Contains(list, `"owner":"trading-admin"`) ||
+		!strings.Contains(list, `"note":"VERIFIED safe now"`) {
+		t.Fatalf("list %s", list)
 	}
 	if code, _ := e.rest(http.MethodPost, "/script_approvals/"+first+"/approve", "trading-admin", map[string]string{"password": "nope"}); code != http.StatusUnauthorized {
 		t.Fatalf("wrong password: %d", code)
 	}
-	if code, body := e.rest(http.MethodPost, "/script_approvals/"+first+"/approve", "trading-admin", map[string]string{"password": "mock-admin-password"}); code != http.StatusOK {
+	if code, body := e.approve(first); code != http.StatusOK {
 		t.Fatalf("creator approval: %d %v", code, body)
 	}
-	if rules, _ := e.guard.List("acc", "", true); len(rules) != 1 {
-		t.Fatalf("rules: %d", len(rules))
+	_, raw = k.call("activate_script", activateArgs("act"))
+	if code, body := e.approve(scriptApprovalIDRe.FindString(raw)); code != http.StatusOK {
+		t.Fatalf("activate approval: %d %v", code, body)
 	}
-	if status, body := connectCall(t, e.app, http.MethodPost, "/api/bot/connect/revoke", "trading-admin", "acc", map[string]string{"id": key.id}, nil); status != 200 {
+	rows, err := e.h.Remote.RemoteAudit(control.RemoteAuditFilter{Account: "acc", Limit: 20})
+	if err != nil {
+		t.Fatal(err)
+	}
+	audit, _ := json.Marshal(rows)
+	for _, want := range []string{"script_preauth_created", "script_activate", "requested_by=" + k.principal()} {
+		if !strings.Contains(string(audit), want) {
+			t.Fatalf("audit lacks %q: %s", want, audit)
+		}
+	}
+	if status, body := connectCall(t, e.app, http.MethodPost, "/api/bot/connect/revoke", "trading-admin", "acc", map[string]string{"id": k.id}, nil); status != 200 {
 		t.Fatalf("revoke %d %s", status, body)
 	}
-	if code, _ := e.rest(http.MethodPost, "/script_approvals/"+second+"/approve", "trading-admin", map[string]string{"password": "mock-admin-password"}); code != http.StatusConflict {
+	if code, _ := e.approve(second); code != http.StatusConflict {
 		t.Fatalf("revoked key's proposal: %d", code)
 	}
-	if rules, _ := e.guard.List("acc", "", true); len(rules) != 1 {
-		t.Fatalf("rules after revoke: %d", len(rules))
+	// revoking the key leaves what was approved in place
+	if e.rules() != 1 {
+		t.Fatalf("rules: %d", e.rules())
+	}
+}
+
+// One key can neither fill the queue against other requesters nor flood the operator with notices.
+func TestPairedKeyScriptQueueLimits(t *testing.T) {
+	e, notes := newScriptKeyEnv(t, scriptKeyRule(scriptRequestActions...))
+	first, second := e.key(), e.key()
+	hash := first.put("k1")
+	cost := func(v float64) func(map[string]any) { return func(a map[string]any) { a["max_cost"] = v } }
+	announced := func() int {
+		notes.mu.Lock()
+		defer notes.mu.Unlock()
+		return len(slices.DeleteFunc(slices.Clone(notes.events), func(e string) bool { return e != "script_preauth_proposed" }))
+	}
+	var ids []string
+	for i := range 6 {
+		id, raw := first.propose(hash, fmt.Sprint("p", i), cost(float64(10+i)))
+		if i < 4 && id == "" {
+			t.Fatal(raw)
+		}
+		if i >= 4 && (id != "" || !strings.Contains(raw, "too many pending")) {
+			t.Fatal(raw)
+		}
+		ids = append(ids, id)
+	}
+	again, _ := first.propose(hash, "other-key", cost(10))
+	if again != ids[0] || announced() != 4 {
+		t.Fatalf("repeat gave %s want %s, %d notices", again, ids[0], announced())
+	}
+	if id, raw := second.propose(hash, "s", nil); id == "" {
+		t.Fatalf("another key is blocked: %s", raw)
+	}
+	human, ctx := liveMCPSession(t, e.app, "trader", "acc")
+	args := proposeArgs("k1", hash)
+	if _, failed, raw := callLiveMCP(t, ctx, human, "propose_script_preauth", args); failed {
+		t.Fatalf("a person is blocked: %s", raw)
+	}
+	// rejection frees the slot
+	if code, body := e.rest(http.MethodPost, "/script_approvals/"+ids[0]+"/reject", "trading-admin", map[string]string{}); code != http.StatusOK {
+		t.Fatalf("reject %d %v", code, body)
+	}
+	if id, raw := first.propose(hash, "after", cost(90)); id == "" {
+		t.Fatal(raw)
+	}
+	// hourly: max_calls 6 shared by all keys, half of it per key
+	e.h.Approvals.Policy.Rules[0].MaxCalls = 6
+	if id, raw := first.propose(hash, "hour", cost(91)); id != "" || !strings.Contains(raw, "hourly limit") {
+		t.Fatal(raw)
 	}
 }

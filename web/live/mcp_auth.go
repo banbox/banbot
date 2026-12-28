@@ -49,6 +49,8 @@ func (h *apiHandlers) regMCP(app *fiber.App, auth fiber.Handler, cfg config.Live
 			} else {
 				// A paired key is a requester of its own, not the person who created it.
 				principal = config.PairedPrincipal(keyID)
+				// Every write tool sits behind this: a key whose creator lost the account or the level only reads.
+				level = min(level, max(mcp.Read, h.PairedKeyLevel(keyID, account)))
 			}
 			c.Locals(calllog.ContextKey, calllog.Client{KeyID: keyID, Label: strings.Clone(label)})
 			c.Locals(op.PrincipalKey{}, op.Principal{Account: strings.Clone(account), Actor: principal + "/" + client, User: principal, KeyID: keyID, Level: level})
