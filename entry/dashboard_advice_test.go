@@ -25,7 +25,7 @@ func TestDashboardAdviceStatus(t *testing.T) {
 		Limits:  runtimepkg.AdviceLimits{CallsPerDay: 4, TokensPerDay: 5, USDPerDay: 6}, Breaker: "b", BreakerUntilMS: 7, SkippedTicks: 8, Failures: 9, LastError: "e",
 		Postures: []runtimepkg.AdvicePosture{{Policy: "p", Instrument: "*", State: "active", Applied: true, RecordID: "r", AllowLong: true, AllowShort: true,
 			Ratio: 0.1, Confidence: 0.2, Reason: "why", Model: "m", VisibleMS: 10, ExpiresMS: 11, Bars: 12, BarsWanted: 48}},
-		Review: &runtimepkg.AdviceReviewStatus{Unavailable: "u", SkippedByKind: map[string]map[string]int64{"entry_review": {"rate": 1}}, Entries: true, Positions: true, Usage: advice.Usage{Calls: 1}, SharedUsage: advice.Usage{Calls: 2}, UsageKnown: true,
+		Review: &runtimepkg.AdviceReviewStatus{Apply: "paper", Applied: map[string]int64{"veto": 1}, Dropped: map[string]int64{"opted_out": 2}, Unavailable: "u", SkippedByKind: map[string]map[string]int64{"entry_review": {"rate": 1}}, Entries: true, Positions: true, Usage: advice.Usage{Calls: 1}, SharedUsage: advice.Usage{Calls: 2}, UsageKnown: true,
 			Limits: runtimepkg.AdviceLimits{CallsPerDay: 3, TokensPerDay: 4, USDPerDay: 5}, Breaker: "b", BreakerUntilMS: 6, Eligible: 7, Asked: 8, OK: 9, Failed: 10,
 			Skipped: map[string]int64{"rate": 1}, LastError: "e"},
 		Propose: &aientry.Status{Asked: 1}}

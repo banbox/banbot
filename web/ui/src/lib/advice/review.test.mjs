@@ -150,3 +150,30 @@ test('entry reviews: wording, late answers, rates only when sent', async () => {
 	const many = text(await show({ groups: [group('entry_review', rated)] }));
 	assert.match(many, /Hit rate 60(\.0)?%/);
 });
+
+test('review.apply says what it changes and counts it', async () => {
+	const applying = review({
+		hypothetical: false,
+		apply: 'paper',
+		applied: { veto: 2, stop: 1 },
+		dropped: { opted_out: 3, new_reason: 1 }
+	});
+	const view = text(
+		await show({
+			status: { review: applying },
+			groups: [group('entry_review', {}, { applied: 4, altered: 1 })]
+		})
+	);
+	assert.match(view, /answers change paper orders/);
+	assert.match(view, /strategy's own exits come first/);
+	assert.match(view, /Entry cancelled: 2/);
+	assert.match(view, /Stop tightened: 1/);
+	assert.match(view, /Strategy opted out: 3/);
+	assert.match(view, /new_reason: 1/);
+	assert.match(view, /4 reviews changed an order and are not scored/);
+	assert.doesNotMatch(view, /reviews enforce nothing|nothing is enforced/);
+	const shadow = text(await show({ status: { review: review({ apply: 'shadow' }) } }));
+	assert.match(shadow, /no order changes/);
+	assert.match(shadow, /would have run/);
+	assert.match(shadow, /None yet/);
+});

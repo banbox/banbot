@@ -1,5 +1,5 @@
 <script lang="ts">
-	// Reviews of single orders: recorded and scored, never applied.
+	// Reviews of single orders: recorded and scored; with ai_advice.review.apply they also lower the risk of paper orders.
 	import * as m from '$lib/paraglide/messages.js';
 	import { fmtNum, fmtPct } from '$lib/format';
 	import { fmtTime } from '$lib/dateutil';
@@ -7,7 +7,15 @@
 	import { Notice, Panel } from '$lib/ui';
 	import Text from './Text.svelte';
 	import { hasRates, type AdviceStatus, type ReviewCoverage, type ScoreGroup } from './logic';
-	import { costText, kindLabel, skipLabel, triggerLabel, usd } from './labels';
+	import {
+		appliedLabel,
+		costText,
+		droppedLabel,
+		kindLabel,
+		skipLabel,
+		triggerLabel,
+		usd
+	} from './labels';
 	import Failure from './Failure.svelte';
 
 	let {
@@ -26,7 +34,7 @@
 	const limit = (v: number, text: (v: number) => string) => (v > 0 ? text(v) : m.advice_no_limit());
 </script>
 
-<Panel title={m.ux8_review_title()}>
+<Panel title={review?.apply === 'paper' ? m.ux20_review_title_applying() : m.ux8_review_title()}>
 	<div class="flex flex-col gap-3 text-[0.8125rem]">
 		{#if !review}
 			<p class="bb-muted">{m.ux8_review_off()}</p>
@@ -46,6 +54,33 @@
 						.join(' · ')}</span
 				>
 			</p>
+			{#if review.apply}
+				<Notice tone={review.apply === 'paper' ? 'warn' : 'info'}>
+					{review.apply === 'paper' ? m.ux20_review_apply_paper() : m.ux20_review_apply_shadow()}
+				</Notice>
+				<div>
+					<h3 class="font-semibold">
+						{review.apply === 'paper' ? m.ux20_review_applied() : m.ux20_review_would_apply()}
+					</h3>
+					<ul class="flex flex-wrap gap-x-4 tabular-nums">
+						{#each Object.entries(review.applied ?? {}) as [name, count] (name)}
+							<li>{appliedLabel(name)}: {count}</li>
+						{:else}
+							<li class="bb-muted">{m.ux20_review_none_applied()}</li>
+						{/each}
+					</ul>
+				</div>
+				{#if Object.keys(review.dropped ?? {}).length}
+					<div>
+						<h3 class="font-semibold">{m.ux20_review_dropped()}</h3>
+						<ul class="flex flex-wrap gap-x-4 tabular-nums">
+							{#each Object.entries(review.dropped ?? {}) as [reason, count] (reason)}
+								<li>{droppedLabel(reason)}: {count}</li>
+							{/each}
+						</ul>
+					</div>
+				{/if}
+			{/if}
 			{#if review.breaker_reason}
 				<Notice tone="warn" title={m.advice_breaker()}>
 					<Text text={review.breaker_reason} />
@@ -141,7 +176,11 @@
 		{/if}
 
 		<h3 class="font-semibold">{m.ux8_review_score()}</h3>
-		<p class="bb-muted">{m.ux14_review_score_note({ min })}</p>
+		<p class="bb-muted">
+			{review?.apply === 'paper'
+				? m.ux20_review_score_note_apply({ min })
+				: m.ux14_review_score_note({ min })}
+		</p>
 		{#if !groups.length}
 			<p class="bb-muted">{m.ux8_review_score_empty()}</p>
 		{/if}
@@ -236,6 +275,11 @@
 									brier: fmtNum(h.brier, { digits: 3 })
 								})
 							: m.advice_rates_missing({ judged: h.judged, min })}
+					</p>
+				{/if}
+				{#if g.review?.applied || g.review?.altered}
+					<p class="tabular-nums">
+						{m.ux20_score_applied({ applied: g.review.applied, altered: g.review.altered })}
 					</p>
 				{/if}
 				<p class="bb-muted text-xs tabular-nums">

@@ -144,3 +144,28 @@ export function costText(value: number, estimated: number | undefined): string {
 	if (kind === 'estimated') return m.ux8_cost_estimated({ usd: usd(value) });
 	return m.ux8_cost_partly({ usd: usd(value), estimated: usd(estimated!) });
 }
+
+const APPLIED: Record<string, () => string> = {
+	veto: m.ux20_act_veto,
+	close: m.ux20_act_close,
+	shrink: m.ux20_act_shrink,
+	reduce: m.ux20_act_reduce,
+	stop: m.ux20_act_stop
+};
+export const appliedLabel = (name: string): string => APPLIED[name]?.() ?? name;
+
+// Why an answer of ai_advice.review.apply changed nothing.
+const DROPPED: Record<string, () => string> = {
+	expired_order_closed: m.ux20_drop_expired_order_closed,
+	expired_stop: m.ux20_drop_expired_stop,
+	expired_queue_full: m.ux20_drop_expired_queue_full,
+	expired_no_bar: m.ux20_drop_expired_no_bar,
+	expired_run_ended: m.ux20_drop_expired_run_ended,
+	superseded_by_exit: m.ux20_drop_superseded_by_exit,
+	superseded_by_strategy_exit: m.ux20_drop_superseded_by_strategy_exit,
+	superseded_by_review: m.ux20_drop_superseded_by_review,
+	opted_out: m.ux20_drop_opted_out,
+	refused: m.ux20_drop_refused,
+	nothing_to_apply: m.ux20_drop_nothing_to_apply
+};
+export const droppedLabel = (name: string): string => DROPPED[name]?.() ?? name;

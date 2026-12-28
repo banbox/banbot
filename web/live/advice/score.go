@@ -27,13 +27,16 @@ const scoreNote = "Descriptive figures of recorded decisions linked to closed or
 	"The profit difference is the main figure: what the restrictions changed. A hit is a restricted entry whose order lost, a miss one whose order did not; " +
 	"entries left alone are counted as unchanged and not judged. Entries under one posture are not independent of each other. " +
 	"if_enforced is hypothetical: what shadow decisions would have changed had they been applied, ignoring every knock-on effect. " +
-	"Neither is evidence of a benefit. Reviews of single orders are never applied, so their figures are all hypothetical: " +
+	"Neither is evidence of a benefit. The review figures are hypothetical and cover answers that changed nothing: " +
 	"a veto or a smaller entry is taken from the realised result of the order, and only when it was answered before the fill; a reduction or " +
 	"exit of a position from the price when the review was answered against the average exit price, without fees, where a hit means that leaving " +
 	"then would have been better. Position reviews are told apart by what triggered them and never pooled: review.triggers has their figures. " +
 	"A tighter stop is only counted. An entry a model proposed has no result without the answer to compare with: its group counts the entries, " +
 	"and followed has the closed orders, where a hit means the order won. Of the reviews of a position with one trigger, the first that would have acted counts. coverage says " +
-	"what was asked and left out, which decides which orders the figures are about."
+	"what was asked and left out, which decides which orders the figures are about. " +
+	"A review that ai_advice.review.apply did act on is only counted, in review.applied: what the order would have done without it " +
+	"cannot be computed from a paper run, and other reviews of that order are left out (review.altered). Compare by replaying the " +
+	"recording with review.apply on and off."
 
 type scoreIn struct {
 	Kind   string `json:"kind,omitempty" query:"kind" validate:"omitempty,oneof=posture entry_review exit_review entry_proposal"`
@@ -104,6 +107,8 @@ type reviewScore struct {
 	WouldReduce  int  `json:"would_reduce" jsonschema:"positions a review would have reduced"`
 	WouldExit    int  `json:"would_exit" jsonschema:"positions a review would have closed"`
 	Repeated     int  `json:"repeated" jsonschema:"further reviews of a position with the same trigger, which are not counted"`
+	Applied      int  `json:"applied" jsonschema:"reviews ai_advice.review.apply acted on: there is no result without them to compare with"`
+	Altered      int  `json:"altered" jsonschema:"other reviews of an order that an applied review changed, left out"`
 	// Triggers holds the rates of position reviews, which the group as a whole has none of.
 	Triggers []reviewTrigger `json:"triggers,omitempty"`
 }
@@ -463,6 +468,14 @@ func scoreRecords(records []llm.Record, outcomes []llm.Outcome, to links, share 
 	for _, o := range outcomes {
 		byRecord[o.RecordID] = append(byRecord[o.RecordID], o)
 	}
+	// what review.apply really did: those records, and the orders it changed
+	applied, altered := map[string]bool{}, map[string]bool{}
+	for _, o := range outcomes {
+		if o.Trigger == llm.TriggerApply && !o.Hypothetical && o.Act != llm.EffectDropped {
+			applied[o.RecordID] = true
+			altered[historyRef(o.OrderRef)] = true
+		}
+	}
 	lots := map[lotKey]*reviewedLot{}
 	for _, r := range records {
 		if r.Status != llm.StatusOK {
@@ -470,8 +483,22 @@ func scoreRecords(records []llm.Record, outcomes []llm.Outcome, to links, share 
 		}
 		_, g := s.group(r)
 		g.Decisions++
+		review := r.Kind == llm.KindEntry || r.Kind == llm.KindExit
 		entries := byRecord[r.ID]
+		if applied[r.ID] {
+			g.Entries++
+			g.Review.Applied++
+			continue
+		}
 		for _, o := range entries {
+			switch {
+			case o.Trigger == llm.TriggerApply: // says what was done, which is counted above
+				continue
+			case review && altered[historyRef(o.OrderRef)]:
+				g.Entries++
+				g.Review.Altered++
+				continue
+			}
 			switch r.Kind {
 			case llm.KindEntry:
 				s.entryReview(r, o)
@@ -483,13 +510,14 @@ func scoreRecords(records []llm.Record, outcomes []llm.Outcome, to links, share 
 				s.entry(r, o)
 			}
 		}
-		review := r.Kind == llm.KindEntry || r.Kind == llm.KindExit
 		switch {
 		case len(entries) > 0:
 		case r.OrderID == "" && (r.Kind == llm.KindPosture || review) && r.ExpiresAtMS < to.keptSince:
 			g.Pruned++
 		case r.OrderID == "":
 			g.NoOrder++
+		case review && r.Mode != llm.ModeShadow: // its row is lost, and the order may be one it changed
+			g.Unscored++
 		default:
 			s.order(r, s.closed[r.OrderID], r.Mode == llm.ModeShadow, func(side string) (float64, bool) { return scaleOf(r, side) })
 		}

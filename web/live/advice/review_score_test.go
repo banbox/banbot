@@ -93,3 +93,43 @@ func TestScorePositionReviews(t *testing.T) {
 	near(t, "diff", g.Review.Triggers[0].MeanProfitRateDiff, 0.03)
 	near(t, "hit rate", g.Review.Triggers[0].HitRate, 1)
 }
+
+// A review that was applied has no result to compare with: it is counted, and other reviews of the order it changed are
+// left out. Answers that were not applied, and shadow ones, are judged as before.
+func TestScoreAppliedReviews(t *testing.T) {
+	closed := map[string]*ormo.InOutOrder{
+		"k1": closedOrder(1, -10, -0.1, 100, 90, false, 900),
+		"k2": closedOrder(2, -10, -0.1, 100, 90, false, 900),
+	}
+	records := []llm.Record{reviewRecord("veto", llm.KindEntry), reviewRecord("late", llm.KindEntry), reviewRecord("shrink", llm.KindEntry),
+		reviewRecord("other", llm.KindExit), reviewRecord("lost", llm.KindEntry)}
+	for i := range records {
+		records[i].Mode = llm.ModePaper
+	}
+	records[4].OrderID = "2" // its row is gone: it must not be taken for a posture that was followed
+	done := func(record string, act llm.Effect, hypothetical bool, order string) llm.Outcome {
+		return llm.Outcome{ID: record + "/a", RecordID: record, AtMS: 200, Act: act, Hypothetical: hypothetical, Trigger: llm.TriggerApply,
+			OrderRef: llm.OrderRef{ID: order, HistoryKey: "k" + order}}
+	}
+	other := reviewRow("other", llm.EffectExited, 1, 100, "1")
+	other.Trigger, other.Quote = "cadence", 99
+	rows := []llm.Outcome{
+		reviewRow("veto", llm.EffectBlocked, 0, 100, "9"), done("veto", llm.EffectBlocked, false, "9"),
+		reviewRow("late", llm.EffectBlocked, 0, 100, "2"), done("late", llm.EffectDropped, false, "2"),
+		reviewRow("shrink", llm.EffectReduced, 0.5, 100, "1"), done("shrink", llm.EffectReduced, false, "1"),
+		other,
+	}
+	groups := scoreRecords(records, rows, links{closed: closed, open: map[string]bool{}}, true)
+	var applied, altered, blocked, samples, unscored, followed int
+	for _, g := range groups {
+		applied += g.Review.Applied
+		altered += g.Review.Altered
+		blocked += g.IfEnforced.WouldBlock
+		samples += g.IfEnforced.Samples
+		unscored += g.Unscored
+		followed += g.Followed.Samples
+	}
+	if applied != 2 || altered != 1 || blocked != 1 || samples != 1 || unscored != 1 || followed != 0 {
+		t.Fatalf("applied %d altered %d blocked %d samples %d unscored %d followed %d: %+v", applied, altered, blocked, samples, unscored, followed, groups)
+	}
+}

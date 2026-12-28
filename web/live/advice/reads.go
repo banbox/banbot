@@ -135,7 +135,10 @@ type actCounts struct {
 
 type reviewPayload struct {
 	Unavailable    string           `json:"unavailable,omitempty" jsonschema:"why reviews could not start; postures run without them"`
-	Hypothetical   bool             `json:"hypothetical" jsonschema:"always true: a review changes no order"`
+	Hypothetical   bool             `json:"hypothetical" jsonschema:"false when ai_advice.review.apply changes paper orders"`
+	Apply          string           `json:"apply,omitempty" jsonschema:"ai_advice.review.apply: absent = off, paper = answers change orders, shadow = only worked out"`
+	Applied        map[string]int64 `json:"applied,omitempty" jsonschema:"actions of reviews since the start of the run: veto, close, shrink, reduce, stop"`
+	Dropped        map[string]int64 `json:"dropped,omitempty" jsonschema:"answers that asked for a change and made none, by reason"`
 	Entries        bool             `json:"entries"`
 	Positions      bool             `json:"positions"`
 	Usage          usagePayload     `json:"usage" jsonschema:"review model use of this robot and account in the current UTC day"`
@@ -200,7 +203,7 @@ func (a *API) status(ctx context.Context, account string, _ struct{}) (statusOut
 	out.SharedUsage = usageOf(st.SharedUsage, st.UsageKnown)
 	out.Limits = limitsPayload{st.Limits.CallsPerDay, st.Limits.TokensPerDay, st.Limits.USDPerDay}
 	if r := st.Review; r != nil {
-		out.Review = &reviewPayload{Hypothetical: true, Unavailable: safeText(r.Unavailable), Entries: r.Entries, Positions: r.Positions,
+		out.Review = &reviewPayload{Hypothetical: r.Apply != "paper", Apply: r.Apply, Applied: r.Applied, Dropped: r.Dropped, Unavailable: safeText(r.Unavailable), Entries: r.Entries, Positions: r.Positions,
 			Usage:         usageOf(r.Usage, r.UsageKnown),
 			SharedUsage:   usageOf(r.SharedUsage, r.UsageKnown),
 			Limits:        limitsPayload{r.Limits.CallsPerDay, r.Limits.TokensPerDay, r.Limits.USDPerDay},

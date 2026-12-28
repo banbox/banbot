@@ -58,9 +58,11 @@ type Status struct {
 	Propose *aientry.Status // entries strategies ask for, nil when they are off
 }
 
-// Review is the state of the reviews of single orders since the start of the run. They are only recorded.
+// Review is the state of the reviews of single orders since the start of the run.
 type Review struct {
-	Unavailable                 string // why the reviewer could not be built
+	Apply                       string           // "" = only recorded, paper = answers change orders, shadow = worked out only
+	Applied, Dropped            map[string]int64 // actions taken (or worked out), and answers that did nothing by reason
+	Unavailable                 string           // why the reviewer could not be built
 	SkippedByKind               map[string]map[string]int64
 	Entries, Positions          bool
 	Usage, SharedUsage          llm.Usage // review budget of the current UTC day
