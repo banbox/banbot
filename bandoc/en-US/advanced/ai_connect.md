@@ -1,0 +1,57 @@
+---
+title: "Connect an AI client in five minutes (paper trading)"
+---
+
+This page takes a new workspace to an AI client that can ask for paper trades. Nothing here touches real money: a new workspace runs `env: dry_run`, the AI client can only ask, and you approve each request.
+
+You need the `bot` binary, a [database](../guide/database.md) and network access to the exchange's market data. Stop a running `bot web` first: its MCP uses port 8001, which the dashboard of the robot uses too.
+
+## 1. Create the workspace
+
+```sh
+bot init --datadir ~/banbot-paper
+```
+
+The new workspace trades on paper with the built-in `examples:ma_cross` strategy on ETH. Its dashboard login is user `ban` with password `123`: change it in `config.yml` (`api_server.users`, preferably as a bcrypt `pwd_hash`).
+
+## 2. Set up access
+
+```sh
+bot mcp setup --datadir ~/banbot-paper --pairs ETH --client claude-code
+bot mcp setup --datadir ~/banbot-paper --pairs ETH --client claude-code --apply
+```
+
+The first command only prints the change and what an AI client could do with it; `--apply` writes it to `config.local.yml` and keeps a backup. It enables the dashboard API, MCP and approvals, and adds one approval rule for every paired key (`agent:*`):
+
+- only the pairs you name, and only the strategies the account runs;
+- only opening (`force_enter`) and closing (`close_order`) orders; `--exit-only` allows closing alone;
+- with S the stake of one order: at most S per entry and 2S per close, 3S and 6S per hour, 6 requests per hour, 1 at a time;
+- no script permissions.
+
+Running it again changes nothing. An existing rule of the account is kept unless you pass `--replace-rule`. A real account (`env: prod`) is refused unless you pass `--allow-real` and have set `api_server.mcp.allow_real_account` yourself.
+
+## 3. Start the robot and pair the client
+
+```sh
+bot trade --datadir ~/banbot-paper
+```
+
+Open `http://127.0.0.1:8001`, sign in, choose **Connect AI**, pick level `trade`, create a code, and run in another terminal:
+
+```sh
+bot mcp connect <code> --client claude-code --from http://127.0.0.1:8001 --apply
+```
+
+Restart the AI client. A `trade` key lasts 8 hours; pair again afterwards.
+
+## 4. Check, then ask
+
+```sh
+bot mcp status --datadir ~/banbot-paper --expect trade --url http://127.0.0.1:8001
+```
+
+It prints what each AI principal may ask for, with its pairs and caps, and every problem found; it exits 2 when the expected level cannot work. `--json` gives the same as data.
+
+Now ask the AI, for example: "Open a paper long on ETH/USDT:USDT." It files a request; approve it at `http://127.0.0.1:8001/dash/approvals` with your dashboard password **within 2 minutes**. Paper trading sends no approval notification, so keep that page open.
+
+For more, see [Operating Banbot with AI](./ai_operate.md) and the [MCP guide](./mcp.md).

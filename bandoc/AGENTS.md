@@ -13,6 +13,7 @@ BanBot文档项目旨在为BanBot量化交易机器人的用户和开发者提�
 - custom_cmd.md: 指导用户如何注册自定义终端命令，并介绍了内置的数据验证和报告生成工具命令。
 - kline_tools.md: 介绍K线数据管理工具，包括下载、导入、导出、删除和纠正K线数据。
 - ai_operate.md: 面向零基础用户的“用 AI 操作 Banbot”指南：一句话连接、示例对话、权限三档、真实账户开关与紧急停止。
+- ai_connect.md: 模拟盘接入 AI 客户端的最短步骤（`bot init`、`bot mcp setup/connect/status`），其命令由 `cli/ai_connect_docs_test.go` 执行。
 - mcp.md: MCP 接入指南（stdio/HTTP/网关、客户端安装与体检）。
 
 ### `zh-CN/guide/` (使用指南)
