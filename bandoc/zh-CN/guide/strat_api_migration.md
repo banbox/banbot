@@ -30,7 +30,7 @@ title: "策略 API 迁移（v0.9.6 及以后）"
 | `s.BarHistory()`、`s.Local(key, mk)`、`s.JobKey()`、`s.LastBarEndMS()`、`s.OrderCounts()` | `strat.Bars(s)`、`strat.Local(s, key, mk)`（供 `strat/kit` 等 SDK 扩展包使用）；`engine.Of(s).JobKey()/LastBarEndMS()/OrderCounts()` |
 | `onCheckExit := func(...) *strat.ExitReq {...}` 之类未直接声明在 `OnCheckExit` 函数体里的局部函数变量，或结果还在别处使用的包级函数 | manual: 需手工移植（返回用新选项构造的请求，或在回调里调用 `s.Exit(...)`）。直接声明在 `OnCheckExit` 函数体里的闭包，以及处理函数只 `return` 其结果的包级函数，会随处理函数一起转换（见上一行） |
 | `strat.OdChgNew` | manual: 引擎从不派发该事件，等待它的回调永远不会运行；改用 `OdChgEnter`（入场单已创建）、`OdChgEnterFill` 或 `OdChgExit` |
-| `StopLoss`/`StopLossVal`/`TakeProfit`/`TakeProfitVal` 取自参数或负数字面量 | info: 负阈值现按绝对值生效并报 `NEG_STOP_PARAM`（0 仍表示关闭）；迁移器在这些位置给出复核提示（规则 `stop-from-param`） |
+| `StopLoss`/`StopLossVal`/`TakeProfit`/`TakeProfitVal` 取自参数或负数字面量 | info: 负阈值现按绝对值生效并报 `NEG_STOP_PARAM`（0 仍表示关闭）；迁移器只对可能为负的取值给出复核提示：`StopLossVal`/`TakeProfitVal` 与策略级比率中的取负表达式或运行参数（含经局部变量、乘除传递的）；入场请求的 `StopLoss`/`TakeProfit` 是触发价，只提示取负值或直接把参数当价格的写法。计算出的止损价与 `math.Abs(...)` 不提示（规则 `stop-from-param`） |
 | `strat.ScriptHost`、`strat.NewScriptRegistrySource`、`state.SetScriptSource` | manual: `stratjs.Host`、`stratjs.NewRegistrySource`、`stratjs.SetSource(state, src)`（`github.com/banbox/banbot/script/stratjs`，先调用 `stratjs.Register()`） |
 | `strat.ListStrats` / `NewListStratsCommand` | manual: 命令行 `tool list-strats` 在 `cli/tool`；程序内用 `strat.SnapshotStrategyFactories()` |
 

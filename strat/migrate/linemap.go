@@ -256,15 +256,44 @@ func lineOf(src []byte, off int) int {
 	return bytes.Count(src[:off], []byte{'\n'}) + 1
 }
 
+// origin is the offset in the original file of the site at offset off of sources[k].
+func (t *tracker) origin(k, off int) int {
+	for j := k - 1; j >= 0; j-- {
+		off = t.stages[j].backward(off)
+	}
+	return off
+}
+
+// unique keeps one item per rule and original site, the one found last (closest to the file as written), ordered
+// by original position: every pass reports the review notes of all the sites it still sees.
+func (t *tracker) unique(l sites) sites {
+	type site struct {
+		origin int
+		rule   string
+	}
+	last := map[site]int{}
+	var keys []site
+	for i, it := range l.items {
+		key := site{t.origin(l.sources[i], it.off), it.Rule}
+		if _, seen := last[key]; !seen {
+			keys = append(keys, key)
+		}
+		last[key] = i
+	}
+	sort.SliceStable(keys, func(i, j int) bool { return keys[i].origin < keys[j].origin })
+	var out sites
+	for _, key := range keys {
+		i := last[key]
+		out.add(l.items[i:i+1], l.sources[i])
+	}
+	return out
+}
+
 // lines gives the line of the site (offset off of sources[k]) in the original file and in the file as written;
 // written is 0 when a rewrite removed the site.
 func (t *tracker) lines(k, off int) (original, written int) {
+	original = lineOf(t.sources[0], t.origin(k, off))
 	o := off
-	for j := k - 1; j >= 0; j-- {
-		o = t.stages[j].backward(o)
-	}
-	original = lineOf(t.sources[0], o)
-	o = off
 	for j := k; j < len(t.stages); j++ {
 		var ok bool
 		if o, ok = t.stages[j].forward(o); !ok {
@@ -284,6 +313,6 @@ func (t *tracker) convert(res *FileResult, applied, skipped, review sites) {
 		}
 		return out
 	}
-	res.Applied, res.Skipped, res.Review = fill(applied), fill(skipped), fill(review)
+	res.Applied, res.Skipped, res.Review = fill(applied), fill(skipped), fill(t.unique(review))
 	res.approx = t.approx()
 }
