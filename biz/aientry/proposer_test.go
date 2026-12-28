@@ -390,9 +390,12 @@ func TestProposerBreakerCountsBars(t *testing.T) {
 func TestProposerQueueFull(t *testing.T) {
 	r := newRig(t, nil)
 	r.model.reply = func(ctx context.Context) (string, error) { <-ctx.Done(); return "", ctx.Err() }
+	// One clock time for all asks: a later one would expire a queued question, and a worker that drops it frees a slot.
+	q := r.question()
 	start := time.Now()
-	for range 40 {
-		if ticket, _ := r.AskProposal(r.question()); ticket == "" {
+	for i := range 40 {
+		q.Instrument = fmt.Sprintf("linear@%d", i)
+		if ticket, _ := r.AskProposal(q); ticket == "" {
 			t.Fatal("refused without a ticket")
 		}
 	}
