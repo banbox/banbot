@@ -561,11 +561,11 @@ run_policy:
 
 ## 实盘接入
 
-默认 `trade`（`env: prod` 或 `dry_run`）通过本机 Hub 执行；`execution.live_provider` 省略、`banexg` 或 `hub` 都选择 Hub。先启动 `./bot hub --datadir /ban/data --config hub.yml`，再运行 `./bot trade --datadir /ban/data --config live.yml`。Hub 不可用会报错，不会回退本地发送。共享账户配置、持久化和重启步骤见[共享账户与 Hub](./execution.md)。
+默认 `trade`（`env: prod`、`test` 或 `dry_run`）通过本机 Hub 执行；`execution.live_provider` 省略、`banexg` 或 `hub` 都选择 Hub。先启动 `./bot hub --datadir /ban/data --config hub.yml`，再运行 `./bot trade --datadir /ban/data --config live.yml`。Hub 不可用会报错，不会回退本地发送。共享账户配置、持久化和重启步骤见[共享账户与 Hub](./execution.md)。
 
 provider 选择顺序为 `--live-provider`、`accounts.<账户名>.live_provider`、`execution.live_provider`、默认 Hub。自定义进程内 provider 仅供显式生产嵌入：先用 `entry.RegisterFactorLiveBinding("verified-session", factory)` 注册，工厂提供会话 transport、标准元数据、publication/revision、funding 与账户证据。`verified-session` 只是示例名。同一机器人不能混用 Hub 和进程内 provider；`env: dry_run` 禁止进程内真实执行适配器。
 
-移除历史 `archive` 输入，为每个 SID 配置与市场一致的 instrument 单位、风险限额和资金费政策。当前默认路径限线性永续；生产资金费要求 `required-stream` 及权威现金/结算证据，实时模拟显式使用 `explicit-zero`。预算来自已对账账户，`InitialNAV` 不向真实账户充值。已有现金和仓位须明确归属；不能靠改 `env` 或 provider 名获得真实交易能力。**当前文档不代表真实交易所端到端生产验收已完成。**
+移除历史 `archive` 输入，为每个 SID 配置与市场一致的 instrument 单位、风险限额和资金费政策。当前默认路径限线性永续；`prod` 与 `test` 的资金费要求 `required-stream` 及权威现金/结算证据，实时模拟显式使用 `explicit-zero`。预算来自已对账账户，`InitialNAV` 不向真实账户充值。已有现金和仓位须明确归属；不能靠改 `env` 或 provider 名获得真实交易能力。**当前文档不代表真实交易所端到端生产验收已完成。**
 
 启动编译数据需求，预热历史并安装当前订阅，对账后才接纳策略执行。轮次使用闭合且当时可见的记录；外部数据源驱动 `Observe` 与 `Flush`/`FlushAt`，计算器没有独立行情定时器。候选代失败保留原代，停止时先 Stop 再 Join。全部 history 合成方法当前被 live 拒绝，使用 equal 或 fixed；source-event 决策、期权到期和终止结算回放能力不能直接用于 live。
 

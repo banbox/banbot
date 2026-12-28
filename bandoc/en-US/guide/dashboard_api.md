@@ -50,7 +50,7 @@ Every account has its own order history, statistics and equity curve, in `dry_ru
 | `schema_version` | 1 |
 | `name` | Bot name (config `name`) |
 | `token` | JWT; send it as `X-Authorization: Bearer …` |
-| `env` | Run environment: `prod` or `dry_run` |
+| `env` | Run environment: `prod`, `test` or `dry_run` |
 | `markets` | Markets of the run, items `{label, profile, data_venue, trade_venue?, type?}` |
 | `accounts` | Account name to role |
 

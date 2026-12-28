@@ -29,7 +29,7 @@ title: "共享账户与 Hub"
 
 ## 配置与启动
 
-1. 准备市场/数据库基础配置和已编译策略。默认 Hub 接受 `prod`/`test`/`dry_run` 账户；每个账户交易一个场所会话并以一种币种结算。现货、股票、线性与反向合约按品种注册；不支持实盘期权与实物交割合约。
+1. 准备市场/数据库基础配置和已编译策略。默认 Hub 接受 `prod`/`test`/`dry_run` 账户；每个账户交易一个场所会话并以一种币种结算。现货、股票、线性与反向合约按品种注册；单腿期权与债券受支持（见[期权与债券](./options_bonds.md)）；多腿期权、反向期权与实物交割期货被拒绝。
 2. 在机器人配置中声明稳定策略 `id`、`account` 和同账户策略的 `capital_weight`，配置正的 `wallet_amounts`。纯时序机器人不必再写 `execution` 声明：引擎从普通配置推导每个账户的有效声明（见下节“最小配置”），显式写的键覆盖推导值。资本分配不是向交易所充值，也不能超过可分配账户资金。
 3. 需要精确控制品种单位时才配置 `execution.instruments`（可省略，由 `pairs` 推导），以 SID 为键，逐项提供 `id`、`version`、`valuation`（`spot`、`linear_perpetual`、`linear_future`、`inverse_perpetual`、`inverse_future`）、`settlement_currency`、`quantity_step`、`price_tick`、`contract_size`、`money_scale`，以及最小下单量 `min_steps`（以 `quantity_step` 为单位的步数）和最小名义额 `min_notional`。纯时序的 instrument ID 为标准 symbol；因子的 SIDMap 必须与 instrument 对应。单位、版本和精度须与 banexg 标准市场元数据一致，不要复制其他品种的数值。注册时会与公开市场元数据比对：单位和精度须一致，`min_steps`、`min_notional` 不得低于交易所要求，否则拒绝启动。
 4. 在主机和所有可能发送同一物理账户的进程中使用相同的发送租约目录。Hub 缺省为 `<数据目录>/execution/sender-leases`（租约按账户键在目录内区分，同目录共享是正确的）；显式配置 `execution.sender_lease_dir` 时必须是各进程相同的绝对路径，不同目录的锁不能防止重复发送。切换前先停止并迁移旧发送方，不可并行启动新 owner。
@@ -147,7 +147,7 @@ Hub 配置提供数据库、公共市场及发送租约。账户凭据来自机�
 | 模拟盘手续费、滑点、`position_mode`、`paper_funding` | 对应配置键 | 账户空仓且无挂单 |
 | 改交易所、品种描述 | | 不支持，需要新账户 |
 
-另有两条限制：声明只包含部分策略（多个机器人共用一个 Hub，各自只写自己的策略）时，只能改自己策略的本金与上限和增加品种，账户级改动（资本、账户上限、模拟盘设置）被拒绝为 `registration_partial_declaration`；另一个机器人已连着账户（外部 Hub 在运行）时，账户级与品种改动被拒绝为 `registration_hub_busy`，需要先停掉 Hub 再启动。只有以自定义 `live_provider` 嵌入的生产账户（自带账本）仍是不可变基线，改动需要新账本；`bot trade` 的 prod/dry_run 实盘与开发端受管模拟盘都走 Hub，适用上面的规则。
+另有两条限制：声明只包含部分策略（多个机器人共用一个 Hub，各自只写自己的策略）时，只能改自己策略的本金与上限和增加品种，账户级改动（资本、账户上限、模拟盘设置）被拒绝为 `registration_partial_declaration`；另一个机器人已连着账户（外部 Hub 在运行）时，账户级与品种改动被拒绝为 `registration_hub_busy`，需要先停掉 Hub 再启动。只有以自定义 `live_provider` 嵌入的生产账户（自带账本）仍是不可变基线，改动需要新账本；`bot trade` 的 prod/test/dry_run 实盘与开发端受管模拟盘都走 Hub，适用上面的规则。
 
 加减资本时，账本对现金差额零容差，所以引擎只在“差额只可能是入金/出金”时才把场所现金与账本现金的差额记为划转：真实账户必须无持仓、无挂单（否则差额可能是漏记的成交、手续费或资金费），不满足时拒绝该资本变更并说明原因，账本不动；先平仓再改，或先让账户自己对账。差额为 0（资金全部来自已有的未分配现金）的加资本不受持仓影响。
 

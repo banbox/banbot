@@ -713,7 +713,7 @@ binance,BTC/USDT:USDT,2022-01-01,5,0.001,0.0004
 | `trade` | `live` | 实盘 | 是 | 当前时间 | `Profiles`、`Notifier`、`Crons`、`Dashboard`，内嵌拓扑另加 `VerifyAccounts` |
 
 - 只有 `trade` 计划带 `Engine`（`Engine.Plan(spec, CommandTrade)` 的引擎名，`Composite` 为 `a+b`）、`Topology`（`hub`/`embedded`）、`Accounts` 与 `Venues`。拓扑由各账户的 `execution.live_provider` 决定（空、`banexg`、`hub` 为 Hub，其余为内嵌），混用报错（`liveProviderTopology`）。
-- 合法性规则在 `config/run_plan.go`：`ValidateLiveEnv`（只接受未设置、`prod`、`dry_run`）、`ValidateLiveTopology`（`dry_run` 禁用内嵌适配器）、`ValidateLiveRunPlan`（再加因子 `dry_run` Hub 的资金费规则和时序策略已注册），拒绝为类型化错误 `RunPlanError{Rule}`。`NewRunPlan` 自身的拒绝（无 `Spec`、未知命令）为 `PlanError`。
+- 合法性规则在 `config/run_plan.go`：`ValidateLiveEnv`（只接受未设置、`prod`、`test`、`dry_run`）、`ValidateLiveTopology`（`dry_run` 禁用内嵌适配器）、`ValidateLiveRunPlan`（再加因子 `dry_run` Hub 的资金费规则和时序策略已注册），拒绝为类型化错误 `RunPlanError{Rule}`。`NewRunPlan` 自身的拒绝（无 `Spec`、未知命令）为 `PlanError`。
 - 同一套规则的使用方：命令入口（`runExplicitTradeSpecContext`、`planFactorLiveRun`）和实盘静态预检 `InspectLiveRunSpec`（`entry/live_inspect.go`，直接调用 `NewRunPlan`）。
 - 守卫（`entry/launcher_test.go`）：`TestRunPlanPerCommandAndProfile`、`TestRunPlanTrade`、`TestRunPlanEmbeddedTopology`、`TestRunPlanRefusals`、`TestLiveServicesByTopology`、`TestValidateLiveRunPlanRules`。
 

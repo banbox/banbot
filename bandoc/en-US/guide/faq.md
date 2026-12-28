@@ -26,7 +26,7 @@ Go strategies compile together with Banbot into one executable. Use an example p
 - Factor strategies: cross-sectional factors, portfolio research, weights/events backtests, statistical pairs and mixed time-series/factor events replay.
 - Live trading: ordinary time-series and factor/mixed paths have different setup requirements. Real factor/mixed trading requires current-session data, execution and reconciliation verification; see [Live trading](./live_trading.md).
 
-The registered venue ids are listed in [Getting started](./start.md); market-data and historical replay capabilities come from banexg adapters. Default Hub live execution accepts `prod`/`dry_run` accounts, with spot, stock, linear and inverse contracts registered per instrument; see [Shared accounts and Hub](./execution.md). Statistical pairs do not imply ready-made triangular, cross-exchange or high-frequency strategies.
+The registered venue ids are listed in [Getting started](./start.md); market-data and historical replay capabilities come from banexg adapters. Default Hub live execution accepts `prod`/`test`/`dry_run` accounts, with spot, stock, linear and inverse contracts registered per instrument; see [Shared accounts and Hub](./execution.md). Statistical pairs do not imply ready-made triangular, cross-exchange or high-frequency strategies.
 
 ## Do backtests and downloads require API keys?
 
