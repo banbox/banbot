@@ -32,6 +32,7 @@ const (
 	PositionsUnmanaged = "positions_unmanaged" // the run ended (or cannot start) with open positions
 	StartWaiting       = "start_waiting"       // the start waits for the venue
 	HubDegraded        = "hub_degraded"        // the order owner or the venue keeps failing
+	HubUnavailable     = "hub_unavailable"     // the account hub cannot be reached or does not hold the account
 	SourceDown         = "source_down"         // an optional data source is down and being retried
 	StopEditFailed     = "stop_edit_failed"    // a stop or protection change was not applied
 	StopsUnwatched     = "stops_unwatched"     // a stop was crossed while no data arrived: it did not fire

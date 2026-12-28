@@ -64,7 +64,13 @@ func runStopGuard(t *testing.T, faults venue.PaperFaults, drive func(*guardRun, 
 // runGuard is runStopGuard with the rule's entry condition, and a hook that may wrap the broker before the run.
 func runGuard(t *testing.T, faults venue.PaperFaults, wrap func(*guardRun), when string, drive func(*guardRun, func(contains string, within time.Duration))) {
 	t.Helper()
-	r := &guardRun{inprocRun: newInprocRun(t, "dry_run", "")}
+	runGuardWith(t, faults, "", wrap, when, drive)
+}
+
+// runGuardWith is runGuard with further configuration text.
+func runGuardWith(t *testing.T, faults venue.PaperFaults, extra string, wrap func(*guardRun), when string, drive func(*guardRun, func(contains string, within time.Duration))) {
+	t.Helper()
+	r := &guardRun{inprocRun: newInprocRun(t, "dry_run", extra)}
 	r.broker = guardExchange{r.exchange}
 	r.byName = map[string]banexg.Venue{"binance": r.broker}
 	if wrap != nil {

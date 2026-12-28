@@ -223,7 +223,7 @@ func (h *Hub) Use(ctx context.Context, key ledger.AccountKey, call func(*account
 	entry := h.accounts[key]
 	if entry == nil {
 		h.mu.Unlock()
-		return errors.New("execution: hub account is not registered")
+		return accountpkg.ErrHubAccountNotRegistered
 	}
 	h.work.Add(1)
 	h.mu.Unlock()

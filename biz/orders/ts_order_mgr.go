@@ -663,7 +663,10 @@ func (m *TSOrderMgr) finishSendLocked(command *HubFrozenCommand, results []exacc
 		// be reached. It is never resent forever and never stops the robot; a
 		// journal failure still does.
 		code, refused := exacct.RejectionCode(err)
-		command.Attempts++
+		// a lost Hub did not see the edit: it waits for the registration and uses up no attempt
+		if !errors.Is(err, exacct.ErrHubUnavailable) {
+			command.Attempts++
+		}
 		if refused || command.Attempts >= hubEditAttempts {
 			m.finishCommandLocked(command, true)
 			m.Deps.Logger().Warn("hub edit dropped", zap.String("action", string(command.Pending.Action)), zap.String("reason", code), zap.Int("attempts", command.Attempts), zap.Int64("order_id", command.OrderID), zap.String("lot", string(command.Pending.Lot)), zap.Error(err))

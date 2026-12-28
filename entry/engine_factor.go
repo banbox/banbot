@@ -169,7 +169,7 @@ func (st *factorLiveState) registerHub(ctx context.Context, env *LiveEnv, accoun
 	if _, err := env.Session.prepareMixedLiveBinding(env.Snapshot, c, &binding); err != nil {
 		return err
 	}
-	if binding.Account, err = registerRobotHubAccount(ctx, client, env.Snapshot, st.plan.groups[account], binding); err != nil {
+	if binding.Account, err = keepRobotHubAccount(ctx, client, env.Snapshot, st.plan.groups[account], binding); err != nil {
 		return err
 	}
 	st.bindings[account], st.clients[account] = binding, client

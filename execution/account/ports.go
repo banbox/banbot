@@ -125,6 +125,11 @@ func HubPortNil(p HubPort) bool {
 // hub is unreachable or its owner operation failed (typically a transient exchange/network problem). Callers may
 // retry. They live here so the business layer can classify them without importing the hub transport.
 var (
+	// ErrHubAccountNotRegistered: the Hub answered but holds no such account, as after it restarted.
+	ErrHubAccountNotRegistered = errors.New("execution: hub account is not registered")
+	// ErrHubUnavailable marks a failure of a client that has lost its Hub (hub.HubClient.Keep): the command did
+	// nothing and is offered again once the account is registered.
+	ErrHubUnavailable     = errors.New("execution: account hub unavailable")
 	ErrHubRequestFailed   = errors.New("execution: hub request failed; outcome may require recovery")
 	ErrHubOperationFailed = errors.New("execution: hub operation failed; inspect account recovery state before retrying")
 )

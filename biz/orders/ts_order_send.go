@@ -21,6 +21,9 @@ const (
 // hubSendRetryMax is the longest wait before a command the owner could not take is offered again.
 const hubSendRetryMax = 30 * time.Second
 
+// hubLostRetryMax bounds that wait while the Hub is lost (exacct.ErrHubUnavailable).
+const hubLostRetryMax = 5 * time.Second
+
 // wakeSender asks the sender to look for unsent frozen commands.
 func (m *TSOrderMgr) wakeSender() {
 	select {
@@ -225,6 +228,10 @@ func (m *TSOrderMgr) afterSendLocked(command *HubFrozenCommand, err error) {
 		return
 	}
 	wait := min(HubRetryBase<<min(command.sendFails, 6), hubSendRetryMax)
+	if errors.Is(err, exacct.ErrHubUnavailable) {
+		// the account is registered again within seconds of the Hub's return: an exit must not wait much longer
+		wait = min(wait, hubLostRetryMax)
+	}
 	command.retryAt = now.Add(wait)
 	m.Deps.Logger().Warn("hub: a frozen command could not be applied; it is offered again", zap.Int64("order_id", command.OrderID),
 		zap.Bool("exit", command.Exit != nil), zap.Duration("wait", wait), zap.Error(err))

@@ -57,6 +57,16 @@ nothing is restored while every robot is offline). A subset robot that registers
 host declaration and joins through contributor admission; it cannot become a replacement bootstrap owner. A ledger
 without the declaration fails closed. The Hub does not restart a public feed or protection from the manifest alone.
 
+A running robot does this by itself. Its client is kept (`HubClient.Keep`, `hub_keep.go`; `entry.keepRobotHubAccount`):
+it asks the Hub every `HubKeepInterval` (2 s) and on every failed call whether the account is still held, and after a
+restart sends the same registration again, one attempt at a time with backoff up to 10 s. Everything else the account
+needs (orders, lots, protections, writer claims, lease bindings, policies) is in the ledger. Until it succeeds every
+command fails with `account.ErrHubUnavailable` (`ErrHubAccountNotRegistered` when the Hub answers without the account),
+so entries are refused or wait, exits stay journaled and are resent under their own command identity (at most 5 s
+apart), and edits spend none of their attempts. Lost for longer than `HubKeepGrace` (5 s), the run sets the
+`hub_unavailable` condition and logs one error; both end with the registration. A robot built before the client was
+kept never registers again: restart it after the Hub.
+
 The manifest is shared by every process of the data directory. A Hub hosted inside one `trade` run calls
 `ScopeRecovery` with that run's accounts: it logs (at info level, since the run registers them next) and serves only
 their records, so no run sees another run's account names; the other records stay on disk. `bot hub` reports the

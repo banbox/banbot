@@ -174,6 +174,20 @@ func registerRobotHubAccount(ctx context.Context, client *hub.HubClient, snapsho
 	return key, client.BindLease(ctx, key, slices.Sorted(maps.Keys(request.Capital)))
 }
 
+// keepRobotHubAccount registers the account of a running robot and keeps it registered: after the Hub restarts the
+// client sends the same registration again (hub.HubClient.Keep).
+func keepRobotHubAccount(ctx context.Context, client *hub.HubClient, snapshot *config.Spec, configs []runner.Config, binding FactorLiveBinding) (ledger.AccountKey, error) {
+	key, err := registerRobotHubAccount(ctx, client, snapshot, configs, binding)
+	if err != nil {
+		return key, err
+	}
+	client.Keep(ctx, key, func(ctx context.Context) error {
+		_, err := registerRobotHubAccount(ctx, client, snapshot, configs, binding)
+		return err
+	})
+	return key, nil
+}
+
 // collectHubUnits gathers the per-strategy capital and the instrument units the account trades into
 // request, and returns the units by instrument ID.
 func collectHubUnits(request *HubAccountConfig, configs []runner.Config, key ledger.AccountKey, binding FactorLiveBinding) (map[string]venue.BanexgInstrument, error) {

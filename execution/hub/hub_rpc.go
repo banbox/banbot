@@ -14,6 +14,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	accountpkg "github.com/banbox/banbot/execution/account"
@@ -165,6 +166,8 @@ type HubClient struct {
 	Transport *http.Transport `json:"-"`
 	// local, when set, answers calls in process (LocalHubPort) instead of over the socket.
 	local *HubCore
+	// keeper registers the account again after the Hub lost it (Keep).
+	keeper atomic.Pointer[hubKeeper]
 }
 
 // NewHubClient returns a client of the Hub socket. It owns one keep-alive transport: calls from any number of
@@ -181,6 +184,7 @@ func NewHubClient(socketPath string) *HubClient {
 
 // Close only releases client connections. Accepted hub accounts remain active.
 func (c *HubClient) Close() {
+	c.stopKeeping()
 	if c.Transport != nil {
 		c.Transport.CloseIdleConnections()
 	}
@@ -205,7 +209,7 @@ func callHubSocket[Req, Resp any](ctx context.Context, c *HubClient, route hubRo
 		if ctx.Err() != nil {
 			return zero, ctx.Err()
 		}
-		return zero, ErrHubRequestFailed
+		return zero, c.noteFailure(ErrHubRequestFailed)
 	}
 	defer response.Body.Close()
 	if response.StatusCode == http.StatusNotFound || response.StatusCode == http.StatusBadRequest {
@@ -216,7 +220,7 @@ func callHubSocket[Req, Resp any](ctx context.Context, c *HubClient, route hubRo
 	}
 	if response.StatusCode != http.StatusOK {
 		code, _ := strconv.Atoi(response.Header.Get(HubFailureHeader))
-		return zero, accountpkg.NewHubFailure(code)
+		return zero, c.noteFailure(accountpkg.NewHubFailure(code))
 	}
 	var reply HubReply[Resp]
 	if err := json.NewDecoder(io.LimitReader(response.Body, 64<<20)).Decode(&reply); err != nil {
