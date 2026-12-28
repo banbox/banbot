@@ -928,13 +928,26 @@
 									{#if item.version}
 										<ScriptSource name={item.script} version={item.version} />
 									{/if}
-									{#if item.symbols?.length || item.timeframes?.length || item.cron}
-										<p class="wrap-anywhere">
-											<span class="bb-subtle">{m.ais_triggers()}</span>
-											{[item.symbols?.join(', '), item.timeframes?.join(', '), item.cron]
-												.filter(Boolean)
-												.join(' · ')}
-										</p>
+									{#if !item.rule}
+										<!-- what the change may trade: always shown, loudly when nothing bounds it -->
+										{#if item.slot && item.slot !== 'signal'}
+											<p class="font-semibold text-error">{m.ais_slot_no_symbol_limit()}</p>
+										{:else if item.symbols?.length}
+											<p class="wrap-anywhere">
+												<span class="bb-subtle">{m.ais_f_symbols()}</span>
+												{visibleText(item.symbols.join(', '))}
+											</p>
+										{:else}
+											<p class="font-semibold text-error">{m.ais_no_symbol_limit()}</p>
+										{/if}
+										{#if item.timeframes?.length || item.cron}
+											<p class="wrap-anywhere">
+												<span class="bb-subtle">{m.ais_triggers()}</span>
+												{visibleText(
+													[item.timeframes?.join(', '), item.cron].filter(Boolean).join(' · ')
+												)}
+											</p>
+										{/if}
 									{/if}
 									{#if item.capabilities?.length}
 										<p>

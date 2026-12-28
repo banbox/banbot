@@ -43,6 +43,7 @@ func (h *Safeguard) ScriptEnv() *scriptmcp.Env {
 	dry := h.ApprovalDryRun()
 	env.DryRunEnv, env.LiveAccount = dry, func(context.Context) bool { return !h.ApprovalDryRun() }
 	env.Approver = liveScriptApprover{h}
+	env.Gate = h.gateScriptChange
 	env.Account = func(ctx context.Context) string {
 		if identity, err := access.McpIdentity(ctx); err == nil {
 			return identity.Account

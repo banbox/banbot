@@ -53,6 +53,10 @@ func (h *Safeguard) StopKillSwitchPersistence() {
 }
 
 func (h *Safeguard) tripKillSwitch(source, reason, by, account string) core.KillSwitchState {
+	if h.Deps.Kill.Tripped() {
+		// a repeat adds no audit row
+		return h.Deps.Kill.State()
+	}
 	st := h.Deps.Kill.Trip(reason, by)
 	h.Remote.RecordControlEvent(source, account, by, "kill_switch", "tripped")
 	return st

@@ -65,6 +65,9 @@ type ScriptPending struct {
 	Timeframes   []string            `json:"timeframes,omitempty"`
 	Cron         string              `json:"cron,omitempty"`
 	Capabilities []script.Capability `json:"capabilities,omitempty"`
+	// Slot of the script under change; only signal scripts are limited by symbols. Subs are its subscriptions.
+	Slot string   `json:"slot,omitempty"`
+	Subs []string `json:"subs,omitempty"`
 	// Rule is the proposed rule of a preauth proposal (window is set at approval).
 	Rule       *control.ScriptPreAuth `json:"rule,omitempty"`
 	ValidHours float64                `json:"valid_hours,omitempty"`
@@ -117,11 +120,13 @@ func (it *ScriptPending) request() string {
 	return string(raw)
 }
 
-// scriptQuota is what the approval rule of a paired key allows it to file: calls per hour, counted over all
-// keys when the rule is shared by them. The zero value is a person, who has no hourly limit.
+// scriptQuota is what the approval rule of an AI client allows it to file: calls per hour, counted over all
+// keys when the rule is shared by them. admit, when set, judges a new item against the open ones. The zero value
+// is a person, who has no hourly limit.
 type scriptQuota struct {
 	calls  int
 	shared bool
+	admit  func(open []*ScriptPending) error
 }
 
 // add stores a new pending item. A request identical to an open one of the same applicant returns that one, so
@@ -132,6 +137,7 @@ func (p *ScriptProposals) add(it *ScriptPending, ttl time.Duration, quota script
 	p.expireLocked()
 	now := p.Now().UnixMilli()
 	var open, mine, keys, hourMine, hourKeys int
+	var waiting []*ScriptPending
 	for _, old := range p.Items {
 		same := old.Applicant == it.Applicant && old.Account == it.Account
 		// Items stay at least an hour after they were filed, so this counts every filing of the past hour.
@@ -142,6 +148,9 @@ func (p *ScriptProposals) add(it *ScriptPending, ttl time.Duration, quota script
 			if old.Key != nil && old.Account == it.Account {
 				hourKeys++
 			}
+		}
+		if old.Status == "pending" || old.Status == "deciding" {
+			waiting = append(waiting, old)
 		}
 		if old.Status != "pending" {
 			continue
@@ -167,7 +176,7 @@ func (p *ScriptProposals) add(it *ScriptPending, ttl time.Duration, quota script
 		}
 	}
 	perApplicant := scriptPendingPerApplicant
-	if it.Key != nil {
+	if quota.calls > 0 {
 		calls := quota.calls
 		if quota.shared {
 			if hourKeys >= calls {
@@ -179,12 +188,17 @@ func (p *ScriptProposals) add(it *ScriptPending, ttl time.Duration, quota script
 			return nil, errScriptPendingLimit
 		}
 		_, perApplicant = approval.SharedLimits(0, scriptPendingPerApplicant)
-		if keys >= scriptPendingAllKeys {
+		if it.Key != nil && keys >= scriptPendingAllKeys {
 			perApplicant = 0
 		}
 	}
 	if open >= scriptPendingMax || mine >= perApplicant {
 		return nil, errScriptPendingFull
+	}
+	if quota.admit != nil {
+		if err := quota.admit(waiting); err != nil {
+			return nil, err
+		}
 	}
 	it.ID, it.Status, it.CreatedMS, it.ExpiresMS = newScriptPendingID(), "pending", now, now+ttl.Milliseconds()
 	p.Items[it.ID] = it
@@ -258,6 +272,10 @@ var (
 
 // scriptPendingError maps a refused pending item to the tool error of the Agent entries.
 func scriptPendingError(err error) error {
+	var refused *mcp.ToolError
+	if errors.As(err, &refused) {
+		return refused
+	}
 	if errors.Is(err, errScriptPendingKeyReused) {
 		return &mcp.ToolError{Code: mcp.CodeConflict, Stage: "conflict", Field: "idempotency_key", Reason: err.Error()}
 	}
@@ -267,17 +285,13 @@ func scriptPendingError(err error) error {
 	return common.LiveToolError("confirmation", "approval", err.Error())
 }
 
-// keyScriptQuota refuses a script request of a paired key that no approval rule allows. A person's request
-// passes: it is judged by the roles of the login.
-func (h *Safeguard) keyScriptQuota(keyID, account string, req approval.ScriptRequest) (scriptQuota, string) {
-	if keyID == "" {
-		return scriptQuota{}, ""
+// agentScriptQuota refuses a script request of an AI client that no approval rule allows.
+func (h *Safeguard) agentScriptQuota(applicant, account string, req approval.ScriptRequest) (scriptQuota, *config.LiveMCPApprovalRule, string) {
+	rule, why := h.agentScriptRule(applicant, account, req)
+	if rule == nil {
+		return scriptQuota{}, nil, why
 	}
-	rule, why := h.Approvals.ScriptRule(keyID, account, req)
-	if why != "" {
-		return scriptQuota{}, why
-	}
-	return scriptQuota{calls: rule.MaxCalls, shared: rule.Principal == config.PairedKeysPrincipal}, ""
+	return scriptQuota{calls: rule.MaxCalls, shared: rule.Principal == config.PairedKeysPrincipal}, rule, ""
 }
 
 func notAllowed(why string) error {
@@ -290,7 +304,8 @@ func (it *ScriptPending) scriptRequest() approval.ScriptRequest {
 		return approval.ScriptRequest{Action: config.ActionScriptPreAuth, Symbols: it.Rule.Symbols, Carrier: it.Rule.Carrier,
 			MaxCost: it.Rule.MaxCost, DailyNotional: it.Rule.DailyMaxNotional}
 	}
-	return approval.ScriptRequest{Action: config.ActionScriptChange, Symbols: it.Symbols}
+	return approval.ScriptRequest{Action: config.ActionScriptChange, Symbols: it.Symbols, Kind: it.Kind, Name: it.Script,
+		Slot: it.Slot, Subs: it.Subs}
 }
 
 // requestKey describes the paired key behind the caller, or nil.
@@ -321,9 +336,13 @@ func (a liveScriptApprover) Request(ctx context.Context, req scriptmcp.ApprovalR
 		Kind: req.Kind, Account: identity.Account, Applicant: identity.User, Actor: identity.Actor, Key: a.h.requestKey(identity),
 		Script: req.Name, Version: req.Version, Hash: req.Hash, Fingerprint: req.Fingerprint,
 		Reasons: req.Reasons, Hints: req.Hints, Symbols: req.Symbols, Timeframes: req.Timeframes, Cron: req.Cron,
-		Capabilities: req.Capabilities, idem: req.Idempotency, apply: req.Apply, recheck: req.Recheck,
+		Capabilities: req.Capabilities, Slot: string(req.Slot), Subs: req.Subs,
+		idem: req.Idempotency, apply: req.Apply, recheck: req.Recheck,
 	}
-	quota, why := a.h.keyScriptQuota(identity.KeyID, identity.Account, it.scriptRequest())
+	if err := validTriggers(req); err != nil {
+		return nil, err
+	}
+	quota, _, why := a.h.agentScriptQuota(identity.User, identity.Account, it.scriptRequest())
 	if why != "" {
 		return nil, notAllowed(why)
 	}
@@ -438,7 +457,7 @@ func (h *Safeguard) scriptPreAuthAgentOps() []op.Op {
 			Handle: h.listScriptPreAuth,
 		}.Bind(h),
 		op.Operation[*Safeguard, scriptRuleIDIn, control.ScriptPreAuth]{
-			Meta:   op.Meta{Name: "revoke_script_preauth", Summary: "Revoke a pre-authorization rule immediately (lowers privileges; allowed for Agents)", Level: op.Operate},
+			Meta:   op.Meta{Name: "revoke_script_preauth", Summary: "Revoke a pre-authorization rule immediately (lowers privileges; a key may revoke only rules it proposed)", Level: op.Operate},
 			Handle: h.revokeScriptPreAuth,
 		}.Bind(h),
 	}
@@ -475,6 +494,9 @@ func (h *Safeguard) proposeScriptPreAuth(ctx context.Context, _ *Safeguard, a pr
 		return preAuthProposal{}, common.LiveToolError("validation", "script", "unknown script "+a.Script)
 	}
 	hash := strings.TrimSpace(a.Hash)
+	if hash == "" && isAgent(identity.User) {
+		return preAuthProposal{}, common.LiveToolError("validation", "hash", "name the exact program hash (see get_script_history): an AI client cannot bind to the latest version")
+	}
 	if hash == "" {
 		hash = hist[len(hist)-1].Hash
 	}
@@ -505,9 +527,20 @@ func (h *Safeguard) proposeScriptPreAuth(ctx context.Context, _ *Safeguard, a pr
 		Script: a.Script, Version: ver, Hash: hash, Rule: &rule, ValidHours: a.ValidHours,
 		Note: truncateRunes(mcp.PlainText(a.Reason), 300), idem: a.IdempotencyKey,
 	}
-	quota, why := h.keyScriptQuota(identity.KeyID, identity.Account, item.scriptRequest())
+	quota, limit, why := h.agentScriptQuota(identity.User, identity.Account, item.scriptRequest())
 	if why != "" {
 		return preAuthProposal{}, notAllowed(why)
+	}
+	if limit != nil {
+		if end := ruleEnd(limit); !end.IsZero() && probe.ValidUntilMS > end.UnixMilli() {
+			return preAuthProposal{}, notAllowed("valid_hours would outlive the approval rule, which expires at " + end.UTC().Format(time.RFC3339))
+		}
+		quota.admit = func(open []*ScriptPending) error {
+			if why := h.preauthBudget(limit, identity.User, identity.Account, rule, open); why != "" {
+				return notAllowed(why)
+			}
+			return nil
+		}
 	}
 	it, err := h.scriptProposals().add(item, scriptProposalTTL, quota)
 	if err != nil {
@@ -568,6 +601,9 @@ func (h *Safeguard) revokeScriptPreAuth(ctx context.Context, _ *Safeguard, a scr
 	rule, gerr := g.Get(a.ID)
 	if gerr != nil || rule.Account != identity.Account {
 		return control.ScriptPreAuth{}, &mcp.ToolError{Code: mcp.CodeNotFound, Stage: "validation", Field: "id", Reason: "unknown rule"}
+	}
+	if identity.KeyID != "" && proposer(rule.ProposedBy) != identity.User {
+		return control.ScriptPreAuth{}, notAllowed("an AI client key revokes only the rules it proposed; a person can revoke this one in the dashboard")
 	}
 	out, rerr := g.Revoke(a.ID, identity.Actor)
 	if rerr != nil {

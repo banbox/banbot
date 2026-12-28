@@ -32,7 +32,11 @@ func (h *apiHandlers) regMCP(app *fiber.App, auth fiber.Handler, cfg config.Live
 		if c.Get("Origin") != "" {
 			return fiber.NewError(fiber.StatusForbidden, "Origin is not allowed")
 		}
-		return h.WithStatusAccount(c, func(account string) error {
+		// WrapAccount also refuses an account outside the roles of the login or the scope of the key
+		return common.WrapAccount(c, func(account string) error {
+			if err := h.CheckStatusAccount(account); err != nil {
+				return err
+			}
 			user, _ := c.Locals("user").(string)
 			userLevel, _ := c.Locals("mcp_level").(string)
 			client := strings.TrimSpace(c.Get("MCP-Client-Name", c.Get("User-Agent", "mcp")))

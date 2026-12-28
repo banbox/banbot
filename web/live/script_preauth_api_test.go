@@ -411,7 +411,7 @@ func (e *preAuthEnv) allow(hash string) {
 }
 
 func activateArgs(idem string) map[string]any {
-	return map[string]any{"name": "k1", "symbols": []string{"BTC/USDT"}, "timeframes": []string{"1h"}, "idempotency_key": idem}
+	return map[string]any{"name": "k1", "version": 1, "symbols": []string{"BTC/USDT"}, "timeframes": []string{"1h"}, "idempotency_key": idem}
 }
 
 func (e *preAuthEnv) approve(id string) (int, map[string]any) {
@@ -448,7 +448,7 @@ func TestPairedKeyScriptRequestsNeedARule(t *testing.T) {
 		}
 	}
 	t.Run("no approvals configured", func(t *testing.T) {
-		e := newPreAuthEnv(t, true)
+		e, _ := newScriptKeyEnv(t, config.LiveMCPConfig{Enable: true, Level: "trade", AllowRealAccount: true})
 		k := e.key()
 		hash := k.put("k1")
 		id, raw := k.propose(hash, "a", nil)
@@ -477,10 +477,10 @@ func TestPairedKeyScriptRequestsNeedARule(t *testing.T) {
 		k := e.key()
 		hash := k.put("k1")
 		for want, edit := range map[string]func(map[string]any){
-			"symbol ETH/USDT":            func(a map[string]any) { a["symbols"] = []string{"ETH/USDT"} },
-			"carrier must":               func(a map[string]any) { delete(a, "carrier") },
-			"max_order":                  func(a map[string]any) { a["max_cost"], a["daily_max_notional"] = 2000.0, 2000.0 },
-			"daily_max_notional exceeds": func(a map[string]any) { a["daily_max_notional"] = 20000.0 },
+			"symbol ETH/USDT":           func(a map[string]any) { a["symbols"] = []string{"ETH/USDT"} },
+			"carrier must":              func(a map[string]any) { delete(a, "carrier") },
+			"max_order":                 func(a map[string]any) { a["max_cost"], a["daily_max_notional"] = 2000.0, 2000.0 },
+			"daily_max_notional of all": func(a map[string]any) { a["daily_max_notional"] = 20000.0 },
 		} {
 			id, raw := k.propose(hash, "p-"+want, edit)
 			refused(t, id, raw, want)

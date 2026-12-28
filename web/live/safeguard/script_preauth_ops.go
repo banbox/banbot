@@ -318,9 +318,14 @@ func (h *Safeguard) executeScriptApproval(ctx context.Context, store *ScriptProp
 		if _, ok := h.pairedKey(it.Key.ID, account); !ok {
 			return fail("stale", "the AI client key behind the request was revoked or expired", mcp.CodeConflict)
 		}
-		if _, why := h.keyScriptQuota(it.Key.ID, account, it.scriptRequest()); why != "" {
-			return fail("stale", why, mcp.CodeConflict)
-		}
+	}
+	limit, why := h.agentScriptRule(it.Applicant, account, it.scriptRequest())
+	if why != "" {
+		return fail("stale", why, mcp.CodeConflict)
+	}
+	// an account attached since the request shares the registry too
+	if it.Kind != "preauth" && isAgent(it.Applicant) && h.servesSeveralAccounts() {
+		return fail("stale", sharedRegistryWhy, mcp.CodeConflict)
 	}
 	if it.Kind == "preauth" {
 		g := control.ScriptPreAuthOf(h.Deps.Trading)
@@ -333,7 +338,25 @@ func (h *Safeguard) executeScriptApproval(ctx context.Context, store *ScriptProp
 		rule := *it.Rule
 		rule.ValidFromMS = time.Now().UnixMilli()
 		rule.ValidUntilMS = rule.ValidFromMS + int64(it.ValidHours*float64(time.Hour/time.Millisecond))
-		created, err := g.Create(rule, user)
+		if limit != nil {
+			if end := ruleEnd(limit); !end.IsZero() {
+				rule.ValidUntilMS = min(rule.ValidUntilMS, end.UnixMilli())
+			}
+		}
+		// judged and stored under one lock, so two approvals cannot both take the last of the budget
+		store.mu.Lock()
+		if limit != nil {
+			why = h.preauthBudget(limit, it.Applicant, account, rule, nil)
+		}
+		var created control.ScriptPreAuth
+		var err error
+		if why == "" {
+			created, err = g.Create(rule, user)
+		}
+		store.mu.Unlock()
+		if why != "" {
+			return fail("stale", why, mcp.CodeConflict)
+		}
 		if err != nil {
 			return fail("failed", err.Error(), mcp.CodeInvalidArgument)
 		}

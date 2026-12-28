@@ -367,14 +367,23 @@ api_server:
 在机器人配置中设定 `api_server.mcp.approvals.blocked: true` 可阻止新申请和批准。机器人运行期间，可在数据目录创建 `mcp-approvals.block` 即时阻断，无须重启。审批库保持打开时仍可查看已有记录。
 ### AI 客户端密钥的范围 {#key-limits}
 
-**脚本提案和脚本变更需要规则。** 规则的 `actions` 写明 `script_preauth`（`propose_script_preauth`，预授权提案）或 `script_change`（需要确认的 `activate_script`、`rollback_script`、`disable_script`），密钥级别为 `trade`，否则拒绝；缺省没有任何动作放行。品种须在规则的 `pairs`（及 `allow_symbols`）内；预授权提案还须指定 `strategies` 内的 `carrier`，`max_cost` 不超过对应币种的 `max_order`，每日金额不超过 `daily_max_notional`。批准和执行时重新检查密钥级别、创建人角色与规则。每个密钥最多 4 条待处理提案（`agent:*` 下全部密钥合计 12 条，队列总数 20 条），每小时提案数受规则 `max_calls` 限制（`agent:*` 下单个密钥至多一半）；相同内容的重复提案返回原提案。提案只保存在内存中，机器人重启后全部丢弃，不能再批准。审计记录写明申请人 `agent:<密钥 id>`。
+**脚本提案和脚本变更需要规则。** 规则的 `actions` 写明 `script_preauth`（`propose_script_preauth`，预授权提案）或 `script_change`（需要确认的 `activate_script`、`rollback_script`、`disable_script`），密钥级别为 `trade`，否则拒绝；缺省没有任何动作放行。批准和执行时重新检查密钥级别、创建人角色与规则。网关主体（`gateway:<subject>`）提交提案同样需要写明它的规则。
+
+- 启用须指明版本或哈希，批准的就是那一份代码。
+- `signal` 脚本须给出非空的 `symbols`，全部在规则的 `pairs`（及 `allow_symbols`）内，并覆盖脚本 `meta.subs` 的全部品种。
+- 其它脚本（策略等）作用于哪些品种由运行配置决定，不受品种限制；规则的 `strategies` 须写明 `js:<脚本名>`。
+- 停用脚本只需要规则。
+- 服务多个账户的进程里各账户共用一份脚本注册表，密钥的脚本变更一律拒绝，须由人操作。
+- 预授权提案须指定 `strategies` 内的 `carrier`，品种在规则内，`max_cost` 不超过对应币种的 `max_order`，有效期不超过规则的 `valid_until`。同一密钥（`agent:*` 规则下为全部密钥合计）已生效与待批准的授权加在一起：每日金额不超过规则 `daily_max_notional`，每日次数不超过 `daily_max_calls`（规则未设则不能提预授权）。
+
+每个密钥最多 4 条待处理提案，全部配对密钥合计 12 条，每个申请人 10 条，队列总数 20 条；每小时提案数受规则 `max_calls` 限制（`agent:*` 下单个密钥至多一半）；相同内容的重复提案返回原提案。提案只保存在内存中，机器人重启后全部丢弃，不能再批准。审计记录写明申请人 `agent:<密钥 id>`。
 
 **密钥不经逐次审批能做的事**（其余写操作都只提交申请）：
 
-- `put_script`（保存脚本）、`script_run`（试运行）；不需要确认的 `activate_script`、`rollback_script`、`disable_script`（只读或仅发通知的脚本）。
-- `revoke_script_preauth`：撤销预授权规则。
-- `trip_kill_switch`：触发紧急停止（`operate`）。
-- `refresh_wallet`（`operate`，每密钥每分钟 6 次）、`start_trade_download`（`operate`，每密钥每小时 10 次）、`get_trade_download`（`operate`，返回带下载链接的结果）。`read` 密钥不能调用这三个。
+- `put_script`（保存脚本）、`script_run`（试运行）；不需要确认的 `activate_script`、`rollback_script`、`disable_script`（只读或仅发通知的脚本；服务多个账户时同样拒绝）。保存而未启用过的版本不会因回滚生效。
+- `revoke_script_preauth`：撤销本密钥提出的预授权规则；人写的和其它密钥提出的撤销不了。
+- `trip_kill_switch`：触发紧急停止（`operate`），立即生效，不经审批；已触发时再次调用没有效果。
+- `refresh_wallet`（`operate`，每密钥每分钟 6 次）、`start_trade_download`（`operate`，每密钥每小时 10 次）、`get_trade_download`（`operate`，返回带下载链接的结果）。`read` 密钥不能调用这三个。只能取本密钥发起的下载链接，机器人重启后须重新发起。
 
 创建人失去账户 `admin` 角色后，它的密钥只能读取。
 
@@ -389,7 +398,10 @@ api_server:
 - 规则原先写明密钥创建人（一个没有账户角色的用户名）即可让它的配对密钥提交申请，现在会被拒绝；规则须改写为 `agent:*` 或 `agent:<密钥 id>`。
 - 密钥的 `get_operation`、`list_operations` 只看得到密钥自己的申请，看不到创建人的。
 - 密钥提交脚本提案或脚本变更需要上述规则。
-- `read` 密钥不能再调用 `get_trade_download`。
+- `read` 密钥不能再调用 `get_trade_download`，密钥也取不到别人发起的下载。
+- 密钥只能撤销自己提出的预授权规则。
+- 密钥启用脚本须指明版本或哈希；回滚（含自动回滚）只回到曾经启用过的版本。
+- MCP 请求（含读取）按 `X-Account` 检查账户权限和密钥范围。
 
 ## Agent 设置
 

@@ -225,10 +225,11 @@ type changeArgs struct {
 }
 
 type rollbackArgs struct {
-	Name           string `json:"name" validate:"required"`
-	ToVersion      int    `json:"to_version" jsonschema:"Older version to re-activate"`
-	IdempotencyKey string `json:"idempotency_key"`
-	ConfirmFP      string `json:"confirm_fingerprint,omitempty"`
+	Name           string   `json:"name" validate:"required"`
+	ToVersion      int      `json:"to_version" jsonschema:"Older version to re-activate"`
+	Symbols        []string `json:"symbols,omitempty" jsonschema:"Trigger symbols for signal scripts; omitted keeps the current ones"`
+	IdempotencyKey string   `json:"idempotency_key"`
+	ConfirmFP      string   `json:"confirm_fingerprint,omitempty"`
 }
 
 type disableArgs struct {
@@ -274,6 +275,9 @@ func (t toolset) activate(ctx context.Context, a changeArgs, _ *mcp.Source) (any
 	if !validKey(a.IdempotencyKey) {
 		return nil, invalid("idempotency_key", "provide a key up to 128 bytes without whitespace or control characters")
 	}
+	if err := e.gate(ctx, "activate", a.Version); err != nil {
+		return nil, err
+	}
 	v, err := e.Store.Get(ctx, a.Name, a.Version)
 	if err != nil {
 		return nil, storeErr(err, "name")
@@ -295,6 +299,9 @@ func (t toolset) rollback(ctx context.Context, a rollbackArgs, _ *mcp.Source) (a
 	if a.ToVersion <= 0 {
 		return nil, invalid("to_version", "expected the positive version to roll back to (see get_script_history)")
 	}
+	if err := e.gate(ctx, "rollback", a.ToVersion); err != nil {
+		return nil, err
+	}
 	cur, ok := e.Registry.Active(a.Name)
 	if !ok {
 		return nil, terr(mcp.CodeConflict, "conflict", "name", "script is not active; use activate_script")
@@ -307,7 +314,14 @@ func (t toolset) rollback(ctx context.Context, a rollbackArgs, _ *mcp.Source) (a
 		return nil, storeErr(err, "to_version")
 	}
 	act := Activation{Symbols: cur.Symbols, Timeframes: cur.Timeframes, Cron: cur.Cron}
-	return t.change(ctx, e, "rollback_script", "rollback", v, act, a.IdempotencyKey, a.ConfirmFP, func(Activation) error {
+	if len(a.Symbols) > 0 {
+		act.Symbols = a.Symbols
+	}
+	return t.change(ctx, e, "rollback_script", "rollback", v, act, a.IdempotencyKey, a.ConfirmFP, func(bound Activation) error {
+		// A signal script runs on the triggers of its activation: rolling back with symbols applies them.
+		if v.Slot == script.SlotSignal && len(bound.Symbols) > 0 {
+			return e.Registry.Activate(ctx, v, bound)
+		}
 		return e.Registry.Rollback(ctx, v)
 	})
 }
@@ -320,6 +334,9 @@ func (t toolset) disable(ctx context.Context, a disableArgs, _ *mcp.Source) (any
 	if !validKey(a.IdempotencyKey) {
 		return nil, invalid("idempotency_key", "provide a key up to 128 bytes without whitespace or control characters")
 	}
+	if err := e.gate(ctx, "disable", 0); err != nil {
+		return nil, err
+	}
 	cur, ok := e.Registry.Active(a.Name)
 	if !ok {
 		return map[string]any{"ok": true, "status": "already_disabled", "name": a.Name}, nil
@@ -330,6 +347,23 @@ func (t toolset) disable(ctx context.Context, a disableArgs, _ *mcp.Source) (any
 	return t.change(ctx, e, "disable_script", "disable", v, act, a.IdempotencyKey, a.ConfirmFP, func(Activation) error {
 		return e.Registry.Disable(ctx, a.Name)
 	})
+}
+
+func (e *Env) gate(ctx context.Context, kind string, requested int) error {
+	if e.Gate == nil {
+		return nil
+	}
+	return e.Gate(ctx, kind, requested)
+}
+
+func subPairs(subs []script.Sub) []string {
+	var out []string
+	for _, sub := range subs {
+		if sub.Pair != "" && !slices.Contains(out, sub.Pair) {
+			out = append(out, sub.Pair)
+		}
+	}
+	return out
 }
 
 func (t toolset) change(ctx context.Context, e *Env, tool, kind string, v Version, act Activation, key, confirm string, apply func(Activation) error) (any, error) {
@@ -392,6 +426,7 @@ func (t toolset) change(ctx context.Context, e *Env, tool, kind string, v Versio
 			out, err := e.Approver.Request(ctx, ApprovalRequest{Kind: kind, Name: v.Name, Version: v.Version, Hash: v.Hash,
 				Fingerprint: fp, Reasons: dec.Reasons, Hints: dec.PreviewHints, Principal: who, Idempotency: key,
 				Symbols: act.Symbols, Timeframes: act.Timeframes, Cron: act.Cron, Capabilities: caps,
+				Slot: v.Slot, Subs: subPairs(v.Meta.Subs),
 				Account: act.Account, Apply: func(c context.Context) error { return apply(act) },
 				Recheck: func(context.Context) (string, error) {
 					return Fingerprint(e.Kind, kind, v, bind()), nil

@@ -3695,6 +3695,8 @@
 	"ais_client_note_label": "Written by the AI client, not checked:",
 	"ais_source_show": "Script source (version {version})",
 	"ais_source_error": "Could not load the script source.",
+	"ais_no_symbol_limit": "No symbol limit: this script may name any symbol.",
+	"ais_slot_no_symbol_limit": "Not limited by symbols: the run configuration decides which symbols this script acts on.",
 	"ais_rule_all_keys": "Covers every current and future AI client key",
 	"approvals_action_script_preauth": "Propose script trading permissions",
 	"approvals_action_script_change": "Request script changes",

@@ -367,14 +367,23 @@ Allow exact symbol and strategy names through `pairs` and `strategies`. For acti
 To stop new requests and approvals, set `api_server.mcp.approvals.blocked: true` in the bot configuration. For a running bot, create `mcp-approvals.block` in its data directory to block them without restarting. Existing records remain available for review while the approval store is open.
 ### What an AI client key can do {#key-limits}
 
-**Script proposals and script changes need a rule.** The rule's `actions` must name `script_preauth` (`propose_script_preauth`, a pre-authorization proposal) or `script_change` (an `activate_script`, `rollback_script` or `disable_script` that needs confirmation), and the key needs the `trade` level; otherwise the request is refused. Nothing is allowed by default. Symbols must be in the rule's `pairs` (and `allow_symbols`). A pre-authorization proposal must also name a `carrier` listed in `strategies`, its `max_cost` must not exceed `max_order` for that currency, and its daily amount must not exceed `daily_max_notional`. Key level, the creator's role and the rule are checked again at approval and execution. Each key may have 4 open proposals (all keys together 12 under `agent:*`, 20 in the whole queue), and the rule's `max_calls` caps proposals per hour (one key gets at most half under `agent:*`); repeating an identical proposal returns the original. Proposals are held in memory: a restart discards them all, so none can be approved afterwards. Audit records name the applicant `agent:<key id>`.
+**Script proposals and changes need a rule.** The rule's `actions` must name `script_preauth` (`propose_script_preauth`, a permission proposal) or `script_change` (`activate_script`, `rollback_script` or `disable_script` when they need confirmation), and the key needs the `trade` level; nothing is allowed by default. Key level, creator role and rule are checked again at approval and execution. A gateway subject (`gateway:<subject>`) needs a rule naming it to propose a permission.
+
+- Activation names a version or hash, and that code is what gets approved.
+- A `signal` script needs a non-empty `symbols` list, all within the rule's `pairs` (and `allow_symbols`) and covering everything in the script's `meta.subs`.
+- Other scripts (strategies and so on) are not limited by symbols, because the run configuration decides what they act on; the rule's `strategies` must list `js:<script name>`.
+- Disabling a script needs only the rule.
+- A process serving several accounts has one script registry for all of them, so script changes by a key are refused there and a person must make them.
+- A permission proposal names a `carrier` listed in `strategies`, symbols within the rule, `max_cost` up to the currency's `max_order`, and cannot outlive the rule's `valid_until`. All permissions of a key (of all keys together under an `agent:*` rule), active and pending, add up: daily notional up to the rule's `daily_max_notional`, daily order count up to `daily_max_calls` (a rule without it allows no proposal).
+
+A key holds at most 4 pending proposals, all paired keys together 12, one applicant 10, the queue 20; proposals per hour are bounded by the rule's `max_calls` (half of it for one key under `agent:*`); repeating a proposal returns the existing one. Proposals are kept in memory only: a restart drops them and they cannot be approved. Audit rows name the applicant `agent:<key id>`.
 
 **What a key does without per-action approval** (every other write only files a request):
 
-- `put_script` (store a script), `script_run` (dry run), and an `activate_script`, `rollback_script` or `disable_script` that needs no confirmation (read-only or notify-only scripts).
-- `revoke_script_preauth`: revoke a pre-authorization rule.
-- `trip_kill_switch`: the emergency stop (`operate`).
-- `refresh_wallet` (`operate`, 6 per minute per key), `start_trade_download` (`operate`, 10 per hour per key) and `get_trade_download` (`operate`; the result includes the download link). A `read` key can call none of the three.
+- `put_script` (store a script) and `script_run` (dry run); `activate_script`, `rollback_script` and `disable_script` when no confirmation is needed (read-only or notify-only scripts; also refused when the process serves several accounts). A version that was stored but never activated does not go live through a rollback.
+- `revoke_script_preauth`: revoke a pre-authorization rule this key proposed, not one written by a person or proposed by another key.
+- `trip_kill_switch`: emergency stop (`operate`), immediate and without approval; calling it while already tripped does nothing.
+- `refresh_wallet` (`operate`, 6 per minute per key), `start_trade_download` (`operate`, 10 per hour per key) and `get_trade_download` (`operate`; the result includes the download link). A `read` key can call none of the three. A key fetches only the download links it started itself; after a restart, start the download again.
 
 Once the creator loses the account's `admin` role, their keys can only read.
 
@@ -389,7 +398,10 @@ User and account names may not start with `agent:`, and a rule principal that lo
 - A rule naming the key's creator (a user with no account roles) used to let their paired key file requests. It is now refused; write the rule for `agent:*` or `agent:<key id>`.
 - A key's `get_operation` and `list_operations` see only the key's own requests, not the creator's.
 - A key needs the rules above to file script proposals or script changes.
-- A `read` key can no longer call `get_trade_download`.
+- A `read` key can no longer call `get_trade_download`, and a key cannot fetch a download someone else started.
+- A key can revoke only the pre-authorization rules it proposed.
+- A key activates a script by version or hash; rollbacks, automatic ones included, return only to versions that were activated before.
+- MCP requests, reads included, are checked against the account roles and key scope for `X-Account`.
 
 ## Agent settings
 

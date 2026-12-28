@@ -150,6 +150,9 @@ export type ScriptProposal = ScriptProposalLite & {
 		carrier?: string;
 	};
 	version?: number;
+	/** Slot of the script under change: only signal scripts are limited by symbols. */
+	slot?: string;
+	subs?: string[];
 };
 export type ScriptProposalList = {
 	items: ScriptProposal[];

@@ -50,6 +50,9 @@ func (h *Orders) AccountWriteOps() []op.Op {
 				if err := h.limitKey(ctx, "get_trade_download"); err != nil {
 					return nil, err
 				}
+				if err := h.ownDownload(ctx, in.Source, in.ID); err != nil {
+					return nil, err
+				}
 				return h.downTradeCore(ctx, account, downloadReadArgs{ID: in.ID, Source: in.Source})
 			}),
 	}
@@ -337,7 +340,12 @@ func (h *Orders) startTradeDownload(ctx context.Context, acc string, in startTra
 		return nil, err
 	}
 	run := func() (any, error) {
-		return h.startDownTradeCore(ctx, acc, downloadStartArgs{Source: in.Source, StartTime: in.StartTime, EndTime: in.EndTime, Timezone: in.Timezone})
+		out, err := h.startDownTradeCore(ctx, acc, downloadStartArgs{Source: in.Source, StartTime: in.StartTime, EndTime: in.EndTime, Timezone: in.Timezone})
+		if err == nil {
+			// a replayed request does not run, so it never changes who started the download
+			h.noteDownload(ctx, in.Source, out)
+		}
+		return out, err
 	}
 	if !op.IsMCP(ctx) && common.IdempotencyKey(ctx, in.IdempotencyKey) == "" {
 		out, err := run()

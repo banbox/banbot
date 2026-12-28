@@ -118,8 +118,11 @@ type ApprovalRequest struct {
 	Timeframes   []string
 	Cron         string
 	Capabilities []script.Capability
-	Principal    string
-	Idempotency  string
+	// Slot and Subs say what the trigger symbols bound: Subs are the pairs the script itself subscribes to.
+	Slot        script.Slot
+	Subs        []string
+	Principal   string
+	Idempotency string
 	// Account is the real account the operation concerns.
 	Account string
 	// Apply performs the change once a human approved it (the same closure the
@@ -175,6 +178,9 @@ type Env struct {
 	PreAuth func(account, name, hash string) (ids []string, summary string)
 	// Account names the real account of this host (for fingerprints/approvals).
 	Account func(ctx context.Context) string
+	// Gate refuses a state change before anything is decided about it. kind is activate, rollback or disable,
+	// requested the version the caller named (0: the latest). nil refuses nothing.
+	Gate func(ctx context.Context, kind string, requested int) error
 	// Principal identifies the caller for idempotency scoping and audit. An
 	// error denies the call.
 	Principal func(ctx context.Context) (string, error)
@@ -249,5 +255,5 @@ func LiveEnvOf(s *biz.TradingState) *Env { return biz.SlotOf[Env](s).Load() }
 func (e *Env) Derive() *Env {
 	return &Env{Kind: e.Kind, Engine: e.Engine, Store: e.Store, Registry: e.Registry, Runs: e.runs(),
 		Providers: e.Providers, Ceiling: e.Ceiling, LiveAccount: e.LiveAccount, DryRunEnv: e.DryRunEnv,
-		Principal: e.Principal, Approver: e.Approver, TaskSubmitter: e.TaskSubmitter, Audit: e.Audit, Now: e.Now, PreAuth: e.PreAuth, Account: e.Account}
+		Principal: e.Principal, Gate: e.Gate, Approver: e.Approver, TaskSubmitter: e.TaskSubmitter, Audit: e.Audit, Now: e.Now, PreAuth: e.PreAuth, Account: e.Account}
 }

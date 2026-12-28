@@ -3695,6 +3695,8 @@
 	"ais_client_note_label": "以下文字由 AI 客户端撰写，未经核实：",
 	"ais_source_show": "脚本源码（版本 {version}）",
 	"ais_source_error": "无法加载脚本源码。",
+	"ais_no_symbol_limit": "没有品种限制：此脚本可以指定任何品种。",
+	"ais_slot_no_symbol_limit": "不受品种限制：此脚本作用于哪些品种由运行配置决定。",
 	"ais_rule_all_keys": "覆盖现有及以后创建的所有 AI 客户端密钥",
 	"approvals_action_script_preauth": "提交脚本交易授权提案",
 	"approvals_action_script_change": "申请脚本变更",
