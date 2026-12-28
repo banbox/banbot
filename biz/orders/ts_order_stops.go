@@ -1,6 +1,7 @@
 package orders
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"math"
@@ -13,10 +14,16 @@ import (
 // hubStopWait bounds how long MoveStop waits for the owner's answer to the edit.
 const hubStopWait = 10 * time.Second
 
+// protectedStopsTimeout bounds the owner read of ProtectedStops.
+const protectedStopsTimeout = 5 * time.Second
+
 // ProtectedStops reads the stop-loss levels the owner holds now and returns the level of a strategy's lot, 0 when
 // it holds none. The robot's order views are not the authority: they fall back to the entry request.
 func (m *TSOrderMgr) ProtectedStops() (func(strategy, lot string) float64, error) {
-	definitions, err := m.Config.Client.PendingOrders(m.Ctx, m.Config.Account)
+	// also read while the run stops, when m.Ctx is already cancelled: the "bot is stopping" notice counts these stops
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(m.Ctx), protectedStopsTimeout)
+	defer cancel()
+	definitions, err := m.Config.Client.PendingOrders(ctx, m.Config.Account)
 	if err != nil {
 		return nil, err
 	}
