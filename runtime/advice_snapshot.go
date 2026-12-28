@@ -173,8 +173,8 @@ func (s *adviceSnapshots) market(ctx context.Context, targets []adviceTarget, no
 		}
 		return -1
 	})
-	breadth["rising_share"] = round6(float64(len(moves)-rising) / float64(len(moves)))
-	breadth["median_return"] = round6(moves[len(moves)/2])
+	breadth["rising_share"] = advice.Round6(float64(len(moves)-rising) / float64(len(moves)))
+	breadth["median_return"] = advice.Round6(moves[len(moves)/2])
 	return map[string]any{"instruments": rows, "breadth": breadth}
 }
 
@@ -205,42 +205,13 @@ func describeBars(t adviceTarget, bars []*orm.DataSeries, nowMS int64) (row map[
 		"last_bar_closed_ms": max(last.EndMS, grid.BarEnd(last.TimeMS))}
 	closes := columnOf(bars, "close")
 	if len(closes) >= adviceMinBars && slices.Min(closes) > 0 {
-		all := describePrices(row, closes, columnOf(bars, "high"), columnOf(bars, "low"))
+		all := advice.DescribePrices(row, closes, columnOf(bars, "high"), columnOf(bars, "low"))
 		move = &all
 	}
 	if fields := describeFields(bars); len(fields) > 0 {
 		row["fields"] = fields
 	}
 	return row, move, true
-}
-
-// describePrices adds returns, volatility and the place in the range, and returns the return over all closes.
-func describePrices(row map[string]any, closes, highs, lows []float64) float64 {
-	last := closes[len(closes)-1]
-	since := func(bars int) float64 { return last/closes[len(closes)-1-bars] - 1 }
-	returns := map[string]any{}
-	for name, bars := range map[string]int{"1": 1, "5": 5, "20": 20} {
-		if bars < len(closes) {
-			returns[name] = round6(since(bars))
-		}
-	}
-	all := since(len(closes) - 1)
-	returns["all"] = round6(all)
-	row["return_over_bars"] = returns
-	steps := make([]float64, 0, len(closes)-1)
-	for i := 1; i < len(closes); i++ {
-		steps = append(steps, math.Log(closes[i]/closes[i-1]))
-	}
-	_, vol := meanStd(steps)
-	_, recent := meanStd(steps[max(0, len(steps)-10):])
-	row["volatility_per_bar"] = map[string]any{"all": round6(vol), "last_10": round6(recent)}
-	if len(highs) == len(closes) && len(lows) == len(closes) {
-		if high, low := slices.Max(highs), slices.Min(lows); high > low {
-			row["range_position"] = round6((last - low) / (high - low))
-			row["below_high"] = round6(last/high - 1)
-		}
-	}
-	return all
 }
 
 // describeFields compares the newest value of every other numeric column with its own history, whatever the columns
@@ -261,8 +232,8 @@ func describeFields(bars []*orm.DataSeries) map[string]any {
 		if len(values) != len(bars) {
 			continue // the newest value has to belong to the newest bar
 		}
-		if mean, std := meanStd(values); std > 0 {
-			out[name] = map[string]any{"deviation": round6((values[len(values)-1] - mean) / std)}
+		if mean, std := advice.MeanStd(values); std > 0 {
+			out[name] = map[string]any{"deviation": advice.Round6((values[len(values)-1] - mean) / std)}
 		}
 	}
 	return out
@@ -277,26 +248,6 @@ func columnOf(bars []*orm.DataSeries, name string) []float64 {
 		}
 	}
 	return out
-}
-
-func meanStd(values []float64) (mean, std float64) {
-	if len(values) == 0 {
-		return 0, 0
-	}
-	for _, v := range values {
-		mean += v / float64(len(values))
-	}
-	for _, v := range values {
-		std += (v - mean) * (v - mean) / float64(len(values))
-	}
-	return mean, math.Sqrt(std)
-}
-
-func round6(v float64) float64 {
-	if r := math.Round(v*1e6) / 1e6; r != 0 && !math.IsNaN(r) && !math.IsInf(r, 0) {
-		return r
-	}
-	return 0
 }
 
 func adviceTFMS(timeframe string) int64 {
@@ -400,7 +351,7 @@ func (s *adviceSnapshots) account() (map[string]any, map[int32]bool) {
 	known := m.Valid && m.Equity > 0
 	out := map[string]any{"equity_known": known}
 	if peak := max(m.Peak, s.rt.Strategies.AccountPeakEquity(name)); known && peak > 0 {
-		out["equity_to_peak"] = round6(m.Equity / peak)
+		out["equity_to_peak"] = advice.Round6(m.Equity / peak)
 	}
 	held := map[int32]bool{}
 	var rows []any
@@ -411,12 +362,12 @@ func (s *adviceSnapshots) account() (map[string]any, map[int32]bool) {
 		held[p.ins] = true
 		row := map[string]any{"instrument": p.label, "side": p.side}
 		if p.cost > 0 {
-			row["profit_ratio"] = round6(p.profit / p.cost)
+			row["profit_ratio"] = advice.Round6(p.profit / p.cost)
 		}
 		if !p.priced {
 			unpriced++
 		} else if known {
-			row["exposure_to_equity"] = round6(p.cost / m.Equity)
+			row["exposure_to_equity"] = advice.Round6(p.cost / m.Equity)
 			gross += p.cost
 			if p.side == advice.SideShort {
 				net -= p.cost
@@ -425,7 +376,7 @@ func (s *adviceSnapshots) account() (map[string]any, map[int32]bool) {
 			}
 		}
 		if s.cfg.ShareAccountData {
-			row["cost"], row["profit"] = round6(p.cost), round6(p.profit)
+			row["cost"], row["profit"] = advice.Round6(p.cost), advice.Round6(p.profit)
 		}
 		if len(rows) < advicePositions {
 			rows = append(rows, row)
@@ -433,11 +384,11 @@ func (s *adviceSnapshots) account() (map[string]any, map[int32]bool) {
 	}
 	out["positions"], out["position_count"] = rows, len(sums)
 	if known {
-		out["gross_exposure_to_equity"], out["net_exposure_to_equity"] = round6(gross/m.Equity), round6(net/m.Equity)
+		out["gross_exposure_to_equity"], out["net_exposure_to_equity"] = advice.Round6(gross/m.Equity), advice.Round6(net/m.Equity)
 		out["positions_not_in_exposure"] = unpriced
 	}
 	if s.cfg.ShareAccountData && known {
-		out["equity"], out["available"], out["currency"] = round6(m.Equity), round6(m.Available), currency
+		out["equity"], out["available"], out["currency"] = advice.Round6(m.Equity), advice.Round6(m.Available), currency
 	}
 	return out, held
 }

@@ -35,7 +35,11 @@ const (
 	DistAdviceReplayGaps    = "ADVICE_REPLAY_GAPS"
 	DistAdviceBeforeCutoff  = "ADVICE_BEFORE_MODEL_CUTOFF"
 	DistAdviceNotApplied    = "ADVICE_NOT_APPLIED"
-	DistNoData              = "NO_DATA" // no candle was processed: there is no result
+	// proposals of the recording that the run did not apply, and questions the recording does not answer
+	DistAdviceProposalsIgnored   = "ADVICE_PROPOSALS_IGNORED"
+	DistAdviceProposalMiss       = "ADVICE_PROPOSAL_MISS"
+	DistAdviceReviewApplyIgnored = "ADVICE_REVIEW_APPLY_IGNORED"
+	DistNoData                   = "NO_DATA" // no candle was processed: there is no result
 )
 
 // Severity values of DistortionWarning.Severity.

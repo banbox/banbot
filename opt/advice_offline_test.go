@@ -278,9 +278,9 @@ type offlineRun struct {
 }
 
 // newOfflineBackTest builds the BackTest of one strategy on the offline market. change edits its configuration.
-func newOfflineBackTest(t testing.TB, strategy string, change func(*config.Config)) (*BackTest, *errs.Error) {
+func newOfflineBackTest(t testing.TB, strategy string, change func(*config.Config), options ...core.Option) (*BackTest, *errs.Error) {
 	t.Helper()
-	state, stateErr := core.NewState(nil)
+	state, stateErr := core.NewState(nil, options...)
 	if stateErr != nil {
 		t.Fatal(stateErr)
 	}

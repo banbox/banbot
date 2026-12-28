@@ -200,6 +200,29 @@ func (r *Replay) Lookup(pt Point, f Frozen, nowMS int64) (Record, Match) {
 	return drifted, match
 }
 
+// Proposal returns the record that answers a proposal. A proposal belongs to its bar, so no time is looked at:
+// among the records of the point with the same market data one whose answer was in force is preferred, then one
+// with the same account state, then the earliest ask. Exact and Drifted tell those two apart; NotInForce is a
+// record whose answer never was in force (ReasonCode says why), and only Miss comes without a record.
+func (r *Replay) Proposal(pt Point, f Frozen) (Record, Match) {
+	best, match := Record{}, Miss
+	for _, rec := range r.byKey[pt.Key()] {
+		if rec.MarketHash != f.MarketHash {
+			continue
+		}
+		found := NotInForce
+		if rec.VisibleAtMS < rec.ExpiresAtMS {
+			if found = Drifted; rec.AccountHash == f.AccountHash {
+				return rec, Exact
+			}
+		}
+		if match == Miss || match == NotInForce && found == Drifted {
+			best, match = rec, found
+		}
+	}
+	return best, match
+}
+
 // PostureAt returns the posture in force at nowMS under the same rules as Timeline.At, counting the
 // records of every mode.
 func (r *Replay) PostureAt(policy, instrument string, nowMS int64) (Record, PostureState) {

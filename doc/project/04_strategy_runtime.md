@@ -35,6 +35,7 @@
 | `strat/refusal/`、`strat/refusal_note.go`、`strat/engine/refusals.go` | 被拒入场记录（不属于策略 SDK）：纯值 `refusal.Refusal`、闸门/订单管理器原因码 `refusal.Codes`、可选 Host 扩展 `refusal.Recorder`；`State.EnableRefusalLog` 后按账户保留最近 500 条内存环（`NoteRefusal` 只 `TryLock`、忙则丢弃计数、不分配；重启即清空）。写入点：`StratJob.rejectEntry`、`OpenOrder` 返回错误（`open_disabled`/`invalid_request`）、`State.NotifyOrderRejected`/`NotifyRequestRejected`、入场闸门、Hub 账户限额拒绝，以及时序订单管理器在冻结命令前的失败（`instrument_not_traded`/`entry_failed`）与失败请求之后丢弃的排队入场（`not_processed`）。只列确定未下单的入场：结果未知（`venue_unknown_outcome`）、已有成交、OCO 落败方、出场和手动开仓（`user_open`）不记。所有字符串在入环时截断（`refusal.Bounded`，`msg` ≤200 字节，其余 ≤100）；决策记录号只取自建议闸门的应答。未启用时（回测）无任何行为 |
 | `strat/funnel.go` | 入场漏斗计数（只计数的诊断）：`FunnelKind`、`EntryFunnel`、可选 Host 扩展 `FunnelHost`（`State.CountFunnel/EntryFunnel`，`strat/engine/host.go`）；挂点：`DeliverMain`/`DeliverData`、`submitEnter`、`Feeds().Env` 查空；结果写入回测 `detail.json` 的 `entryFunnel`（见 08） |
 | `strat/advice.go`、`strat/engine/advice.go` | 开仓的建议闸门：策略可见的纯值 `AdviceView`、`AdviceGate`、`AdviceEntry`，可选 Host 扩展 `AdviceHost`，`StratJob.Facts().Advice()`；`engine.AdvicePort` 与 `State.BindAdvice`，见「建议闸门」 |
+| `strat/propose.go`、`strat/engine/propose.go` | AI 提议开仓：`StratJob.Propose`/`EnterProposal`、`Handlers.OnProposal`、不透明的 `Proposal`，可选 Host 扩展 `ProposalHost`；`engine.ProposalPort`（`AdvicePort` 的可选扩展），见「AI 提议开仓」 |
 | `strat/engine/order_request_observer.go` | `State.SetOrderRequestObserver`：普通时序回测在回放边界绑定。策略 API 直接拒绝的入场/出场请求、无持仓的出场请求以及转为保护单的限价出场从这里导出；正常入队的请求由订单管理器记录；预热不产生记录；实盘不设置 |
 | `strat/engine/account_metrics.go`、`bridge.go`、`bond.go`、`derived.go` | `BindAccountMetrics`/净值峰值 `ObserveAccountEquity`；`BindAccountBridge`（账本视图）；`SetBondLoader`；`ConfigureDerivedJob`（外部绑定的 Job 注册派生流） |
 | `strat/engine/tf_score_report.go` | `TfScoreReport`/`TfScoreMiss`：最近一次加载中低于 `min_tf_score` 的品种及各周期评分 |
@@ -190,6 +191,17 @@
 - 决策的归属名由 `AdviceSubject` 给出：`run_policy` 的 ID（`name`、`name_2`……）与 `<市场标签>@<品种>`。
 - `StratJob.Facts().Advice() (AdviceView, bool)` 供策略读取姿态：`ok=false` 表示没有建议在起作用（关闭、只记录、预热），照常交易；`ok=true` 且 `Active=false` 表示新开仓正在被拒绝。
 - 因子与统计套利引擎不经过 `openOrder`，不受闸门约束。
+
+#### AI 提议开仓（`strat/propose.go`）
+
+默认关闭（`ai_advice.propose.enabled`），只用于回测回放与模拟盘；模拟盘的提问方尚未实现（交易进程启动即拒绝），`env` 为 prod/test 时一律拒绝启动。策略须同时实现 `OnProposal` 并在主 K 线回调中调用 `Propose`，否则行为不变；未启用时 `BeforeBar` 与开仓路径不增加分配（`TestBarPathWithoutProposalsAllocatesNothing`）。
+
+- `Propose(ProposeSpec{Sides, SizeRate, MinStopDist, MaxStopDist, Tag, Facts, ValidBars}) (ok, reason)`：`Sides` 零值为双向，`SizeRate`∈(0,1] 零值为 1，`0 < MinStopDist ≤ MaxStopDist < 1`，`Tag` 非空，`Facts` 至多 16 项有限数（键为 1–40 个小写字母、数字或下划线），`ValidBars` 1–3 零值为 1。拒绝时原因为 `disabled`、`not_covered`、`warmup`、`wrong_phase`（不是主 K 线回调，含 `OnBatchJobs`、辅助周期、订单回调）、`bad_spec`、`position_open`（有订单或排队开仓）、`in_flight`（每个 Job 只有一个未决问题）、`no_data`（少于 `ProposalBars`=48 根价格为正的已收盘 bar）、`entries_paused`、`input_too_large`。从不阻塞。
+- `OnProposal(job, *Proposal)`：每个被接受的问题恰好回答一次，在开盘时间晚于提问 bar 的下一根主 bar 的 `BeforeBar` 中、该 bar 的回调之前（同一根 bar 再次投递不交付）。`Action()` 为 `long`、`short` 或 `none`；`Ratio()`、`StopPrice()`、`Note()`（模型理由，不可信文本）、`Reason()`（`none` 的原因：`model_none`、`timeout`、`stale_bar`、`price_rescaled`、`bar_expired`、`shadow`、回答方给出的原因码等）。
+- `EnterProposal(p, opts...)`：只能对本 Job 收到的、未用过的 `long`/`short` 提议调用（提议值的副本视为同一提议；在 `OnProposal` 或随后的主 K 线回调中，且未超过 `ValidBars` 根 bar；bar 数取 Job 见过的 bar 与日历格数中较大者）。模型只决定方向、比例与止损价：数量为策略通常的 `GetStakeAmount × SizeRate × ratio`（经成交量上限），订单为当前 bar 收盘价的限价单、`StopBars`=1，杠杆与品种由引擎照常决定。入场时按当前收盘价重新校验：止损须在亏损侧，距收盘价在 `[MinStopDist, MaxStopDist]` 内，距预期入场价不超过 `MaxStopDist`，否则 `stale_price`（距离边界容许 1e-12 相对价格的浮点舍入，与回答校验一致）。错误文本为 `proposal: <原因码>`。选项只有 `ProposalTakeProfit(price)` 与 `ProposalExitTag(stop, takeProfit)`。
+- 请求仍经 `openOrder` 与建议闸门（配置了姿态来源时姿态同样约束提议开仓；`posture.source: off` 时放行），命令 ID 为 `advice/propose/<决策记录>`。
+- 迟到未交易的 bar：`biz/trader` 调用 `engine.Job.Eng().ExpireProposal()`，未决提议以 `bar_expired` 交付。
+- 端口 `engine.ProposalPort`：`AskProposal(ProposalQuestion) (ticket, reason)`、`TakeProposal(ticket) (answer, ready)`、`ResolveProposal(ticket, refPrice)`。三者在交易协程上运行，只许查内存，panic 被恢复。未决状态记在 Job 上，端口只认 ticket。`shadow` 由 `State` 实现：照常提问，交付 `none`/`shadow`。
 
 
 ### 5. 平仓意图（`Exit` → `strat/base.go:submitExit` → `closeOrders`）

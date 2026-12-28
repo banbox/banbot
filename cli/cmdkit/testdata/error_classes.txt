@@ -48,6 +48,7 @@ type factor/expr.Diagnostic internal
 type internal/goroutine.PanicError internal
 type llm.CallError internal
 type llm/advice.CallError internal
+type llm/advice.codedError internal
 type orm.DBError =db_kind
 type orm.ErrKind =db_kind
 type orm.SeriesByteLimitError out_of_resource

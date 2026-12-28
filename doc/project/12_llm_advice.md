@@ -10,7 +10,9 @@
 | `validate.go` | `Answer`、`Bounds`、`Verdict`、`Validate`、`Record.Apply` |
 | `snapshot.go` | `Snapshot.Freeze`、`Frozen` |
 | `prompt.go`、`prompts/`、`schema/` | 内嵌系统提示模板与答案 JSON Schema：`PromptFor`、`Schema` |
-| `engine.go` | `Backend`、`Reply`、`Options`、`Engine`（`Ask`、`Push`） |
+| `engine.go` | `Backend`、`Reply`、`Options`、`Engine`（`Ask`、`Decline`、`Push`） |
+| `reason.go` | 提议的原因码：`ReasonCode`、`ErrorReason` |
+| `describe.go`、`proposal.go` | 价格序列的比例描述（姿态、复核与提议快照共用）；`ProposalInput`/`ProposalSnapshot`、`MaxProposalInput`（8 KiB，超出不提问、不裁剪） |
 | `store.go`、`column.go` | `Store` 与 SQLite 实现 `OpenStore` |
 | `outcome.go` | `Outcome`：姿态对每笔开仓做了什么 |
 | `timeline.go`、`replay.go` | `Timeline`、`Replay`（`LoadReplay`、`Lookup`、`PostureAt`、`Coverage`） |
@@ -43,7 +45,7 @@
 `Engine.Ask(ctx, point, prompt, snapshot, bounds, deadline)` 返回 `(Record, Verdict)`，不 panic、不重试，在截止时间前返回（失败记录另有 2s 的写入宽限）：
 
 1. 交叉检查输入：policy、instrument 非空且为合法 UTF-8；提示的 `ID` 等于 `Kind`；复核要求 `point.Side == bounds.Side` 且为 long/short。不符记 `error`，不调用模型。
-2. `Snapshot.Freeze` 生成规范化 JSON（叶子只能是 nil、布尔、字符串、有限数；nil 与空 map/slice 相同；≤256 KiB）。`MarketHash` 覆盖时间与行情，`AccountHash` 覆盖账户与上限。用户消息是 `{decision, bounds, data}`，整条是数据；账户名与 policy 不发给模型，复核的 `tag` 只进记录、不进消息。
+2. `Snapshot.Freeze` 生成规范化 JSON（叶子只能是 nil、布尔、字符串、有限数；nil 与空 map/slice 相同；≤256 KiB）。`MarketHash` 覆盖时间与行情，`AccountHash` 覆盖账户与上限。用户消息是 `{decision, bounds, data}`，整条是数据；账户名与 policy 不发给模型，复核与提议的 `tag` 只进记录、不进消息。
 3. `ctx` 已取消记 `abandoned`、截止已过记 `expired`，均不计费。`Store.Reserve` 检查预算并写 `pending`；写不进就不调用模型。占用完成后重新计算剩余时间。
 4. 调用 `Backend`，到截止停止等待（即使后端不理会 ctx）。只有 `StopReason=="stop"` 的回答才解析：`refusal`→`refused`，其他→`invalid`。
 5. `Store.Finish` 在写事务内取 `visible_at_ms`。裁决只有在 `visible_at_ms < 截止` 时有效；事务内或提交后发现迟了，返回零裁决并把记录置为 `expired`。写不进则丢弃裁决（记录停在 `pending`）。
@@ -59,6 +61,18 @@
 `OpenStore(ctx, path)`（约定 `<datadir>/advice/advice.sqlite`）使用 WAL：一个写连接，读（`List`、`Export`、`Usage`）走独立连接，不阻塞写；忙等待随 ctx 结束。表 `decisions`（列名同 JSONL 字段，`charge_*` 对应 `charge`）与按哈希去重的 `prompts`。`identity` 列标明写入记录的运行（`Options.Identity`，查询用 `Query.Identity`），没有它的旧记录为空；同一个库可由多个机器人与账户共用。`Usage` 合计全部运行（预算以它为准），`RunUsage` 只计一个。`counts.go` 的 `EffectCounts`（按决策统计它决定的开仓）与 `CountsSince`（自某时起被拒绝的开仓与复核结果）是看板用的只读计数，按运行身份与账户连接 `decisions`。`Mark` 只改 `ok` 记录，`passed`/`reduced`/`blocked` 之间只升不降（SQL 内比较，重启后同样成立），`effect` 限定枚举，`order_id` 只能配 `passed/reduced/exited/stop_moved` 且不会被空值覆盖；`Engine` 只写 `effect=none`。`Push` 把外部算好的姿态按同一校验落库（`mode=push`，影子引擎记 `shadow`），TTL 不得超过 `PostureTTL`（本身 ≤ `MaxPostureTTL`），不占预算；`model` 与 `source_ref` 须为不含换行与不可见字符的纯文本（`PlainText`），提供方返回的模型名去掉这类字符。时间戳接续本运行最新的记录；超前时钟 `MaxClockLeadMS`（60 秒）以上的不接续，由 `ClockLeadMS()` 报告。
 
 一条姿态决定许多开仓，所以它与订单的关联不在记录中，而在表 `outcomes`：每笔开仓一行 `{id, record_id, at_ms, last_ms, count, instrument, side, act, ratio, reason, hypothetical, order_id, history_key}`，`act` 为 `passed`/`reduced`/`blocked`。复核的行另有 `trigger`（列 `trigger_kind`：`entry`/`cadence`/`adverse`）、`quote`（回答到达时的平仓价）与 `held`（回答到达时仍持有的比例，两者同一次读取），`act` 还可为 `exited`/`stop_moved`（仅限带 `trigger` 且 `hypothetical` 的行）；持仓复核的 `ratio` 是会平掉的比例。旧库在打开时逐列补齐。`AddOutcomes` 在一个事务内写入多行并补上订单（`OrderRef`：策略所见的订单 ID，与历史库中该订单的 `archive_key`）；已有的行与订单不会被改写。`Outcomes(query, limit)` 取所选记录的行，新的在前。已生效的拒绝不会有订单，故同一记录、品种、方向与原因的拒绝合为一行（`count` 与首末时间）；影子的“本会拒绝”仍会成为订单，每笔一行，行数随订单数增长，到保留期为止。`PruneOutcomes(identity, account, before)` 分批删除该运行（及该账户无身份记录）末次时间过早的行。它不进入导出，也不参与回放。
+
+### 提议的原因码与不提问的决定
+
+`entry_proposal` 记录凡未带来开仓的都能用 `ReasonCode(record)` 查到原因：回答 `none` 为 `model_none`；否则取 `Record.Error` 开头的 `<码>: `（仅提议加前缀，其他种类的错误文本不变）。回答违反规则时为 `bad_json`、`bad_field`、`bad_common`（`confidence`/`reason`）、`bad_action`、`bad_ratio`、`bad_stop_side`、`bad_stop_distance`、`bad_side`、`extra_field`、`incomplete`；调用失败带 `CallError.Code`；其余为状态名（`timeout`、`expired`、`refused`、`error`、`over_budget`、`abandoned`）。
+
+代码决定不提问时（队列满、熔断等）用 `Engine.Decline(ctx, point, prompt, snapshot, bounds, deadline, status, code)` 记录：输入与哈希齐全、不计费、没有裁决，回放因此命中这条记录并重复“不开仓”，而不是报缺失。`status` 只能是失败状态，否则记 `error`。
+
+### 提议的输入与回放
+
+提议的请求由 `biz/aientry.Request` 从 `engine.ProposalQuestion` 生成（回放使用，模拟盘提问方须用同一个函数）：价格只发比例描述，成交量只发与均值的比和偏离，策略 `facts` 保留 8 位有效数字，账户只发回撤与可用比例（`share_account_data` 才发金额），另有可开方向。
+
+`Replay.Proposal(point, frozen)` 按决策点与输入查找，不看时刻：行情哈希相同的生效记录中账户相同者为 `Exact`，否则 `Drifted`；只有失效记录为 `NotInForce`；否则 `Miss`。
 
 ## 姿态时间轴与回放
 

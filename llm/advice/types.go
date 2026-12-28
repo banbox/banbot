@@ -92,6 +92,22 @@ const (
 	StatusMiss       Status = "miss"        // for callers: the replay has no record for the point
 )
 
+// Reason codes of an entry proposal that brought no entry. The Error of its record starts with "<code>: "; a
+// code of a failed call (CallError.Code) is used as it is, and ReasonCode reads either back.
+const (
+	CodeModelNone       = "model_none" // the answer was none
+	CodeBadJSON         = "bad_json"
+	CodeBadField        = "bad_field"
+	CodeBadCommon       = "bad_common" // confidence or reason
+	CodeBadAction       = "bad_action"
+	CodeBadRatio        = "bad_ratio"
+	CodeBadStopSide     = "bad_stop_side" // the stop is missing, not positive or on the wrong side
+	CodeBadStopDistance = "bad_stop_distance"
+	CodeBadSide         = "bad_side"    // a direction that is not allowed here
+	CodeExtraField      = "extra_field" // a field the action does not take
+	CodeIncomplete      = "incomplete"
+)
+
 // Mode says how the caller uses the verdicts it records.
 type Mode string
 

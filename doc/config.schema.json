@@ -387,6 +387,38 @@
           "description": "Market posture: which sides may be opened and at what fraction of the size.",
           "additionalProperties": false
         },
+        "propose": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "properties": {
+            "deadline": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "description": "Longest wait for a proposal, 5s to 60s, never past the next close of its bar.",
+              "default": "20s"
+            },
+            "enabled": {
+              "type": [
+                "boolean",
+                "null"
+              ],
+              "description": "true answers StratJob.Propose. Takes effect in a backtest with mode replay; paper trading is not available yet, a trading run refuses it. Refused with env prod or test whatever mode says."
+            },
+            "model": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "description": "llm_models entry that proposes; empty uses ai_advice.model."
+            }
+          },
+          "description": "AI-proposed entries, which a strategy asks for with StratJob.Propose. Off by default; only backtest replay and paper trading, refused with env prod or test.",
+          "additionalProperties": false
+        },
         "replay": {
           "type": [
             "object",
@@ -422,6 +454,13 @@
             "null"
           ],
           "properties": {
+            "apply": {
+              "type": [
+                "boolean",
+                "null"
+              ],
+              "description": "Applying review answers that only reduce risk, paper trading only. Not available yet: a trading run with a mode other than off refuses true; refused with env prod or test."
+            },
             "budget": {
               "type": [
                 "object",
@@ -455,7 +494,7 @@
                   "minimum": 0
                 }
               },
-              "description": "Limits of one UTC day for reviews only; ai_advice.budget and these never count against each other.",
+              "description": "Limits of one UTC day for reviews and entry proposals; ai_advice.budget and these never count against each other.",
               "additionalProperties": false
             },
             "deadline": {

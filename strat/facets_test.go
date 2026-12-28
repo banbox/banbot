@@ -28,8 +28,8 @@ func TestFacetsDoNotAllocate(t *testing.T) {
 
 // StratJob keeps its direct author surface small; everything else is reached through a facet.
 func TestStratJobMethodSurface(t *testing.T) {
-	want := []string{"Data", "Enter", "Exit", "Facts", "Feeds", "IsBacktest", "IsLive", "IsRealLive", "IsWarmUp", "NowMS",
-		"Orders", "Position", "Wallet"}
+	want := []string{"Data", "Enter", "EnterProposal", "Exit", "Facts", "Feeds", "IsBacktest", "IsLive", "IsRealLive", "IsWarmUp", "NowMS",
+		"Orders", "Position", "Propose", "Wallet"}
 	typ := reflect.TypeOf(&StratJob{})
 	got := make([]string, 0, typ.NumMethod())
 	for i := 0; i < typ.NumMethod(); i++ {

@@ -137,7 +137,7 @@ func (s *adviceSupervisor) reviewAccount() (out map[string]any, equity float64) 
 	return out, equity
 }
 
-func ratioTo(price, base float64) float64 { return round6(price/base - 1) }
+func ratioTo(price, base float64) float64 { return advice.Round6(price/base - 1) }
 
 func minGap(row map[string]any) float64 {
 	vol, _ := row["volatility_per_bar"].(map[string]any)
@@ -181,10 +181,10 @@ func (s *adviceSupervisor) entryQuestion(ctx context.Context, item reviewItem) (
 		}
 	}
 	if e.hasStop {
-		entry["stop_distance"] = round6(math.Abs(e.price-e.stop) / e.price)
+		entry["stop_distance"] = advice.Round6(math.Abs(e.price-e.stop) / e.price)
 	}
 	if e.takeProfit > 0 {
-		entry["take_profit_distance"] = round6(math.Abs(e.takeProfit-e.price) / e.price)
+		entry["take_profit_distance"] = advice.Round6(math.Abs(e.takeProfit-e.price) / e.price)
 	}
 	if e.callback > 0 {
 		entry["trailing_callback_pct"] = e.callback
@@ -207,7 +207,7 @@ func (s *adviceSupervisor) entryQuestion(ctx context.Context, item reviewItem) (
 		notional = e.amount * e.price
 	}
 	if equity > 0 && notional > 0 {
-		entry["size_to_equity"] = round6(notional * e.ratio / equity)
+		entry["size_to_equity"] = advice.Round6(notional * e.ratio / equity)
 	}
 	point := advice.Point{Kind: advice.KindEntry, Policy: e.policy, Account: s.account, Instrument: e.instrument, TimeFrame: e.timeframe,
 		BarEndMS: e.barMS, Tag: e.tag, Side: b.Side, Seq: e.seq}
@@ -238,13 +238,13 @@ func (s *adviceSupervisor) positionQuestion(ctx context.Context, item reviewItem
 		b.HasStop, b.NoStop, b.StopPrice = true, false, p.StopPrice
 	}
 	position := map[string]any{"side": b.Side, "bars_held": max(0, s.clock()-p.EntryMS) / adviceTFMS(p.TimeFrame),
-		"profit_ratio": round6(dir * (p.ExitQuote/p.EntryPrice - 1)), "held_share": round6(float64(p.HeldSteps) / float64(p.EnteredSteps)),
+		"profit_ratio": advice.Round6(dir * (p.ExitQuote/p.EntryPrice - 1)), "held_share": advice.Round6(float64(p.HeldSteps) / float64(p.EnteredSteps)),
 		"trailing": p.Trailing, "trigger": item.trigger, "positions_on_instrument": item.sameSide}
 	if p.StopPrice > 0 {
-		position["stop_distance"] = round6(math.Abs(p.ExitQuote-p.StopPrice) / p.ExitQuote)
+		position["stop_distance"] = advice.Round6(math.Abs(p.ExitQuote-p.StopPrice) / p.ExitQuote)
 	}
 	if p.TakeProfit > 0 {
-		position["take_profit_distance"] = round6(math.Abs(p.TakeProfit-p.ExitQuote) / p.ExitQuote)
+		position["take_profit_distance"] = advice.Round6(math.Abs(p.TakeProfit-p.ExitQuote) / p.ExitQuote)
 	}
 	// the best and worst price of the bars since entry that are among those read
 	best, worst := p.ExitQuote, p.ExitQuote
@@ -265,7 +265,7 @@ func (s *adviceSupervisor) positionQuestion(ctx context.Context, item reviewItem
 			}
 		}
 	}
-	position["best_ratio"], position["worst_ratio"] = round6(dir*(best/p.EntryPrice-1)), round6(dir*(worst/p.EntryPrice-1))
+	position["best_ratio"], position["worst_ratio"] = advice.Round6(dir*(best/p.EntryPrice-1)), advice.Round6(dir*(worst/p.EntryPrice-1))
 	account, _ := s.reviewAccount()
 	point := advice.Point{Kind: advice.KindExit, Policy: item.policy, Account: s.account, Instrument: item.ins, TimeFrame: p.TimeFrame,
 		BarEndMS: item.barMS, Tag: p.EnterTag, Side: b.Side, Seq: item.seq}

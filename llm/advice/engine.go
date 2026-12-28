@@ -251,10 +251,12 @@ func (e *Engine) ask(ctx context.Context, pt Point, p Prompt, s Snapshot, b Boun
 			status, cause = StatusAbandoned, ctx.Err()
 		}
 		rec.Status, rec.Error = status, e.redact(cause.Error())
+		rec.setReason("", cause)
 		rec.AnsweredMS = e.nowMS()
 		return e.finish(ctx, rec, deadlineMS)
 	}
 	reply, status, err := e.call(ctx, p.System, user, schema, wait)
+	var code string
 	usageErr := e.account(&rec, reply)
 	rec.AnsweredMS = e.nowMS()
 	switch {
@@ -267,6 +269,9 @@ func (e *Engine) ask(ctx context.Context, pt Point, p Prompt, s Snapshot, b Boun
 		status, err = StatusError, usageErr
 	default:
 		status, v, rec.Reason, err = judge(rec.Kind, reply, b)
+		if status == StatusInvalid && reply.StopReason != "stop" {
+			code = CodeIncomplete
+		}
 	}
 	rec.Status, rec.Verdict = status, v
 	if err != nil {
@@ -277,6 +282,9 @@ func (e *Engine) ask(ctx context.Context, pt Point, p Prompt, s Snapshot, b Boun
 		if failed.Free {
 			rec.Charge, rec.CostUSD = Usage{}, new(float64)
 		}
+	}
+	if err != nil {
+		rec.setReason(code, err)
 	}
 	return e.finish(ctx, rec, deadlineMS)
 }
@@ -302,6 +310,7 @@ func detach(ctx context.Context, limit time.Duration) (context.Context, context.
 func expireLate(r *Record) {
 	if r.Status == StatusOK {
 		r.Status, r.Verdict, r.Error = StatusExpired, Verdict{}, "stored after the deadline"
+		r.setReason("", nil)
 	}
 }
 
@@ -397,7 +406,7 @@ func (e *Engine) prepare(rec *Record, p Prompt, s Snapshot, b Bounds) (string, j
 	msg := userMessage{Bounds: b, Data: frozen.JSON}
 	d := &msg.Decision
 	d.Kind, d.Instrument, d.TimeFrame, d.Side, d.Tag = rec.Kind, rec.Instrument, rec.TimeFrame, rec.Side, rec.Tag
-	if rec.Kind == KindEntry || rec.Kind == KindExit { // a tag is free text of a strategy; it stays in the record
+	if rec.Kind.Class() == BudgetReview { // a tag is free text of a strategy; it stays in the record
 		d.Tag = ""
 	}
 	data, err := canonical(msg)
@@ -408,12 +417,37 @@ func (e *Engine) prepare(rec *Record, p Prompt, s Snapshot, b Bounds) (string, j
 	return rec.InputJSON, schema, nil
 }
 
+// Decline records a decision that code made without asking the model, for the point Ask would have been called
+// for: a full queue or an open breaker, say. Nothing is charged. The record carries the input, so that a replay
+// finds it and repeats the "no" instead of reporting a miss. code is the reason, see ReasonCode. Declining
+// cannot yield a verdict: a status other than a failure is recorded as StatusError.
+func (e *Engine) Decline(ctx context.Context, pt Point, p Prompt, s Snapshot, b Bounds, deadline time.Time,
+	status Status, code string) Record {
+	rec := e.newRecord(pt, e.o.Mode)
+	rec.PromptID, rec.PromptVersion, rec.ModelEntry = p.ID, p.Version, e.o.ModelEntry
+	rec.System, rec.SystemHash = p.System, hashHex([]byte(p.System))
+	rec.ExpiresAtMS = deadline.UnixMilli()
+	switch status {
+	case StatusOK, StatusPending, "":
+		status = StatusError
+	}
+	if _, _, err := e.prepare(&rec, p, s, b); err != nil {
+		return e.refuse(ctx, rec, StatusError, err)
+	}
+	return e.refuseCode(ctx, rec, status, code, errors.New("not asked"))
+}
+
 // refuse stores a decision that was never sent to the model.
 func (e *Engine) refuse(ctx context.Context, rec Record, status Status, cause error) Record {
+	return e.refuseCode(ctx, rec, status, "", cause)
+}
+
+func (e *Engine) refuseCode(ctx context.Context, rec Record, status Status, code string, cause error) Record {
 	wctx, cancel := detach(ctx, storeGrace)
 	defer cancel()
 	err := e.o.Store.Begin(wctx, rec)
 	rec.Status, rec.Error = status, e.redact(cause.Error())
+	rec.setReason(code, cause)
 	rec.AnsweredMS = e.nowMS()
 	stamp := func(r *Record) {
 		r.VisibleAtMS = e.nowMS()
