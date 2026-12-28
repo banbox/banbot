@@ -207,6 +207,8 @@ Package-level identifiers that moved or disappeared while the SDK was split. `to
 | `map[string]*strat.JobEnv` (the `jobs` of `OnBatchInfos`) | `map[int32]*strat.JobEnv` when the body only ranges over the values or takes the length (a review note is reported); manual when it reads a key: the map is keyed by sid, look symbols up through `JobEnv` |
 | `env.Data[k]` on a bar environment (`*ta.BarEnv`; `v, ok := env.Data[k]`, `env.Data[k] = v`, `delete(env.Data, k)`, a single-value read) | `env.Data.Load(k)` / `env.Data.Store(k, v)` / `env.Data.Delete(k)` (`Data` is a `sync.Map` now; a single-value read becomes `func() any { v, _ := env.Data.Load(k); return v }()`) |
 
+Optional addition: AI-proposed entries (`StratJob.Propose`, `Handlers.OnProposal`, `StratJob.EnterProposal`), off by default; strategies that do not use them need no change. See [AI advice](./ai_advice.md#propose).
+
 ## From v0.9.6 end to end
 
 Apply Steps 1 to 3 in order. The common v0.9.6 forms and their final shape:

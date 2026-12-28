@@ -23,6 +23,15 @@ func fieldCode(n need, missing string) string {
 	return missing
 }
 
+// ErrorReason is the reason code of a rule that Validate or Record.Apply reported as broken, else fallback.
+func ErrorReason(err error, fallback string) string {
+	var rule codedError
+	if errors.As(err, &rule) {
+		return rule.code
+	}
+	return fallback
+}
+
 // setReason starts the Error of a proposal without a usable answer with "<code>: ". The code is the one of the
 // failed call, else the one of the rule that cause broke, else code, else the status. Other kinds keep their
 // error text.

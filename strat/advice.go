@@ -71,6 +71,7 @@ type AdviceEntry struct {
 	Price     float64
 	StopPrice float64 // 0 without HasStop
 	HasStop   bool
+	Proposal  string // ticket of the AI proposal the entry was made from, "" for every other entry
 }
 
 // AdviceHost is an optional extension of Host. A host without it has no gate.
@@ -101,7 +102,7 @@ func (s *StratJob) passAdvice(req *EnterReq, price float64) bool {
 	if !ok || s.IsWarmUp() {
 		return true
 	}
-	gate := h.GateEntry(s, req, AdviceEntry{Price: price, StopPrice: req.StopLoss, HasStop: req.StopLoss > 0})
+	gate := h.GateEntry(s, req, AdviceEntry{Price: price, StopPrice: req.StopLoss, HasStop: req.StopLoss > 0, Proposal: req.proposal})
 	reason, qty := gate.Reason, 0.0
 	switch {
 	case gate.Ratio == 1 && (gate.Act == AdvicePass || gate.Act == AdviceScale):

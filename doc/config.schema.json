@@ -406,7 +406,7 @@
                 "boolean",
                 "null"
               ],
-              "description": "true answers StratJob.Propose. Takes effect in a backtest with mode replay; paper trading is not available yet. Refused with env prod or test whatever mode says."
+              "description": "true answers StratJob.Propose. Takes effect in a backtest with mode replay; paper trading is not available yet, a trading run refuses it. Refused with env prod or test whatever mode says."
             },
             "model": {
               "type": [

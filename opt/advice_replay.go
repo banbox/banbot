@@ -35,6 +35,8 @@ type AdviceReport struct {
 	RecordedMS [2]int64      `json:"recorded_ms"` // first and last time the postures of the recording cover
 	CoveredMS  [][2]int64    `json:"covered_ms"`  // the times in between with a posture of any policy and instrument
 	Entries    AdviceEntries `json:"entries"`
+	// Proposals is set when the run answers AI-proposed entries.
+	Proposals *AdviceProposals `json:"proposals,omitempty"`
 	// ReviewsIgnored counts the reviews of single orders in the recording. A replay does not ask or apply them.
 	ReviewsIgnored int   `json:"reviews_ignored"`
 	Views          int   `json:"views"`         // reads of JobFacts.Advice by covered policies
@@ -79,6 +81,17 @@ type adviceReplay struct {
 	mu       sync.Mutex
 	coverage map[adviceSubject][]adviceSpan
 	report   AdviceReport
+	// AI-proposed entries, see advice_propose.go
+	proposals map[string]*proposalReplayed // by ticket
+	asked     int
+	recorded  int // proposal records in the recording
+	// answered finds the record of a proposal; a test replaces it with a model that records
+	answered func(advice.Point, advice.Snapshot, advice.Frozen, advice.Bounds) (advice.Record, advice.Match)
+}
+
+// noPosture reports a run without a posture source: entries pass and the recording needs no posture.
+func (a *adviceReplay) noPosture() bool {
+	return a.cfg.PostureSource() == config.PostureOff && a.cfg.ActsOnEntries()
 }
 
 type adviceSubject struct{ policy, instrument string }
@@ -131,11 +144,17 @@ func loadAdviceReplay(path string, cfg *config.Config) (*adviceReplay, error) {
 		if rec.Kind == advice.KindEntry || rec.Kind == advice.KindExit {
 			a.report.ReviewsIgnored++
 		}
-		if rec.Kind != advice.KindPosture {
+		if rec.Kind == advice.KindPropose {
+			a.recorded++
+		}
+		if rec.Kind != advice.KindPosture && !(rec.Kind == advice.KindPropose && a.cfg.Propose.Enabled) {
 			continue
 		}
 		if rec.Model != "" && !slices.Contains(a.report.Models, rec.Model) {
 			a.report.Models = append(a.report.Models, rec.Model)
+		}
+		if rec.Kind != advice.KindPosture {
+			continue
 		}
 		if rec.Status == advice.StatusOK {
 			latency = append(latency, rec.VisibleAtMS-rec.AskedMS)
@@ -146,12 +165,21 @@ func loadAdviceReplay(path string, cfg *config.Config) (*adviceReplay, error) {
 			a.confidence[rec.ID] = answer.Confidence
 		}
 	}
-	spans := postureSpans(a.records, func(advice.Record) bool { return true })
-	if len(spans) == 0 {
-		return nil, fmt.Errorf("%s holds no posture", a.report.File)
+	if a.cfg.Propose.Enabled {
+		a.proposals, a.report.Proposals = map[string]*proposalReplayed{}, &AdviceProposals{}
+		a.answered = func(pt advice.Point, _ advice.Snapshot, f advice.Frozen, _ advice.Bounds) (advice.Record, advice.Match) {
+			return a.recording.Proposal(pt, f)
+		}
 	}
 	slices.Sort(a.report.Models)
-	a.report.RecordedMS = [2]int64{spans[0].from, spans[len(spans)-1].to}
+	var spans []adviceSpan
+	if !a.noPosture() {
+		spans = postureSpans(a.records, func(advice.Record) bool { return true })
+		if len(spans) == 0 {
+			return nil, fmt.Errorf("%s holds no posture", a.report.File)
+		}
+		a.report.RecordedMS = [2]int64{spans[0].from, spans[len(spans)-1].to}
+	}
 	for _, s := range spans {
 		if !s.failed {
 			a.report.CoveredMS = append(a.report.CoveredMS, [2]int64{s.from, s.to})
@@ -284,15 +312,19 @@ func missError(sub adviceSubject, spans []adviceSpan, nowMS int64) *errs.Error {
 
 // GateEntry implements engine.AdvicePort.
 func (a *adviceReplay) GateEntry(ask engine.AdviceAsk, _ *strat.EnterReq) strat.AdviceGate {
-	if !a.cfg.AppliesTo(ask.Policy) {
-		return strat.AdviceGate{Act: strat.AdvicePass, Ratio: 1}
+	entryID := ""
+	if ask.Proposal != "" {
+		entryID = proposalEntry + ask.Proposal
+	}
+	if !a.cfg.AppliesTo(ask.Policy) || a.noPosture() {
+		return strat.AdviceGate{Act: strat.AdvicePass, Ratio: 1, EntryID: entryID}
 	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	view, id, match := a.posture(adviceSubject{ask.Policy, ask.Instrument}, advice.SideOf(ask.Short), ask.NowMS)
 	count := &a.report.Entries
 	gate := view.Gate(ask.Short)
-	gate.RecordID = id
+	gate.RecordID, gate.EntryID = id, entryID
 	switch match {
 	case adviceHit:
 		count.Hit++
@@ -300,7 +332,7 @@ func (a *adviceReplay) GateEntry(ask engine.AdviceAsk, _ *strat.EnterReq) strat.
 		count.Gap++
 	default:
 		count.Miss++
-		gate = strat.AdviceGate{Act: strat.AdviceBlock, Reason: strat.RejectAdviceMiss}
+		gate = strat.AdviceGate{Act: strat.AdviceBlock, Reason: strat.RejectAdviceMiss, EntryID: entryID}
 	}
 	switch gate.Act {
 	case strat.AdvicePass:
@@ -316,7 +348,7 @@ func (a *adviceReplay) GateEntry(ask engine.AdviceAsk, _ *strat.EnterReq) strat.
 
 // View implements engine.AdvicePort.
 func (a *adviceReplay) View(sub engine.AdviceSubject) (strat.AdviceView, bool) {
-	if !a.cfg.AppliesTo(sub.Policy) {
+	if !a.cfg.AppliesTo(sub.Policy) || a.noPosture() {
 		return strat.AdviceView{}, false
 	}
 	a.mu.Lock()
@@ -348,13 +380,31 @@ func (b *BackTest) finishAdvice() {
 	}
 	b.advice.mu.Lock()
 	rep := b.advice.report
+	if rep.Proposals != nil {
+		counts := *rep.Proposals
+		rep.Proposals = &counts
+	}
 	b.advice.mu.Unlock()
 	for _, n := range b.reportRuntimeDeps().Strategies.AdviceScaledRefusals() {
 		rep.Entries.ScaledRefused += n
 	}
 	rep.Entries.Scaled -= rep.Entries.ScaledRefused
-	postures := slices.DeleteFunc(slices.Clone(b.advice.records), func(r advice.Record) bool { return r.Kind != advice.KindPosture })
-	rep.BeforeModelCutoff = beforeCutoff(postures, cfg, max(b.StartMS, rep.RecordedMS[0]))
+	applied := slices.DeleteFunc(slices.Clone(b.advice.records), func(r advice.Record) bool {
+		return r.Kind != advice.KindPosture && !(r.Kind == advice.KindPropose && rep.Proposals != nil)
+	})
+	rep.BeforeModelCutoff = beforeCutoff(applied, cfg, max(b.StartMS, rep.RecordedMS[0]))
+	if rep.Proposals == nil && b.advice.recorded > 0 {
+		b.addDistortion(DistortionWarning{Code: DistAdviceProposalsIgnored, Severity: SevHigh,
+			Message:   fmt.Sprintf("the recording holds %d AI entry proposals, but ai_advice.propose.enabled is false: none was applied, so this is not the recorded run", b.advice.recorded),
+			MessageZh: fmt.Sprintf("录制中有 %d 条 AI 开仓提议，但 ai_advice.propose.enabled 为 false：均未应用，结果不是录制时的运行", b.advice.recorded),
+			Detail:    map[string]any{"records": b.advice.recorded}})
+	}
+	if p := rep.Proposals; p != nil && p.Miss > 0 {
+		b.addDistortion(DistortionWarning{Code: DistAdviceProposalMiss, Severity: SevHigh,
+			Message:   fmt.Sprintf("%d AI entry proposals were not in the recording and opened nothing: the strategy, its facts or the data differ from the recorded run", p.Miss),
+			MessageZh: fmt.Sprintf("%d 次 AI 开仓提议不在录制中，未开仓：策略、其 facts 或数据与录制时不同", p.Miss),
+			Detail:    map[string]any{"misses": p.Miss, "firstMissMS": rep.FirstMissMS}})
+	}
 	if rep.BeforeModelCutoff != nil && *rep.BeforeModelCutoff {
 		b.addDistortion(DistortionWarning{Code: DistAdviceBeforeCutoff, Severity: SevHigh,
 			Message:   "the replayed time lies before the knowledge cutoff of a model that answered: it may have known what happened next, so the result says nothing about its judgement",

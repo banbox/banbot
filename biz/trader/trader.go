@@ -932,6 +932,9 @@ func (t *Trader) onAccountInfoSeries(account string, env *ta.BarEnv, evt *orm.Da
 func (t *Trader) onAccountDataSeriesJob(odMgr accountpkg.IOrderMgr, job *strat.StratJob, evt *orm.DataSeries, fields *strat.DataFields, barExpired bool) *errs.Error {
 	t.bindJobRuntime(job)
 	account := job.Account
+	if barExpired {
+		engine.Of(job).Eng().ExpireProposal() // a waiting AI proposal is handed over as too late
+	}
 	engine.Of(job).Eng().BeforeBar(evt) // day roll, session open, suspension, queued rejections (OnEvent); warm-up bars only advance the tracker
 	engine.Of(job).Eng().DeliverMain(fields)
 	engine.Of(job).Eng().AfterBar(evt) // session close

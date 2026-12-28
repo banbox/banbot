@@ -4960,6 +4960,31 @@
         "PickTimeFrameFunc",
         "PlanJob",
         "PositionSide",
+        "Proposal",
+        "ProposalBadSpec",
+        "ProposalBarExpired",
+        "ProposalBars",
+        "ProposalDisabled",
+        "ProposalError",
+        "ProposalExitTag",
+        "ProposalInFlight",
+        "ProposalModelNone",
+        "ProposalNoData",
+        "ProposalNotCovered",
+        "ProposalOpt",
+        "ProposalPaused",
+        "ProposalPositionOpen",
+        "ProposalRescaled",
+        "ProposalShadow",
+        "ProposalStaleBar",
+        "ProposalStalePrice",
+        "ProposalTakeProfit",
+        "ProposalTimeout",
+        "ProposalTooLarge",
+        "ProposalUsed",
+        "ProposalWarmup",
+        "ProposalWrongPhase",
+        "ProposeSpec",
         "Quiet",
         "Rate",
         "RebalanceActionClose",
@@ -5153,6 +5178,86 @@
         {
           "kind": "const",
           "name": "OdChgOrderChanged"
+        },
+        {
+          "kind": "const",
+          "name": "ProposalBadSpec"
+        },
+        {
+          "kind": "const",
+          "name": "ProposalBarExpired"
+        },
+        {
+          "kind": "const",
+          "name": "ProposalBars"
+        },
+        {
+          "kind": "const",
+          "name": "ProposalDisabled"
+        },
+        {
+          "kind": "const",
+          "name": "ProposalError"
+        },
+        {
+          "kind": "const",
+          "name": "ProposalInFlight"
+        },
+        {
+          "kind": "const",
+          "name": "ProposalModelNone"
+        },
+        {
+          "kind": "const",
+          "name": "ProposalNoData"
+        },
+        {
+          "kind": "const",
+          "name": "ProposalNotCovered"
+        },
+        {
+          "kind": "const",
+          "name": "ProposalPaused"
+        },
+        {
+          "kind": "const",
+          "name": "ProposalPositionOpen"
+        },
+        {
+          "kind": "const",
+          "name": "ProposalRescaled"
+        },
+        {
+          "kind": "const",
+          "name": "ProposalShadow"
+        },
+        {
+          "kind": "const",
+          "name": "ProposalStaleBar"
+        },
+        {
+          "kind": "const",
+          "name": "ProposalStalePrice"
+        },
+        {
+          "kind": "const",
+          "name": "ProposalTimeout"
+        },
+        {
+          "kind": "const",
+          "name": "ProposalTooLarge"
+        },
+        {
+          "kind": "const",
+          "name": "ProposalUsed"
+        },
+        {
+          "kind": "const",
+          "name": "ProposalWarmup"
+        },
+        {
+          "kind": "const",
+          "name": "ProposalWrongPhase"
         },
         {
           "kind": "const",
@@ -5353,6 +5458,14 @@
         {
           "kind": "func",
           "name": "OrderType"
+        },
+        {
+          "kind": "func",
+          "name": "ProposalExitTag"
+        },
+        {
+          "kind": "func",
+          "name": "ProposalTakeProfit"
         },
         {
           "kind": "func",
@@ -5976,6 +6089,26 @@
         },
         {
           "kind": "method",
+          "name": "Proposal.Action"
+        },
+        {
+          "kind": "method",
+          "name": "Proposal.Note"
+        },
+        {
+          "kind": "method",
+          "name": "Proposal.Ratio"
+        },
+        {
+          "kind": "method",
+          "name": "Proposal.Reason"
+        },
+        {
+          "kind": "method",
+          "name": "Proposal.StopPrice"
+        },
+        {
+          "kind": "method",
           "name": "Refine.IsZero"
         },
         {
@@ -5997,6 +6130,10 @@
         {
           "kind": "method",
           "name": "StratJob.Enter"
+        },
+        {
+          "kind": "method",
+          "name": "StratJob.EnterProposal"
         },
         {
           "kind": "method",
@@ -6037,6 +6174,10 @@
         {
           "kind": "method",
           "name": "StratJob.Position"
+        },
+        {
+          "kind": "method",
+          "name": "StratJob.Propose"
         },
         {
           "kind": "method",
@@ -6333,6 +6474,18 @@
         {
           "kind": "type",
           "name": "PositionSide"
+        },
+        {
+          "kind": "type",
+          "name": "Proposal"
+        },
+        {
+          "kind": "type",
+          "name": "ProposalOpt"
+        },
+        {
+          "kind": "type",
+          "name": "ProposeSpec"
         },
         {
           "kind": "type",

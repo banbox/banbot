@@ -197,6 +197,39 @@ These figures are hypothetical. They describe past paper orders, leave out what 
 
 Backtests neither ask nor replay reviews; reviews in a recording are only counted as `reviews_ignored` in `advice.json`.
 
+## AI-Proposed Entries {#propose}
+
+`ai_advice.propose` lets a **strategy written for it** ask a model for an entry. It is **off by default** and meant for backtest replay and paper trading only; **paper trading cannot ask yet** (a trading process refuses to start with `propose.enabled: true`), and `env: prod` / `test` always refuse to start. It does not claim to improve returns.
+
+The model decides three things: the direction (long, short or none), the fraction of the maximum size the strategy set, and the stop price. Instrument, leverage, the maximum size and the order type come from code; the stop must be on the losing side within the distances the strategy gave. No answer, a late one, or one that breaks a rule opens **nothing**.
+
+```go
+return &strat.TradeStrat{
+	Spec: strat.Spec{WarmupNum: 100},
+	Handlers: strat.Handlers{
+		OnBar: func(s *strat.StratJob) {
+			if s.Orders().Count(strat.Both) == 0 {
+				s.Propose(strat.ProposeSpec{Tag: "ai", SizeRate: 0.5, MinStopDist: 0.005, MaxStopDist: 0.05,
+					Facts: map[string]float64{"trend": 1}})
+			}
+		},
+		OnProposal: func(s *strat.StratJob, p *strat.Proposal) {
+			if p.Action() != "none" {
+				_ = s.EnterProposal(p)
+			}
+		},
+	},
+}
+```
+
+- `Propose` works only in the main bar callback and needs 48 closed bars; with an order or an unanswered question it returns `false` and the reason.
+- The answer arrives through `OnProposal` before the callback of the **next bar**.
+- `EnterProposal` places a limit order at the current close that lasts one bar. Its size is the strategy's normal stake × `SizeRate` × the model's ratio, never more than a normal entry. It refuses with `stale_price` when the price has moved so that the stop no longer fits.
+- Exits stay the strategy's own; `ProposalTakeProfit` adds a take-profit price.
+- With a posture source configured the posture also gates proposed entries; for proposals alone set `posture.source: off`.
+
+Replay: set `mode: replay` and `propose.enabled: true`. The model sees price ratios, relative volume, the strategy's `Facts` and account ratios; a replay looks the recording up by the same input, so changed `Facts` or data are not found (`on_miss: error` fails the backtest, `block` skips). `proposals` in `advice.json` counts hits, other account states, misses, answers without entry and orders.
+
 ## Replay in a Backtest
 
 A backtest never calls a model. What a model would have answered at a past time cannot be reproduced, and it may already "know" what the market did next, so a backtest can only replay decisions that were **recorded at the time**:
@@ -233,6 +266,7 @@ The result directory has one more file, `advice.json`:
 | `file`, `file_hash`, `records`, `models` | name and hash of the recording, number of records, models that answered |
 | `recorded_ms`, `covered_ms` | start and end of the recorded time; the periods in it with a posture of any strategy or instrument |
 | `entries` | `hit` (a posture was valid), `gap` (hole in the recording), `miss` (outside it); `passed`, `scaled`, `scaled_refused` (shrunk, then refused below the minimum order), `blocked` (gaps and misses included) and `by_reason` |
+| `proposals` | Only with [proposals](#propose): `hit`, `drifted`, `miss`, `none`, `entered` |
 | `reviews_ignored` | [reviews](#review) in the recording, which a replay does not apply |
 | `views`, `view_gaps`, `view_misses`, `first_miss_ms` | reads of the posture by a strategy: all, in a hole of the recording, outside it; first missing moment, 0 when there is none |
 | `before_model_cutoff` | `true` when replayed time lies before the model's knowledge cutoff: it may have known the outcome, so the result is not reliable and the report warns with `ADVICE_BEFORE_MODEL_CUTOFF`. Present only when the `llm_models` entry has a `knowledge_cutoff` |

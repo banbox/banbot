@@ -197,6 +197,39 @@ ai_advice:
 
 回测既不提问也不回放复核；录制中的复核只在 `advice.json` 里计为 `reviews_ignored`。
 
+## AI 提议开仓 {#propose}
+
+`ai_advice.propose` 让**明确为此编写的策略**向模型要一笔开仓。它**默认关闭**，只用于回测回放和模拟盘；**模拟盘的提问尚不可用**（交易进程中 `propose.enabled: true` 拒绝启动），`env: prod` / `test` 一律拒绝启动。它不代表能提高收益。
+
+模型只决定三件事：方向（做多、做空或不开）、策略给定最大规模的几成、止损价。品种、杠杆、数量上限、订单类型都由代码决定；止损必须在亏损一侧且距离在策略给定的区间内。没有回答、超时、回答违反任一规则，结果都是**不开仓**。
+
+```go
+return &strat.TradeStrat{
+	Spec: strat.Spec{WarmupNum: 100},
+	Handlers: strat.Handlers{
+		OnBar: func(s *strat.StratJob) {
+			if s.Orders().Count(strat.Both) == 0 {
+				s.Propose(strat.ProposeSpec{Tag: "ai", SizeRate: 0.5, MinStopDist: 0.005, MaxStopDist: 0.05,
+					Facts: map[string]float64{"trend": 1}})
+			}
+		},
+		OnProposal: func(s *strat.StratJob, p *strat.Proposal) {
+			if p.Action() != "none" {
+				_ = s.EnterProposal(p)
+			}
+		},
+	},
+}
+```
+
+- `Propose` 只能在主 K 线回调中调用，且需要 48 根已收盘的 bar；已有订单或已有未答复的问题时返回 `false` 与原因。
+- 回答在**下一根 bar** 开始前经 `OnProposal` 交付。
+- `EnterProposal` 下一张当前收盘价的限价单，只挂一根 bar。规模为策略通常的开仓金额 × `SizeRate` × 模型比例，不会超过一笔普通开仓。价格已走到止损不再合规时拒绝（`stale_price`）。
+- 只需要平仓规则时照常用策略自己的止盈和平仓；`ProposalTakeProfit` 可附加止盈价。
+- 配置了姿态来源时，姿态同样约束提议开仓；只用提议时可设 `posture.source: off`。
+
+回放：配置 `mode: replay`、`propose.enabled: true`。模型看到的是价格比例、成交量相对值、策略的 `Facts` 与账户比例；回放按同样的输入查录制，所以改动策略的 `Facts` 或数据会查不到（`on_miss: error` 使回测失败，`block` 跳过）。`advice.json` 的 `proposals` 给出命中、账户不同、缺失、不开仓与成单数。
+
 ## 在回测中回放
 
 回测不会调用模型。模型在历史时刻的回答无法重现，也可能已经“知道”后来的行情，因此回测只能重放**当时录下的**决策：
@@ -233,6 +266,7 @@ ai_advice:
 | `file`、`file_hash`、`records`、`models` | 录制文件名、哈希、记录数与作答模型 |
 | `recorded_ms`、`covered_ms` | 录制的起止时间；其中任一策略或品种有姿态的时段 |
 | `entries` | `hit`（有有效姿态）、`gap`（录制中的空档）、`miss`（范围外）；`passed`、`scaled`、`scaled_refused`（缩小后不足最小下单量而被拒）、`blocked`（含空档与范围外）与 `by_reason` |
+| `proposals` | 仅启用[提议](#propose)时：`hit`、`drifted`、`miss`、`none`、`entered` |
 | `reviews_ignored` | 录制中的[复核](#review)记录数，回放不执行它们 |
 | `views`、`view_gaps`、`view_misses`、`first_miss_ms` | 策略读取姿态的次数：全部、落在空档中、在范围外；第一个缺失的时刻，0 为没有 |
 | `before_model_cutoff` | `true` 表示回放区间早于模型的知识截止日期，模型可能已知道结果，结论不可信，报告以 `ADVICE_BEFORE_MODEL_CUTOFF` 警告；仅当 `llm_models` 对应条目设置了 `knowledge_cutoff` 时出现 |

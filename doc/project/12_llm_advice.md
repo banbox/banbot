@@ -11,7 +11,8 @@
 | `snapshot.go` | `Snapshot.Freeze`、`Frozen` |
 | `prompt.go`、`prompts/`、`schema/` | 内嵌系统提示模板与答案 JSON Schema：`PromptFor`、`Schema` |
 | `engine.go` | `Backend`、`Reply`、`Options`、`Engine`（`Ask`、`Decline`、`Push`） |
-| `reason.go` | 提议的原因码：`ReasonCode` |
+| `reason.go` | 提议的原因码：`ReasonCode`、`ErrorReason` |
+| `describe.go`、`proposal.go` | 价格序列的比例描述（姿态、复核与提议快照共用）；`ProposalInput`/`ProposalSnapshot`、`MaxProposalInput`（8 KiB，超出不提问、不裁剪） |
 | `store.go`、`column.go` | `Store` 与 SQLite 实现 `OpenStore` |
 | `outcome.go` | `Outcome`：姿态对每笔开仓做了什么 |
 | `timeline.go`、`replay.go` | `Timeline`、`Replay`（`LoadReplay`、`Lookup`、`PostureAt`、`Coverage`） |
@@ -66,6 +67,12 @@
 `entry_proposal` 记录凡未带来开仓的都能用 `ReasonCode(record)` 查到原因：回答 `none` 为 `model_none`；否则取 `Record.Error` 开头的 `<码>: `（仅提议加前缀，其他种类的错误文本不变）。回答违反规则时为 `bad_json`、`bad_field`、`bad_common`（`confidence`/`reason`）、`bad_action`、`bad_ratio`、`bad_stop_side`、`bad_stop_distance`、`bad_side`、`extra_field`、`incomplete`；调用失败带 `CallError.Code`；其余为状态名（`timeout`、`expired`、`refused`、`error`、`over_budget`、`abandoned`）。
 
 代码决定不提问时（队列满、熔断等）用 `Engine.Decline(ctx, point, prompt, snapshot, bounds, deadline, status, code)` 记录：输入与哈希齐全、不计费、没有裁决，回放因此命中这条记录并重复“不开仓”，而不是报缺失。`status` 只能是失败状态，否则记 `error`。
+
+### 提议的输入与回放
+
+提议的请求由 `biz/aientry.Request` 从 `engine.ProposalQuestion` 生成（回放使用，模拟盘提问方须用同一个函数）：价格只发比例描述，成交量只发与均值的比和偏离，策略 `facts` 保留 8 位有效数字，账户只发回撤与可用比例（`share_account_data` 才发金额），另有可开方向。
+
+`Replay.Proposal(point, frozen)` 按决策点与输入查找，不看时刻：行情哈希相同的生效记录中账户相同者为 `Exact`，否则 `Drifted`；只有失效记录为 `NotInForce`；否则 `Miss`。
 
 ## 姿态时间轴与回放
 

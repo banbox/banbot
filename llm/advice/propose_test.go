@@ -192,3 +192,38 @@ func FuzzProposalBounds(f *testing.F) {
 		}
 	})
 }
+
+// A replayed proposal is found by its bar and input, whenever it was answered.
+func TestReplayProposal(t *testing.T) {
+	c := newClock()
+	s := openTestStore(t, "")
+	e := testEngine(t, testOptions(s, c, replying(goodProposal)))
+	p, _ := PromptFor(KindPropose)
+	// no time to ask: its answer never was in force
+	late, _ := e.Ask(context.Background(), proposePoint, p, proposeSnap, proposeBounds, c.Now())
+	freeze := func(s Snapshot) Frozen {
+		f, err := s.Freeze()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return f
+	}
+	drifted, other := proposeSnap, proposeSnap
+	drifted.Account = map[string]any{"equity_drawdown": 0.2}
+	other.Market = map[string]any{"returns": []float64{0.5}}
+	check := func(snap Snapshot, want Match, id string) {
+		t.Helper()
+		rp, err := LoadReplay(strings.NewReader(export(t, s)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if rec, match := rp.Proposal(proposePoint, freeze(snap)); match != want || rec.ID != id {
+			t.Fatalf("%v %q, want %v %q", match, rec.ID, want, id)
+		}
+	}
+	check(proposeSnap, NotInForce, late.ID)
+	answered, _ := propose(e, c)
+	check(proposeSnap, Exact, answered.ID)
+	check(drifted, Drifted, answered.ID)
+	check(other, Miss, "")
+}

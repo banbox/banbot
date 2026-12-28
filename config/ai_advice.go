@@ -98,7 +98,7 @@ type AIAdviceReview struct {
 // AIAdvicePropose configures AI-proposed entries. The maximum size and the stop range come from the strategy, not
 // from here.
 type AIAdvicePropose struct {
-	Enabled  bool   `yaml:"enabled,omitempty" mapstructure:"enabled" doc:"true answers StratJob.Propose. Takes effect in a backtest with mode replay; paper trading is not available yet. Refused with env prod or test whatever mode says." doc_zh:"true 时响应 StratJob.Propose。回测需 mode: replay；模拟盘尚不可用。无论 mode 如何，env 为 prod 或 test 时拒绝启动"`
+	Enabled  bool   `yaml:"enabled,omitempty" mapstructure:"enabled" doc:"true answers StratJob.Propose. Takes effect in a backtest with mode replay; paper trading is not available yet, a trading run refuses it. Refused with env prod or test whatever mode says." doc_zh:"true 时响应 StratJob.Propose。回测需 mode: replay；模拟盘尚不可用，交易运行拒绝启动。无论 mode 如何，env 为 prod 或 test 时拒绝启动"`
 	Model    string `yaml:"model,omitempty" mapstructure:"model" doc:"llm_models entry that proposes; empty uses ai_advice.model." doc_zh:"提议使用的 llm_models 条目；留空沿用 ai_advice.model"`
 	Deadline string `yaml:"deadline,omitempty" mapstructure:"deadline" schema:"default=20s" doc:"Longest wait for a proposal, 5s to 60s, never past the next close of its bar." doc_zh:"等待提议的最长时间，5s 到 60s，且不超过该 K 线的下一次收盘"`
 }
@@ -380,9 +380,6 @@ func (c *Config) ValidateAdviceReplay() error {
 	}
 	if err := c.refuseAdviceRelay(); err != nil {
 		return err
-	}
-	if c.AdviceMode() != AdviceOff && c.AIAdvice.Propose.Enabled {
-		return adviceIssue(CodeInvalidValue, "propose.enabled", "AI-proposed entries are not implemented yet, set it to false")
 	}
 	return c.ValidateAdvicePolicies()
 }

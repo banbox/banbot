@@ -158,6 +158,7 @@ func (q *EnterReq) Clone() *EnterReq {
 		adviceEntry:     q.adviceEntry,
 		capAmount:       q.capAmount,
 		capCost:         q.capCost,
+		proposal:        q.proposal,
 	}
 	if q.TakeProfits != nil {
 		res.TakeProfits = make([]TakeProfitTarget, len(q.TakeProfits))

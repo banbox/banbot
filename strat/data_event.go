@@ -129,6 +129,12 @@ func (e JobEngine) DeliverMain(fields *DataFields) {
 			h.CountFunnel(FunnelWarmBar)
 		}
 	}
+	// Propose is accepted only while this callback runs
+	p := s.prop
+	if p != nil && !p.warm {
+		p.phase = proposalInBar
+		defer func() { p.phase = proposalClosed }()
+	}
 	if s.Strat.OnBar != nil {
 		s.Strat.OnBar(s)
 	} else if s.Strat.OnData != nil {

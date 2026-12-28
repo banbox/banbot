@@ -1049,6 +1049,10 @@ func (o *SimBroker) enterOrder(exs *orm.Instrument, tf string, req *strat.EnterR
 	if err != nil {
 		return od, err
 	}
+	// a trading process is told by its order manager, after the command is journaled
+	if id := req.AdviceEntryID(); id != "" && o.IsBacktest() && o.WalletDeps.Strategies != nil {
+		o.WalletDeps.Strategies.NoteAdviceOrder(id, od.ID, "")
+	}
 	o.WalletDeps.Trading.DashboardStreamFor(o.Account).Order(od, strat.OdChgEnter, "", false)
 	if o.AfterEnter != nil {
 		err = o.AfterEnter(od)

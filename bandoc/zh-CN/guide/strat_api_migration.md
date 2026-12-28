@@ -207,6 +207,8 @@ SDK 拆分过程中搬走或消失的包级标识符。`tool migrate-strategy` �
 | `map[string]*strat.JobEnv`（`OnBatchInfos` 的 `jobs`） | 函数体只遍历值或取长度时改为 `map[int32]*strat.JobEnv`（给出复核提示）；读取了键时为 manual: 键是 sid，通过 `JobEnv` 取得品种 |
 | 行情环境（`*ta.BarEnv`）上的 `env.Data[k]`（`v, ok := env.Data[k]`、`env.Data[k] = v`、`delete(env.Data, k)`、单值读取） | `env.Data.Load(k)` / `env.Data.Store(k, v)` / `env.Data.Delete(k)`（`Data` 现为 `sync.Map`；单值读取变为 `func() any { v, _ := env.Data.Load(k); return v }()`） |
 
+可选新增：AI 提议开仓（`StratJob.Propose`、`Handlers.OnProposal`、`StratJob.EnterProposal`），默认关闭，不写这些代码的策略无需改动，见 [AI 建议](./ai_advice.md#propose)。
+
 ## 从 v0.9.6 到现在（端到端）
 
 按第 1 到第 3 步依次应用。常见 v0.9.6 写法及最终形式：
