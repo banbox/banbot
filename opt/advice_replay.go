@@ -84,6 +84,7 @@ type adviceReplay struct {
 	report   AdviceReport
 	// AI-proposed entries, see advice_propose.go
 	proposals map[string]*proposalReplayed // by ticket
+	used      map[string]bool              // keys of the recorded proposals a question found
 	asked     int
 	window    aientry.Window // the newest tickets of the jobs
 	recorded  int            // proposal records in the recording
@@ -168,7 +169,7 @@ func loadAdviceReplay(path string, cfg *config.Config) (*adviceReplay, error) {
 		}
 	}
 	if a.cfg.Propose.Enabled {
-		a.proposals, a.report.Proposals = map[string]*proposalReplayed{}, &AdviceProposals{}
+		a.proposals, a.used, a.report.Proposals = map[string]*proposalReplayed{}, map[string]bool{}, &AdviceProposals{}
 		a.answered = func(_ engine.ProposalQuestion, pt advice.Point, _ advice.Snapshot, f advice.Frozen, _ advice.Bounds) (advice.Record, advice.Match) {
 			return a.recording.Proposal(pt, f)
 		}
@@ -384,6 +385,7 @@ func (b *BackTest) finishAdvice() {
 	rep := b.advice.report
 	if rep.Proposals != nil {
 		counts := *rep.Proposals
+		counts.Unused = b.advice.unusedProposals(b.StartMS, b.EndMS)
 		rep.Proposals = &counts
 	}
 	b.advice.mu.Unlock()
@@ -411,6 +413,12 @@ func (b *BackTest) finishAdvice() {
 			Message:   fmt.Sprintf("%d AI entry proposals were not in the recording and opened nothing: the strategy, its facts or the data differ from the recorded run", p.Miss),
 			MessageZh: fmt.Sprintf("%d 次 AI 开仓提议不在录制中，未开仓：策略、其 facts 或数据与录制时不同", p.Miss),
 			Detail:    map[string]any{"misses": p.Miss, "firstMissMS": rep.FirstMissMS}})
+	}
+	if p := rep.Proposals; p != nil && p.Unused > 0 {
+		b.addDistortion(DistortionWarning{Code: DistAdviceProposalUnused, Severity: SevMedium,
+			Message:   fmt.Sprintf("%d recorded AI entry proposals were never asked for by this run: the backtest reached other bars with other positions than the recorded run, so its entries are not those of that run", p.Unused),
+			MessageZh: fmt.Sprintf("录制中的 %d 条 AI 开仓提议在本次回测中从未被提问：回测在各根 K 线上的持仓状态与录制时不同，开仓结果与录制时的运行并不一致", p.Unused),
+			Detail:    map[string]any{"unused": p.Unused}})
 	}
 	if rep.BeforeModelCutoff != nil && *rep.BeforeModelCutoff {
 		b.addDistortion(DistortionWarning{Code: DistAdviceBeforeCutoff, Severity: SevHigh,

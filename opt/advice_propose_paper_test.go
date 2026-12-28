@@ -113,7 +113,7 @@ func TestProposalPaperRecordingReplays(t *testing.T) {
 	}
 	replayed := runOffline(t, proposeStrat, proposing(path))
 	requireSameRun(t, replayed, paper)
-	if p := replayed.adviceReport(t).Proposals; p.Miss != 0 || p.Drifted != 0 || p.Entered != len(paper.orders) || p.None != none {
+	if p := replayed.adviceReport(t).Proposals; p.Miss != 0 || p.Drifted != 0 || p.Unused != 0 || replayed.warning(DistAdviceProposalUnused) != nil || p.Entered != len(paper.orders) || p.None != none {
 		t.Fatalf("%+v, paper had %d orders and %d without an entry", p, len(paper.orders), none)
 	}
 }

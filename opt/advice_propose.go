@@ -26,6 +26,19 @@ type AdviceProposals struct {
 	Miss    int `json:"miss"`    // not recorded, or other market data or facts
 	None    int `json:"none"`    // recorded answers that allow no entry
 	Entered int `json:"entered"` // became entry orders; one that never filled is not in the order history
+	Unused  int `json:"unused"`  // recorded within the replayed time, but the run never asked on that bar
+}
+
+// unusedProposals counts the recorded questions about bars of (fromMS, toMS] that no question of the run found.
+// a.mu is held.
+func (a *adviceReplay) unusedProposals(fromMS, toMS int64) int {
+	unused := map[string]bool{}
+	for _, r := range a.records {
+		if r.Kind == advice.KindPropose && r.BarEndMS > fromMS && r.BarEndMS <= toMS && !a.used[r.Key] {
+			unused[r.Key] = true
+		}
+	}
+	return len(unused)
 }
 
 // proposalEntry starts the entry ID of an order made from a proposal.
@@ -76,6 +89,7 @@ func (a *adviceReplay) AskProposal(q engine.ProposalQuestion) (string, string) {
 		}
 	}
 	if match != advice.Miss {
+		a.used[rec.Key] = true
 		got.answer = aientry.Answer(rec, bounds)
 		if match == advice.NotInForce {
 			// recorded, but its answer never was in force: no entry, whatever the record says

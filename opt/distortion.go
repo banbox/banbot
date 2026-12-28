@@ -38,6 +38,7 @@ const (
 	// proposals of the recording that the run did not apply, and questions the recording does not answer
 	DistAdviceProposalsIgnored   = "ADVICE_PROPOSALS_IGNORED"
 	DistAdviceProposalMiss       = "ADVICE_PROPOSAL_MISS"
+	DistAdviceProposalUnused     = "ADVICE_PROPOSAL_UNUSED"
 	DistAdviceReviewApplyIgnored = "ADVICE_REVIEW_APPLY_IGNORED"
 	DistNoData                   = "NO_DATA" // no candle was processed: there is no result
 )

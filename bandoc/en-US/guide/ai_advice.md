@@ -274,7 +274,11 @@ The decisions page filtered by kind `entry_proposal` shows the frozen input, the
 
 ### Replay {#propose_replay}
 
-Download `/advice/export` and [replay it in a backtest](#replay) with `mode: replay` and `propose.enabled: true` (same strategy, timeframe, data and `Facts` as recorded). The replay looks the recording up by the same input; a proposal the paper run dropped for being late is recorded as expired, so the replay enters nothing for it either. Changed `Facts` or data are not found (`on_miss: error` fails the backtest, `block` skips). `proposals` in `advice.json` counts hits, other account states, misses, answers without entry and entry orders placed (`entered` includes orders that never filled, which the order history does not keep). Fills and account state can differ between paper and backtest, so the orders need not match one by one.
+Download `/advice/export` and [replay it in a backtest](#replay) with `mode: replay` and `propose.enabled: true` (same strategy, timeframe, data and `Facts` as recorded). The replay looks the recording up by the same input; a proposal the paper run dropped for being late is recorded as expired, so the replay enters nothing for it either.
+
+A recording of a paper run replays the decisions only for the bars the backtest also asks on. A strategy asks according to what it holds, and paper and backtest fill differently: one early difference, say an order that filled a bar sooner, changes which later bars ask, so the entries of the two runs can differ from there on. For paper recordings set `on_miss: block`; with the default `error` the backtest fails as soon as it asks on a bar the paper run did not.
+
+`proposals` in `advice.json` counts hits, other account states, misses, answers without entry, entry orders placed (`entered` includes orders that never filled, which the order history does not keep) and `unused`: recorded proposals within the replayed time that the backtest never asked for. Any of those raises the warning `ADVICE_PROPOSAL_UNUSED`: the result is not the recorded run.
 
 ## Replay in a Backtest {#replay}
 

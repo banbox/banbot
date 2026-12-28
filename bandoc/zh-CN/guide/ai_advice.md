@@ -274,7 +274,11 @@ ai_advice:
 
 ### 回放 {#propose_replay}
 
-下载 `/advice/export`，按[回测回放](#replay)配置 `mode: replay`、`propose.enabled: true`（策略、周期、数据与 `Facts` 须与录制时一致）。回放按同样的输入查录制；模拟盘中因太晚或超时而没开仓的提议在录制里标记为过期，回放同样不开仓。改动策略的 `Facts` 或数据会查不到（`on_miss: error` 使回测失败，`block` 跳过）。`advice.json` 的 `proposals` 给出命中、账户不同、缺失、不开仓与下单数（`entered` 含从未成交的开仓单，订单历史不保留它们）。模拟盘与回测的撮合、账户状态可能不同，因此订单未必逐笔一致。
+下载 `/advice/export`，按[回测回放](#replay)配置 `mode: replay`、`propose.enabled: true`（策略、周期、数据与 `Facts` 须与录制时一致）。回放按同样的输入查录制；模拟盘中因太晚或超时而没开仓的提议在录制里标记为过期，回放同样不开仓。
+
+模拟盘的录制只能重放回测也在提问的那些 bar 上的决策。策略是否提问取决于当时的持仓，而模拟盘与回测的成交并不相同：早期的一处差异（例如某笔订单早一根 bar 成交）会改变之后在哪些 bar 上提问，两次运行的开仓从此可能不同。回放模拟盘录制时建议设 `on_miss: block`；默认的 `error` 会在回测第一次在模拟盘没提问的 bar 上提问时失败。
+
+`advice.json` 的 `proposals` 给出命中、账户不同、缺失、不开仓、下单数（`entered` 含从未成交的开仓单，订单历史不保留它们）以及 `unused`：回放时间范围内录下、但回测从未提问的提议数。`unused` 不为 0 时给出警告 `ADVICE_PROPOSAL_UNUSED`：结果并不是录制时的那次运行。
 
 ## 在回测中回放 {#replay}
 

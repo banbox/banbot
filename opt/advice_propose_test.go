@@ -98,9 +98,25 @@ func proposing(path string, change ...func(*config.Config)) func(*config.Config)
 	}}, change...)...)
 }
 
+// proposalAsker asks the real engine, which records the question.
+type proposalAsker func(advice.Point, advice.Snapshot, advice.Bounds) advice.Record
+
 // recordProposals runs the backtest once with a model behind the replay: every question is asked of the real engine,
 // recorded and answered from the record. It returns the run and the exported recording.
 func recordProposals(t *testing.T, change func(*config.Config), prepare ...func(*BackTest)) (*offlineRun, string) {
+	t.Helper()
+	return record(t, change, nil, prepare...)
+}
+
+// recordProposalsWith records as recordProposals does, with around deciding what is asked for each question.
+func recordProposalsWith(t *testing.T, around func(proposalAsker, advice.Point, advice.Snapshot, advice.Bounds) advice.Record) string {
+	t.Helper()
+	_, path := record(t, proposing(emptyRecording(t)), around)
+	return path
+}
+
+func record(t *testing.T, change func(*config.Config), around func(proposalAsker, advice.Point, advice.Snapshot, advice.Bounds) advice.Record,
+	prepare ...func(*BackTest)) (*offlineRun, string) {
 	t.Helper()
 	ctx, dir := context.Background(), t.TempDir()
 	store, err := advice.OpenStore(ctx, filepath.Join(dir, "advice.sqlite"))
@@ -128,9 +144,15 @@ func recordProposals(t *testing.T, change func(*config.Config), prepare ...func(
 		mu.Lock()
 		defer mu.Unlock()
 		pt.Account = "default"
-		now.Store(pt.BarEndMS)
-		rec, _ := decisions.Ask(ctx, pt, prompt, snap, b, time.UnixMilli(pt.BarEndMS).Add(20*time.Second))
-		return rec, advice.Exact
+		ask := func(pt advice.Point, snap advice.Snapshot, b advice.Bounds) advice.Record {
+			now.Store(pt.BarEndMS)
+			rec, _ := decisions.Ask(ctx, pt, prompt, snap, b, time.UnixMilli(pt.BarEndMS).Add(20*time.Second))
+			return rec
+		}
+		if around != nil {
+			return around(ask, pt, snap, b), advice.Exact
+		}
+		return ask(pt, snap, b), advice.Exact
 	}
 	if err := bt.RunContext(ctx); err != nil {
 		t.Fatal(err)
@@ -251,6 +273,38 @@ func TestProposalReplayMiss(t *testing.T) {
 	p, w := run.adviceReport(t).Proposals, run.warning(DistAdviceProposalMiss)
 	if len(run.orders) != 0 || p.Miss == 0 || p.Hit+p.Drifted+p.Entered != 0 || w == nil || w.Detail["misses"] != p.Miss {
 		t.Fatalf("%d orders, %+v, %+v", len(run.orders), p, w)
+	}
+}
+
+// A recording with questions the backtest never asks, and without one it does ask: the first is reported, the second
+// fails the backtest under the default on_miss.
+func TestProposalReplayAsksOtherBars(t *testing.T) {
+	var asked int
+	var skip, extra bool
+	record := func() string {
+		asked = 0
+		return recordProposalsWith(t, func(ask proposalAsker, pt advice.Point, snap advice.Snapshot, b advice.Bounds) advice.Record {
+			asked++
+			if skip && asked == 3 {
+				return advice.Record{} // the recorder never asked on this bar
+			}
+			if extra && asked == 3 {
+				other := pt
+				other.Instrument = "linear@EXTRA" // a question only the recorder had
+				ask(other, snap, b)
+			}
+			return ask(pt, snap, b)
+		})
+	}
+	extra = true
+	run := runOffline(t, proposeStrat, proposing(record()))
+	p, w := run.adviceReport(t).Proposals, run.warning(DistAdviceProposalUnused)
+	if p.Unused != 1 || p.Miss != 0 || w == nil || w.Detail["unused"] != 1 || w.MessageZh == "" {
+		t.Fatalf("%+v, %+v", p, w)
+	}
+	extra, skip = false, true
+	if err := offlineError(t, proposeStrat, proposing(record())); !strings.Contains(err.Short(), "no answer for this bar") {
+		t.Fatal(err.Short())
 	}
 }
 
