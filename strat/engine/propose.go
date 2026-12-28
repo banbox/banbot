@@ -5,6 +5,12 @@ import (
 	"github.com/banbox/banbot/strat"
 )
 
+// ProposalDropObserver is an optional extension of ProposalPort, told why an answer was not entered. It is called on
+// the trading goroutine under the rules of AdvicePort.
+type ProposalDropObserver interface {
+	DropProposal(ticket, reason string)
+}
+
 // ProposalQuestion is an entry a strategy asks for. Every figure was read on the trading goroutine from the job's
 // closed bars and the account; nothing in it can place or change an order.
 type ProposalQuestion struct {
@@ -111,4 +117,15 @@ func (s *State) ResolveProposal(job *strat.StratJob, ticket string, refPrice flo
 	answer := strat.ProposalAnswer{Reason: strat.ProposalError}
 	s.askAdvice(b, func() { answer = port.ResolveProposal(ticket, refPrice) })
 	return answer
+}
+
+// DropProposal implements strat.ProposalHost.
+func (s *State) DropProposal(job *strat.StratJob, ticket, reason string) {
+	b, port, refused := s.proposals(job)
+	if refused != "" {
+		return
+	}
+	if observer, ok := port.(ProposalDropObserver); ok {
+		s.askAdvice(b, func() { observer.DropProposal(ticket, reason) })
+	}
 }

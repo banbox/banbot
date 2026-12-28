@@ -31,9 +31,6 @@ type AdviceProposals struct {
 // proposalEntry starts the entry ID of an order made from a proposal.
 const proposalEntry = "proposal:"
 
-// keptProposals is how many tickets of one job are kept: ProposeSpec.ValidBars is at most 3, plus the newest one.
-const keptProposals = 4
-
 type proposalReplayed struct {
 	answer strat.ProposalAnswer
 	record advice.Record
@@ -54,7 +51,7 @@ func (a *adviceReplay) AskProposal(q engine.ProposalQuestion) (string, string) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	count := a.report.Proposals
-	rec, match := a.answered(pt, snap, frozen, bounds)
+	rec, match := a.answered(q, pt, snap, frozen, bounds)
 	got := &proposalReplayed{record: rec, bounds: bounds, answer: strat.ProposalAnswer{RecordID: rec.ID, Note: rec.Reason}}
 	switch match {
 	case advice.Miss:
@@ -79,7 +76,7 @@ func (a *adviceReplay) AskProposal(q engine.ProposalQuestion) (string, string) {
 		}
 	}
 	if match != advice.Miss {
-		got.answer = replayedProposal(rec, bounds)
+		got.answer = aientry.Answer(rec, bounds)
 		if match == advice.NotInForce {
 			// recorded, but its answer never was in force: no entry, whatever the record says
 			got.answer = strat.ProposalAnswer{RecordID: rec.ID, Note: rec.Reason, Reason: cmp.Or(got.answer.Reason, strat.ProposalTimeout)}
@@ -91,35 +88,10 @@ func (a *adviceReplay) AskProposal(q engine.ProposalQuestion) (string, string) {
 	a.asked++
 	ticket := strconv.Itoa(a.asked)
 	a.proposals[ticket] = got
-	// a job asks at most once a bar and an answer lasts a few bars: older tickets can no longer be entered
-	subject := [4]string{pt.Policy, pt.Account, pt.Instrument, pt.TimeFrame}
-	live := append(a.live[subject], ticket)
-	if len(live) > keptProposals {
-		delete(a.proposals, live[0])
-		live = live[1:]
+	if old := a.window.Add(pt, ticket); old != "" {
+		delete(a.proposals, old)
 	}
-	a.live[subject] = live
 	return ticket, ""
-}
-
-// replayedProposal is the answer of a record under the bounds that hold now.
-func replayedProposal(rec advice.Record, bounds advice.Bounds) strat.ProposalAnswer {
-	out := strat.ProposalAnswer{RecordID: rec.ID, Note: rec.Reason}
-	if rec.Status != advice.StatusOK {
-		out.Reason = advice.ReasonCode(rec)
-		return out
-	}
-	_, v, err := rec.Apply(bounds)
-	ratio, ok := v.EntryScale()
-	switch {
-	case err != nil:
-		out.Reason = advice.ErrorReason(err, strat.ProposalStalePrice)
-	case !ok:
-		out.Reason = strat.ProposalModelNone
-	default:
-		out.Side, out.Ratio, out.Stop = v.Side, ratio, v.StopPrice
-	}
-	return out
 }
 
 // TakeProposal implements engine.ProposalPort.
@@ -138,16 +110,10 @@ func (a *adviceReplay) ResolveProposal(ticket string, refPrice float64) strat.Pr
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	got := a.proposals[ticket]
-	if got == nil || got.answer.Reason != "" {
+	if got == nil {
 		return strat.ProposalAnswer{Reason: strat.ProposalStalePrice}
 	}
-	bounds := got.bounds
-	bounds.RefPrice = refPrice
-	out := replayedProposal(got.record, bounds)
-	if out.Reason != "" {
-		out.Reason = strat.ProposalStalePrice
-	}
-	return out
+	return aientry.Resolve(got.record, got.bounds, got.answer, refPrice)
 }
 
 // EntryOrdered implements engine.AdviceOrderObserver.

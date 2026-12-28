@@ -15,10 +15,12 @@ import (
 	"testing"
 	"time"
 
+	"github.com/banbox/banbot/biz/aientry"
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/llm/advice"
 	"github.com/banbox/banbot/strat"
+	"github.com/banbox/banbot/strat/engine"
 )
 
 // proposeStrat asks for an entry on every bar without a position, enters what it is given and leaves after 8 bars.
@@ -108,7 +110,7 @@ func recordProposals(t *testing.T, change func(*config.Config), prepare ...func(
 	t.Cleanup(func() { _ = store.Close() })
 	var now atomic.Int64
 	now.Store(offStart)
-	engine, err := advice.NewEngine(ctx, advice.Options{Backend: proposalModel{}, Store: store, Mode: advice.ModePaper, ModelEntry: "advisor",
+	decisions, err := advice.NewEngine(ctx, advice.Options{Backend: proposalModel{}, Store: store, Mode: advice.ModePaper, ModelEntry: "advisor",
 		PostureTTL: adviceTTL, Budget: advice.Budget{CallsPerDay: 1e6, TokensPerDay: 1e12}, Clock: func() time.Time { return time.UnixMilli(now.Load()) }})
 	if err != nil {
 		t.Fatal(err)
@@ -122,12 +124,12 @@ func recordProposals(t *testing.T, change func(*config.Config), prepare ...func(
 		fn(bt)
 	}
 	var mu sync.Mutex
-	bt.advice.answered = func(pt advice.Point, snap advice.Snapshot, _ advice.Frozen, b advice.Bounds) (advice.Record, advice.Match) {
+	bt.advice.answered = func(_ engine.ProposalQuestion, pt advice.Point, snap advice.Snapshot, _ advice.Frozen, b advice.Bounds) (advice.Record, advice.Match) {
 		mu.Lock()
 		defer mu.Unlock()
 		pt.Account = "default"
 		now.Store(pt.BarEndMS)
-		rec, _ := engine.Ask(ctx, pt, prompt, snap, b, time.UnixMilli(pt.BarEndMS).Add(20*time.Second))
+		rec, _ := decisions.Ask(ctx, pt, prompt, snap, b, time.UnixMilli(pt.BarEndMS).Add(20*time.Second))
 		return rec, advice.Exact
 	}
 	if err := bt.RunContext(ctx); err != nil {
@@ -333,13 +335,13 @@ func TestReplayedProposalUnderNewBounds(t *testing.T) {
 		t.Fatal(err)
 	}
 	rec.Verdict = verdict
-	if got := replayedProposal(rec, bounds); got.Side != "long" || got.Ratio != 0.5 || got.Stop != 97 || got.Reason != "" {
+	if got := aientry.Answer(rec, bounds); got.Side != "long" || got.Ratio != 0.5 || got.Stop != 97 || got.Reason != "" {
 		t.Fatalf("%+v", got)
 	}
 	for _, ref := range []float64{96, 97.5, 110} {
 		b := bounds
 		b.RefPrice = ref
-		if got := replayedProposal(rec, b); got.Side != "" || got.Reason == "" {
+		if got := aientry.Answer(rec, b); got.Side != "" || got.Reason == "" {
 			t.Fatalf("at %v: %+v", ref, got)
 		}
 	}
@@ -355,8 +357,8 @@ func TestProposalReplayNotInForceAndPruning(t *testing.T) {
 		t.Fatal(err)
 	}
 	found := bt.advice.answered
-	bt.advice.answered = func(pt advice.Point, snap advice.Snapshot, f advice.Frozen, b advice.Bounds) (advice.Record, advice.Match) {
-		rec, match := found(pt, snap, f, b)
+	bt.advice.answered = func(q engine.ProposalQuestion, pt advice.Point, snap advice.Snapshot, f advice.Frozen, b advice.Bounds) (advice.Record, advice.Match) {
+		rec, match := found(q, pt, snap, f, b)
 		if match != advice.Miss {
 			match = advice.NotInForce
 		}
@@ -369,7 +371,7 @@ func TestProposalReplayNotInForceAndPruning(t *testing.T) {
 	if len(bt.historyOrders()) != 0 || p.Entered != 0 || p.Hit+p.Drifted == 0 || p.None != p.Hit+p.Drifted {
 		t.Fatalf("%d orders, %+v", len(bt.historyOrders()), p)
 	}
-	if jobs := len(bt.advice.live); jobs == 0 || len(bt.advice.proposals) > jobs*keptProposals {
+	if jobs := bt.advice.window.Jobs(); jobs == 0 || len(bt.advice.proposals) > jobs*aientry.Kept {
 		t.Fatalf("%d tickets of %d jobs", len(bt.advice.proposals), jobs)
 	}
 }

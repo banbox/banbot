@@ -10,6 +10,7 @@ import (
 	"sync"
 	"sync/atomic"
 
+	"github.com/banbox/banbot/biz/aientry"
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/llm/advice"
 	"github.com/banbox/banbot/strat"
@@ -47,6 +48,9 @@ type adviceGate struct {
 	line   postureTimeline
 	notes  chan adviceNote
 	review *adviceReviewer // of single orders, nil when off; set before the gate is bound
+	// set before the gate is bound: the proposer, nil when off, and a gate without postures (posture.source off)
+	proposer  *aientry.Proposer
+	noPosture bool
 
 	dropped atomic.Int64
 	run     string // start of the entry IDs of this run
@@ -142,13 +146,24 @@ func (g *adviceGate) GateEntry(ask engine.AdviceAsk, req *strat.EnterReq) strat.
 	if !g.cfg.AppliesTo(ask.Policy) {
 		return pass
 	}
-	view, rec, _ := g.posture(ask.Policy, ask.Instrument, advice.SideOf(ask.Short), ask.NowMS)
-	gate := view.Gate(ask.Short)
-	act := g.countEntry(gate)
-	if rec.ID != "" {
-		gate.RecordID = rec.ID
-		gate.EntryID = g.noteEntry(ask, rec, gate, act)
-		pass.EntryID = gate.EntryID
+	var rec advice.Record
+	gate := pass
+	if !g.noPosture {
+		var view strat.AdviceView
+		view, rec, _ = g.posture(ask.Policy, ask.Instrument, advice.SideOf(ask.Short), ask.NowMS)
+		gate = view.Gate(ask.Short)
+		act := g.countEntry(gate)
+		if rec.ID != "" {
+			gate.RecordID = rec.ID
+			gate.EntryID = g.noteEntry(ask, rec, gate, act)
+			pass.EntryID = gate.EntryID
+		}
+	}
+	if ask.Proposal != "" { // the proposer records its entries, and they are not reviewed
+		if g.shadow {
+			return pass
+		}
+		return g.proposed(ask, gate)
 	}
 	if g.review != nil && g.review.cfg.Entries {
 		// an entry that goes on without a posture is reviewed all the same
@@ -161,6 +176,18 @@ func (g *adviceGate) GateEntry(ask engine.AdviceAsk, req *strat.EnterReq) strat.
 	if g.shadow {
 		return pass
 	}
+	return gate
+}
+
+// proposed records what the gate answered to the entry of a proposal, and gives it an ID to link its order by.
+func (g *adviceGate) proposed(ask engine.AdviceAsk, gate strat.AdviceGate) strat.AdviceGate {
+	if ask.Proposal == "" || g.proposer == nil {
+		return gate
+	}
+	if gate.EntryID == "" {
+		gate.EntryID = g.entryID()
+	}
+	g.proposer.EntryGated(ask.Proposal, gate.EntryID, gate)
 	return gate
 }
 
@@ -180,6 +207,9 @@ func (g *adviceGate) EntryOrdered(entryID string, orderID int64, historyKey stri
 	g.note(adviceNote{entryID: entryID, order: order})
 	if g.review != nil {
 		g.review.ordered(entryID, order)
+	}
+	if g.proposer != nil {
+		g.proposer.Ordered(entryID, order)
 	}
 }
 
@@ -201,7 +231,7 @@ func (g *adviceGate) countEntry(gate strat.AdviceGate) advice.Effect {
 
 // View implements engine.AdvicePort.
 func (g *adviceGate) View(sub engine.AdviceSubject) (strat.AdviceView, bool) {
-	if g.shadow || !g.cfg.AppliesTo(sub.Policy) {
+	if g.shadow || g.noPosture || !g.cfg.AppliesTo(sub.Policy) {
 		return strat.AdviceView{}, false
 	}
 	view, _, _ := g.posture(sub.Policy, sub.Instrument, "", sub.NowMS)
@@ -221,6 +251,9 @@ func (g *adviceGate) subjectsWith(policies []string) []postureSubject {
 	g.mu.Lock()
 	all := maps.Clone(g.subjects)
 	g.mu.Unlock()
+	if g.noPosture {
+		return nil
+	}
 	for _, p := range policies {
 		all[postureSubject{p, advice.AllInstruments}] = true
 	}

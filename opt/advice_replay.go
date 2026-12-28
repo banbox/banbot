@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/banbox/banbot/biz"
+	"github.com/banbox/banbot/biz/aientry"
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/llm/advice"
@@ -84,10 +85,10 @@ type adviceReplay struct {
 	// AI-proposed entries, see advice_propose.go
 	proposals map[string]*proposalReplayed // by ticket
 	asked     int
-	live      map[[4]string][]string // the newest tickets of a job
-	recorded  int                    // proposal records in the recording
+	window    aientry.Window // the newest tickets of the jobs
+	recorded  int            // proposal records in the recording
 	// answered finds the record of a proposal; a test replaces it with a model that records
-	answered func(advice.Point, advice.Snapshot, advice.Frozen, advice.Bounds) (advice.Record, advice.Match)
+	answered func(engine.ProposalQuestion, advice.Point, advice.Snapshot, advice.Frozen, advice.Bounds) (advice.Record, advice.Match)
 }
 
 // noPosture reports a run without a posture source: entries pass and the recording needs no posture.
@@ -167,8 +168,8 @@ func loadAdviceReplay(path string, cfg *config.Config) (*adviceReplay, error) {
 		}
 	}
 	if a.cfg.Propose.Enabled {
-		a.proposals, a.live, a.report.Proposals = map[string]*proposalReplayed{}, map[[4]string][]string{}, &AdviceProposals{}
-		a.answered = func(pt advice.Point, _ advice.Snapshot, f advice.Frozen, _ advice.Bounds) (advice.Record, advice.Match) {
+		a.proposals, a.report.Proposals = map[string]*proposalReplayed{}, &AdviceProposals{}
+		a.answered = func(_ engine.ProposalQuestion, pt advice.Point, _ advice.Snapshot, f advice.Frozen, _ advice.Bounds) (advice.Record, advice.Match) {
 			return a.recording.Proposal(pt, f)
 		}
 	}

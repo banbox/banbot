@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/banbox/banbot/biz"
+	"github.com/banbox/banbot/biz/aientry"
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/internal/goroutine"
@@ -76,7 +77,8 @@ type AdviceStatus struct {
 	Entries      AdviceEntryCounts `json:"entries"`       // since the start of the run
 	DroppedNotes int64             `json:"dropped_notes"` // records of what the gate did that were lost to a full queue
 
-	Review *AdviceReviewStatus `json:"review,omitempty"` // of single orders, absent when ai_advice.review is off
+	Review  *AdviceReviewStatus `json:"review,omitempty"`  // of single orders, absent when ai_advice.review is off
+	Propose *aientry.Status     `json:"propose,omitempty"` // entries asked for by strategies, absent when propose is off
 }
 
 // AdviceLimits is the daily budget; USDPerDay 0 is no limit.
@@ -172,10 +174,11 @@ func (s *adviceSupervisor) questionError(rec advice.Record) (code, text string) 
 }
 
 // adviceSetup is what a test replaces: a nil backend is the configured model, a nil clock the one of the runtime, nil
-// retries are adviceRetries, a nil review backend is backend.
+// retries are adviceRetries, a nil review or propose backend is backend.
 type adviceSetup struct {
 	backend advice.Backend
 	review  advice.Backend
+	propose advice.Backend
 	clock   func() int64
 	retries []time.Duration
 	after   func(time.Duration) <-chan time.Time // nil = time.After
@@ -200,8 +203,9 @@ type adviceSupervisor struct {
 	gate      *adviceGate
 	snapshots *adviceSnapshots
 	rt        *Runtime
-	reviewer  *adviceReviewer // nil when ai_advice.review is off or could not be built
-	reviewErr string          // why it could not be built
+	reviewer  *adviceReviewer   // nil when ai_advice.review is off or could not be built
+	reviewErr string            // why it could not be built
+	proposer  *aientry.Proposer // nil unless ai_advice.propose.enabled
 
 	ctx    context.Context
 	cancel context.CancelFunc
@@ -244,7 +248,11 @@ func bindAdviceService(rt *Runtime, setup adviceSetup) error {
 	}
 	s, err := newAdviceSupervisor(rt, cfg, setup)
 	if err == nil {
-		if err = rt.Strategies.BindAdvice(mode, s.gate); err != nil {
+		var port engine.AdvicePort = s.gate
+		if s.proposer != nil {
+			port = proposingGate{s.gate, s.proposer}
+		}
+		if err = rt.Strategies.BindAdvice(mode, port); err != nil {
 			s.join()
 		}
 	}
@@ -359,6 +367,17 @@ func newAdviceSupervisor(rt *Runtime, cfg *config.Config, setup adviceSetup) (_ 
 		s.reviewer = reviewer
 	}
 	s.gate.review = s.reviewer
+	if a.Propose.Enabled {
+		proposeBackend := setup.propose
+		if proposeBackend == nil {
+			proposeBackend = setup.backend
+		}
+		// the strategies that opted in have nothing to trade without it
+		if s.proposer, err = newAdviceProposer(s, rt, cfg, proposeBackend); err != nil {
+			return nil, fmt.Errorf("ai_advice.propose: %w", err)
+		}
+		s.gate.proposer = s.proposer
+	}
 	s.spawn("runtime.advice notes", func() { s.gate.work(s.ctx, s.store) })
 	s.spawn("runtime.advice prune", s.keepBounded)
 	return s, nil
@@ -377,6 +396,13 @@ func (s *adviceSupervisor) engineOptions(cfg *config.Config, backend advice.Back
 			o.Mode = advice.ModePush
 		}
 		o.Budget = advice.Budget{}
+		return o, nil
+	case config.PostureOff: // only proposals, this engine never asks
+		if !cfg.AIAdvice.Propose.Enabled {
+			return o, fmt.Errorf("ai_advice: posture.source %q leaves nothing to decide", s.source)
+		}
+		o.Mode, o.Budget = advice.ModePush, advice.Budget{}
+		s.gate.noPosture = true
 		return o, nil
 	case config.PostureBuiltin:
 	default:
@@ -428,6 +454,9 @@ func (m adviceModel) Call(ctx context.Context, system, user string, schema json.
 // source and model that do not last longer than the configuration now allows. One from the future was stored under a
 // wrong clock: it would make every new answer look older than itself.
 func (s *adviceSupervisor) restore() error {
+	if s.source == config.PostureOff {
+		return nil
+	}
 	ctx, cancel := context.WithTimeout(s.ctx, adviceSetupWait)
 	defer cancel()
 	now := s.clock()
@@ -802,6 +831,10 @@ func (s *adviceSupervisor) Status() AdviceStatus {
 		out.Review = s.reviewer.status(ctx, now)
 	} else if s.reviewErr != "" {
 		out.Review = &AdviceReviewStatus{Unavailable: s.reviewErr, Skipped: map[string]int64{}}
+	}
+	if s.proposer != nil {
+		propose := s.proposer.Status()
+		out.Propose = &propose
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()

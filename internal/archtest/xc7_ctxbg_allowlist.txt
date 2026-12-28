@@ -1,5 +1,6 @@
 # context.Background()/TODO()/WithoutCancel outside composition roots (see xc7_test.go). Counts may only shrink.
 # Format: <file> <count>  # reason
+biz/aientry/proposer.go 2  # WithoutCancel: questions still queued and records still to be written when the run ends must be stored, each write under its own time limit
 pkg/banio/banio.go 3  # connection lifecycle owner: derives its own cancelable root when no parent context was bound
 biz/orders/ts_order_mgr.go 1  # replay manager context: context.WithoutCancel keeps the runtime ctx values but cannot be cancelled, because a cancellable ctx makes every store query arm an interrupt watcher (hot-path allocations) and no goroutine waits on a replay ctx
 biz/trader/equity_curve.go 1  # WithoutCancel: the final equity snapshot is written while the runtime stops, so it keeps the runtime ctx values but must outlive its cancellation

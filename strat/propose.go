@@ -171,6 +171,8 @@ type ProposalHost interface {
 	TakeProposal(job *StratJob, ticket string) (answer ProposalAnswer, ready bool)
 	// ResolveProposal checks the answer of a ticket again at the price now.
 	ResolveProposal(job *StratJob, ticket string, refPrice float64) ProposalAnswer
+	// DropProposal tells the port that the answer of a ticket was not entered, and why.
+	DropProposal(job *StratJob, ticket, reason string)
 }
 
 // Where a job is relative to its proposals.
@@ -348,6 +350,9 @@ func (s *StratJob) deliverProposal(p *jobProposals, expired bool) {
 	default:
 		out.action, out.ratio, out.stop = answer.Side, answer.Ratio, answer.Stop
 	}
+	if out.reason != "" {
+		host.DropProposal(s, out.ticket, out.reason)
+	}
 	p.phase = proposalInAnswer
 	defer func() { p.phase = proposalClosed }()
 	s.Strat.OnProposal(s, out)
@@ -372,10 +377,14 @@ func (s *StratJob) barsSince(out *Proposal, p *jobProposals) int {
 // the order a limit at the close of the current bar that lasts one bar. A proposal is entered at most once; an error
 // starts with "proposal: " and a reason code.
 func (s *StratJob) EnterProposal(prop *Proposal, opts ...ProposalOpt) *errs.Error {
+	host, has := s.host().(ProposalHost)
 	refuse := func(reason string) *errs.Error {
+		// an answer of this job that could still be entered is now refused; the port records why
+		if has && prop != nil && prop.job == s && prop.action != "" && reason != ProposalUsed && reason != ProposalWrongPhase {
+			host.DropProposal(s, prop.ticket, reason)
+		}
 		return errs.NewMsgNoStack(errs.CodeParamInvalid, "proposal: %s", reason)
 	}
-	host, has := s.host().(ProposalHost)
 	switch {
 	case !has:
 		return refuse(ProposalDisabled)
@@ -431,6 +440,19 @@ func (s *StratJob) EnterProposal(prop *Proposal, opts ...ProposalOpt) *errs.Erro
 	req := &EnterReq{Tag: prop.tag, Short: short, Log: true, OrderType: core.OrderTypeLimit, Limit: ref, StopBars: 1,
 		StopLoss: answer.Stop, LegalCost: s.Strat.GetStakeAmount(s) * prop.sizeRate * ratio,
 		CommandID: proposalCommandPrefix + prop.record, proposal: prop.ticket}
+	applyProposalOpts(req, opts)
+	if req.LegalCost > 0 && finiteFloat(req.LegalCost) {
+		s.capCostByVolume(req, enter)
+	}
+	if !(req.LegalCost > 0) || !finiteFloat(req.LegalCost) {
+		// a request without a size would be read as one of the default size
+		return refuse(RejectRoundsToZero)
+	}
+	*prop.used = true
+	return s.submitEntryFrom(req, false)
+}
+
+func applyProposalOpts(req *EnterReq, opts []ProposalOpt) {
 	for _, o := range opts {
 		if o.takeProfit != 0 {
 			req.TakeProfit = o.takeProfit
@@ -442,15 +464,6 @@ func (s *StratJob) EnterProposal(prop *Proposal, opts ...ProposalOpt) *errs.Erro
 			req.TakeProfitTag = o.takeProfitTag
 		}
 	}
-	if req.LegalCost > 0 && finiteFloat(req.LegalCost) {
-		s.capCostByVolume(req, enter)
-	}
-	if !(req.LegalCost > 0) || !finiteFloat(req.LegalCost) {
-		// a request without a size would be read as one of the default size
-		return refuse(RejectRoundsToZero)
-	}
-	*prop.used = true
-	return s.submitEntryFrom(req, false)
 }
 
 // ExpireProposal marks the bar that is about to be delivered as too late to trade on: a waiting answer is handed

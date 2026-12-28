@@ -70,7 +70,7 @@
 
 ### 提议的输入与回放
 
-提议的请求由 `biz/aientry.Request` 从 `engine.ProposalQuestion` 生成（回放使用，模拟盘提问方须用同一个函数）：价格只发比例描述，成交量只发与均值的比和偏离，策略 `facts` 保留 8 位有效数字，账户只发回撤与可用比例（`share_account_data` 才发金额），另有可开方向。
+提议的请求由 `biz/aientry.Request` 从 `engine.ProposalQuestion` 生成（模拟盘提问方与回放共用；回答裁决共用 `aientry.Answer`/`Resolve`）：价格只发比例描述，成交量只发与均值的比和偏离，策略 `facts` 保留 8 位有效数字，账户只发回撤与可用比例（`share_account_data` 才发金额），另有可开方向。
 
 `Replay.Proposal(point, frozen)` 按决策点与输入查找，不看时刻：行情哈希相同的生效记录中账户相同者为 `Exact`，否则 `Drifted`；只有失效记录为 `NotInForce`；否则 `Miss`。
 

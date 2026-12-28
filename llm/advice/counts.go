@@ -63,7 +63,8 @@ func (s *sqliteStore) CountsSince(ctx context.Context, identity, account string,
 		return DayCounts{}, nil
 	}
 	args := []any{identity, account, sinceMS}
-	refused := runScope + "o.last_ms>=? AND o.act='blocked' AND o.hypothetical=0"
+	// an entry a model proposed and did not get is no refusal of an entry the run wanted
+	refused := runScope + "o.last_ms>=? AND o.act='blocked' AND o.hypothetical=0 AND d.kind<>'" + string(KindPropose) + "'"
 	err = retryBusy(ctx, func() error {
 		out = DayCounts{ByReason: map[string]int64{}, Reviews: map[Effect]int64{}}
 		err := s.each(ctx, "SELECT o.reason, sum(o.count), min(o.at_ms)"+refused+" GROUP BY o.reason", args, func(rows *sql.Rows) error {

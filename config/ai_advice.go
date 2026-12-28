@@ -98,9 +98,12 @@ type AIAdviceReview struct {
 // AIAdvicePropose configures AI-proposed entries. The maximum size and the stop range come from the strategy, not
 // from here.
 type AIAdvicePropose struct {
-	Enabled  bool   `yaml:"enabled,omitempty" mapstructure:"enabled" doc:"true answers StratJob.Propose. Takes effect in a backtest with mode replay; paper trading is not available yet, a trading run refuses it. Refused with env prod or test whatever mode says." doc_zh:"true 时响应 StratJob.Propose。回测需 mode: replay；模拟盘尚不可用，交易运行拒绝启动。无论 mode 如何，env 为 prod 或 test 时拒绝启动"`
+	Enabled  bool   `yaml:"enabled,omitempty" mapstructure:"enabled" doc:"true answers StratJob.Propose: in paper trading with mode paper (shadow records proposals and enters none) and in a backtest with mode replay. Refused with env prod or test whatever mode says." doc_zh:"true 时响应 StratJob.Propose：模拟盘用 mode: paper（shadow 只记录提议、不开仓），回测用 mode: replay。无论 mode 如何，env 为 prod 或 test 时拒绝启动"`
 	Model    string `yaml:"model,omitempty" mapstructure:"model" doc:"llm_models entry that proposes; empty uses ai_advice.model." doc_zh:"提议使用的 llm_models 条目；留空沿用 ai_advice.model"`
 	Deadline string `yaml:"deadline,omitempty" mapstructure:"deadline" schema:"default=20s" doc:"Longest wait for a proposal, 5s to 60s, never past the next close of its bar." doc_zh:"等待提议的最长时间，5s 到 60s，且不超过该 K 线的下一次收盘"`
+	// CallsPerRun and USDPerRun cap one paper run; the daily limits are review.budget.
+	CallsPerRun int     `yaml:"calls_per_run,omitempty" mapstructure:"calls_per_run" schema:"min=0" doc:"Most questions one paper run asks, 0 = no limit besides review.budget, which proposals share per day." doc_zh:"一次模拟盘运行最多提问次数，0 表示只受 review.budget 的每日上限约束（提议与复核合用）"`
+	USDPerRun   float64 `yaml:"usd_per_run,omitempty" mapstructure:"usd_per_run" schema:"min=0" doc:"Cost in USD after which one paper run stops asking, 0 = no limit besides review.budget; needs price_in and price_out." doc_zh:"一次模拟盘运行的美元费用上限，超过后不再提问；0 表示只受 review.budget 约束；需配置 price_in 与 price_out"`
 }
 
 // ProposeModel is the llm_models entry that proposes entries.
@@ -327,6 +330,12 @@ func (c *Config) validateAdvice() error {
 	if _, err := a.ProposeDeadline(); err != nil {
 		return err
 	}
+	if a.Propose.CallsPerRun < 0 {
+		return adviceIssue(CodeInvalidValue, "propose.calls_per_run", "must not be negative")
+	}
+	if !(a.Propose.USDPerRun >= 0) {
+		return adviceIssue(CodeInvalidValue, "propose.usd_per_run", "must not be negative")
+	}
 	if len(c.Policies) > 0 && len(c.TimeSeriesPolicies()) == 0 {
 		return adviceIssue(CodeInvalidValue, "mode", "only time_series policies take advice, this configuration has none")
 	}
@@ -486,8 +495,8 @@ func (c *Config) validateAdviceReview() error {
 	return nil
 }
 
-// validateAdviceActs checks propose.enabled and review.apply of a paper or shadow run, and then refuses both: no
-// trading run acts on them yet.
+// validateAdviceActs checks propose.enabled and review.apply of a paper or shadow run. No trading run applies
+// reviews yet.
 func (c *Config) validateAdviceActs() error {
 	a := c.AIAdvice
 	if a.Review.Apply && (c.AdviceMode() != AdvicePaper || !a.Review.Enabled()) {
@@ -501,10 +510,14 @@ func (c *Config) validateAdviceActs() error {
 		if err := c.validateAdviceEntry(name, path); err != nil {
 			return err
 		}
+		if a.Propose.USDPerRun > 0 {
+			if model, err := c.GetLLMModel(name); err != nil || !positive(model.PriceIn) || !positive(model.PriceOut) {
+				return adviceIssue(CodeRequired, "propose.usd_per_run", "needs price_in and price_out of llm_models.%s", name)
+			}
+		}
 		if c.Unnamed() {
 			return NewIssue(CodeRequired, "name", "name: ai_advice.propose needs a name for the bot: bots without one that use the same data directory and account name would mix their records")
 		}
-		return adviceIssue(CodeInvalidValue, "propose.enabled", "AI-proposed entries are not implemented for trading runs yet, set it to false")
 	}
 	if a.Review.Apply {
 		return adviceIssue(CodeInvalidValue, "review.apply", "applying reviews is not implemented yet, set it to false")

@@ -393,6 +393,14 @@
             "null"
           ],
           "properties": {
+            "calls_per_run": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "description": "Most questions one paper run asks, 0 = no limit besides review.budget, which proposals share per day.",
+              "minimum": 0
+            },
             "deadline": {
               "type": [
                 "string",
@@ -406,7 +414,7 @@
                 "boolean",
                 "null"
               ],
-              "description": "true answers StratJob.Propose. Takes effect in a backtest with mode replay; paper trading is not available yet, a trading run refuses it. Refused with env prod or test whatever mode says."
+              "description": "true answers StratJob.Propose: in paper trading with mode paper (shadow records proposals and enters none) and in a backtest with mode replay. Refused with env prod or test whatever mode says."
             },
             "model": {
               "type": [
@@ -414,6 +422,14 @@
                 "null"
               ],
               "description": "llm_models entry that proposes; empty uses ai_advice.model."
+            },
+            "usd_per_run": {
+              "type": [
+                "number",
+                "null"
+              ],
+              "description": "Cost in USD after which one paper run stops asking, 0 = no limit besides review.budget; needs price_in and price_out.",
+              "minimum": 0
             }
           },
           "description": "AI-proposed entries, which a strategy asks for with StratJob.Propose. Off by default; only backtest replay and paper trading, refused with env prod or test.",

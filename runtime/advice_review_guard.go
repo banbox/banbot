@@ -77,7 +77,7 @@ func (s *adviceSupervisor) postureTrouble(nowMS int64) string {
 }
 
 // guarded runs call with a context that ends as soon as reviews have to stand down, and says why if they had to.
-func (r *adviceReviewer) guarded(ctx context.Context, call func(context.Context)) string {
+func (s *adviceSupervisor) guarded(ctx context.Context, call func(context.Context)) string {
 	var stood string
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
@@ -92,7 +92,7 @@ func (r *adviceReviewer) guarded(ctx context.Context, call func(context.Context)
 				return
 			case <-every.C:
 			}
-			if stood = r.s.postureTrouble(r.s.clock()); stood != "" {
+			if stood = s.postureTrouble(s.clock()); stood != "" {
 				cancel()
 				return
 			}

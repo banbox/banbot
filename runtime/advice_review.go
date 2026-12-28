@@ -537,7 +537,7 @@ func (r *adviceReviewer) review(item reviewItem) {
 	}
 	var rec advice.Record
 	var v advice.Verdict
-	stood := r.guarded(ctx, func(ctx context.Context) {
+	stood := r.s.guarded(ctx, func(ctx context.Context) {
 		rec, v = r.engine.AskWithin(ctx, q.point, r.prompts[kind], q.snapshot, q.bounds, time.UnixMilli(item.deadline), limit)
 	})
 	r.s.noteQuota(rec)
