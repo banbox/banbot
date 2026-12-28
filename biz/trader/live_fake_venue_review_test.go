@@ -1,7 +1,12 @@
 package trader
 
 import (
+	"bytes"
 	"context"
+	"fmt"
+	"maps"
+	"os"
+	"reflect"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -190,18 +195,30 @@ func TestLiveFakeVenueExternalCancelOfAPartlyFilledEntryKeepsItsStop(t *testing.
 type fvHeldPort struct {
 	*testkit.LocalHubPort
 	hold atomic.Pointer[chan struct{}]
+	down atomic.Bool // the hub is unreachable for entry commands
 }
 
 func (p *fvHeldPort) ApplyPendingCommand(ctx context.Context, key ledger.AccountKey, command exacct.PendingCommand) (int64, error) {
 	if release := p.hold.Load(); release != nil {
 		<-*release
 	}
+	if p.down.Load() {
+		return 0, exacct.ErrHubRequestFailed
+	}
 	return p.LocalHubPort.ApplyPendingCommand(ctx, key, command)
 }
 
-// Entries submitted while the account is frozen are never sent, also when the owner only sees them after the
-// unfreeze; they are recorded as refused, and an entry submitted after the unfreeze is sent.
-func TestLiveFakeVenueFrozenAccountSendsNothingAndKeepsNoIntent(t *testing.T) {
+// fvSeen is what the strategy of a job can observe about its refused entries.
+type fvSeen struct {
+	Counts, Events, Changes, Records                map[string]int
+	Orders, Entered, Longs, Pending, EntryDropsLeft int
+}
+
+// fvFrozenEntries submits four entries while the account is frozen and lets the owner see them before the lift
+// (account_not_ready) or after it (entry_before_unfreeze). It checks that nothing is sent and that an entry
+// submitted after the unfreeze is, and returns what the strategy saw, keyed without the refusal code.
+func fvFrozenEntries(t *testing.T, liftFirst bool, code string) fvSeen {
+	t.Helper()
 	_, rt, v, a := alignRig(t)
 	a.mgr.Deps.Strategies.EnableRefusalLog()
 	release := make(chan struct{})
@@ -210,6 +227,9 @@ func TestLiveFakeVenueFrozenAccountSendsNothingAndKeepsNoIntent(t *testing.T) {
 		t.Fatal(err)
 	}
 	creates := len(v.createLog())
+	fvEnvMu.Lock()
+	events, changes := len(rt.env.events), len(rt.env.changes)
+	fvEnvMu.Unlock()
 	for _, at := range []string{"2030-03-06 10:00", "2030-03-06 11:00"} {
 		fvBar(rt, alignSym, at, 90, func(job *strat.StratJob) {
 			for _, req := range []*strat.EnterReq{{Tag: "more", Amount: 1}, {Tag: "lim", Amount: 1, Limit: 80}} {
@@ -219,28 +239,134 @@ func TestLiveFakeVenueFrozenAccountSendsNothingAndKeepsNoIntent(t *testing.T) {
 			}
 		})
 	}
-	if err := a.borrow.Unfreeze(context.Background(), "admin"); err != nil {
-		t.Fatal(err)
-	}
-	close(release)
-	if !a.mgr.FlushSends(60 * time.Second) {
-		t.Fatal("the sender never finished")
-	}
-	rows := a.mgr.Deps.Strategies.Refusals(a.mgr.Deps.DefaultAccount).Records
-	for _, row := range rows {
-		if row.Code != exacct.RejectEntryBeforeUnfreeze {
-			t.Fatalf("refusal %+v", row)
+	unfreeze := func() {
+		if err := a.borrow.Unfreeze(context.Background(), "admin"); err != nil {
+			t.Fatal(err)
 		}
 	}
-	if len(rows) != 4 {
-		t.Fatalf("recorded %d refusals: %+v", len(rows), rows)
+	flush := func() {
+		close(release)
+		if !a.mgr.FlushSends(60 * time.Second) {
+			t.Fatal("the sender never finished")
+		}
+	}
+	if liftFirst {
+		unfreeze()
+		flush()
+	} else {
+		flush()
+		unfreeze()
 	}
 	if n := len(v.createLog()); n != creates {
 		t.Fatalf("sent after the freeze: %+v", v.createLog()[creates:])
 	}
 	fvReady(t, a)
-	fvBar(rt, alignSym, "2030-03-06 12:00", 90, fvOpenLong(t, "after", 1))
+	var job *strat.StratJob
+	fvBar(rt, alignSym, "2030-03-06 12:00", 90, func(j *strat.StratJob) { job = j })
+	seen := fvSeen{Counts: map[string]int{}, Events: map[string]int{}, Changes: map[string]int{}, Records: map[string]int{}}
+	for reason, n := range a.mgr.Deps.Strategies.RejectCounts() {
+		if reason != code {
+			t.Fatalf("reject counts %v, want only %s", a.mgr.Deps.Strategies.RejectCounts(), code)
+		}
+		seen.Counts["refused"] = n
+	}
+	for _, row := range a.mgr.Deps.Strategies.Refusals(a.mgr.Deps.DefaultAccount).Records {
+		if row.Code != code {
+			t.Fatalf("refusal %+v, want %s", row, code)
+		}
+		seen.Records[row.Tag]++
+	}
+	fvEnvMu.Lock()
+	for _, evt := range rt.env.events[events:] {
+		if evt.Kind == strat.EvtOrderRejected {
+			if evt.Reject.Reason != code {
+				t.Fatalf("event %+v, want %s", evt.Reject, code)
+			}
+			seen.Events[evt.Reject.Tag]++
+		}
+	}
+	for _, c := range rt.env.changes[changes:] {
+		if c.od.EnterTag != "btc" { // the position of the rig has its own order changes
+			seen.Changes[fmt.Sprintf("%s kind=%d status=%d", c.od.EnterTag, c.kind, c.od.Status)]++
+		}
+	}
+	fvEnvMu.Unlock()
+	seen.Orders, seen.Entered = engine.Of(job).Eng().OrderCounts()
+	seen.Longs = len(engine.Of(job).ExecutionSnapshot().LongOrders)
+	seen.Pending, seen.EntryDropsLeft = engine.Of(job).PendingEntryCount(), len(a.mgr.Journal.EntryDrops)
+	fvBar(rt, alignSym, "2030-03-06 13:00", 90, fvOpenLong(t, "after", 1))
 	fvEventually(t, "the entry submitted after the unfreeze", func() bool { return len(v.createLog()) == creates+1 })
+	return seen
+}
+
+// Entries submitted while the account is frozen are never sent, also when the owner only sees them after the
+// unfreeze. The strategy is told once per entry, and ends in the same state, as for an entry refused during the
+// freeze.
+func TestLiveFakeVenueFrozenAccountSendsNothingAndKeepsNoIntent(t *testing.T) {
+	during := fvFrozenEntries(t, false, exacct.RejectAccountNotReady)
+	after := fvFrozenEntries(t, true, exacct.RejectEntryBeforeUnfreeze)
+	perTag := map[string]int{"more": 2, "lim": 2}
+	if after.Counts["refused"] != 4 || !maps.Equal(after.Events, perTag) || !maps.Equal(after.Records, perTag) || len(after.Changes) != 2 {
+		t.Fatalf("after the unfreeze the strategy saw %+v", after)
+	}
+	if !reflect.DeepEqual(during, after) {
+		t.Fatalf("refused during the freeze %+v, after it %+v", during, after)
+	}
+}
+
+// A command frozen in the robot journal before a freeze was lifted is resent after a restart. It is refused when
+// it carries the lift count, and follows the readiness rule when a version that did not write one journalled it.
+func TestLiveFakeVenueJournalledEntryAfterRestart(t *testing.T) {
+	for _, counted := range []bool{true, false} {
+		t.Run(fmt.Sprintf("counted=%v", counted), func(t *testing.T) {
+			w, rt, v, a := alignRig(t)
+			a.port.down.Store(true)
+			creates := len(v.createLog())
+			field := fmt.Sprintf(`,"RiskLifts":%d`, *fvFrozenSnapshot(t, a).RiskLifts)
+			fvBar(rt, alignSym, "2030-03-06 10:00", 90, fvOpenLong(t, "kept", 1))
+			if err := a.borrow.FreezeFailureWithCause("test", nil, 1); err != nil {
+				t.Fatal(err)
+			}
+			if err := a.borrow.Unfreeze(context.Background(), "admin"); err != nil {
+				t.Fatal(err)
+			}
+			path := a.mgr.Config.StatePath
+			rt.Stop()
+			body, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !bytes.Contains(body, []byte(field)) {
+				t.Fatalf("the journalled command does not carry %s: %s", field, body)
+			}
+			if !counted {
+				if err := os.WriteFile(path, bytes.ReplaceAll(body, []byte(field), nil), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			rt = w.start()
+			t.Cleanup(rt.Stop)
+			a = rt.account(fvAccCrypt)
+			a.mgr.Deps.Strategies.EnableRefusalLog()
+			fvBar(rt, alignSym, "2030-03-06 10:00", 90, nil)
+			if !a.mgr.FlushSends(60 * time.Second) {
+				t.Fatal("the sender never finished")
+			}
+			if counted {
+				fvEventually(t, "the refusal", func() bool {
+					return a.mgr.Deps.Strategies.RejectCounts()[exacct.RejectEntryBeforeUnfreeze] == 1
+				})
+				if n := len(v.createLog()); n != creates {
+					t.Fatalf("sent after the freeze: %+v", v.createLog()[creates:])
+				}
+				return
+			}
+			fvEventually(t, "the entry journalled without a count", func() bool { return len(v.createLog()) == creates+1 })
+			if counts := a.mgr.Deps.Strategies.RejectCounts(); len(counts) != 0 {
+				t.Fatalf("refused: %v", counts)
+			}
+		})
+	}
 }
 
 // Trades the user made just before the robot's first start are part of its opening balance: the history window
@@ -356,12 +482,12 @@ func TestLiveFakeVenueCashRounding(t *testing.T) {
 	if err != nil || len(preview.Blockers) != 0 {
 		t.Fatalf("preview %+v %v", preview, err)
 	}
-	lifts := fvFrozenSnapshot(t, a).RiskLifts
+	lifts := *fvFrozenSnapshot(t, a).RiskLifts
 	if done, err := a.borrow.ApplyAlignment(context.Background(), preview.Digest, "admin"); err != nil || !done.Applied {
 		t.Fatalf("apply %+v %v", done, err)
 	}
 	fvReady(t, a)
-	if lifted := fvFrozenSnapshot(t, a).RiskLifts; lifted != lifts+1 {
+	if lifted := *fvFrozenSnapshot(t, a).RiskLifts; lifted != lifts+1 {
 		t.Fatalf("an applied alignment lifts the freeze once, counted %d after %d", lifted, lifts)
 	}
 	drift(-1e-8)

@@ -19,8 +19,8 @@ RejectAccountNotReady = "account_not_ready"
 
 const // RejectEntryBeforeUnfreeze: a time-series create built before the account's last risk freeze was lifted
 // (during the freeze, or before it and not yet accepted) reached the owner after the lift. It is never sent.
-// Ordered by the lift count (PendingCommand.RiskLifts), not by clocks. A command already accepted earlier
-// still replays idempotently.
+// Ordered by the lift count (PendingCommand.RiskLifts), not by clocks; a create without a count is not refused
+// with this code. A command already accepted earlier still replays idempotently.
 RejectEntryBeforeUnfreeze = "entry_before_unfreeze"
 
 const // RejectStaleEntry: a time-series create whose signal time (metadata

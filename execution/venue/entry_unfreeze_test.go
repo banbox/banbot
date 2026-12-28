@@ -36,7 +36,7 @@ func TestRiskLiftCountSurvivesRestart(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		return snapshot.RiskLifts
+		return *snapshot.RiskLifts
 	}
 	svc, closeFn := open()
 	if lifts(svc) != 0 {
@@ -59,8 +59,8 @@ func TestRiskLiftCountSurvivesRestart(t *testing.T) {
 		t.Fatal(err)
 	}
 	snapshot, err := svc.AccountStore.Snapshot(ctx)
-	if err != nil || snapshot.RiskFrozen || snapshot.RiskLifts != 1 {
-		t.Fatalf("frozen=%v lifts=%d %v", snapshot.RiskFrozen, snapshot.RiskLifts, err)
+	if err != nil || snapshot.RiskFrozen || *snapshot.RiskLifts != 1 {
+		t.Fatalf("frozen=%v lifts=%v %v", snapshot.RiskFrozen, snapshot.RiskLifts, err)
 	}
 	closeFn()
 	svc, closeFn = open()

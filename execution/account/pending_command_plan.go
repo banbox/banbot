@@ -27,7 +27,7 @@ func AdmitPendingGate(c PendingCommand, declared, ready bool, now int64, gate st
 		}
 		return errors.New("execution: pending command requires a reconciled, declared strategy")
 	}
-	if c.Create != nil && c.Metadata != nil && c.RiskLifts < riskLifts {
+	if c.Create != nil && c.Metadata != nil && c.RiskLifts != nil && *c.RiskLifts < riskLifts {
 		return ledger.RejectedAt(RejectEntryBeforeUnfreeze, "execution: entry was created before the last risk freeze was lifted; new entry refused", ledger.RejectionScope{Strategy: c.Strategy, Lot: c.Lot, Instrument: c.Create.Instrument, Kind: ledger.EntryIntent})
 	}
 	if c.Create != nil && !gate.Open {

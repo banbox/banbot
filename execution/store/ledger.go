@@ -602,7 +602,7 @@ func (s *Store) Snapshot(ctx context.Context) (ledger.AccountSnapshot, error) {
 		if err != nil {
 			return err
 		}
-		snapshot.RiskLifts = lift.Count
+		snapshot.RiskLifts = &lift.Count
 		cashes, err := tx.Repo.StrategyCashes()
 		if err != nil {
 			return err

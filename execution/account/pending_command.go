@@ -69,8 +69,10 @@ type PendingCommand struct {
 	Protections      []ledger.PositionProtection
 	Metadata         *store.TimeSeriesMetadata `json:",omitempty"`
 	// RiskLifts is the account's lift count (ledger.AccountSnapshot.RiskLifts) read before a time-series create
-	// was built. The owner refuses the create when a risk freeze was lifted since.
-	RiskLifts uint64 `json:",omitempty"`
+	// was built. The owner refuses the create when a risk freeze was lifted since. A pointer so that a count of
+	// zero ("no lift seen") is on the wire and differs from nil: a sender that does not count, admitted by the
+	// readiness at arrival alone.
+	RiskLifts *uint64 `json:",omitempty"`
 }
 
 type pendingCommandReceipt struct {
@@ -359,7 +361,9 @@ func (s *SharedAccount) admitPendingCommand(ctx context.Context, c PendingComman
 	}
 	var lift store.RiskLift
 	if c.Create != nil && c.Metadata != nil {
-		if lift, err = s.AccountStore.LoadRiskLift(ctx); err != nil {
+		if c.RiskLifts == nil {
+			s.warnUncountedEntry(now)
+		} else if lift, err = s.AccountStore.LoadRiskLift(ctx); err != nil {
 			return nil, err
 		}
 	}

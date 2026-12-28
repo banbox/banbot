@@ -15,7 +15,10 @@ func TestAdmitPendingGateTable(t *testing.T) {
 	staleMeta := create
 	staleMeta.Metadata = &store.TimeSeriesMetadata{TimeFrame: "1m", CreatedMS: 1}
 	lifted := staleMeta
-	lifted.RiskLifts = 2
+	count := func(n uint64) *uint64 { return &n }
+	lifted.RiskLifts = count(2)
+	never, behind := staleMeta, staleMeta
+	never.RiskLifts, behind.RiskLifts = count(0), count(1)
 	edit := account.PendingCommand{ID: "e", Strategy: "a", Lot: "lot-a", Action: account.PendingCancelEntry}
 	cases := []struct {
 		name            string
@@ -31,7 +34,10 @@ func TestAdmitPendingGateTable(t *testing.T) {
 		{"unready edit is a hard error", edit, true, false, 10, "", true},
 		{"stale time-series create is a typed refusal", lifted, true, true, 10 * 60 * 1000, account.RejectStaleEntry, true},
 		{"fresh time-series create", lifted, true, true, 1000, "", false},
-		{"create built before the last unfreeze", staleMeta, true, true, 1000, account.RejectEntryBeforeUnfreeze, true},
+		{"create counting no lift", never, true, true, 1000, account.RejectEntryBeforeUnfreeze, true},
+		{"create without a count follows the readiness rule", staleMeta, true, true, 1000, "", false},
+		{"create without a count still needs a ready account", staleMeta, true, false, 1000, account.RejectAccountNotReady, true},
+		{"create built before the last unfreeze", behind, true, true, 1000, account.RejectEntryBeforeUnfreeze, true},
 		{"create without time-series metadata is not ordered", create, true, true, 10, "", false},
 	}
 	for _, c := range cases {
