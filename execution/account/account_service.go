@@ -10,6 +10,7 @@ import (
 	"math"
 	"path/filepath"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/banbox/banbot/execution/dnum"
@@ -132,6 +133,7 @@ type SharedAccount struct {
 	cycle                chan struct{}     // open while the report worker runs a reconciliation cycle
 	cycleWasReady        bool              // the account was ready when that cycle began
 	exchangeReads        exchangeReads     // throttle of the dashboard's reads of the exchange (exchange_data.go)
+	uncountedWarnedMS    atomic.Int64      // last warning about an entry without a lift count (warnUncountedEntry)
 }
 
 func NewSharedAccount(owner *AccountHandle, opts SharedExecutionOptions) (*SharedAccount, error) {

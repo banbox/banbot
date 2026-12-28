@@ -1,14 +1,23 @@
 package trader
 
 import (
+	"bytes"
 	"context"
+	"fmt"
+	"maps"
+	"os"
+	"reflect"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/banbox/banbot/core"
+	exacct "github.com/banbox/banbot/execution/account"
 	"github.com/banbox/banbot/execution/dnum"
 	"github.com/banbox/banbot/execution/ledger"
+	"github.com/banbox/banbot/execution/testkit"
+	"github.com/banbox/banbot/orm/ormo"
 	"github.com/banbox/banbot/strat"
 	"github.com/banbox/banbot/strat/engine"
 	"github.com/banbox/banexg"
@@ -182,30 +191,270 @@ func TestLiveFakeVenueExternalCancelOfAPartlyFilledEntryKeepsItsStop(t *testing.
 	fvEventually(t, "the stop-loss to close the filled part", func() bool { return v.position(alignSym) == 0 })
 }
 
-// While the account is frozen no entry is sent, and unfreezing does not send what was refused meanwhile.
-func TestLiveFakeVenueFrozenAccountSendsNothingAndKeepsNoIntent(t *testing.T) {
+// fvHeldPort is the robot's hub port; while hold is set, entry commands wait for it to close, as a slow hub
+// would make them.
+type fvHeldPort struct {
+	*testkit.LocalHubPort
+	hold atomic.Pointer[chan struct{}]
+	down atomic.Bool // the hub is unreachable for entry commands
+	via  atomic.Pointer[fvPendingSender]
+}
+
+// fvPendingSender routes entry commands elsewhere than the account's hub port.
+type fvPendingSender struct {
+	apply func(context.Context, ledger.AccountKey, exacct.PendingCommand) (int64, error)
+}
+
+func (p *fvHeldPort) ApplyPendingCommand(ctx context.Context, key ledger.AccountKey, command exacct.PendingCommand) (int64, error) {
+	if release := p.hold.Load(); release != nil {
+		<-*release
+	}
+	if p.down.Load() {
+		return 0, exacct.ErrHubRequestFailed
+	}
+	if via := p.via.Load(); via != nil {
+		return via.apply(ctx, key, command)
+	}
+	return p.LocalHubPort.ApplyPendingCommand(ctx, key, command)
+}
+
+// fvSeen is what the strategy of a job can observe about its refused entries.
+type fvSeen struct {
+	Counts, Events, Changes, Records                map[string]int
+	Orders, Entered, Longs, Pending, EntryDropsLeft int
+}
+
+// fvFrozenEntries submits four entries while the account is frozen and lets the owner see them before the lift
+// (account_not_ready) or after it (entry_before_unfreeze). It checks that nothing is sent and that an entry
+// submitted after the unfreeze is, and returns what the strategy saw, keyed without the refusal code.
+func fvFrozenEntries(t *testing.T, liftFirst bool, code string) fvSeen {
+	t.Helper()
 	_, rt, v, a := alignRig(t)
+	a.mgr.Deps.Strategies.EnableRefusalLog()
+	release := make(chan struct{})
+	a.port.hold.Store(&release)
 	if err := a.borrow.FreezeFailureWithCause("test", nil, 1); err != nil {
 		t.Fatal(err)
 	}
 	creates := len(v.createLog())
+	fvEnvMu.Lock()
+	events, changes := len(rt.env.events), len(rt.env.changes)
+	fvEnvMu.Unlock()
+	check := fvTapOrderChanges(t, rt, a)
 	for _, at := range []string{"2030-03-06 10:00", "2030-03-06 11:00"} {
 		fvBar(rt, alignSym, at, 90, func(job *strat.StratJob) {
-			err := engine.Of(job).SubmitEnter(&strat.EnterReq{Tag: "more", Amount: 1})
-			t.Log("enter while frozen:", err)
-			err2 := engine.Of(job).SubmitEnter(&strat.EnterReq{Tag: "lim", Amount: 1, Limit: 80})
-			t.Log("limit while frozen:", err2)
+			for _, req := range []*strat.EnterReq{{Tag: "more", Amount: 1}, {Tag: "lim", Amount: 1, Limit: 80}} {
+				if err := engine.Of(job).SubmitEnter(req); err != nil {
+					t.Error("enter while frozen:", err)
+				}
+			}
 		})
 	}
-	time.Sleep(300 * time.Millisecond)
-	if err := a.borrow.Unfreeze(context.Background(), "admin"); err != nil {
-		t.Fatal(err)
+	unfreeze := func() {
+		if err := a.borrow.Unfreeze(context.Background(), "admin"); err != nil {
+			t.Fatal(err)
+		}
 	}
-	fvBar(rt, alignSym, "2030-03-06 12:00", 75, nil)
-	fvReady(t, a)
-	time.Sleep(500 * time.Millisecond)
+	flush := func() {
+		close(release)
+		if !a.mgr.FlushSends(60 * time.Second) {
+			t.Fatal("the sender never finished")
+		}
+	}
+	if liftFirst {
+		unfreeze()
+		flush()
+	} else {
+		flush()
+		unfreeze()
+	}
 	if n := len(v.createLog()); n != creates {
 		t.Fatalf("sent after the freeze: %+v", v.createLog()[creates:])
+	}
+	fvReady(t, a)
+	var job *strat.StratJob
+	fvBar(rt, alignSym, "2030-03-06 12:00", 90, func(j *strat.StratJob) { job = j })
+	seen := fvSeen{Counts: map[string]int{}, Events: map[string]int{}, Changes: map[string]int{}, Records: map[string]int{}}
+	for reason, n := range a.mgr.Deps.Strategies.RejectCounts() {
+		if reason != code {
+			t.Fatalf("reject counts %v, want only %s", a.mgr.Deps.Strategies.RejectCounts(), code)
+		}
+		seen.Counts["refused"] = n
+	}
+	for _, row := range a.mgr.Deps.Strategies.Refusals(a.mgr.Deps.DefaultAccount).Records {
+		if row.Code != code {
+			t.Fatalf("refusal %+v, want %s", row, code)
+		}
+		seen.Records[row.Tag]++
+	}
+	check()
+	fvEnvMu.Lock()
+	for _, evt := range rt.env.events[events:] {
+		if evt.Kind == strat.EvtOrderRejected {
+			if evt.Reject.Reason != code {
+				t.Fatalf("event %+v, want %s", evt.Reject, code)
+			}
+			seen.Events[evt.Reject.Tag]++
+		}
+	}
+	for _, c := range rt.env.changes[changes:] {
+		if c.od.EnterTag != "btc" { // the position of the rig has its own order changes
+			seen.Changes[fmt.Sprintf("%s kind=%d status=%d", c.od.EnterTag, c.kind, c.od.Status)]++
+		}
+	}
+	fvEnvMu.Unlock()
+	seen.Orders, seen.Entered = engine.Of(job).Eng().OrderCounts()
+	seen.Longs = len(engine.Of(job).ExecutionSnapshot().LongOrders)
+	seen.Pending, seen.EntryDropsLeft = engine.Of(job).PendingEntryCount(), len(a.mgr.Journal.EntryDrops)
+	fvBar(rt, alignSym, "2030-03-06 13:00", 90, fvOpenLong(t, "after", 1))
+	fvEventually(t, "the entry submitted after the unfreeze", func() bool { return len(v.createLog()) == creates+1 })
+	return seen
+}
+
+// Entries submitted while the account is frozen are never sent, also when the owner only sees them after the
+// unfreeze. The strategy is told once per entry, and ends in the same state, as for an entry refused during the
+// freeze.
+func TestLiveFakeVenueFrozenAccountSendsNothingAndKeepsNoIntent(t *testing.T) {
+	during := fvFrozenEntries(t, false, exacct.RejectAccountNotReady)
+	after := fvFrozenEntries(t, true, exacct.RejectEntryBeforeUnfreeze)
+	perTag := map[string]int{"more": 2, "lim": 2}
+	if after.Counts["refused"] != 4 || !maps.Equal(after.Events, perTag) || !maps.Equal(after.Records, perTag) || !maps.Equal(after.Changes, map[string]int{"more kind=4 status=5": 2, "lim kind=4 status=5": 2}) {
+		t.Fatalf("after the unfreeze the strategy saw %+v", after)
+	}
+	if !reflect.DeepEqual(during, after) {
+		t.Fatalf("refused during the freeze %+v, after it %+v", during, after)
+	}
+}
+
+// A command frozen in the robot journal before a freeze was lifted is resent after a restart. It is refused when
+// it carries the lift count, and follows the readiness rule when a version that did not write one journalled it.
+func TestLiveFakeVenueJournalledEntryAfterRestart(t *testing.T) {
+	for _, counted := range []bool{true, false} {
+		t.Run(fmt.Sprintf("counted=%v", counted), func(t *testing.T) {
+			w, rt, v, a := alignRig(t)
+			a.port.down.Store(true)
+			creates := len(v.createLog())
+			field := fmt.Sprintf(`,"RiskLifts":%d`, *fvFrozenSnapshot(t, a).RiskLifts)
+			fvBar(rt, alignSym, "2030-03-06 10:00", 90, fvOpenLong(t, "kept", 1))
+			if err := a.borrow.FreezeFailureWithCause("test", nil, 1); err != nil {
+				t.Fatal(err)
+			}
+			if err := a.borrow.Unfreeze(context.Background(), "admin"); err != nil {
+				t.Fatal(err)
+			}
+			path := a.mgr.Config.StatePath
+			rt.Stop()
+			body, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !bytes.Contains(body, []byte(field)) {
+				t.Fatalf("the journalled command does not carry %s: %s", field, body)
+			}
+			if !counted {
+				if err := os.WriteFile(path, bytes.ReplaceAll(body, []byte(field), nil), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			rt = w.start()
+			t.Cleanup(rt.Stop)
+			a = rt.account(fvAccCrypt)
+			a.mgr.Deps.Strategies.EnableRefusalLog()
+			fvBar(rt, alignSym, "2030-03-06 10:00", 90, nil)
+			if !a.mgr.FlushSends(60 * time.Second) {
+				t.Fatal("the sender never finished")
+			}
+			if counted {
+				fvEventually(t, "the refusal", func() bool {
+					return a.mgr.Deps.Strategies.RejectCounts()[exacct.RejectEntryBeforeUnfreeze] == 1
+				})
+				if n := len(v.createLog()); n != creates {
+					t.Fatalf("sent after the freeze: %+v", v.createLog()[creates:])
+				}
+				return
+			}
+			fvEventually(t, "the entry journalled without a count", func() bool { return len(v.createLog()) == creates+1 })
+			if counts := a.mgr.Deps.Strategies.RejectCounts(); len(counts) != 0 {
+				t.Fatalf("refused: %v", counts)
+			}
+		})
+	}
+}
+
+// fvTapOrderChanges records from now on every order change the runtime delivers. The returned check waits until
+// the strategy's OnOrderChange has been called exactly once per delivery, and no order was reported created,
+// filled or ended twice. It returns the strategy's callbacks by change kind.
+func fvTapOrderChanges(t *testing.T, rt *fvRuntime, a *fvAccountRT) func() map[int]int {
+	t.Helper()
+	type change struct {
+		order int64
+		kind  int
+	}
+	fvEnvMu.Lock()
+	from := len(rt.env.changes)
+	fvEnvMu.Unlock()
+	delivered := map[change]int{} // guarded by fvEnvMu
+	a.mgr.Deps.Strategies.AddOdSub(a.mgr.Deps.DefaultAccount, func(_ string, od *ormo.InOutOrder, kind int) {
+		fvEnvMu.Lock()
+		delivered[change{od.ID, kind}]++
+		fvEnvMu.Unlock()
+	})
+	return func() map[int]int {
+		t.Helper()
+		seen, kinds := map[change]int{}, map[int]int{}
+		fvEventually(t, "one OnOrderChange per delivery", func() bool {
+			fvEnvMu.Lock()
+			defer fvEnvMu.Unlock()
+			clear(seen)
+			clear(kinds)
+			for _, c := range rt.env.changes[from:] {
+				seen[change{c.od.ID, c.kind}]++
+				kinds[c.kind]++
+			}
+			return len(seen) > 0 && maps.Equal(seen, delivered)
+		})
+		for c, n := range seen {
+			// a real order may be acknowledged and changed several times
+			if n != 1 && c.kind != strat.OdChgOrderChanged {
+				t.Errorf("order %d change %d reached the strategy %d times", c.order, c.kind, n)
+			}
+		}
+		return kinds
+	}
+}
+
+// Each fill of a live order reaches OnOrderChange once.
+func TestLiveFakeVenueFillsReachTheStrategyOnce(t *testing.T) {
+	_, rt, v, a := alignRig(t)
+	creates := len(v.createLog())
+	check := fvTapOrderChanges(t, rt, a)
+	fvBar(rt, alignSym, "2030-03-06 10:00", 90, fvOpenLong(t, "fill", 1))
+	fvEventually(t, "the entry", func() bool {
+		return len(v.createLog()) == creates+1 && v.position(alignSym) == 2
+	})
+	fvEventually(t, "its reports", v.reportsSettled)
+	fvReady(t, a)
+	fvBar(rt, alignSym, "2030-03-06 11:00", 90, func(job *strat.StratJob) {
+		if err := engine.Of(job).SubmitExit(&strat.ExitReq{Tag: "out"}); err != nil {
+			t.Fatal(err)
+		}
+	})
+	fvEventually(t, "the exit", func() bool { return v.position(alignSym) == 0 })
+	fvEventually(t, "its reports", v.reportsSettled)
+	fvBar(rt, alignSym, "2030-03-06 12:00", 90, nil)
+	fvEventually(t, "the exit fill callbacks", func() bool {
+		fvEnvMu.Lock()
+		defer fvEnvMu.Unlock()
+		n := 0
+		for _, c := range rt.env.changes {
+			if c.kind == strat.OdChgExitFill {
+				n++
+			}
+		}
+		return n >= 2
+	})
+	if kinds := check(); kinds[strat.OdChgEnterFill] != 2 || kinds[strat.OdChgExitFill] != 2 { // the rig's position and the new entry
+		t.Fatalf("callbacks by kind %v", kinds)
 	}
 }
 
@@ -322,10 +571,14 @@ func TestLiveFakeVenueCashRounding(t *testing.T) {
 	if err != nil || len(preview.Blockers) != 0 {
 		t.Fatalf("preview %+v %v", preview, err)
 	}
+	lifts := *fvFrozenSnapshot(t, a).RiskLifts
 	if done, err := a.borrow.ApplyAlignment(context.Background(), preview.Digest, "admin"); err != nil || !done.Applied {
 		t.Fatalf("apply %+v %v", done, err)
 	}
 	fvReady(t, a)
+	if lifted := *fvFrozenSnapshot(t, a).RiskLifts; lifted != lifts+1 {
+		t.Fatalf("an applied alignment lifts the freeze once, counted %d after %d", lifted, lifts)
+	}
 	drift(-1e-8)
 	if err := a.borrow.Reconcile("rounding", 2); err != nil {
 		t.Fatal(err)

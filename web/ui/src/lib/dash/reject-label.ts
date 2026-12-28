@@ -30,6 +30,7 @@ const labels: Record<(typeof rejectCodes)[number], () => string> = {
 	entries_closed: m.mm_reject_entries_closed,
 	account_not_ready: m.mm_reject_account_not_ready,
 	stale_entry: m.mm_reject_stale_entry,
+	entry_before_unfreeze: m.mm_reject_entry_before_unfreeze,
 	fx_unavailable: m.mm_reject_fx_unavailable,
 	value_unavailable: m.mm_reject_value_unavailable,
 	rounds_to_zero: m.mm_reject_rounds_to_zero,

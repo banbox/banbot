@@ -246,6 +246,11 @@ func (j *perfJobHist) add(key string, od *ormo.InOutOrder, limit int) {
 // by the Hub archive) so a restart continues from the previous history. It runs
 // once per job; a missing task or database leaves the ring to fill from
 // callbacks only (Shared does not archive).
+//
+// The dry-run accounts of a bot share one history task, so a dry run skips the
+// rows archived for another account (GetOrdersArgs.Account). Only the account
+// name is compared: a venue or settlement change keeps the history. Rows
+// without an archive key are kept.
 func (t *perfTracker) seed(deps *biz.RuntimeDeps, job *perfJobHist, od *ormo.InOutOrder, limit int) {
 	taskID := deps.Orders.GetTaskID(deps.DefaultAccount)
 	if taskID <= 0 {
@@ -258,10 +263,14 @@ func (t *perfTracker) seed(deps *biz.RuntimeDeps, job *perfJobHist, od *ormo.InO
 		return
 	}
 	defer conn.Close()
-	rows, err := sess.GetOrders(ctx, ormo.GetOrdersArgs{
+	args := ormo.GetOrdersArgs{
 		TaskID: taskID, Status: 2, Strategy: od.Strategy, Pairs: []string{od.Symbol},
 		TimeFrame: od.Timeframe, Limit: limit, OrderBy: "id desc",
-	})
+	}
+	if owner, ok := deps.OwnerAccount(); ok && !deps.Core.IsReal() {
+		args.Account = owner.Account
+	}
+	rows, err := sess.GetOrders(ctx, args)
 	if err != nil {
 		deps.Logger().Warn("strat_perf history load failed", zap.Error(err))
 		return

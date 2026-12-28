@@ -812,6 +812,7 @@ type fvAccountRT struct {
 	borrow   *exacct.SharedAccountBorrow
 	hub      *testkit.EmbeddedHub
 	bridge   *biz.HubOrderBridgeConfig
+	port     *fvHeldPort // bridge.Client
 	mgr      *orderspkg.TSOrderMgr
 	units    []testkit.BanexgInstrument
 	deps     *biz.RuntimeDeps
@@ -1096,7 +1097,6 @@ func (w *fvWorld) start(opts ...func(*fvRuntime)) *fvRuntime {
 	if _, _, loadErr := deps.Strategies.LoadJobs(traded, tfScores, deps.Orders); loadErr != nil {
 		t.Fatalf("load strategy jobs: %v", loadErr)
 	}
-	InitOdSubs(env.deps)
 	for _, o := range opts {
 		o(rt)
 	}
@@ -1272,7 +1272,8 @@ func (rt *fvRuntime) startAccount(spec fvAccountSpec, base *biz.RuntimeDeps) *fv
 	bridge := biz.SharedOrderBridgeConfig{Version: "v1", Instruments: instruments, QuoteContext: quote, IntentTTLMS: 3_600_000,
 		Strategies: map[string]biz.SharedStrategyBinding{fvStrat: {ID: "ts", StakeNAVFraction: dnum.NewFromInt(1), MaxNotional: nav}},
 		Risk:       risk, OrderPolicy: w.policy}
-	a.bridge = &biz.HubOrderBridgeConfig{Client: a.hub.Port(), Account: a.key, Bridge: bridge, WriterID: "fv-" + spec.Name,
+	a.port = &fvHeldPort{LocalHubPort: a.hub.Port()}
+	a.bridge = &biz.HubOrderBridgeConfig{Client: a.port, Account: a.key, Bridge: bridge, WriterID: "fv-" + spec.Name,
 		StatePath: filepath.Join(dir, "robot", "hub.json"), LocalAccount: true}
 	own := *base
 	a.deps = &own

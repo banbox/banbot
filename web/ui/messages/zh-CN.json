@@ -3008,6 +3008,7 @@
 	"mm_reject_admission_limit": "超出准入限制",
 	"mm_reject_account_not_ready": "账户未就绪",
 	"mm_reject_stale_entry": "入场信号已过期",
+	"mm_reject_entry_before_unfreeze": "解冻前提交的入场",
 	"mm_reject_fx_unavailable": "缺少汇率",
 	"mm_reject_value_unavailable": "无法估值",
 	"mm_reject_rounds_to_zero": "下单量取整为 0",

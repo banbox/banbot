@@ -560,6 +560,9 @@ func (s *Store) Reconcile(ctx context.Context, event AccountReconciliation) (boo
 		if err := s.bookVenueBuckets(tx, event); err != nil {
 			return err
 		}
+		if err := noteRiskLift(tx, event.AtMS); err != nil {
+			return err
+		}
 		freeze := false
 		if err := s.CommitAccountEvent(tx, event.ID, dnum.Zero, &freeze); err != nil {
 			return err

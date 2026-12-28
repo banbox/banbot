@@ -3,6 +3,7 @@ package orders
 import (
 	"encoding/json"
 	"fmt"
+	"strings"
 	"testing"
 
 	"github.com/banbox/banbot/biz"
@@ -94,7 +95,7 @@ func TestRefusalRecordingChangesNoGateOutcome(t *testing.T) {
 // An owner refusal is told to the strategy the same way with recording on; the account admission limit stays
 // silent for the strategy and is listed all the same.
 func TestRefusalRecordingChangesNoOwnerRefusalOutcome(t *testing.T) {
-	for _, code := range []string{"risk_limit", exacct.RejectAdmissionLimit} {
+	for _, code := range []string{"risk_limit", exacct.RejectAdmissionLimit, exacct.RejectAccountNotReady, exacct.RejectEntryBeforeUnfreeze} {
 		run := func(record, clock bool) (string, []engine.RefusalRecord) {
 			m := hubProjectionTestManager(t)
 			if record {
@@ -122,6 +123,14 @@ func TestRefusalRecordingChangesNoOwnerRefusalOutcome(t *testing.T) {
 		}
 		if len(rows) != 1 || rows[0].Code != code || rows[0].Pair != "BTC" || rows[0].Tag != "sig" {
 			t.Errorf("%s: rows = %+v", code, rows)
+		}
+		// the strategy is told once; only the account limits are silent for it
+		want := fmt.Sprintf("counts=map[%s:1]", code)
+		if code == exacct.RejectAdmissionLimit {
+			want = "drops=[] counts=map[]"
+		}
+		if !strings.Contains(on, want) || code != exacct.RejectAdmissionLimit && strings.Count(on, "drop/") != 1 {
+			t.Errorf("%s: %s", code, on)
 		}
 		if code == exacct.RejectAdmissionLimit {
 			run(true, false) // without a clock the record has no time and nothing panics

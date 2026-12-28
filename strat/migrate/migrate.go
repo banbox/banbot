@@ -457,12 +457,12 @@ func MigrateSourceWith(name string, src []byte, opts Options) ([]byte, *FileResu
 			drops[path] = true
 		}
 		k := len(trace.stages)
+		review.add(p.review, k)
 		if len(p.edits) == 0 {
 			skipped.add(p.skipped, k)
 			break
 		}
 		applied.add(p.applied, k)
-		review.add(p.review, k)
 		formatted, ferr := format.Source(next)
 		if ferr != nil {
 			return nil, nil, fmt.Errorf("%s: rewrite produced invalid Go: %w", name, ferr)
