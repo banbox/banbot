@@ -17,6 +17,7 @@ import (
 	"github.com/banbox/banbot/execution/dnum"
 	"github.com/banbox/banbot/execution/ledger"
 	"github.com/banbox/banbot/execution/testkit"
+	"github.com/banbox/banbot/orm/ormo"
 	"github.com/banbox/banbot/strat"
 	"github.com/banbox/banbot/strat/engine"
 	"github.com/banbox/banexg"
@@ -230,6 +231,7 @@ func fvFrozenEntries(t *testing.T, liftFirst bool, code string) fvSeen {
 	fvEnvMu.Lock()
 	events, changes := len(rt.env.events), len(rt.env.changes)
 	fvEnvMu.Unlock()
+	check := fvTapOrderChanges(t, rt, a)
 	for _, at := range []string{"2030-03-06 10:00", "2030-03-06 11:00"} {
 		fvBar(rt, alignSym, at, 90, func(job *strat.StratJob) {
 			for _, req := range []*strat.EnterReq{{Tag: "more", Amount: 1}, {Tag: "lim", Amount: 1, Limit: 80}} {
@@ -276,6 +278,7 @@ func fvFrozenEntries(t *testing.T, liftFirst bool, code string) fvSeen {
 		}
 		seen.Records[row.Tag]++
 	}
+	check()
 	fvEnvMu.Lock()
 	for _, evt := range rt.env.events[events:] {
 		if evt.Kind == strat.EvtOrderRejected {
@@ -306,7 +309,7 @@ func TestLiveFakeVenueFrozenAccountSendsNothingAndKeepsNoIntent(t *testing.T) {
 	during := fvFrozenEntries(t, false, exacct.RejectAccountNotReady)
 	after := fvFrozenEntries(t, true, exacct.RejectEntryBeforeUnfreeze)
 	perTag := map[string]int{"more": 2, "lim": 2}
-	if after.Counts["refused"] != 4 || !maps.Equal(after.Events, perTag) || !maps.Equal(after.Records, perTag) || len(after.Changes) != 2 {
+	if after.Counts["refused"] != 4 || !maps.Equal(after.Events, perTag) || !maps.Equal(after.Records, perTag) || !maps.Equal(after.Changes, map[string]int{"more kind=4 status=5": 2, "lim kind=4 status=5": 2}) {
 		t.Fatalf("after the unfreeze the strategy saw %+v", after)
 	}
 	if !reflect.DeepEqual(during, after) {
@@ -366,6 +369,83 @@ func TestLiveFakeVenueJournalledEntryAfterRestart(t *testing.T) {
 				t.Fatalf("refused: %v", counts)
 			}
 		})
+	}
+}
+
+// fvTapOrderChanges records from now on every order change the runtime delivers. The returned check waits until
+// the strategy's OnOrderChange has been called exactly once per delivery, and no order was reported created,
+// filled or ended twice. It returns the strategy's callbacks by change kind.
+func fvTapOrderChanges(t *testing.T, rt *fvRuntime, a *fvAccountRT) func() map[int]int {
+	t.Helper()
+	type change struct {
+		order int64
+		kind  int
+	}
+	fvEnvMu.Lock()
+	from := len(rt.env.changes)
+	fvEnvMu.Unlock()
+	delivered := map[change]int{} // guarded by fvEnvMu
+	a.mgr.Deps.Strategies.AddOdSub(a.mgr.Deps.DefaultAccount, func(_ string, od *ormo.InOutOrder, kind int) {
+		fvEnvMu.Lock()
+		delivered[change{od.ID, kind}]++
+		fvEnvMu.Unlock()
+	})
+	return func() map[int]int {
+		t.Helper()
+		seen, kinds := map[change]int{}, map[int]int{}
+		fvEventually(t, "one OnOrderChange per delivery", func() bool {
+			fvEnvMu.Lock()
+			defer fvEnvMu.Unlock()
+			clear(seen)
+			clear(kinds)
+			for _, c := range rt.env.changes[from:] {
+				seen[change{c.od.ID, c.kind}]++
+				kinds[c.kind]++
+			}
+			return len(seen) > 0 && maps.Equal(seen, delivered)
+		})
+		for c, n := range seen {
+			// a real order may be acknowledged and changed several times
+			if n != 1 && c.kind != strat.OdChgOrderChanged {
+				t.Errorf("order %d change %d reached the strategy %d times", c.order, c.kind, n)
+			}
+		}
+		return kinds
+	}
+}
+
+// Each fill of a live order reaches OnOrderChange once.
+func TestLiveFakeVenueFillsReachTheStrategyOnce(t *testing.T) {
+	_, rt, v, a := alignRig(t)
+	creates := len(v.createLog())
+	check := fvTapOrderChanges(t, rt, a)
+	fvBar(rt, alignSym, "2030-03-06 10:00", 90, fvOpenLong(t, "fill", 1))
+	fvEventually(t, "the entry", func() bool {
+		return len(v.createLog()) == creates+1 && v.position(alignSym) == 2
+	})
+	fvEventually(t, "its reports", v.reportsSettled)
+	fvReady(t, a)
+	fvBar(rt, alignSym, "2030-03-06 11:00", 90, func(job *strat.StratJob) {
+		if err := engine.Of(job).SubmitExit(&strat.ExitReq{Tag: "out"}); err != nil {
+			t.Fatal(err)
+		}
+	})
+	fvEventually(t, "the exit", func() bool { return v.position(alignSym) == 0 })
+	fvEventually(t, "its reports", v.reportsSettled)
+	fvBar(rt, alignSym, "2030-03-06 12:00", 90, nil)
+	fvEventually(t, "the exit fill callbacks", func() bool {
+		fvEnvMu.Lock()
+		defer fvEnvMu.Unlock()
+		n := 0
+		for _, c := range rt.env.changes {
+			if c.kind == strat.OdChgExitFill {
+				n++
+			}
+		}
+		return n >= 2
+	})
+	if kinds := check(); kinds[strat.OdChgEnterFill] != 2 || kinds[strat.OdChgExitFill] != 2 { // the rig's position and the new entry
+		t.Fatalf("callbacks by kind %v", kinds)
 	}
 }
 

@@ -1097,7 +1097,6 @@ func (w *fvWorld) start(opts ...func(*fvRuntime)) *fvRuntime {
 	if _, _, loadErr := deps.Strategies.LoadJobs(traded, tfScores, deps.Orders); loadErr != nil {
 		t.Fatalf("load strategy jobs: %v", loadErr)
 	}
-	InitOdSubs(env.deps)
 	for _, o := range opts {
 		o(rt)
 	}
