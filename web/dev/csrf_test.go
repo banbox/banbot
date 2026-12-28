@@ -78,3 +78,19 @@ func TestDevHTTPPasswordModeSendsNoWildcardCORS(t *testing.T) {
 		t.Fatalf("Access-Control-Allow-Origin = %q, want none", v)
 	}
 }
+
+func TestDevHTTPRejectsCredentialsItCannotVerify(t *testing.T) {
+	open, secured := csrfApp(""), csrfApp("secret")
+	for _, header := range []string{"Bearer nonsense", "Bearer ${BANBOT_MCP_TOKEN}", "Bearer bbk_unknown", "Basic YmFuYm90Og==", "Bearer "} {
+		for _, method := range []string{http.MethodGet, http.MethodPost} {
+			for _, app := range []*fiber.App{open, secured} {
+				if got := csrfDo(t, app, method, "localhost:8000", "", "", map[string]string{"Authorization": header}); got != http.StatusUnauthorized {
+					t.Errorf("%s with %q = %d, want 401", method, header, got)
+				}
+			}
+		}
+	}
+	if got := csrfDo(t, open, http.MethodPost, "localhost:8000", "", "", nil); got != http.StatusNoContent {
+		t.Fatalf("anonymous loopback write = %d, want 204", got)
+	}
+}

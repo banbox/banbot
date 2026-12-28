@@ -203,7 +203,9 @@ func TestWP12ChartAPIAuthentication(t *testing.T) {
 					}
 					want := route.want
 					// the upload writes into the data directory, so it needs a login even when the chart reads are open
-					if (!public || route.path == "/api/kline/csv/upload") && token != valid {
+					// open chart reads admit no login at all, but never one that fails to verify
+					anonymous := public && token == "" && route.path != "/api/kline/csv/upload"
+					if token != valid && !anonymous {
 						want = http.StatusUnauthorized
 					}
 					if got := wp12Request(t, app, req).StatusCode; got != want {
@@ -227,9 +229,9 @@ func TestWP12ChartAPIAuthentication(t *testing.T) {
 				ok, expires bool
 			}{
 				{"missing", "", public, false},
-				{"expired", wp12Token(t, "reader", time.Now().Add(-time.Minute)), public, false},
+				{"expired", wp12Token(t, "reader", time.Now().Add(-time.Minute)), false, false},
 				{"valid", valid, true, false},
-				{"unknown", wp12Token(t, "removed", time.Now().Add(time.Hour)), public, false},
+				{"unknown", wp12Token(t, "removed", time.Now().Add(time.Hour)), false, false},
 				{"expires after handshake", wp12Token(t, "reader", time.Now().Add(2*time.Second)), true, !public},
 			} {
 				t.Run(tc.name, func(t *testing.T) {

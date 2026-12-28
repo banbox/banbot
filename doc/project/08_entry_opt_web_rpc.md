@@ -985,7 +985,7 @@ binance,BTC/USDT:USDT,2022-01-01,5,0.001,0.0004
 - **分页**：`limit` 默认 100（`SignalPageDefault`），最多 500（`SignalPageMax`）。每页最多扫描 1 MiB 的记录，单行缓冲区为 64 KiB。若有未扫描的内容，即使当前页没有匹配项也会返回 `next_cursor`。继续查询时使用相同筛选条件，将该十进制字符串原样传入 `cursor`，直到响应省略 `next_cursor`。游标是同一份报告的字节偏移，须落在行首，否则报 `invalid_argument`。守护测试：`web/dev/backtest/backtest_signals_test.go`、`biz/trader/backtest_signals_test.go`、`opt/backtest_signals_test.go`。
 
 ### 4.7 实盘 API
-1. `/api/bot` 和实盘图表接口默认复用 JWT、当前用户和允许 IP 校验。请求头为 `X-Authorization: Bearer <JWT>`。`/api/kline` 含 CSV 的上传、列表及数据接口。浏览器在 `/api/ws/ohlcv` 子协议中提供 `banbot.ohlcv.v1` 与 `bearer.<JWT>`，服务器仅协商固定协议，连接在 JWT 到期时关闭。`api_server.allow_unauthenticated_chart_api: true` 只放开 `/api/kline/*` 与 `/api/ws/ohlcv` 的登录，CSV 上传仍须登录并持有任一账户的 `operate`、`trade` 或 `admin` 角色（`web/live/access/market_auth.go`，`TestWP12ChartAPIAuthentication`）。
+1. `/api/bot` 和实盘图表接口默认复用 JWT、当前用户和允许 IP 校验。请求头为 `X-Authorization: Bearer <JWT>`。`/api/kline` 含 CSV 的上传、列表及数据接口。浏览器在 `/api/ws/ohlcv` 子协议中提供 `banbot.ohlcv.v1` 与 `bearer.<JWT>`，服务器仅协商固定协议，连接在 JWT 到期时关闭。`api_server.allow_unauthenticated_chart_api: true` 只放开 `/api/kline/*` 与 `/api/ws/ohlcv` 的登录，CSV 上传仍须登录并持有任一账户的 `operate`、`trade` 或 `admin` 角色；请求只要带了 `X-Authorization`（含 WebSocket 子协议里的 `bearer.`）就照常校验，无效即 401，不按匿名放行（`web/live/access/market_auth.go`，`TestWP12ChartAPIAuthentication`）。
 2. 登录与凭据：
    - `/api/login` 检查密码及 `allow_ips`，签发 HS256 JWT（`exp_hours` 缺省 168 小时）。登录响应为 `{schema_version, name, token, env, markets, accounts}`：`markets` 是运行时各市场的 `core.MarketRef` 清单（`label`、`profile`、`data_venue`、`trade_venue`、`type`），`accounts` 只含有已完成订单的账户或配置中的账户；`/api/bot/statistics` 同样带 `markets`，没有 `exchange`/`market` 字段。
    - 用户配置及账户自动生成用户均可用 `pwd_hash` 存储 bcrypt 哈希，客户端仍提交原密码，最多 72 字节。可运行 `htpasswd -nB -C 12 banbot` 交互生成哈希，复制冒号后的值并删除 `pwd`。`pwd_hash` 优先；旧 `pwd` 以固定长度摘要做常量时间比较，使用旧值时服务启动日志提示迁移。脱敏配置隐藏两种凭据。
@@ -1275,7 +1275,7 @@ binance,BTC/USDT:USDT,2022-01-01,5,0.001,0.0004
 | account-write | `calc_profits`、`close_exg_pos`、`delay_entry`、`exit_order`（`trade`）；`refresh_wallet`、`start_trade_download`（`operate`）；`set_position_mode`（`admin`，`POST /position_mode`，另有只读 `get_position_mode`，仅看板路由不是 MCP 工具）；`open_gate`（`operate` 或 `trade`）；`force_enter`、`set_entry_pause`、`set_job_enabled`、`set_job_params`（仅 `admin`）；`advice/posture`（`admin`，仅 `dry_run`，见「AI 决策接口」） | 前三组经 `AccountWriteOp`/`AccountWriteOpAny`：要求该角色或 `admin`；最后一组经 `adminOnly`。都在解码输入之前检查 | 只读角色 403（含无授权账户 403） |
 | account-self | `kill_switch`、`order_halt`、`risk_freeze`、`config_edit_preview/apply`、`approval/{approve,reject,verify}`、`script_approvals/*`、`script_preauth*`、`settings_notifications_test`、`connect/code`、`agent/chat`、`agent/ui_result`、`/mcp` | 账户归属由适配器检查；角色在处理函数内判定（管理员加密码、写角色，或 MCP 令牌等级与 Agent 的 MCP 等级封顶），各自的专项测试（`approval_api_test`、`script_preauth_api_test`、`order_halt_api_test`、`config_edit_test`、`connect_api_test`、`agent_api_test`、`mcp_*_test`）覆盖角色拒绝 | 无令牌 401、无授权账户 403 |
 
-开发 `/api/dev` 路由只有一个信任等级（机器所有者）：每个请求先过 `NewGuardedApp`（设置密码时全部要 Basic Auth，无密码时仅回环主机名；写请求与 WebSocket 升级强制同源），再由 `op.Fiber` 以 `base.OwnerPrincipal` 解析。`web/dev/route_audit_test.go` 遍历 `RegAPI` 注册的全部路由：`TestDevRoutesRequireAuthenticationAndSameOriginWrites` 断言无凭据或错误用户 401、带正确凭据的跨来源或 `Sec-Fetch-Site: cross-site` 写请求 403，`TestDevRoutesRefuseNonLoopbackAuthorityWithoutPassword` 断言无密码时非回环主机名 403。
+开发 `/api/dev` 路由只有一个信任等级（机器所有者）：每个请求先过 `NewGuardedApp`（设置密码时全部要 Basic Auth，无密码时仅回环主机名，且带 `Authorization` 头的请求一律 401；写请求与 WebSocket 升级强制同源），再由 `op.Fiber` 以 `base.OwnerPrincipal` 解析。`web/dev/route_audit_test.go` 遍历 `RegAPI` 注册的全部路由：`TestDevRoutesRequireAuthenticationAndSameOriginWrites` 断言无凭据或错误用户 401、带正确凭据的跨来源或 `Sec-Fetch-Site: cross-site` 写请求 403，`TestDevRoutesRefuseNonLoopbackAuthorityWithoutPassword` 断言无密码时非回环主机名 403。
 
 不经 `op.Fiber` 的手写路由同样在上述中间件之内：实盘为 `POST /api/strat_call`（自由 JSON 体）、CSV 上传（multipart）、三个 WebSocket 升级、`/api/bot/openapi.json`、Agent 路由（`agent/status`、`agent/chat` 的 SSE 对话、`agent/ui_result`、`agent/settings`、`agent/model_test`）与 `/api/mcp` 传输，都列在上表；开发端的手写路由清单及原因见下文。
 
@@ -1408,7 +1408,7 @@ binance,BTC/USDT:USDT,2022-01-01,5,0.001,0.0004
 
 - **stdio**：`banbot mcp` 复用开发 Web 的运行时装配，协议消息走 stdout，诊断走 stderr。初始化需要可用的研究配置和运行时；无效配置或无法装配运行时会终止启动并返回脱敏错误。配置恢复模式只属于开发 Web（`SetupOnly`，不启动 MCP 监听器）。
 - **Streamable HTTP**：`banbot web` 默认在独立的 `net/http` 监听器提供 `/api/mcp`，固定绑定 `127.0.0.1`，默认端口 `8001`。`--mcp-port` 改端口，`--mcp=false` 关闭。默认端口被占用时仅告警并继续启动 Web；显式指定 `--mcp` 或 `--mcp-port` 时占用则启动失败。
-- **认证**：不设 `--password` 时回环直连的无令牌客户端权限高于研究 API 令牌，令牌不构成沙箱。设置 `web --password` 时，MCP 的每个请求使用同一组 Basic Auth 凭据，用户名为 `banbot`。请求带浏览器 `Origin` 头一律拒绝，请求体上限 4 MiB。HTTP 还接受 `Authorization: Bearer bbk_...` API 令牌（见「一键连接」）。
+- **认证**：不设 `--password` 时回环直连的无令牌客户端权限高于研究 API 令牌，令牌不构成沙箱。设置 `web --password` 时，MCP 的每个请求使用同一组 Basic Auth 凭据，用户名为 `banbot`。请求带浏览器 `Origin` 头一律拒绝，请求体上限 4 MiB。HTTP 还接受 `Authorization: Bearer bbk_...` API 令牌（见「一键连接」）。请求只要带了 `Authorization` 或 `X-Authorization` 就必须校验通过（有效令牌，或设了密码时正确的 Basic Auth），否则 401，从不退回匿名权限（`web/mcp/transport.go:authenticatedHTTP`）；免密匿名只给不带这两个头的回环直连客户端，MCP 监听本身固定在 `127.0.0.1`。
 
 #### 权限、传输与注册表
 
@@ -1821,7 +1821,7 @@ binance,BTC/USDT:USDT,2022-01-01,5,0.001,0.0004
 - `optimize` / `bt-opt`：`--sampler`（默认 `bayes`，`cli/opt`）、`--opt-rounds`、`--concur`、`--parallel`、`--picker`、`--each-pairs`；`bt-opt` 另有 `--review-period`、`--run-period`、`--alpha`、`--pair-picker`。
 - `web`：
   - 监听：`--host`（默认 `127.0.0.1`，Docker 下为 `0.0.0.0`）和 `--port`（默认 8000）。
-  - 认证：`localhost` 和回环地址可省略 `--password`，其它绑定地址必须指定密码。设置密码时，含 K 线、CSV 和 WebSocket 的开发端路由共用 Basic Auth，并同样套用全局同源检查（跨站携带凭据的写请求返回 403），不发送任何 CORS 头；用户名固定为 `banbot`，密码摘要以常量时间比较。认证失败返回 `401` 和 `WWW-Authenticate: Basic realm="BanBot WebUI"`。
+  - 认证：`localhost` 和回环地址可省略 `--password`，其它绑定地址必须指定密码。设置密码时，含 K 线、CSV 和 WebSocket 的开发端路由共用 Basic Auth，并同样套用全局同源检查（跨站携带凭据的写请求返回 403），不发送任何 CORS 头；用户名固定为 `banbot`，密码摘要以常量时间比较。认证失败返回 `401` 和 `WWW-Authenticate: Basic realm="BanBot WebUI"`。不设密码时服务只能绑定回环地址，且没有可校验的凭证，带 `Authorization` 头的请求返回 401。
   - `--open`（默认开）：`runWebWithFactory`（`web/dev/main.go`）经 Fiber `OnListen` 钩子在监听成功后调用 `cliui.OpenBrowser` 打开 WebUI（系统语言为 zh-CN 时带 `/zh-CN`）；`base.OpenURL` 仅在回环地址、非 Docker、有桌面会话（Windows/macOS，或其他系统设置了 `DISPLAY`/`WAYLAND_DISPLAY`）时返回地址，否则不打开。
   - MCP：`--mcp`（默认开）、`--mcp-port`（默认 8001，只监听 `127.0.0.1`）和 `--mcp-write`（默认开）。
   - `--env-expand`（默认关）：允许经 Web UI 或 API 提交的配置里的 `${VAR}` 读取服务端环境；服务自己的 `--config` 文件始终展开。

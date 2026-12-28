@@ -32,7 +32,17 @@ func (h *Access) requireAnyWriteRole(c *fiber.Ctx) error {
 
 func (h *Access) RegChartAPI(app *fiber.App, auth fiber.Handler, cfg *config.APIServerConfig) *base.WsHub {
 	kline, ws := app.Group("/api/kline"), app.Group("/api/ws")
-	if !cfg.AllowUnauthenticatedChartAPI {
+	if cfg.AllowUnauthenticatedChartAPI {
+		// Anyone may read, but a login that is sent must still be a valid one.
+		verify := func(c *fiber.Ctx) error {
+			if c.Get("X-Authorization") == "" {
+				return c.Next()
+			}
+			return auth(c)
+		}
+		kline = kline.Group("", verify)
+		ws = ws.Group("", chartWebSocketCredentials, verify)
+	} else {
 		kline = kline.Group("", auth)
 		ws = ws.Group("", chartWebSocketCredentials, auth, requireChartWebSocketExpiry)
 	}

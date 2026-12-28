@@ -66,6 +66,8 @@ banbot web --datadir /path/to/data
 
 客户端类型选 Streamable HTTP，地址填 `http://127.0.0.1:8001/api/mcp`。如果 Web 启动参数带有 `--password`，客户端需为每个请求配置 HTTP Basic Auth，用户名为 `banbot`，密码与开发 Web 相同。
 
+请求只要带了凭证就必须校验通过。错误或已吊销的密钥、错误的密码，或变量未设置的 `Authorization` 头（如原样发出的 `Bearer ${BANBOT_MCP_TOKEN}`）都返回 `401`，不会当作匿名本机客户端。未设 `--password` 时，删掉该请求头（或设置好变量）即可连接。Web 界面端口同理：未设密码时拒绝一切带 `Authorization` 的请求，因此在它前面加了 Basic Auth 的反向代理须去掉该头（nginx：`proxy_set_header Authorization "";`）。
+
 ```json
 {
   "mcpServers": {

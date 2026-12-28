@@ -66,6 +66,8 @@ banbot web --datadir /path/to/data
 
 Set the client transport to Streamable HTTP and the endpoint to `http://127.0.0.1:8001/api/mcp`. When Web starts with `--password`, configure HTTP Basic Auth on every request using the username `banbot` and the same password.
 
+A request that sends a credential must pass the check. A wrong or revoked key, a wrong password, or an `Authorization` header with an unset variable such as `Bearer ${BANBOT_MCP_TOKEN}` gets `401`; it is never treated as an anonymous local client. Without `--password`, remove the header (or set the variable) to connect. The same applies to the Web UI port: without a password it refuses every request that carries `Authorization`, so a reverse proxy that adds its own Basic Auth in front of it must strip the header (nginx: `proxy_set_header Authorization "";`).
+
 ```json
 {
   "mcpServers": {
