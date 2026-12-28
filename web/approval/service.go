@@ -125,6 +125,19 @@ func (a *Service) kill() *core.KillSwitch {
 	return a.ports.Kill()
 }
 
+// blockedReason is why no new request is taken now, or "". The kill switch is reported by the caller.
+func (a *Service) blockedReason() string {
+	switch {
+	case !a.EnvOK():
+		return "the real account is not ready for approvals yet"
+	case a.Policy.Blocked:
+		return "api_server.mcp.approvals.blocked is true"
+	case a.MarkerBlocked():
+		return "the file " + filepath.Base(a.blockFile) + " in the bot's data directory blocks them; an operator must remove it"
+	}
+	return ""
+}
+
 // Blocked is true while the kill switch is tripped, the config sets blocked, or the marker file exists.
 func (a *Service) Blocked() bool {
 	if a == nil || a.kill().Tripped() {
@@ -173,9 +186,9 @@ func ToolError(err error) *mcp.ToolError {
 	case errors.Is(err, ErrConflict), errors.Is(err, ErrExpired):
 		return &mcp.ToolError{Code: mcp.CodeConflict, Stage: "state", Field: "id", Reason: "approval is not in a decidable state"}
 	case errors.Is(err, ErrDaily):
-		return &mcp.ToolError{Code: mcp.CodeRateLimited, Stage: "limit", Reason: "daily_limit"}
+		return &mcp.ToolError{Code: mcp.CodeRateLimited, Stage: "limit", Reason: "daily_limit" + limitDetail(err, "")}
 	case errors.Is(err, ErrLimit):
-		return &mcp.ToolError{Code: mcp.CodeRateLimited, Stage: "limit", Reason: "approval limit reached"}
+		return &mcp.ToolError{Code: mcp.CodeRateLimited, Stage: "limit", Reason: "approval limit reached" + limitDetail(err, "")}
 	default:
 		return &mcp.ToolError{Code: mcp.CodeUnavailable, Stage: "lookup", Reason: "approval journal unavailable"}
 	}

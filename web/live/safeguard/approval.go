@@ -25,24 +25,41 @@ import (
 func (h *Safeguard) InitApprovals(cfg config.LiveMCPConfig) {
 	h.InitKillSwitch()
 	policy := cfg.Approvals
-	if !cfg.Enable || !policy.Enable || !approval.ValidNode(policy.Node) || h.Deps.Core == nil || h.Deps.Config == nil {
+	switch {
+	case !cfg.Enable:
+		h.ApprovalsOff = "api_server.mcp.enable is false"
+	case !policy.Enable:
+		h.ApprovalsOff = "api_server.mcp.approvals.enable is false"
+	case policy.Node == "":
+		h.ApprovalsOff = "api_server.mcp.approvals.node is missing"
+	case !approval.ValidNode(policy.Node):
+		h.ApprovalsOff = fmt.Sprintf("api_server.mcp.approvals.node %q is invalid: use 1-64 letters, digits, - or _", policy.Node)
+	case h.Deps.Core == nil || h.Deps.Config == nil:
+		h.ApprovalsOff = "the robot runtime is not ready"
+	}
+	if h.ApprovalsOff != "" {
 		return
 	}
 	real := !h.ApprovalDryRun()
 	realAccount := ""
 	if real {
 		if policy.Rules, realAccount = h.realApprovalPolicy(cfg); realAccount == "" {
+			h.ApprovalsOff = "approvals stay off on this real account: it needs api_server.mcp.allow_real_account, one tradable " +
+				"account and a rule with every real-account limit (the server log names what is missing)"
 			return
 		}
 	}
+	journalOff := "the approval journal is unavailable (see the server log)"
 	dir, dirErr := h.approvalDir()
 	if dirErr != nil {
+		h.ApprovalsOff = journalOff
 		log.Warn("live approval journal unavailable")
 		return
 	}
 	svc, err := approval.New(approval.Options{Policy: policy, Level: common.LiveMCPLevel(cfg.Level), DataDir: dir,
 		Real: real, RealAccount: realAccount, Notifier: h.Deps.Notifications}, approvalPorts{h})
 	if err != nil {
+		h.ApprovalsOff = journalOff
 		log.Warn("live approval journal unavailable")
 		return
 	}

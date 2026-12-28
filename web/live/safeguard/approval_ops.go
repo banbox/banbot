@@ -418,7 +418,11 @@ func (h *Safeguard) fileApproval(ctx context.Context, in confirmationIn, cmd con
 		if h.Deps.Kill.Tripped() {
 			return approvalRequest{}, common.LiveToolError("authorization", "kill_switch", "kill switch tripped: agent writes are stopped until an admin resets it")
 		}
-		return approvalRequest{}, common.LiveToolError("authorization", "action", "approvals are disabled or blocked for this account")
+		reason := "approvals are disabled for this account"
+		if h.ApprovalsOff != "" {
+			reason += ": " + h.ApprovalsOff
+		}
+		return approvalRequest{}, common.LiveToolError("authorization", "action", reason)
 	}
 	record, err := a.Request(approval.Identity{User: id.User, Actor: id.Actor, Account: id.Account, KeyID: id.KeyID}, in.IdempotencyKey, cmd)
 	if err != nil {

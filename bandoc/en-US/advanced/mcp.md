@@ -350,6 +350,8 @@ api_server:
           max_in_flight: 1
 ```
 
+A refused request says why: the configuration key that stops it and the offending value of that request (key id, pair, strategy, or a limit with what is already used), naming only the rule that applies to the requester. Pairs match the bot's symbols exactly: a linear contract is `BTC/USDT:USDT`, not `BTC/USDT`.
+
 The server's `api_server.mcp.level`, and for a key also its level and its creator's `mcp_level`, must allow the requested actions. Review requests with a dashboard login that has the `admin` role for the account. `refresh_wallet` and `start_trade_download` run without approval and need the `operate` or `admin` account role for a JWT login; for paired keys see the next section.
 
 | MCP tool | Required level | Rule `actions` value |

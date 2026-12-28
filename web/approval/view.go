@@ -110,7 +110,7 @@ func (a *Service) View(r Record) View {
 	v := a.plainView(r)
 	rule := a.Rule(r)
 	if rule == nil && r.Key != nil && a != nil {
-		rule = a.configuredRule(r) // keys are short lived: an old record keeps naming its rule
+		rule, _ = a.configuredRule(r) // keys are short lived: an old record keeps naming its rule
 	}
 	if idx := a.ruleIndex(rule); idx >= 0 {
 		ref := RuleRefID(idx)

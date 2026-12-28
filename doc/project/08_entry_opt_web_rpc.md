@@ -1300,7 +1300,7 @@ binance,BTC/USDT:USDT,2022-01-01,5,0.001,0.0004
 **账本 `Store`**。方法：`Create`、`Get`、`GetByKey`、`List`、`Transition`、`Reconcile`、`Verify`、`Unresolved`、`DailyUsage`、`WindowUsage`、`PausedApproval`。
 
 - 主键 `(node, account, id)`，幂等唯一键 `(node, account, applicant, idempotency_key)`；记录整体存为 JSON `payload`，人工核实另写 `approval_verification_audit` 行。文件权限 0600，单连接。
-- `Create` 在同一事务内去重（同键同指纹返回原记录，异指纹 `ErrConflict`）并限流：额度主体（规则的 `principal`；`agent:*` 按全部配对密钥合计）滚动一小时内的申请数不超过规则 `max_calls`，未过期的待审批不超过 10 条，超出为 `ErrLimit`。
+- `Create` 在同一事务内去重（同键同指纹返回原记录，异指纹 `ErrConflict`）并限流：额度主体（规则的 `principal`；`agent:*` 按全部配对密钥合计）滚动一小时内的申请数不超过规则 `max_calls`，未过期的待审批不超过 10 条，超出为 `LimitError`（`errors.Is(ErrLimit)`，日额度另匹配 `ErrDaily`），带键名（`max_calls`、`max_cumulative.<币种>`、`daily_max_calls` 等）、上限和已用量。
 - `List` 以账本行号为键集游标倒序分页，`MaxListLimit=50`，同时返回未过期待审批数（`TestStoreListPaging`）。
 - `Transition(record, from, limits)` 是唯一的状态迁移入口；迁移到 `dispatching`（派发认领）时在同一事务内检查 `DispatchLimits`：UTC 日调用数与名义金额、`max_in_flight`、滚动窗口内的调用数与累计名义金额，因此并发批准不会超额（`TestApprovalStoreDispatchBudgetAndExpiry`、`TestApprovalStoreCrossConnectionRaces`、`TestRealApprovalDailyQuotas`）。
 - 额度口径：日额度统计当日已派发且状态不是 `failed`/`stale`/`expired`/`rejected` 的记录（`dispatching`、`unknown` 持续占用到对账，`TestRealApprovalDailyQuotaReleasesNonExecuted`）；滚动窗口统计窗口内全部已派发记录，不看状态。`DailyUsage`/`WindowUsage` 与认领事务使用同一查询。
@@ -1310,6 +1310,8 @@ binance,BTC/USDT:USDT,2022-01-01,5,0.001,0.0004
 **申请人身份**。登录用户以用户名申请。配对密钥（`web/live/mcp_auth.go`）以 `config.PairedPrincipal(密钥 id)`（`agent:<id>`）为独立申请人，不持有任何账户角色；读取仍按创建人的角色与等级。`Identity.KeyID` 标记这种身份，登录用户不能以 `agent:` 前缀申请。`safeguard.pairedKey` 要求密钥未吊销未过期、scope 含该账户、创建人仍是该账户 `admin`，级别取密钥级别与创建人 `mcp_level` 的较小值；该检查在申请、批准和派发时都重做。`web/live/mcp_auth.go` 对密钥的每次 MCP 请求把级别压到 `PairedKeyLevel`（密钥无效或创建人不再是管理员时为 `read`），因此所有写工具受同一道检查（`TestDemotedCreatorsKeyOnlyReads`）。`refresh_wallet`、`start_trade_download`、`get_trade_download` 另要求密钥级别不低于 `operate`，前两个按密钥限频（6 次/分钟、10 次/小时，`web/live/orders/handler.go:limitKey`）。密钥不能调用 JWT 路由，因此不能批准、拒绝或核实任何事项。`agent:` 前缀保留：用户名、有 API 登录的账户名不得使用，形似的规则 principal 拒绝加载（`config/approval_real.go:looksPaired`）。MCP 路由经 `common.WrapAccount` 按 `X-Account` 校验账户角色与密钥 scope（`TestPairedKeyReadsOnlyItsAccounts`）。成交记录下载按发起身份记名（`orders/handler.go:noteDownload`/`ownDownload`，内存）：密钥只能取自己发起的下载链接，重启后取不到。
 
 **规则匹配 `Service.Rule`**。记录的节点须等于 `Policy.Node`，账户须是运行时唯一账户（真实账户时为 `RealAccount`）；动作等级（`ActionLevel`）不超过服务等级。登录用户须是已配置用户、`mcp_level` 足够、对该账户有角色，且在任何账户上都不持有 `admin`/`operate`/`trade` 角色；配对密钥须通过 `PairedKey` 且级别足够。`configuredRule` 取同 `account` 且 `principal` 等于申请人的唯一规则；配对密钥没有专属规则时取 `agent:*` 规则。规则须含该动作，`max_calls` 在 1–600、`max_in_flight` 在 1–8。任一不满足即无规则。
+
+**拒绝理由**（`ruleFor`、`violation`、`limitDetail`、`safeguard.fileApproval`）返回给申请方，写明挡住它的配置键与它自己这次请求的值：审批未启用时为 `api_server.mcp.approvals.enable`/`node` 等（`ApprovalsOff`），阻断时为 `approvals.blocked` 或标记文件名，之后是级别、密钥级别、缺少规则或动作、交易对、策略、限额及其已用量。只含申请人自身与适用于它的那条规则（按 `principal` 指称），不含他人规则。
 
 **策略与预览**。
 

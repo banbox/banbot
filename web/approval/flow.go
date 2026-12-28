@@ -41,8 +41,8 @@ func (a *Service) Request(who Identity, key string, cmd ctl.RemoteCommand) (Reco
 	if a.kill().Tripped() {
 		return Record{}, toolErr("authorization", "kill_switch", "kill switch tripped: agent writes are stopped until an admin resets it")
 	}
-	if !a.EnvOK() || a.Blocked() {
-		return Record{}, toolErr("authorization", "action", "approvals are disabled or blocked for this account")
+	if reason := a.blockedReason(); reason != "" {
+		return Record{}, toolErr("authorization", "action", "approvals are disabled or blocked for this account: "+reason)
 	}
 	now := time.Now()
 	var id [16]byte
@@ -85,13 +85,9 @@ func (a *Service) Request(who Identity, key string, cmd ctl.RemoteCommand) (Reco
 			record.Action = "resume_entries"
 		}
 	}
-	rule := a.Rule(record)
+	rule, refusal := a.ruleFor(record)
 	if rule == nil {
-		reason := "action is not allowlisted for this principal and account"
-		if who.KeyID != "" {
-			reason += " (an approval rule must name " + record.Applicant + " or " + config.PairedKeysPrincipal + ")"
-		}
-		return Record{}, toolErr("authorization", "action", reason)
+		return Record{}, toolErr("authorization", "action", "action is not allowlisted for this principal and account: "+refusal)
 	}
 	record.Fingerprint = Fingerprint(record.Action, record.Command)
 	if record.Fingerprint == "" {
@@ -114,17 +110,19 @@ func (a *Service) Request(who Identity, key string, cmd ctl.RemoteCommand) (Reco
 	if previewErr != nil {
 		return Record{}, previewErr
 	}
-	if violation := Violation(rule, record.Action, preview, now); violation != "" {
+	if code, detail := violation(rule, record.Action, preview, now); code != "" {
 		record.Preview = preview
-		a.Notify("rule_limit", record, "refused: "+violation)
-		return Record{}, toolErr("authorization", "targets", "target is not allowlisted or exceeds the rule limits ("+violation+")")
+		a.Notify("rule_limit", record, "refused: "+code)
+		return Record{}, toolErr("authorization", "targets", "target is not allowlisted or exceeds the rule limits ("+code+"): "+
+			detail+"; the rule is the one for "+rule.Principal+" in api_server.mcp.approvals.rules")
 	}
 	record.Preview = preview
 	candidateID := record.ID
 	record, err = a.Store.Create(record, rule.Principal, Window, rule.MaxCalls, 10)
 	switch {
 	case errors.Is(err, ErrLimit):
-		return Record{}, &mcp.ToolError{Code: mcp.CodeRateLimited, Stage: "rate_limit", Field: "action", Reason: "approval request limit reached"}
+		return Record{}, &mcp.ToolError{Code: mcp.CodeRateLimited, Stage: "rate_limit", Field: "action",
+			Reason: "approval request limit reached" + limitDetail(err, rule.Principal)}
 	case errors.Is(err, ErrConflict):
 		return Record{}, &mcp.ToolError{Code: mcp.CodeConflict, Stage: "conflict", Field: "idempotency_key", Reason: "key already used with different parameters"}
 	case err != nil:

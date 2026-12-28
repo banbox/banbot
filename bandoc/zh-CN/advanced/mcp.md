@@ -350,6 +350,8 @@ api_server:
           max_in_flight: 1
 ```
 
+请求被拒时会说明原因：挡住它的配置键和本次请求中违规的值（密钥 id、交易对、策略，或某项限额及已用量），只提及适用于申请人的那条规则。交易对与机器人的品种名精确匹配：U 本位永续是 `BTC/USDT:USDT`，不是 `BTC/USDT`。
+
 服务器的 `api_server.mcp.level` 须允许所请求的动作；密钥还受密钥级别和创建人 `mcp_level` 限制。处理审批需要对该账户有 `admin` 角色的仪表盘登录。`refresh_wallet` 和 `start_trade_download` 不经审批即执行，JWT 登录调用它们需要账户角色 `operate` 或 `admin`，配对密钥见下节。
 
 | MCP 工具 | 所需级别 | 规则的 `actions` 值 |
