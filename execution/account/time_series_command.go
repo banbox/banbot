@@ -211,6 +211,13 @@ func (s *SharedAccount) applyTimeSeriesExit(ctx context.Context, c TimeSeriesExi
 		return nil, err
 	}
 	checkpoints = append(checkpoints, store.StrategyCheckpoint{Strategy: c.Strategy, Name: receiptName, Payload: body})
+	if len(results) == 0 {
+		// Nothing was revised (a strategy exiting on every bar with nothing to close): the records are written
+		// as they are and a plan is stored only if this tick decides something new.
+		for i := range checkpoints {
+			checkpoints[i].Standalone = true
+		}
+	}
 	if err = s.advancePendingDefinitions(ctx, definitions, now, checkpoints, planID); err != nil {
 		return nil, err
 	}

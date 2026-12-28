@@ -72,7 +72,7 @@ func TestPruneShrinksStoreFiles(t *testing.T) {
 	if full < 20<<20 {
 		t.Fatalf("setup: file is only %d bytes", full)
 	}
-	pruned, err := s.PruneIdleTickPlans(context.Background())
+	pruned, err := s.PruneSupersededPlans(context.Background(), 0)
 	if err != nil || pruned != 25000 {
 		t.Fatalf("pruned %d: %v", pruned, err)
 	}

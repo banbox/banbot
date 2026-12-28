@@ -8,12 +8,11 @@ import (
 	"testing"
 
 	"github.com/banbox/banbot/execution/ledger"
-	storepkg "github.com/banbox/banbot/execution/store"
 )
 
 // Old builds stored one plan and one identity record per pending tick of a resting order. Pruning removes only
 // what no recovery reads: order-less tick plans below the latest one and the identity records of absent tick plans.
-func TestPruneIdleTickPlansKeepsWhatRecoveryReads(t *testing.T) {
+func TestPruneSupersededPlansKeepsWhatRecoveryReads(t *testing.T) {
 	ctx := context.Background()
 	s, _, _, _ := testStore(t)
 	// a tick plan an order refers to, a command plan with its order, the fixed-name book, and a latest tick plan
@@ -55,7 +54,7 @@ func TestPruneIdleTickPlansKeepsWhatRecoveryReads(t *testing.T) {
 		}
 	}
 	for pass := 0; pass < 2; pass++ {
-		pruned, err := s.PruneIdleTickPlans(ctx)
+		pruned, err := s.PruneSupersededPlans(ctx, 0)
 		if err != nil || (pass == 0) != (pruned == idle) {
 			t.Fatalf("pass %d pruned %d plans (want %d on the first): %v", pass, pruned, idle, err)
 		}
@@ -86,5 +85,4 @@ func TestPruneIdleTickPlansKeepsWhatRecoveryReads(t *testing.T) {
 	if _, err := s.Plan(ctx, "pending-tick-idle00001"); !errors.Is(err, sql.ErrNoRows) {
 		t.Fatal("idle tick plan survived", err)
 	}
-	_ = storepkg.IdleTickPlanPrefix
 }

@@ -80,7 +80,7 @@ func (e *OwnerExecutor) PrepareUnlessUnchanged(request ledger.CombinedRebalance,
 func (e *OwnerExecutor) unchangedRebalance(ctx context.Context, request ledger.CombinedRebalance, checkpoints []store.StrategyCheckpoint) bool {
 	for _, checkpoint := range checkpoints {
 		stateOnly := checkpoint.Strategy == store.PendingBookStrategy && checkpoint.Name == store.PendingBookName
-		if !checkpoint.PlanScoped && (!stateOnly || len(checkpoint.Events) != 0 || len(checkpoint.Records) != 0) {
+		if !checkpoint.PlanScoped && (!stateOnly && !checkpoint.Standalone || len(checkpoint.Events) != 0 || len(checkpoint.Records) != 0) {
 			return false
 		}
 	}

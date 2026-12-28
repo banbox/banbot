@@ -10,6 +10,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"github.com/banbox/banbot/core"
 	hubpkg "github.com/banbox/banbot/execution/hub"
@@ -59,7 +60,25 @@ type LedgerReport struct {
 	// Unchecked names the checks that could not run, so that Refused=false does not speak for them.
 	Unchecked []string `json:"unchecked,omitempty"`
 	Note      string   `json:"note,omitempty"`
+	// SizeBytes is the ledger file with its write-ahead log. Oversized marks one far beyond what a robot's history
+	// takes, and Tables then lists what fills it, largest first. Size refuses nothing.
+	SizeBytes int64         `json:"size_bytes"`
+	Oversized bool          `json:"oversized,omitempty"`
+	Tables    []LedgerTable `json:"tables,omitempty"`
 }
+
+// LedgerTable is one table of an oversized ledger, its indexes included.
+type LedgerTable struct {
+	Name  string `json:"name"`
+	Bytes int64  `json:"bytes"`
+	Rows  int64  `json:"rows"`
+}
+
+// ledgerTopTables bounds the tables listed for an oversized ledger.
+const ledgerTopTables = 5
+
+// ledgerOversizeBytes is the size from which a ledger is reported as oversized (var for tests).
+var ledgerOversizeBytes int64 = 1 << 30
 
 // LedgerCheckReport is the data of `tool check-ledger --json`.
 type LedgerCheckReport struct {
@@ -121,6 +140,7 @@ func checkLedger(ctx context.Context, path string, newVenue venueFactory) (out L
 	fail := func(code, message string) {
 		out.Problems = append(out.Problems, LedgerProblem{Code: code, Message: message})
 	}
+	out.measure(ctx)
 	key, err := readLedgerKey(ctx, path)
 	if err != nil {
 		fail(LedgerUnreadable, err.Error())
@@ -158,6 +178,51 @@ func checkLedger(ctx context.Context, path string, newVenue venueFactory) (out L
 	}
 	out.Problems = append(out.Problems, problems...)
 	return out
+}
+
+// measure fills the size fields. A table listing that cannot be read leaves only the size: the other checks
+// report an unreadable file.
+func (r *LedgerReport) measure(ctx context.Context) {
+	for _, suffix := range []string{"", "-wal"} {
+		if info, err := os.Stat(r.Path + suffix); err == nil {
+			r.SizeBytes += info.Size()
+		}
+	}
+	if r.SizeBytes < ledgerOversizeBytes {
+		return
+	}
+	r.Oversized = true
+	absolute, err := filepath.Abs(r.Path)
+	if err != nil {
+		return
+	}
+	db, err := openReadOnlySQLite(absolute)
+	if err != nil {
+		return
+	}
+	defer db.Close()
+	rows, err := db.QueryContext(ctx, `SELECT m.tbl_name, sum(s.pgsize) FROM dbstat s JOIN sqlite_master m ON m.name=s.name
+GROUP BY m.tbl_name ORDER BY 2 DESC LIMIT ?`, ledgerTopTables)
+	if err != nil {
+		return
+	}
+	defer rows.Close()
+	var tables []LedgerTable
+	for rows.Next() {
+		var table LedgerTable
+		if rows.Scan(&table.Name, &table.Bytes) != nil {
+			return
+		}
+		tables = append(tables, table)
+	}
+	if rows.Err() != nil || rows.Close() != nil {
+		return
+	}
+	for i := range tables {
+		// the name is one of this file's own tables, quoted as an identifier
+		_ = db.QueryRowContext(ctx, `SELECT count(*) FROM "`+strings.ReplaceAll(tables[i].Name, `"`, `""`)+`"`).Scan(&tables[i].Rows)
+	}
+	r.Tables = tables
 }
 
 func openReadOnlySQLite(path string) (*sql.DB, error) {

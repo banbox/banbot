@@ -183,12 +183,12 @@ func NewSharedAccount(owner *AccountHandle, opts SharedExecutionOptions) (*Share
 		_ = store.Close()
 		return nil, err
 	}
-	if pruned, err := store.PruneIdleTickPlans(ctx); err != nil {
+	if pruned, err := store.PruneAtOpen(ctx); err != nil {
 		cancel()
 		_ = store.Close()
 		return nil, err
 	} else if pruned > 0 {
-		log.Info("execution: pruned plans of idle pending ticks", zap.Int("plans", pruned))
+		log.Info("execution: pruned superseded plans", zap.Int("plans", pruned))
 	}
 	if err := account.Executor.Leases.load(ctx, store); err != nil {
 		cancel()

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"math"
+	"slices"
 	"strings"
 	"sync"
 
@@ -70,6 +71,9 @@ func (s *SharedAccount) advancePendingDefinitions(ctx context.Context, definitio
 		}
 	}
 	t := &pendingTick{s: s, ctx: ctx, all: definitions, now: now, commandPlanID: commandPlanID, expires: math.MaxInt64}
+	// a command whose records all stand alone decided nothing itself: like an idle tick, it stores no plan that
+	// would only restate the latest one
+	t.quiet = len(checkpoints) > 0 && !slices.ContainsFunc(checkpoints, func(c store.StrategyCheckpoint) bool { return !c.Standalone })
 	quoteFailures, notVisible, err := t.gatherQuotes()
 	if err != nil {
 		return err
@@ -107,6 +111,7 @@ type pendingTick struct {
 	now           int64
 	expires       int64
 	commandPlanID string
+	quiet         bool                       // a command that revised nothing
 	all           []ledger.PendingDefinition // the full persisted book
 	active        []int                      // indices into all of the instruments with a current quote
 	defs          []ledger.PendingDefinition // all[active]; revised in place and written back by refreshBook
@@ -285,7 +290,7 @@ func (t *pendingTick) prepareOnce(ctx context.Context, requests []ledger.Instrum
 	}
 	updates := StrategyUpdates(t.defs, requests, planID, t.now, t.expires)
 	checkpoints := append(append([]store.StrategyCheckpoint(nil), t.checkpoints...), records...)
-	if t.commandPlanID == "" {
+	if t.commandPlanID == "" || t.quiet {
 		return t.s.PrepareTickStrategies(updates, ctx, checkpoints)
 	}
 	return t.s.PrepareStrategiesWithCheckpoints(updates, ctx, checkpoints)

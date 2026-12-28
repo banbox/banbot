@@ -62,3 +62,40 @@ func TestCheckLedgers(t *testing.T) {
 		t.Fatalf("%v %+v", err, check2)
 	}
 }
+
+// An oversized ledger is reported with what fills it; size alone refuses nothing.
+func TestCheckLedgersReportsSize(t *testing.T) {
+	r := newScaleRun(t, "USDT", 8)
+	unit := r.unit(r.exchange.symbols()[0], r.scales())
+	binding, err := r.start(unit)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.trade(binding, unit, "open", 100)
+	if err := binding.Shutdown(); err != nil {
+		t.Fatal(err)
+	}
+	one := func() LedgerReport {
+		t.Helper()
+		report, err := checkLedgers(context.Background(), r.root, "", r.newVenue())
+		if err != nil || len(report.Ledgers) != 1 || report.Refused {
+			t.Fatal(err, report)
+		}
+		return report.Ledgers[0]
+	}
+	if small := one(); small.SizeBytes <= 0 || small.Oversized || len(small.Tables) != 0 {
+		t.Fatalf("%+v", small)
+	}
+	previous := ledgerOversizeBytes
+	ledgerOversizeBytes = 1
+	t.Cleanup(func() { ledgerOversizeBytes = previous })
+	big := one()
+	if !big.Oversized || len(big.Tables) == 0 || len(big.Tables) > ledgerTopTables {
+		t.Fatalf("%+v", big)
+	}
+	for i, table := range big.Tables {
+		if table.Bytes <= 0 || i > 0 && table.Bytes > big.Tables[i-1].Bytes || table.Name == "exec_plan" && table.Rows == 0 {
+			t.Fatalf("%+v", big.Tables)
+		}
+	}
+}

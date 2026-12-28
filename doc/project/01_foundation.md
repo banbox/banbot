@@ -356,7 +356,7 @@ run_policy:
 
 banbot 为运行或编译策略代码而启动的进程不继承父进程环境（`os.Environ()`）。
 
-- **运行策略代码**（工作台回测/优化子进程、`tool list_strats`、`mcp doctor` 启动的策略二进制、`script/sandbox.Run` 未给 `cmd.Env` 时）：`Strategy(refs...)` = 基础名单（`PATH`、`TMPDIR`、`TZ`、语言、证书、`GOMAXPROCS`/`GOMEMLIMIT`）、路径与开关类控制变量（`BanDataDir`、`BanStratDir`、`BanScriptDir`、`BanScriptManaged`、`BANBOT_ERROR_FORMAT`、`BANBOT_VERIFY_VALUE`）、代理变量（URL 里的口令随之进入）、配置文件以 `${NAME}` 引用的名字（`ConfigRefs`：数据目录的 `*.yml`/`*.yaml` 与 `-config` 指向的文件）、`BanChildEnvPass`（逗号分隔的名字，运营者追加）。`Isolate` 把 `HOME` 换成每次新建、结束即删的空目录。
+- **运行策略代码**（工作台回测/优化子进程、`tool list_strats`、`mcp doctor` 启动的策略二进制、`script/sandbox.Run` 未给 `cmd.Env` 时）：`Strategy(refs...)` = 基础名单（`PATH`、`TMPDIR`、`TZ`、语言、证书、`GOMAXPROCS`/`GOMEMLIMIT`）、路径与开关类控制变量（`BanDataDir`、`BanStratDir`、`BanScriptDir`、`BanScriptManaged`、`BANBOT_ERROR_FORMAT`、`BANBOT_VERIFY_VALUE`、`BANBOT_PLAN_HISTORY_KEEP`）、代理变量（URL 里的口令随之进入）、配置文件以 `${NAME}` 引用的名字（`ConfigRefs`：数据目录的 `*.yml`/`*.yaml` 与 `-config` 指向的文件）、`BanChildEnvPass`（逗号分隔的名字，运营者追加）。`Isolate` 把 `HOME` 换成每次新建、结束即删的空目录。
 - **编译**（工作台构建与打包）：`Build(dir)` = 基础名单、代理与 `go env` 读出的 Go 设置和缓存目录；`HOME` 为 `<用户缓存目录>/banbot-build/home`，`GOENV=off`、`GOAUTH=off`、git 全局配置指向空设备（经 netrc 或 git 配置认证的私有模块需改用带凭据的 `GOPROXY`）。
 - 模拟盘部署与因子研究子进程只拿各自固定的几个变量。
 

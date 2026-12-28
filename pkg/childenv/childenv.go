@@ -27,7 +27,7 @@ var baseNames = []string{
 }
 
 // controlNames are banbot's own settings that hold paths and switches, not credentials.
-var controlNames = []string{"BanDataDir", "BanStratDir", "BanScriptDir", "BanScriptManaged", "BANBOT_ERROR_FORMAT", "BANBOT_VERIFY_VALUE"}
+var controlNames = []string{"BanDataDir", "BanStratDir", "BanScriptDir", "BanScriptManaged", "BANBOT_ERROR_FORMAT", "BANBOT_VERIFY_VALUE", "BANBOT_PLAN_HISTORY_KEEP"}
 
 // proxyNames are the outbound proxy settings; a proxy URL may carry a user and password.
 var proxyNames = []string{"HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY", "http_proxy", "https_proxy", "all_proxy", "no_proxy"}

@@ -35,10 +35,14 @@ banbot tool new-ledger <数据目录> --name <机器人名> [--dry-run] [--force
 
 ```json
 {"schema_version":1,"refused":true,"ledgers":[{"path":"…/ledger.db","venue_session":"binance/linear","account":"default","settlement":"USDT","env":"prod","refused":true,
-  "problems":[{"code":"old_contract_units","instrument":"BTC/USDT:USDT","message":"…"}],"unchecked":[],"note":""}]}
+  "problems":[{"code":"old_contract_units","instrument":"BTC/USDT:USDT","message":"…"}],"unchecked":[],"note":"","size_bytes":49152}]}
 ```
 
 `problems[].code`：`unreadable`、`money_scale_conflict`、`old_contract_units`、`rule_version_changed`（如 OKX 衍生品）、`instrument_mismatch`、`instrument_unusable`、`inverse_real_trading`。`unchecked` 非空（`money_scale`、`instruments`：账本旁没有 Hub 登记，或场所市场表取不到，原因见 `note`）时 `refused=false` 不代表这些项通过。有账本会被拒时退出码为 2。
+
+`size_bytes` 是账本文件加 `-wal`。达到 1 GiB 时带 `oversized: true` 与 `tables`（占用最多的表：`name`、`bytes` 含索引、`rows`）；大小本身不导致拒绝。
+
+过大的账本（通常是 `exec_plan`：旧版本为每个空闲节拍、每条没有可改内容的平仓命令各存一份计划）不需要手工处理：新版本打开账户时清理几秒，其余在运行中分批完成并归还空间，订单、事件、回执与记账记录不动。清理前卷上要有余量；机器人已删除的账本不会再被打开，确认交易所无遗留持仓与挂单后归档或删除其账户目录即可。不要在账户运行时手工删行或 `VACUUM`。
 
 升级 banexg 前另用脚本对比数字：
 
