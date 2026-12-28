@@ -7,6 +7,7 @@ import (
 	"maps"
 	"os"
 	"reflect"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -229,7 +230,15 @@ type fvSeen struct {
 // submitted after the unfreeze is, and returns what the strategy saw, keyed without the refusal code.
 func fvFrozenEntries(t *testing.T, liftFirst bool, code string) fvSeen {
 	t.Helper()
-	_, rt, v, a := alignRig(t)
+	// A reconciliation of the report worker, periodic or after a late report, would lift the freeze, and the
+	// entries held here would then be sent: without the worker only this test's unfreeze lifts it.
+	_, rt, v, a := alignRigReports(t, false)
+	// the rig's own entry reaches the strategy before the changes are counted
+	fvEventually(t, "the rig's entry fill", func() bool {
+		fvEnvMu.Lock()
+		defer fvEnvMu.Unlock()
+		return slices.ContainsFunc(rt.env.changes, func(c scnChange) bool { return c.od.EnterTag == "btc" && c.kind == strat.OdChgEnterFill })
+	})
 	a.mgr.Deps.Strategies.EnableRefusalLog()
 	release := make(chan struct{})
 	a.port.hold.Store(&release)
