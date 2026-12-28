@@ -2,6 +2,7 @@ package common
 
 import (
 	"context"
+	"strings"
 	"time"
 
 	acct "github.com/banbox/banbot/biz/account"
@@ -197,7 +198,8 @@ type DelegatedAccessKey struct{}
 type FnAccCB = func(acc string) error
 
 func WrapAccount(c *fiber.Ctx, cb FnAccCB) error {
-	account := c.Get("X-Account")
+	// callbacks keep the account
+	account := strings.Clone(c.Get("X-Account"))
 	if account == "" {
 		return fiber.NewError(fiber.StatusBadRequest, "header `X-Account` missing")
 	}

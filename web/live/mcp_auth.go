@@ -24,7 +24,8 @@ func (h *apiHandlers) regMCP(app *fiber.App, auth fiber.Handler, cfg config.Live
 	var transports [mcp.Trade + 1]fiber.Handler
 	maxLevel := common.LiveMCPLevel(cfg.Level)
 	for level := mcp.Read; level <= maxLevel; level++ {
-		transports[level] = adaptor.HTTPHandler(registry.StatelessHTTP(level))
+		// the adaptor builds its net/http request on the fasthttp buffers
+		transports[level] = adaptor.HTTPHandler(op.CloneRequest(registry.StatelessHTTP(level)))
 	}
 	h.RegConnectBot(app, auth, cfg)
 	app.All(mcp.HTTPPath, h.McpTokenAuth(auth), func(c *fiber.Ctx) error {

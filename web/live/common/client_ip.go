@@ -22,5 +22,6 @@ func (h *Core) ClientIP(c *fiber.Ctx) string {
 			}
 		}
 	}
-	return c.IP()
+	// the login guard and the pairing limiter keep the address
+	return strings.Clone(c.IP())
 }

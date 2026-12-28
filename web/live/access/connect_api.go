@@ -247,9 +247,12 @@ func (h *Access) createConnectCode(ctx context.Context, cfg config.LiveMCPConfig
 			return pairing.CodeResponse{}, connect.Invalid("base_url", err.Error())
 		}
 	}
+	// The pairing store keeps these: never keep strings of the request buffer.
+	account := strings.Clone(p.Account)
+	op.CloneStrings(&req)
 	scope := req.Scope
 	if len(scope) == 0 {
-		scope = []string{p.Account}
+		scope = []string{account}
 	}
 	for _, a := range scope {
 		if !strings.EqualFold(p.Roles[a], "admin") {
@@ -258,9 +261,9 @@ func (h *Access) createConnectCode(ctx context.Context, cfg config.LiveMCPConfig
 	}
 	mcpURL := base + mcp.HTTPPath
 	return h.connectService().Code(connect.Issue{
-		Audience: pairing.AudienceLive, Request: req, Scope: scope, Account: p.Account,
+		Audience: pairing.AudienceLive, Request: req, Scope: scope, Account: account,
 		Creator:    pairing.Creator{Name: p.User, Human: true, MaxLevel: levelToPairing(min(common.LiveMCPLevel(cfg.Level), common.LiveMCPLevel(u.MCPLevel)))},
-		ServerName: pairing.EntryName(pairing.AudienceLive, p.Account), URL: mcpURL,
-		DefaultLabel: p.Account, ExchangeBase: base,
+		ServerName: pairing.EntryName(pairing.AudienceLive, account), URL: mcpURL,
+		DefaultLabel: account, ExchangeBase: base,
 	})
 }

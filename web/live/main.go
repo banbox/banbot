@@ -297,7 +297,7 @@ func (s *apiServer) newMember(lifecycle ServerLifecycle, cfg *config.APIServerCo
 			}
 		}
 	})
-	inner := fiber.New(fiber.Config{AppName: "banbot-account", ErrorHandler: base.ErrHandler, JSONEncoder: utils.Marshal})
+	inner := fiber.New(fiber.Config{AppName: "banbot-account", Immutable: true, ErrorHandler: base.ErrHandler, JSONEncoder: utils.Marshal})
 	m := &member{account: deps.DefaultAccount, deps: deps, handlers: h, inner: inner}
 	m.market = h.mountAccount(inner, cfg, deps)
 	m.serve = inner.Handler()
@@ -308,6 +308,7 @@ func (s *apiServer) newMember(lifecycle ServerLifecycle, cfg *config.APIServerCo
 func (s *apiServer) start(first *member, cfg *config.APIServerConfig, deps *biz.RuntimeDeps) *errs.Error {
 	app := fiber.New(fiber.Config{
 		AppName:      "banbot",
+		Immutable:    true, // handlers keep request strings; see op.CloneStrings
 		ErrorHandler: base.ErrHandler,
 		JSONEncoder:  utils.Marshal,
 	})

@@ -60,7 +60,7 @@ func fiberHandler(o Op, opts FiberOptions) fiber.Handler {
 			return ErrHandler(c, &APIError{Code: mcp.CodeForbidden, Stage: "authorization", Field: "level", Reason: "operation needs a higher permission level"})
 		}
 		if p.IdempotencyKey == "" {
-			p.IdempotencyKey = c.Get("Idempotency-Key")
+			p.IdempotencyKey = strings.Clone(c.Get("Idempotency-Key"))
 		}
 		ctx := WithPrincipal(c.UserContext(), p)
 		out, err := o.Call(ctx, func(dst any) error { return decodeFiber(c, meta, dst) })
@@ -98,6 +98,8 @@ func decodeFiber(c *fiber.Ctx, meta Meta, dst any) error {
 			if err := c.QueryParser(dst); err != nil {
 				return Invalid("query", err.Error())
 			}
+			// the parser stores strings of the request buffer
+			CloneStrings(dst)
 		}
 		return nil
 	}

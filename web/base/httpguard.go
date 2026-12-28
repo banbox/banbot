@@ -25,7 +25,7 @@ type AuthUserKey struct{}
 
 // NewApp builds a fiber app with the shared error handler, JSON encoder and panic recovery.
 func NewApp() *fiber.App {
-	app := fiber.New(fiber.Config{AppName: "banbot", ErrorHandler: ErrHandler, JSONEncoder: utils.Marshal})
+	app := fiber.New(fiber.Config{AppName: "banbot", Immutable: true, ErrorHandler: ErrHandler, JSONEncoder: utils.Marshal})
 	app.Use(recover.New())
 	return app
 }
@@ -215,5 +215,5 @@ func HasDesktopSession() bool {
 // same-origin verdict of the request. The guarded app has already authenticated the request, so every dev route
 // mounts its operations with this resolver; nothing is granted by omitting one.
 func OwnerPrincipal(c *fiber.Ctx) (op.Principal, error) {
-	return op.Principal{Level: op.Edit, IP: c.IP(), SameOrigin: SameOrigin(c)}, nil
+	return op.Principal{Level: op.Edit, IP: strings.Clone(c.IP()), SameOrigin: SameOrigin(c)}, nil
 }
