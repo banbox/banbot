@@ -295,7 +295,7 @@
 			class:is-on={!inQuick}
 			class:kl-period-compact={inQuick}
 			title={m.kline_more_periods()}
-			aria-label={m.kline_more_periods()}
+			aria-label={`${m.kline_more_periods()} (${$save.period.timeframe})`}
 			aria-haspopup="dialog"
 			onclick={() => (showPeriodModal = true)}
 		>

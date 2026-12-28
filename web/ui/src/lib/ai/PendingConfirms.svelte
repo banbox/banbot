@@ -98,6 +98,9 @@
 	}
 </script>
 
+<!-- 新的待确认请求是异步出现的：礼貌地读出数量 -->
+<p class="sr-only" role="status">{items.length ? `${m.cfm_title()}: ${items.length}` : ''}</p>
+
 {#if items.length || gone || failed || rejected}
 	<div class="bb-page bb-page-narrow confirms">
 		<Panel title={m.cfm_title()} count={items.length} hint={m.cfm_hint()}>

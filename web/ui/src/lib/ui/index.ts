@@ -20,6 +20,7 @@ export { default as SideTag } from './SideTag.svelte';
 export { default as Pagination } from './Pagination.svelte';
 export { default as FilterBar } from './FilterBar.svelte';
 export { default as Skeleton } from './Skeleton.svelte';
+export { closeOnEscape, focusables, tabKeys, trapFocus } from './a11y';
 export { normalizeEnv, normalizeSide, normalizeStatus } from './status';
 export type { EnvKey, SideKey, StatusKey } from './status';
 export type { NavGroup, NavItem } from './AppShell.svelte';

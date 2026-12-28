@@ -3938,5 +3938,12 @@
 	"ux24_reject_invalid_request": "开仓请求无效",
 	"ux24_reject_instrument_not_traded": "该账户不交易此品种",
 	"ux24_reject_entry_failed": "下单前处理失败",
-	"ux24_reject_not_processed": "排在失败请求之后，未处理"
+	"ux24_reject_not_processed": "排在失败请求之后，未处理",
+	"a11y_skip_to_content": "跳到主要内容",
+	"a11y_sidebar": "侧边栏",
+	"a11y_code_editor": "代码编辑器",
+	"a11y_editor_tab_hint": "按 Esc 后再按 Tab 可移出编辑器",
+	"a11y_skip_to_controls": "跳到暂停与平仓控制",
+	"a11y_tasks_active": "进行中的任务：{count}",
+	"a11y_skip_links": "快速跳转"
 }

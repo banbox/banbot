@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { tabKeys } from '$lib/ui/a11y';
 	import { onDestroy, onMount, untrack } from 'svelte';
 	import { page } from '$app/state';
 	import { TreeView, type Tree, type Node, buildTree } from '$lib/treeview';
@@ -559,6 +560,7 @@
 	</div>
 
 	<div class="relative flex min-h-0 flex-1">
+		<h1 class="sr-only">{m.strategy()}</h1>
 		<!-- 文件树 -->
 		<aside
 			id="strategy-tree"
@@ -676,7 +678,7 @@
 			<!-- 编辑器始终渲染，但通过CSS控制显示/隐藏 -->
 			<div class="flex min-h-0 flex-1 flex-col" class:hidden={$tabs.length === 0}>
 				<div class="flex h-8 shrink-0 items-stretch border-b border-base-300 bg-base-200">
-					<div class="flex min-w-0 flex-1 items-stretch overflow-x-auto" role="tablist">
+					<div class="flex min-w-0 flex-1 items-stretch overflow-x-auto" role="tablist" use:tabKeys>
 						{#each $tabs as tab, i (tab.path)}
 							<div class="editor-tab group" class:active={i === $activeTab}>
 								<button

@@ -8,6 +8,7 @@
 	import { site } from '$lib/stores/site';
 	import { browser, dev } from '$app/env';
 	import { page } from '$app/state';
+	import * as m from '$lib/paraglide/messages.js';
 	import { readDiagnostics } from '$lib/dash/diagnostics';
 
 	site.update((s) => {
@@ -36,10 +37,13 @@
 </script>
 
 <!-- 独立 K 线页：没有外壳，图表工作区铺满整个视口 -->
-<div class="flex h-dvh min-h-80 flex-col bg-base-100">
+<svelte:head><title>{m.kline()} · Banbot</title></svelte:head>
+
+<main class="flex h-dvh min-h-80 flex-col bg-base-100">
+	<h1 class="sr-only">{m.kline()}</h1>
 	{#if setup === 'required'}
 		<SetupRequired />
 	{:else if setup === 'done'}
 		<Chart bind:this={kc} ctx={kcCtx} save={kcSave} autoLoad={true} {deepLink} homeLink={true} />
 	{/if}
-</div>
+</main>

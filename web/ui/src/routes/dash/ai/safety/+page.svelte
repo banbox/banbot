@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { noEnterSubmit } from '$lib/ui/a11y';
 	import { onMount } from 'svelte';
 	import Icon from '$lib/Icon.svelte';
 	import { PageHeader, EmptyState, Kpi, Notice, Tip } from '$lib/ui';
@@ -638,7 +639,7 @@
 							>{/if}
 						<button
 							type="button"
-							class="btn btn-error btn-sm"
+							class="btn btn-error btn-sm bb-tap"
 							disabled={!canWrite}
 							onclick={() => {
 								tripOpen = true;
@@ -685,13 +686,14 @@
 										bind:value={tripReason}
 										disabled={tripBusy}
 										use:focusMe
+										use:noEnterSubmit
 									/>
 								</label>
 								{#if tripError}<p class="text-[0.8125rem] text-error" role="alert">
 										{tripError}
 									</p>{/if}
 								<div class="flex flex-wrap gap-2">
-									<button type="submit" class="btn btn-error" disabled={tripBusy}>
+									<button type="submit" class="btn btn-error bb-tap" disabled={tripBusy}>
 										{#if tripBusy}<span
 												class="loading loading-spinner loading-xs"
 												aria-hidden="true"

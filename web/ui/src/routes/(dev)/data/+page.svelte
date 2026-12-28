@@ -435,7 +435,7 @@
 							<th class="num">{m.advanced_data_estimated_rows()}</th>
 							<th class="num">{m.advanced_data_segments()}</th>
 							<th>{m.status()}</th>
-							<th></th>
+							<th><span class="sr-only">{m.actions()}</span></th>
 						</tr>
 					</thead>
 					<tbody>
@@ -675,7 +675,7 @@
 							<th>{m.advanced_data_backfill()}</th>
 							<th>{m.advanced_data_subscription()}</th>
 							<th>{m.advanced_data_registration()}</th>
-							<th class="bb-sticky-end"></th>
+							<th class="bb-sticky-end"><span class="sr-only">{m.actions()}</span></th>
 						</tr>
 					</thead>
 					<tbody>

@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { tabKeys } from '$lib/ui/a11y';
 	import { page } from '$app/state';
 	import { untrack } from 'svelte';
 	import * as m from '$lib/paraglide/messages';
@@ -24,12 +25,6 @@
 			? 'calls'
 			: 'audit'
 	);
-	function tabKey(event: KeyboardEvent) {
-		if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
-		event.preventDefault();
-		tab = tab === 'audit' ? 'calls' : 'audit';
-		document.getElementById(`audit-tab-${tab}`)?.focus();
-	}
 	const sources = ['web', 'telegram', 'cli', 'mcp'];
 	const actions = [
 		'close_order',
@@ -239,7 +234,7 @@
 		<DiagnosticLinks current="audit" />
 	</PageHeader>
 
-	<div class="tabs tabs-border" role="tablist" tabindex="-1" onkeydown={tabKey}>
+	<div class="tabs tabs-border" role="tablist" use:tabKeys>
 		{#each tabs as { id, title } (id)}
 			<button
 				type="button"
@@ -249,7 +244,6 @@
 				class:tab-active={tab === id}
 				aria-selected={tab === id}
 				aria-controls="audit-panel"
-				tabindex={tab === id ? 0 : -1}
 				onclick={() => (tab = id)}>{title()}</button
 			>
 		{/each}

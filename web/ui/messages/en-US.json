@@ -3938,5 +3938,12 @@
 	"ux24_reject_invalid_request": "Invalid entry request",
 	"ux24_reject_instrument_not_traded": "The account does not trade this instrument",
 	"ux24_reject_entry_failed": "Failed before anything was sent",
-	"ux24_reject_not_processed": "Dropped: queued behind a failed request"
+	"ux24_reject_not_processed": "Dropped: queued behind a failed request",
+	"a11y_skip_to_content": "Skip to content",
+	"a11y_sidebar": "Sidebar",
+	"a11y_code_editor": "Code editor",
+	"a11y_editor_tab_hint": "Press Esc, then Tab, to leave the editor",
+	"a11y_skip_to_controls": "Skip to pause and close controls",
+	"a11y_tasks_active": "Active tasks: {count}",
+	"a11y_skip_links": "Skip links"
 }

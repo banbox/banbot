@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { focusOnMount, tabKeys } from '$lib/ui/a11y';
 	import { leverageText } from '$lib/dash/account-snapshot';
 	import { displayTimezone } from '$lib/stores/timezone';
 	import { getContext, onMount, untrack } from 'svelte';
@@ -713,7 +714,7 @@
 	{#if canTrade && order.status < 4}
 		<button
 			type="button"
-			class="btn btn-sm btn-outline btn-error ml-auto"
+			class="btn btn-sm btn-outline btn-error bb-tap ml-auto"
 			onclick={() => previewClose({ source: 'bot', orderId: order.id.toString() })}
 		>
 			{m.close_order()}
@@ -724,7 +725,7 @@
 {#snippet positionActions(pos: Position)}
 	<button
 		type="button"
-		class="btn btn-sm btn-outline btn-error ml-auto"
+		class="btn btn-sm btn-outline btn-error bb-tap ml-auto"
 		onclick={() => openClosePos(pos)}
 	>
 		{m.close_position()}
@@ -753,7 +754,7 @@
 				{#if tabName === 'bot' && canTrade}
 					<button
 						type="button"
-						class="btn btn-sm btn-outline btn-error mr-3"
+						class="btn btn-sm btn-outline btn-error bb-tap mr-3"
 						onclick={() => previewClose({ source: 'bot', orderId: 'all' })}
 					>
 						{m.dashm_close_all()}
@@ -769,7 +770,7 @@
 				{:else if tabName === 'position' && canTrade}
 					<button
 						type="button"
-						class="btn btn-sm btn-outline btn-error"
+						class="btn btn-sm btn-outline btn-error bb-tap"
 						onclick={() => previewClose({ source: 'position', symbol: 'all' })}
 					>
 						{m.dashm_close_all()}
@@ -787,7 +788,7 @@
 					end_ms: parseInputTime(search.stopMs) || undefined
 				}}
 			/>
-			<div class="tabs tabs-border" role="tablist">
+			<div class="tabs tabs-border" role="tablist" use:tabKeys>
 				{#each tabs as tab (tab.name)}
 					<button
 						type="button"
@@ -1362,6 +1363,7 @@
 			<button
 				class="btn btn-sm btn-ghost"
 				disabled={openingOd}
+				use:focusOnMount
 				onclick={() => (entryReview = false)}>{m.edit()}</button
 			>
 			<button class="btn btn-sm btn-primary" disabled={openingOd} onclick={doOpenOrder}>
@@ -1529,7 +1531,7 @@
 				>
 				<button
 					type="button"
-					class="btn btn-sm btn-outline btn-error"
+					class="btn btn-sm btn-outline btn-error bb-tap"
 					disabled={!closeExgPos.symbol ||
 						!(closeExgPos.amount > 0) ||
 						(closeExgPos.orderType === 'limit' && !closeExgPos.price)}
@@ -1634,10 +1636,11 @@
 				<button
 					class="btn btn-sm btn-ghost"
 					disabled={closeSubmitting}
+					use:focusOnMount
 					onclick={() => (showCloseReview = false)}>{m.cancel()}</button
 				>
 				<button
-					class="btn btn-sm btn-error"
+					class="btn btn-sm btn-error bb-tap"
 					disabled={closeSubmitting || !canTrade || !closeReview.items?.length}
 					onclick={submitClose}
 				>

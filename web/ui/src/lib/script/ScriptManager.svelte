@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { tabKeys } from '$lib/ui/a11y';
 	// Script management. Research (live=false) can turn scripts on, roll back and turn off after
 	// a confirmation preview. Live (live=true) is read-only: it shows scripts, versions, diffs
 	// and the pending approvals of scripts that can trade.
@@ -794,23 +795,7 @@
 						</p>
 					{/if}
 
-					<div
-						role="tablist"
-						tabindex="-1"
-						class="tabs tabs-border mb-3 overflow-x-auto"
-						onkeydown={(event) => {
-							if (event.key !== 'ArrowRight' && event.key !== 'ArrowLeft') return;
-							const ids = tabs.map(([id]) => id);
-							const next =
-								ids[
-									(ids.indexOf(tab) + (event.key === 'ArrowRight' ? 1 : -1) + ids.length) %
-										ids.length
-								];
-							event.preventDefault();
-							tab = next;
-							queueMicrotask(() => document.getElementById('sm-tab-' + next)?.focus());
-						}}
-					>
+					<div role="tablist" class="tabs tabs-border mb-3 overflow-x-auto" use:tabKeys>
 						{#each tabs as [id, label] (id)}
 							<button
 								type="button"
@@ -820,7 +805,6 @@
 								class:tab-active={tab === id}
 								aria-selected={tab === id}
 								aria-controls="sm-tabpanel"
-								tabindex={tab === id ? 0 : -1}
 								onclick={() => (tab = id)}>{label()}</button
 							>
 						{/each}

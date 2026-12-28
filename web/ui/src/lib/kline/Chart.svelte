@@ -162,6 +162,8 @@
 				}
 			})
 		);
+		// klinecharts 用 tabindex="1"，会把图表排到整页 Tab 序列最前
+		for (const node of element.querySelectorAll<HTMLElement>('[tabindex]')) node.tabIndex = 0;
 		const resize = () => {
 			$chart?.resize();
 		};

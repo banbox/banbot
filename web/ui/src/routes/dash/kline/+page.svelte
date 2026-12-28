@@ -516,6 +516,7 @@ ${m.holding()}: ${fmtDuration(Math.max(0, exitMS - enterMS) / 1000)}`;
 
 <!-- 全屏工作区：左侧可折叠的筛选与分组，中间图表，底部可折叠的订单面板 -->
 <div class="kl-live">
+	<h1 class="sr-only">{m.kline()}</h1>
 	{#if showSide}
 		<aside class="kl-side" aria-label={m.kline_filter_panel()}>
 			<header class="kl-head">

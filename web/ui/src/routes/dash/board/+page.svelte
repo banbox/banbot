@@ -492,7 +492,7 @@
 		{/snippet}
 		{#snippet actions()}
 			{#if canDelayEntry}
-				<a class="btn btn-sm btn-outline btn-warning" href="#entry-control"
+				<a class="btn btn-sm btn-outline btn-warning bb-tap" href="#entry-control"
 					>{m.ux23_pause_or_close()}</a
 				>
 			{/if}
@@ -693,7 +693,7 @@
 								step="0.1"
 							/>
 						</label>
-						<button type="submit" class="btn btn-sm"
+						<button type="submit" class="btn btn-sm bb-tap"
 							>{delayHours === 0 ? m.live_resume_entry() : m.live_pause_entry()}</button
 						>
 					</form>

@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { tabKeys } from '$lib/ui/a11y';
 	import SharedHistory from '$lib/dash/SharedHistory.svelte';
 	import { displayTimezone } from '$lib/stores/timezone';
 	import { tick, untrack } from 'svelte';
@@ -180,16 +181,6 @@
 		}
 	}
 
-	function tabKey(event: KeyboardEvent) {
-		if (event.key !== 'ArrowRight' && event.key !== 'ArrowLeft') return;
-		const index = tabLabels.findIndex((tab) => tab.name === tabName);
-		const next =
-			(index + (event.key === 'ArrowRight' ? 1 : -1) + tabLabels.length) % tabLabels.length;
-		event.preventDefault();
-		clickTab(tabLabels[next].name);
-		void tick().then(() => document.getElementById(`perf-tab-${tabLabels[next].name}`)?.focus());
-	}
-
 	function clickTab(name: string) {
 		tabName = name;
 		loadData();
@@ -285,7 +276,7 @@
 
 <div class="bb-page" id="perf-panel" role="tabpanel" aria-labelledby="perf-tab-{tabName}">
 	<PageHeader title={m.perf()}>
-		<div class="tabs tabs-border" role="tablist" tabindex="-1" onkeydown={tabKey}>
+		<div class="tabs tabs-border" role="tablist" use:tabKeys>
 			{#each tabLabels as { name, title } (name)}
 				<button
 					type="button"
@@ -295,7 +286,6 @@
 					class:tab-active={tabName === name}
 					aria-selected={tabName === name}
 					aria-controls="perf-panel"
-					tabindex={tabName === name ? 0 : -1}
 					onclick={() => clickTab(name)}
 				>
 					{title}

@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { closeOnEscape } from './a11y';
 	import Icon from '$lib/Icon.svelte';
 	import * as m from '$lib/paraglide/messages.js';
 	import { themeMode, setThemeMode, type ThemeMode } from '$lib/stores/theme';
@@ -12,7 +13,7 @@
 	let menu = $state<HTMLDetailsElement>();
 </script>
 
-<details class="dropdown dropdown-end" bind:this={menu}>
+<details class="dropdown dropdown-end" bind:this={menu} use:closeOnEscape>
 	<summary class="btn btn-ghost btn-sm btn-square" aria-label={m.theme()} title={m.theme()}>
 		<Icon name={current.icon} class="size-[1.125rem]" />
 	</summary>
@@ -26,6 +27,7 @@
 					onclick={() => {
 						setThemeMode(option.key);
 						menu?.removeAttribute('open');
+						menu?.querySelector('summary')?.focus();
 					}}
 				>
 					<Icon name={option.icon} class="size-4" />{option.text()}

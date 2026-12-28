@@ -38,6 +38,11 @@ npm run preview
 - 所有面向用户的文案走 paraglide：`import * as m from '$lib/paraglide/messages.js'; m.hello()`。新增文案用 `node scripts/add-msg.mjs <key> "<中文>" "<English>"`，同时写入 `messages/zh-CN.json` 与 `messages/en-US.json`；新增语言需在 `project.inlang/settings.json` 登记并在 `messages/` 添加文件。
 - inlang 的两个插件是 `package.json` 的开发依赖，`project.inlang/settings.json` 按 `node_modules` 本地路径加载，编译文案不访问 CDN。插件缺失时 `paraglide.config.js` 直接报错；`messages.js` 为空或过期时，执行 `npm ci`，删除 `src/lib/paraglide`（以及旧的 `project.inlang/cache`），再 `npm run messages`。
 - 云端指标：后端提供 `/kline/all_inds` 与 `/kline/calc_ind`，参数见 `src/lib/kline/indicators/cloudInds.ts`。
+- 键盘与无障碍（共享行为在 `src/lib/ui/a11y.ts`）：
+  - 弹层用 `use:trapFocus`（焦点移入、Tab 循环、Esc 关闭、还给触发元素）；`Modal` 带「取消」按钮时焦点从取消开始，自绘确认区用 `use:focusOnMount` 放在取消上；危险表单的输入框加 `use:noEnterSubmit`。
+  - `role="tablist"` 用 `use:tabKeys`，`role="menu"` 用 `use:menuKeys`，原生下拉用 `use:closeOnEscape`。根布局的 `keepFocusWhenBusy` 在按钮忙碌结束后归还焦点。
+  - 外壳提供「跳到主要内容」链接，实盘另有直达暂停/平仓控制的链接。每页一个 `h1`；只有图标的控件带 `aria-label`，可见文字须包含在可访问名称里。
+  - 文字对比度不低于 4.5:1、状态不只靠颜色；点击目标不小于 24px，手机上的暂停/平仓类主操作加 `bb-tap`（44px）。
 
 ## 源码结构
 

@@ -64,7 +64,7 @@
 		return EditorView.theme(
 			{
 				'&': { backgroundColor: 'var(--color-base-100)', color: 'var(--color-base-content)' },
-				'&.cm-focused': { outline: 'none' },
+				'&.cm-focused': { outline: '2px solid var(--color-primary)', outlineOffset: '-2px' },
 				'.cm-content': { caretColor: 'var(--color-primary)' },
 				'.cm-cursor, .cm-dropCursor': { borderLeftColor: 'var(--color-primary)' },
 				'.cm-gutters': {
@@ -118,6 +118,7 @@
 
 	let {
 		theme,
+		label,
 		basic = true,
 		extensions,
 		class: classes,
@@ -136,6 +137,8 @@
 		reconfigure
 	}: {
 		theme?: Extension;
+		/** 编辑区的可访问名称 */
+		label?: string;
 		basic?: boolean;
 		extensions?: Extension[];
 		class?: string;
@@ -263,6 +266,16 @@
 		// 调用方传入的 one-dark 视为「自动」：由 dark 状态决定是否启用
 		if (styles) exts.push(EditorView.theme(styles));
 		exts.push(surfaceTheme(dark));
+		exts.push(
+			EditorView.contentAttributes.of({
+				'aria-label': label ?? m.a11y_code_editor(),
+				...(editable && !readonly ? { 'aria-description': m.a11y_editor_tab_hint() } : {})
+			})
+		);
+		if (editable && !readonly)
+			exts.push(EditorView.editorAttributes.of({ title: m.a11y_editor_tab_hint() }));
+		// 只读编辑器没有可聚焦的输入区时，滚动区进 Tab 序列，键盘才能翻看
+		else exts.push(EditorView.contentAttributes.of({ tabindex: '0' }));
 		if (dark) exts.push(oneDark);
 		if (theme && theme !== oneDark) exts.push(theme);
 

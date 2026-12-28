@@ -298,6 +298,9 @@
 {/snippet}
 
 <div class="bb-page">
+	<p class="sr-only" role="status">
+		{m.a11y_tasks_active({ count: tasks.filter((t) => t.status === 1 || t.status === 2).length })}
+	</p>
 	<PageHeader title={m.task_center()} description={m.dev_task_desc()}>
 		{#snippet actions()}
 			<button type="button" class="btn btn-sm" onclick={refresh}

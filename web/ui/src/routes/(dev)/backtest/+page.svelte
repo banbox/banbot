@@ -383,6 +383,7 @@
 		<span
 			class="badge badge-sm badge-soft badge-info tabular-nums"
 			role="progressbar"
+			aria-label={m.task_progress()}
 			aria-valuenow={Math.round((task.progress || 0) * 100)}
 			aria-valuemin="0"
 			aria-valuemax="100"
@@ -723,6 +724,10 @@
 		</div>
 	</PageHeader>
 
+	<p class="sr-only" role="status">
+		{loaded ? m.a11y_tasks_active({ count: tasks.filter((t) => isActive(t.status)).length }) : ''}
+	</p>
+
 	<Panel title={m.backtest_history()} count={loaded ? tasks.length : undefined} flush>
 		{#snippet actions()}
 			{#if selectedTasks.length}
@@ -786,7 +791,7 @@
 								onchange={togglePageSelection}
 							/>
 						</th>
-						<th class="w-8 px-0!"></th>
+						<th class="w-8 px-0!"><span class="sr-only">{m.actions()}</span></th>
 						<th>{m.strategy()}</th>
 						<th>{m.bt_col_range()} (UTC)</th>
 						<th class="max-sm:hidden">{m.status()}</th>

@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { trapFocus } from '$lib/ui/a11y';
 	import { displayTimezone } from '$lib/stores/timezone';
 	import { formatLogTimes } from '$lib/dateutil';
 	import * as m from '../../lib/paraglide/messages.js';
@@ -295,8 +296,19 @@
 </AppShell>
 
 {#if showLogs}
-	<div class="bb-logs" role="dialog" aria-modal="true" aria-label={m.logs()}>
-		<button type="button" class="bb-logs-scrim" aria-label={m.close()} onclick={toggleLogs}
+	<div
+		class="bb-logs"
+		role="dialog"
+		aria-modal="true"
+		aria-label={m.logs()}
+		use:trapFocus={{ onEscape: toggleLogs }}
+	>
+		<button
+			type="button"
+			class="bb-logs-scrim"
+			aria-label={m.close()}
+			tabindex="-1"
+			onclick={toggleLogs}
 		></button>
 		<div class="bb-logs-panel">
 			<div class="bb-panel-head">
@@ -323,7 +335,8 @@
 					<Icon name="x" class="size-4" />
 				</button>
 			</div>
-			<pre class="bb-logs-body">{formatLogTimes(logs, $displayTimezone)}</pre>
+			<!-- svelte-ignore a11y_no_noninteractive_tabindex -->
+			<pre class="bb-logs-body" tabindex="0">{formatLogTimes(logs, $displayTimezone)}</pre>
 		</div>
 	</div>
 {/if}

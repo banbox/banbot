@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { trapFocus } from '$lib/ui/a11y';
 	import * as m from '$lib/paraglide/messages.js';
 	import CodeMirror from '$lib/dev/CodeMirror.svelte';
 	import { oneDark } from '@codemirror/theme-one-dark';
@@ -38,7 +39,8 @@
 	import { PageHeader, Panel, Notice, Tip } from '$lib/ui';
 
 	let separateStrat = $state(false);
-	let theme: Extension | null = $state(oneDark);
+	// raw：代理包装后 CodeMirror 认不出 oneDark，浅色主题下会套上深色配色
+	let theme: Extension | null = $state.raw(oneDark);
 	let editor: CodeMirror | null = $state(null);
 	let configDrawer = $state(false);
 	let configReady = $state(false);
@@ -426,7 +428,14 @@
 </Modal>
 
 <div class="drawer drawer-end">
-	<input id="config-drawer" type="checkbox" class="drawer-toggle" bind:checked={configDrawer} />
+	<input
+		id="config-drawer"
+		type="checkbox"
+		class="drawer-toggle"
+		tabindex="-1"
+		aria-hidden="true"
+		bind:checked={configDrawer}
+	/>
 	<div class="drawer-content min-w-0">
 		<div class="bb-page bb-page-wide">
 			<PageHeader
@@ -435,8 +444,13 @@
 				backLabel={m.backtest_history()}
 			>
 				{#snippet actions()}
-					<label for="config-drawer" class="btn btn-sm btn-ghost"
-						><Icon name="book" class="size-4" />{m.full_config()}</label
+					<button
+						type="button"
+						class="btn btn-sm btn-ghost"
+						aria-haspopup="dialog"
+						aria-expanded={configDrawer}
+						onclick={() => (configDrawer = true)}
+						><Icon name="book" class="size-4" />{m.full_config()}</button
 					>
 				{/snippet}
 			</PageHeader>
@@ -477,7 +491,11 @@
 				<div class="flex min-w-0 flex-col gap-4">
 					<Panel title={m.bt_new_config()} flush>
 						{#snippet actions()}
-							<div class="tabs tabs-border tabs-sm" role="tablist">
+							<div
+								class="tabs tabs-border tabs-sm"
+								role="radiogroup"
+								aria-label={m.bt_new_config()}
+							>
 								{#each Object.keys(tabs) as tab (tab)}
 									<input
 										type="radio"
@@ -865,14 +883,21 @@
 	</div>
 
 	<div class="drawer-side z-40">
-		<label for="config-drawer" aria-label={m.close()} class="drawer-overlay"></label>
-		<div class="min-h-full w-full max-w-3xl border-l border-base-300 bg-base-100 p-4 md:w-2/3">
+		<label for="config-drawer" aria-hidden="true" class="drawer-overlay"></label>
+		<div
+			class="min-h-full w-full max-w-3xl border-l border-base-300 bg-base-100 p-4 md:w-2/3"
+			role="dialog"
+			aria-modal="true"
+			aria-label={m.full_config()}
+			use:trapFocus={{ active: configDrawer, onEscape: () => (configDrawer = false) }}
+		>
 			<div class="mb-2 flex justify-end">
-				<label
-					for="config-drawer"
+				<button
+					type="button"
 					class="btn btn-sm btn-ghost btn-square"
 					aria-label={m.close()}
-					title={m.close()}><Icon name="x" class="size-4" /></label
+					title={m.close()}
+					onclick={() => (configDrawer = false)}><Icon name="x" class="size-4" /></button
 				>
 			</div>
 			<AllConfig />

@@ -207,14 +207,15 @@ api_server:  # ${m.cfg_api_server()}
 	>
 		{m.doc_config()}<Icon name="external" class="size-3.5" />
 	</a>
-	<label
-		for="config-drawer"
+	<button
+		type="button"
 		class="btn btn-ghost btn-sm btn-square"
 		aria-label={m.close()}
 		title={m.close()}
+		onclick={() => document.getElementById('config-drawer')?.click()}
 	>
 		<Icon name="x" class="size-4" />
-	</label>
+	</button>
 </div>
 <div class="h-[calc(100dvh-5.5rem)] overflow-hidden rounded border border-base-300">
 	<CodeMirror bind:this={editor} editable={false} />

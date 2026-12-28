@@ -106,7 +106,12 @@
 		const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
 		void tick().then(() => {
 			if (!box || box.contains(document.activeElement)) return;
-			(box.querySelector<HTMLElement>('[data-autofocus]') ?? box).focus({ preventScroll: true });
+			// 确认框从「取消」开始，回车不会触发右侧的确认/危险操作
+			(
+				box.querySelector<HTMLElement>('[data-autofocus]') ??
+				box.querySelector<HTMLElement>('.bb-modal-foot [data-tag="cancel"]') ??
+				box
+			).focus({ preventScroll: true });
 		});
 		return () => {
 			if (opener?.isConnected) opener.focus({ preventScroll: true });
@@ -137,7 +142,7 @@
 		>
 			{#if title}
 				<header class="bb-modal-head">
-					<h3 id={titleId} class="min-w-0 flex-1 truncate text-sm font-semibold">{title}</h3>
+					<h2 id={titleId} class="min-w-0 flex-1 truncate text-sm font-semibold">{title}</h2>
 					<button
 						type="button"
 						class="btn btn-sm btn-square btn-ghost -mr-1.5"
@@ -174,9 +179,11 @@
 
 			{#if buttons.length > 0}
 				<footer class="bb-modal-foot">
-					{#each buttons as btn, _i (_i)}
+					<!-- 第一个按钮（主操作）排在最右，Tab 顺序与视觉一致 -->
+					{#each [...buttons].reverse() as btn, _i (_i)}
 						<button
 							type="button"
+							data-tag={btn}
 							class="btn btn-sm {getButtonClass(btn)}"
 							onclick={(e) => handleButtonClick(btn, e)}>{getButtonLabel(btn)}</button
 						>
@@ -236,10 +243,9 @@
 	.bb-modal-body > :global(.bb-modal-bleed) {
 		margin: -0.875rem -1rem;
 	}
-	/* 第一个按钮（通常是主操作）排在最右 */
 	.bb-modal-foot {
 		display: flex;
-		flex-direction: row-reverse;
+		justify-content: flex-end;
 		flex-wrap: wrap;
 		gap: 0.5rem;
 		flex: none;

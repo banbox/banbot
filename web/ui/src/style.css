@@ -34,11 +34,11 @@
 	--color-neutral-content: #eef0f5;
 	--color-info: #0b6bcb;
 	--color-info-content: #ffffff;
-	--color-success: #0a8270;
+	--color-success: #08725f;
 	--color-success-content: #ffffff;
-	--color-warning: #a86200;
+	--color-warning: #8f5400;
 	--color-warning-content: #ffffff;
-	--color-error: #d42a36;
+	--color-error: #c4212d;
 	--color-error-content: #ffffff;
 	--radius-selector: 0.25rem;
 	--radius-field: 0.25rem;
@@ -74,7 +74,7 @@
 	--color-success-content: #04110f;
 	--color-warning: #f0a030;
 	--color-warning-content: #1a1000;
-	--color-error: #f0565b;
+	--color-error: #f56b70;
 	--color-error-content: #1a0506;
 	--radius-selector: 0.25rem;
 	--radius-field: 0.25rem;
@@ -111,8 +111,8 @@
 	--bb-subtle: #646d82;
 	--bb-hover: #eef1f6;
 	--bb-selected: #e3ebff;
-	--bb-up: #0a8270;
-	--bb-down: #d42a36;
+	--bb-up: #08725f;
+	--bb-down: #c4212d;
 	--bb-series-1: #2962ff;
 	--bb-series-2: #e8590c;
 	--bb-series-3: #0a8270;
@@ -149,7 +149,7 @@
 	--bb-hover: #252a34;
 	--bb-selected: #22346a;
 	--bb-up: #2bb5a8;
-	--bb-down: #f0565b;
+	--bb-down: #f56b70;
 	--bb-field-border: #6b7589;
 	--bb-series-1: #5b8cff;
 	--bb-series-2: #ff922b;
@@ -207,12 +207,33 @@ input,
 textarea {
 	caret-color: var(--color-primary);
 }
+/* 用链接色：深色主题下主色在选中底色上只有 2.4:1 */
 :where(a, button, summary, [role='button'], [tabindex]):focus-visible {
-	outline: 2px solid var(--color-primary);
+	outline: 2px solid var(--bb-link);
 	outline-offset: 2px;
 }
 a {
 	text-underline-offset: 0.2em;
+}
+
+/* 指向目标：鼠标下至少 24px（根字号 15px，rem 档位不够，故用 px） */
+.btn-xs,
+.menu-sm :where(li > a, li > button) {
+	min-height: 24px;
+}
+.btn-xs.btn-square {
+	min-width: 24px;
+}
+/* 表头排序按钮 */
+.table th button {
+	min-height: 24px;
+}
+/* 手机上暂停/平仓等主操作至少 44px */
+@media (max-width: 767px) {
+	.bb-tap {
+		min-height: 44px;
+		min-width: 44px;
+	}
 }
 
 /* 主色作为文字时使用更高对比的 --bb-link */

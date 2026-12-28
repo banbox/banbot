@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { tabKeys } from '$lib/ui/a11y';
 	import { onMount } from 'svelte';
 	import { getApi, postApi } from '$lib/netio';
 	import * as m from '../../../lib/paraglide/messages.js';
@@ -185,7 +186,7 @@
 				</div>
 			{/if}
 		{/snippet}
-		<div role="tablist" class="tabs tabs-border">
+		<div role="tablist" use:tabKeys class="tabs tabs-border">
 			{#each tabs as tab (tab.key)}
 				<button
 					type="button"

@@ -1,6 +1,7 @@
 <script lang="ts">
 	import type { Snippet } from 'svelte';
 	import Icon from '$lib/Icon.svelte';
+	import { trapFocus } from '$lib/ui/a11y';
 	import * as m from '$lib/paraglide/messages';
 
 	// 右侧详情抽屉：查看详情时不遮住左侧的表格或图表
@@ -22,25 +23,7 @@
 		actions?: Snippet;
 		children: Snippet;
 	} = $props();
-
-	function onKey(event: KeyboardEvent) {
-		// 抽屉之上还有确认弹窗时，Esc 留给弹窗
-		if (show && event.key === 'Escape' && !document.querySelector('.modal.modal-open'))
-			show = false;
-	}
-
-	function focusOnOpen(node: HTMLElement) {
-		const opener = document.activeElement;
-		node.focus();
-		return {
-			destroy() {
-				if (opener instanceof HTMLElement && opener.isConnected) opener.focus();
-			}
-		};
-	}
 </script>
-
-<svelte:window onkeydown={onKey} />
 
 {#if show}
 	<div class="bb-drawer-scrim" aria-hidden="true" onclick={() => (show = false)}></div>
@@ -50,6 +33,7 @@
 		role="dialog"
 		aria-modal="true"
 		aria-label={title}
+		use:trapFocus={{ onEscape: () => (show = false) }}
 	>
 		<header class="bb-drawer-head">
 			<h2 class="bb-drawer-title">{title}</h2>
@@ -59,7 +43,7 @@
 				class="btn btn-ghost btn-sm btn-square ml-auto shrink-0"
 				aria-label={m.close()}
 				title={m.close()}
-				use:focusOnOpen
+				data-autofocus
 				onclick={() => (show = false)}
 			>
 				<Icon name="x" class="size-4" />

@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { tabKeys } from '$lib/ui/a11y';
 	import * as m from '$lib/paraglide/messages.js';
 	import { CopyButton, EmptyState, Trunc } from '$lib/ui';
 	import { researchAnalysis, researchArtifact, researchStatus } from './api';
@@ -175,6 +176,7 @@
 	{:else}
 		<div
 			role="tablist"
+			use:tabKeys
 			aria-label={m.u5_factor_artifact()}
 			class="tabs tabs-border border-b border-base-300 px-2"
 		>

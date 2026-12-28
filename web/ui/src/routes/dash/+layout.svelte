@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { page } from '$app/state';
+	import { goto } from '$app/navigation';
 	import Icon from '$lib/Icon.svelte';
 	import { fmtTime } from '$lib/dateutil';
 	import { displayTimezone } from '$lib/stores/timezone';
@@ -12,7 +13,14 @@
 	import { site } from '$lib/stores/site';
 	import { localizeHref } from '$lib/paraglide/runtime';
 	import { onMount, setContext } from 'svelte';
-	import { AppShell, EmptyState, Skeleton, ThemeSwitch, type NavGroup } from '$lib/ui';
+	import {
+		AppShell,
+		closeOnEscape,
+		EmptyState,
+		Skeleton,
+		ThemeSwitch,
+		type NavGroup
+	} from '$lib/ui';
 	import { factorMenuEnabled } from '$lib/results/live-api';
 	import { feedStale } from '$lib/dash/feed';
 	import { getAccApi } from '$lib/netio';
@@ -232,6 +240,25 @@
 			.sort((a, b) => b.href.length - a.href.length)[0]?.label
 	);
 
+	// 键盘直达暂停/平仓：任何实盘页面上 Tab 两次、回车
+	const boardHref = $derived(localizeHref('/dash/board'));
+	async function toControls(event: MouseEvent) {
+		event.preventDefault();
+		if (!document.getElementById('entry-control')) await goto(`${boardHref}#entry-control`);
+		// 概览页数据到达后面板才出现
+		for (let i = 0; i < 40; i++) {
+			const target = document.querySelector<HTMLElement>(
+				'#entry-control input, #entry-control button, #entry-control a'
+			);
+			if (target) {
+				target.scrollIntoView({ block: 'center' });
+				target.focus();
+				return;
+			}
+			await new Promise((resolve) => setTimeout(resolve, 100));
+		}
+	}
+
 	let accountMenu = $state<HTMLDetailsElement>();
 	// the native <details> dropdown stays open on outside clicks; close it on an outside pointerdown
 	$effect(() => {
@@ -307,16 +334,21 @@
 		homeHref={localizeHref('/dash')}
 		storageKey="banbot-dash-rail"
 		hideTopbar={$site.isInIframe}
+		skipLinks={$acc.token
+			? [
+					{
+						href: `${boardHref}#entry-control`,
+						label: m.a11y_skip_to_controls(),
+						onfollow: toControls
+					}
+				]
+			: []}
 		bind:collapsed
 	>
 		{#snippet topStart()}
-			<details class="dropdown min-w-0" bind:this={accountMenu}>
-				<summary
-					class="bb-account"
-					aria-label={m.nav_switch_account()}
-					aria-haspopup="menu"
-					title={`${$acc.name}/${$acc.account}`}
-				>
+			<details class="dropdown min-w-0" bind:this={accountMenu} use:closeOnEscape>
+				<summary class="bb-account" title={`${$acc.name}/${$acc.account}`}>
+					<span class="sr-only">{m.nav_switch_account()}: </span>
 					<span class="bb-account-name"
 						>{$acc.name || '-'}<span class="bb-account-sep">/</span>{$acc.account || '-'}</span
 					>
@@ -413,7 +445,7 @@
 				{#if stale && !unreachableSince}
 					<div
 						class="alert alert-warning alert-soft rounded-none py-2 text-[0.8125rem]"
-						role="alert"
+						role="status"
 					>
 						{(stale.noBar ? m.ux24_no_bar : m.ux24_stale_data)({
 							minutes: Math.floor(stale.ageMs / 60_000),

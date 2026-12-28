@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { tabKeys } from '$lib/ui/a11y';
 	import { offsetCursor } from '$lib/cursor';
 	import { displayTimezone } from '$lib/stores/timezone';
 	import { page } from '$app/state';
@@ -346,7 +347,7 @@
 			</button>
 		{/snippet}
 		{#if symbol}
-			<div role="tablist" class="tabs tabs-border">
+			<div role="tablist" use:tabKeys class="tabs tabs-border">
 				<button
 					role="tab"
 					class="tab"

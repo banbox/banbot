@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { tabKeys } from '$lib/ui/a11y';
 	import { offsetCursor } from '$lib/cursor';
 	import { leverageText, rejectRows } from '$lib/dash/account-snapshot';
 	import { rejectLabel } from '$lib/dash/reject-label';
@@ -1306,7 +1307,7 @@ ${m.holding()}: ${fmtDuration((td.exit_at - td.enter_at) / 1000)}`;
 				{/if}
 			{/snippet}
 			{#if lifecycle && lifecycle !== cancelled && !statusError}
-				<div class="tabs tabs-border flex-nowrap overflow-x-auto" role="tablist">
+				<div class="tabs tabs-border flex-nowrap overflow-x-auto" role="tablist" use:tabKeys>
 					{#each navItems as item (item.id)}
 						<button
 							role="tab"
@@ -1314,7 +1315,6 @@ ${m.holding()}: ${fmtDuration((td.exit_at - td.enter_at) / 1000)}`;
 							class="tab whitespace-nowrap"
 							class:tab-active={activeTab === item.id}
 							aria-selected={activeTab === item.id}
-							aria-controls="bt-tabpanel"
 							tabindex={activeTab === item.id ? 0 : -1}
 							onkeydown={(event) => onTabKey(event, item.id)}
 							onclick={() => setActiveTab(item.id)}>{item.label}</button
@@ -1671,7 +1671,11 @@ ${m.holding()}: ${fmtDuration((td.exit_at - td.enter_at) / 1000)}`;
 							{/key}
 						{/snippet}
 						<div class="sticky left-0 border-b border-base-300 px-2">
-							<div role="tablist" class="tabs tabs-border tabs-sm flex-nowrap overflow-x-auto">
+							<div
+								role="tablist"
+								use:tabKeys
+								class="tabs tabs-border tabs-sm flex-nowrap overflow-x-auto"
+							>
 								{#each ['pairs', 'dates', 'profits', 'enters', 'exits'] as const as key (key)}
 									<button
 										role="tab"
@@ -2223,6 +2227,7 @@ ${m.holding()}: ${fmtDuration((td.exit_at - td.enter_at) / 1000)}`;
 						{/if}
 						{#if logs}
 							<pre
+								tabindex="0"
 								class="max-h-[70vh] overflow-auto whitespace-pre bg-base-200 p-4 font-mono text-xs leading-relaxed">{formatLogTimes(
 									logs,
 									$displayTimezone

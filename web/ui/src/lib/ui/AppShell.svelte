@@ -14,7 +14,9 @@
 
 <script lang="ts">
 	import type { Snippet } from 'svelte';
-	import { onMount } from 'svelte';
+	import { onMount, tick } from 'svelte';
+	import { MediaQuery } from 'svelte/reactivity';
+	import { focusables } from './a11y';
 	import { page } from '$app/state';
 	import Icon from '$lib/Icon.svelte';
 	import * as m from '$lib/paraglide/messages.js';
@@ -30,6 +32,8 @@
 		topEnd?: Snippet;
 		topProgress?: Snippet;
 		railTop?: Snippet<[boolean]>;
+		/** 「跳到主要内容」之后的额外跳转链接，如直达暂停/平仓 */
+		skipLinks?: { href: string; label: string; onfollow: (event: MouseEvent) => void }[];
 		children: Snippet;
 	}
 	let {
@@ -42,10 +46,37 @@
 		topEnd,
 		topProgress,
 		railTop,
+		skipLinks = [],
 		children
 	}: Props = $props();
 
 	let drawer = $state(false);
+	const mobile = new MediaQuery('max-width: 767px');
+	let rail = $state<HTMLElement>();
+	let toggleButton = $state<HTMLButtonElement>();
+	let main = $state<HTMLDivElement>();
+	const drawerOpen = $derived(drawer && mobile.current);
+
+	// 手机抽屉打开后焦点进入导航；关闭时还给开关按钮
+	$effect(() => {
+		if (!drawerOpen || !rail) return;
+		const node = rail;
+		const timer = setTimeout(() => {
+			(node.querySelector<HTMLElement>('[aria-current="page"]') ?? focusables(node)[0])?.focus();
+		}, 30);
+		return () => {
+			clearTimeout(timer);
+			if (node.contains(document.activeElement)) void tick().then(() => toggleButton?.focus());
+		};
+	});
+
+	function skipToContent(event: MouseEvent) {
+		event.preventDefault();
+		const target = main?.querySelector<HTMLElement>('main') ?? main;
+		if (!target) return;
+		target.tabIndex = -1;
+		target.focus();
+	}
 
 	const normalize = (path: string) => path.split(/[?#]/)[0].replace(/\/+$/, '') || '/';
 	// 取最长前缀匹配，保证 /data 与 /data/series 只高亮一个
@@ -66,7 +97,7 @@
 	});
 
 	function toggle() {
-		if (window.matchMedia('(max-width: 767px)').matches) {
+		if (mobile.current) {
 			drawer = !drawer;
 			return;
 		}
@@ -101,6 +132,12 @@
 />
 
 <div class="bb-shell" class:is-collapsed={collapsed} class:is-drawer={drawer}>
+	<nav aria-label={m.a11y_skip_links()}>
+		<a class="bb-skip" href="#bb-content" onclick={skipToContent}>{m.a11y_skip_to_content()}</a>
+		{#each skipLinks as link (link.href)}
+			<a class="bb-skip" href={link.href} onclick={link.onfollow}>{link.label}</a>
+		{/each}
+	</nav>
 	<button
 		type="button"
 		class="bb-scrim"
@@ -109,7 +146,7 @@
 		onclick={() => (drawer = false)}
 	></button>
 
-	<aside class="bb-rail">
+	<aside class="bb-rail" bind:this={rail} aria-label={m.a11y_sidebar()}>
 		<div class="bb-brand">
 			<a href={homeHref} aria-label="Banbot">
 				<img src="/banbot.png" alt="Banbot" class="bb-logo-full" />
@@ -153,15 +190,16 @@
 		</nav>
 	</aside>
 
-	<div class="bb-main">
+	<div class="bb-main" id="bb-content" bind:this={main} inert={drawerOpen}>
 		{#if !hideTopbar}
 			<header class="bb-topbar">
 				<button
 					type="button"
 					class="btn btn-ghost btn-sm btn-square"
+					bind:this={toggleButton}
 					onclick={toggle}
 					aria-label={collapsed ? m.nav_expand() : m.nav_collapse()}
-					aria-expanded={!collapsed}
+					aria-expanded={mobile.current ? drawer : !collapsed}
 					title={collapsed ? m.nav_expand() : m.nav_collapse()}
 				>
 					<Icon name="panel-left" class="size-[1.125rem]" />
@@ -176,9 +214,10 @@
 			<button
 				type="button"
 				class="bb-float btn btn-primary btn-circle"
+				bind:this={toggleButton}
 				onclick={toggle}
 				aria-label={m.menu()}
-				aria-expanded={!collapsed}
+				aria-expanded={mobile.current ? drawer : !collapsed}
 			>
 				<Icon name="panel-left" class="size-5" />
 			</button>
@@ -193,6 +232,22 @@
 		flex: 1;
 		min-height: 100dvh;
 		min-width: 0;
+	}
+	.bb-skip {
+		position: fixed;
+		top: 0.25rem;
+		left: 0.25rem;
+		z-index: 100;
+		padding: 0.375rem 0.75rem;
+		border-radius: var(--radius-field);
+		background: var(--color-primary);
+		color: var(--color-primary-content);
+		font-size: 0.8125rem;
+		font-weight: 600;
+		transform: translateY(-200%);
+	}
+	.bb-skip:focus-visible {
+		transform: none;
 	}
 	.bb-rail {
 		position: sticky;
@@ -402,10 +457,16 @@
 			left: 0;
 			width: min(17rem, 84vw);
 			transform: translateX(-100%);
-			transition: transform 220ms var(--bb-ease);
+			/* 收起的抽屉不进 Tab 序列 */
+			visibility: hidden;
+			transition:
+				transform 220ms var(--bb-ease),
+				visibility 0s 220ms;
 		}
 		.is-drawer .bb-rail {
 			transform: none;
+			visibility: visible;
+			transition: transform 220ms var(--bb-ease);
 		}
 		.is-drawer .bb-scrim {
 			display: block;

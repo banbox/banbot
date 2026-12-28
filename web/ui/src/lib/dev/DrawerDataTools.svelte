@@ -1,4 +1,6 @@
 <script lang="ts">
+	import { trapFocus } from '$lib/ui/a11y';
+	import { tabKeys } from '$lib/ui/a11y';
 	import { DateTimeInput } from '$lib/ui';
 	import { untrack } from 'svelte';
 	import { getApi, postApi } from '$lib/netio';
@@ -218,10 +220,23 @@
 {/snippet}
 
 <div class="drawer drawer-end">
-	<input id="tool-drawer" type="checkbox" class="drawer-toggle" bind:checked={show} />
+	<input
+		id="tool-drawer"
+		type="checkbox"
+		class="drawer-toggle"
+		tabindex="-1"
+		aria-hidden="true"
+		bind:checked={show}
+	/>
 	<div class="drawer-side z-[100]">
-		<label for="tool-drawer" aria-label={m.close()} class="drawer-overlay"></label>
-		<div class="flex min-h-full w-[min(40rem,100vw)] flex-col border-l border-base-300 bg-base-100">
+		<label for="tool-drawer" aria-hidden="true" class="drawer-overlay"></label>
+		<div
+			class="flex min-h-full w-[min(40rem,100vw)] flex-col border-l border-base-300 bg-base-100"
+			role="dialog"
+			aria-modal="true"
+			aria-label={m.data_tools()}
+			use:trapFocus={{ active: show, onEscape: () => (show = false) }}
+		>
 			<div class="bb-panel-head shrink-0">
 				<h2 class="bb-panel-title">{m.data_tools()}</h2>
 				<button
@@ -248,7 +263,11 @@
 				</div>
 			{/if}
 
-			<div role="tablist" class="tabs tabs-border shrink-0 border-b border-base-300 px-2">
+			<div
+				role="tablist"
+				use:tabKeys
+				class="tabs tabs-border shrink-0 border-b border-base-300 px-2"
+			>
 				{@render tab('download', m.download())}
 				{@render tab('export', m.export_())}
 				{@render tab('import', m.import_())}
