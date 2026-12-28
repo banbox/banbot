@@ -129,7 +129,7 @@ curl -sS 'http://127.0.0.1:8001/api/bot/advice/decisions?limit=5' -H "X-Authoriz
 - **AI-proposed entries** (only with `propose` on): questions, answers, failures and entry orders of this run, and the proposals without an entry by reason; see [Try it on Paper](#propose_paper).
 - **Entries refused today**: in `paper` mode, the entries AI advice refused in the current UTC day by reason, each linked to the decision that caused it.
 - **Scoring**: per model and prompt version, the profit difference made by the restrictions first, then hit rate and Brier score, only from 30 judged samples. Enforced decisions are shown apart from "if enforced" ones, which are hypothetical. It describes past paper decisions and is no evidence of future benefit.
-- **Single-order reviews (records only)**: whether they are on (or that review could not start and why; postures are unaffected), your own usage and the limit that applies, the breaker, counts, reasons for skipping (including queue drops), today's results and scores, all hypothetical. A coverage table lists asked, answered, timed out, failed and skipped per kind. Position-review scores are kept apart by trigger (`cadence` / `adverse`), never pooled. An entry restriction is a hit only when the order lost; a position review is a hit when leaving at the quoted price would have beaten the real exit; answers that arrived after the fill or exit are unscored.
+- **Single-order reviews**: with `review.apply` the actions taken and the answers that changed nothing; whether they are on (or that review could not start and why; postures are unaffected), your own usage and the limit that applies, the breaker, counts, reasons for skipping (including queue drops), today's results and scores, all hypothetical. A coverage table lists asked, answered, timed out, failed and skipped per kind. Position-review scores are kept apart by trigger (`cadence` / `adverse`), never pooled. An entry restriction is a hit only when the order lost; a position review is a hit when leaving at the quoted price would have beaten the real exit; answers that arrived after the fill or exit are unscored.
 - **Errors and cost**: the last error is shown with what to check for a wrong key, an unknown model or an unreachable endpoint; estimated dollars are always labelled; a posture says when it saw fewer bars than it wants.
 - **Reason codes**: the foot of the page lists the `advice_*` codes that name a refused entry in the log and in order events, with their meaning.
 - **Push a posture**: only for account administrators, on a `shadow` or `paper` bot with `posture.source: push`. A newer push replaces the previous one, also when it allows more.
@@ -162,7 +162,7 @@ Keep `ttl` at least twice `every`; with less, the start writes a warning. When a
 
 ## Review of Single Orders {#review}
 
-`ai_advice.review` asks the model what it **would** do with single orders of a paper account. **It changes nothing**: no order, size, stop or exit is touched, in `shadow` and in `paper` alike. Every answer is stored as hypothetical and scored.
+`ai_advice.review` asks the model what it **would** do with single orders of a paper account. **By default it changes nothing**: no order, size, stop or exit is touched, in `shadow` and in `paper` alike. Every answer is stored as hypothetical and scored. [`review.apply`](#review_apply) is the opt-in that lets answers lower the risk of paper orders.
 
 - `entries: true`: after a new entry has become an order, would it keep, shrink or refuse it, or tighten its stop?
 - `exits_every`: at this interval after the entry of each open position, and once more when the position moves against it (half way to its stop, or three times its volatility per bar without a stop), would it hold, tighten the stop, reduce or close?
@@ -170,7 +170,7 @@ Keep `ttl` at least twice `every`; with less, the start writes a warning. When a
 ```yaml
 name: my-bot                 # required by review
 ai_advice:
-  mode: shadow               # or paper; review is the same in both
+  mode: shadow               # or paper; only review.apply acts differently in them
   model: advisor
   review:
     entries: true
@@ -197,7 +197,36 @@ Not every order is asked about: none on bars shorter than 5 minutes or made in t
 These figures are hypothetical. They describe past paper orders, leave out what would have happened after a different decision, and are **no evidence that review improves results**.
 :::
 
-Backtests neither ask nor replay reviews; reviews in a recording are only counted as `reviews_ignored` in `advice.json`.
+A backtest never asks. It applies the reviews of a recording only with `review.apply: true`; otherwise they are only counted as `reviews_ignored` in `advice.json`.
+
+### Let Reviews Change Paper Orders {#review_apply}
+
+With `review.apply: true` the answers of reviews act on the orders of a paper account. It is off by default, and a real account or an exchange testnet (`env: prod` / `test`) **refuses to start** with it, whatever `mode` says.
+
+**What a review can do**, all of it towards less risk:
+
+| Order | Answer | Effect |
+| --- | --- | --- |
+| reviewed entry | refuse | cancel it; if it has filled meanwhile, close it |
+| reviewed entry | smaller size | cut that share of it, pending or filled; never more than the strategy asked for |
+| reviewed entry | tighter stop | move its stop closer |
+| open position | tighten, reduce, close | move the stop closer, close that share, or close it |
+
+**What it cannot do**: open or enlarge anything, widen or remove a stop, change the leverage, instrument or side, or touch any order but the one reviewed. A new stop must be closer than the one in force, on the losing side of the price (and of the limit price of an entry that waits), and at least a minimum gap away, so that it is not an exit under another name.
+
+**When it acts.** Answers never hold up a bar. An answer is taken at the next bar of the strategy that closes after it arrived, after the strategy's own callbacks. **Your strategy wins**: if it exits the order on that bar, or the order is already exiting, the answer is dropped. At most one answer changes an order per bar, and each answer is used once. A late answer is applied only if it still lowers risk then: a veto of an entry that has filled closes it; a stop that is no longer closer is skipped; an order that has closed is left alone. If the question fails, times out or is answered against the rules, the order stays exactly as the strategy has it.
+
+**One strategy can opt out** while the others are applied: set `no_review_apply: true` on its `run_policy` entry. Its reviews are still recorded.
+
+**Try it on paper.**
+
+1. Run with `mode: shadow` and `review.apply: true` first. Every action is worked out and recorded, no order changes, and the review scores keep judging what it would have done.
+2. Switch to `mode: paper`. Applied actions change paper orders; exits they cause have the tag `ai_review`.
+3. Read **AI decisions** in the dashboard: actions taken (entry cancelled, entry made smaller, stop tightened, position reduced, closed) and the answers that changed nothing, by reason. `/advice/status` has the same as `review.applied` and `review.dropped`, since the robot started.
+
+**Reading the results.** A review that changed an order is counted in `review.applied` of `/advice/score` and is **not scored**: a paper run cannot know what the order would have done otherwise. A vetoed entry never traded, a closed position never ran on, and later entries depend on both. Other reviews of an order that was changed are left out (`review.altered`). To compare, replay the same recording twice in a backtest, with `review.apply` true and false, and compare the two reports. That shows what the recorded answers changed on the recorded bars, not how good the model is.
+
+**Replay.** A backtest with `mode: replay` and `review.apply: true` applies the recorded answers at the same bars with the same rules. Entry reviews are found by strategy, instrument, bar, tag and side; position reviews by the open position with that side, tag and entry bar. A run that differs from the paper one (other data, fills or strategy) shows it in `reviews` of `advice.json` and in the warning `ADVICE_REVIEW_DIVERGED`.
 
 ## AI-Proposed Entries {#propose}
 
@@ -319,7 +348,8 @@ The result directory has one more file, `advice.json`:
 | `recorded_ms`, `covered_ms` | start and end of the recorded time; the periods in it with a posture of any strategy or instrument |
 | `entries` | `hit` (a posture was valid), `gap` (hole in the recording), `miss` (outside it); `passed`, `scaled`, `scaled_refused` (shrunk, then refused below the minimum order), `blocked` (gaps and misses included) and `by_reason` |
 | `proposals` | Only with [proposals](#propose): `hit`, `drifted`, `miss`, `none`, `entered` |
-| `reviews_ignored` | [reviews](#review) in the recording, which a replay does not apply |
+| `reviews` | Only with [`review.apply`](#review_apply): `hit`, `drifted` (another entry price, or another effect than the paper run recorded), `miss` (entries without a recorded review, left as they are), `applied`, `unused` |
+| `reviews_ignored` | [reviews](#review) in a recording whose reviews the run does not apply |
 | `views`, `view_gaps`, `view_misses`, `first_miss_ms` | reads of the posture by a strategy: all, in a hole of the recording, outside it; first missing moment, 0 when there is none |
 | `before_model_cutoff` | `true` when replayed time lies before the model's knowledge cutoff: it may have known the outcome, so the result is not reliable and the report warns with `ADVICE_BEFORE_MODEL_CUTOFF`. Present only when the `llm_models` entry has a `knowledge_cutoff` |
 | `latency_ms` | distribution of the recorded time from question to answer |

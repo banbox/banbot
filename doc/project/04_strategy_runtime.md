@@ -192,6 +192,14 @@
 - `StratJob.Facts().Advice() (AdviceView, bool)` 供策略读取姿态：`ok=false` 表示没有建议在起作用（关闭、只记录、预热），照常交易；`ok=true` 且 `Active=false` 表示新开仓正在被拒绝。
 - 因子与统计套利引擎不经过 `openOrder`，不受闸门约束。
 
+#### 复核生效
+
+`ai_advice.review.apply` 时，复核回答经 `strat/engine/review.go` 改动订单；这是唯一的执行点，只有两种操作：对**该订单**发 `ExitReq{OrderID, ExitRate}`（标签 `ai_review`，`CommandID` 含记录 ID），或设一个必须更紧的止损。`State.BindReview` 只接受与配置一致的模式：`paper`/`shadow` 要求实盘进程且非 `IsReal()`、配置 `env` 非 prod/test，`replay` 要求回测。`State.ApplyAdviceReview` 在作业主周期 bar 上、策略回调与 `OnCheckExit` 之后、`ProcessOrders` 之前调用（批量策略在 `OnBatchJobs` 之后，见 `biz/trader/jobs.go`）；未绑定时只是一次原子指针读取，预热中与 `IsReal()` 时不做事。
+
+- 端口 `ReviewPort` 只交出到期回答并接收结果：问题 bar 之后收盘、且不早于回答可见时间的第一根 bar（`ReviewCall.Due`）；`NewReviewCall` 过滤掉 `accept`/`hold`。每个回答只取一次，同一订单每根 bar 至多一个生效。
+- 依次放弃：订单已结束 `expired_order_closed`、策略 `run_policy[].no_review_apply` `opted_out`、订单已有平仓 `superseded_by_exit`、策略本 bar 排队的平仓覆盖它 `superseded_by_strategy_exit`、同 bar 已有复核 `superseded_by_review`。
+- 动作：开仓复核 `skip` 整单退出（未成交为撤销 `blocked`，已成交为 `exited`）、`reduce r` 退出 `1-r`；持仓复核 `exit`/`reduce` 按比例退出。止损须比现行更紧、位于价格亏损一侧且相距 ≥ `Bounds.MinGap`（挂单开仓取价格与限价中更保守者），否则 `expired_stop`，数量部分照常；保留原止损的 `rate`/`limit`。`shadow` 只计算结果（`Hypothetical`）。
+
 #### AI 提议开仓（`strat/propose.go`）
 
 默认关闭（`ai_advice.propose.enabled`），只用于模拟盘（`runtime/advice_propose.go`，见 [05](05_biz_orders_live.md)「AI 建议服务」）与回测回放；`env` 为 prod/test 时一律拒绝启动，且 `IsReal()` 时 `State.proposals` 一律回 `disabled`。内置示例 `examples:ai_entry`（`strat/examples/ai_entry.go`）。策略须同时实现 `OnProposal` 并在主 K 线回调中调用 `Propose`，否则行为不变；未启用时 `BeforeBar` 与开仓路径不增加分配（`TestBarPathWithoutProposalsAllocatesNothing`）。

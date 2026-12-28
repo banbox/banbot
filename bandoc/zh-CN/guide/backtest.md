@@ -116,7 +116,7 @@ bot backtest --datadir /path/to/data --config experiment.yml --separate
 | `ADVICE_PROPOSALS_IGNORED` | high | 录制中有 AI 开仓提议，但 `ai_advice.propose.enabled` 为 false：均未应用，结果不是录制时的运行 | 打开 `propose.enabled`，见 [AI 建议](./ai_advice.md#propose_replay) |
 | `ADVICE_PROPOSAL_MISS` | high | 有开仓提议不在录制中（`on_miss: block`），未开仓：策略、`Facts` 或数据与录制时不同 | 用录制时的策略与数据回放，或重新录制 |
 | `ADVICE_PROPOSAL_UNUSED` | medium | 回放时间范围内有录下的提议从未被提问：回测在那些 bar 上的持仓与录制时不同，开仓结果与录制时的运行不一致 | 把结果当作另一次运行看待，见[回放提议](./ai_advice.md#propose_replay) |
-| `ADVICE_REVIEW_APPLY_IGNORED` | low | 配置了 `ai_advice.review.apply`，但回测不回放复核 | 仅提示 |
+| `ADVICE_REVIEW_DIVERGED` | medium | 启用 `ai_advice.review.apply` 时，回放的复核与录制时的运行不一致：开仓没有记录、结果不同或记录从未用到 | 查看 `advice.json` 的 `reviews` |
 
 `bt_volume_cap_pct`（默认 0 关闭）：大于 0 时入场成交量不超过成交 bar 成交额的该百分比（所有入场单，不限于显式 Notional），超出部分不成交，余量低于最小手数按 `below_lot` 拒单。成交额取该 bar 的计价币成交额，无成交额的数据不受限。毛利按 利润+手续费 计，换手按 2×入场名义累计，滑点按 `bt_slippage_bps` 估算。
 

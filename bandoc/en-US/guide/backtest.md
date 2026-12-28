@@ -116,7 +116,7 @@ Distortions a backtest cannot avoid up front are collected when it ends into the
 | `ADVICE_PROPOSALS_IGNORED` | high | the recording holds AI-proposed entries but `ai_advice.propose.enabled` is false: none was applied, so this is not the recorded run | switch `propose.enabled` on, see [AI advice](./ai_advice.md#propose_replay) |
 | `ADVICE_PROPOSAL_MISS` | high | proposals that are not in the recording opened nothing (`on_miss: block`): strategy, `Facts` or data differ from the recorded run | replay with the recorded strategy and data, or record again |
 | `ADVICE_PROPOSAL_UNUSED` | medium | recorded proposals within the replayed time were never asked for: the backtest held other positions than the recorded run on those bars, so its entries are not those of that run | read the result as a different run, see [replaying proposals](./ai_advice.md#propose_replay) |
-| `ADVICE_REVIEW_APPLY_IGNORED` | low | `ai_advice.review.apply` is set, but a backtest does not replay reviews | information only |
+| `ADVICE_REVIEW_DIVERGED` | medium | with `ai_advice.review.apply`, the replayed reviews differ from the recorded run: entries without a record, reviews that ended otherwise, or records never used | see `reviews` in `advice.json` |
 
 `bt_volume_cap_pct` (default 0, off): above 0 an entry fill is capped at that percent of the quote turnover of the bar that fills it (every entry, not only those with an explicit notional); the rest is not filled and a remainder below the lot size is refused as `below_lot`. Data without turnover is not capped. Gross profit is profit plus fees, turnover is 2x the entry notionals, and slippage is estimated from `bt_slippage_bps`.
 

@@ -177,7 +177,7 @@
 | `runtime/script_signal.go` / `script_signal_reader.go` | `StartScriptSignal`：把 `script/signal` 信号运行器接入运行时（注册表订阅、远程命令控制器、Telegram 提供者、通知与意图出口、已收盘 K 线读取器） |
 | `script/signal/` | 信号运行器内核（`runner.go` 触发与每脚本串行队列、全局并发上限；`effects.go` 通知与交易意图闸门；`throttle.go` 通知节流；`state.go` ctx.state 文件存储；`activations.go` 启用配置存储）；只依赖 `script` 契约与小接口 |
 | `biz/orders/advice_review.go` | `TSOrderMgr.AdvicePositions`：在订单锁内复制未平 lot 的只读视图，锁外取报价，供逐单复核 |
-| `runtime/advice_review.go`、`advice_review_snapshot.go`、`advice_review_guard.go` | 逐单复核（只记录、不生效），见「AI 建议服务」 |
+| `runtime/advice_review.go`、`advice_review_snapshot.go`、`advice_review_guard.go`、`advice_apply.go` | 逐单复核（默认只记录；`review.apply` 时交给引擎改动模拟盘订单），见「AI 建议服务」 |
 | `runtime/advice_supervisor.go`、`advice_gate.go`、`advice_snapshot.go` | `dry_run` 账户的 AI 建议服务 `AdviceService`：定时提问、开仓闸门、给模型看的快照，见「AI 建议服务」 |
 | `runtime/live_crons.go` | 维护任务的唯一注册点：`StartExecutionRobotCrons`/`ExecutionRobotCronOptions`/`registerExecutionRobotCrons`（execution 路径的任务集合，见「execution 路径的维护任务」）与各任务实现，cron 注册（`*WithRuntime` 版本）：小时线补齐 `fetchHourKlinesFromWithRuntime`、市场加载、K 线延迟监控（含 `close_on_stuck`）、10 分钟收数汇总、策略输出落盘；`runtimeRunGate` 防止同一任务重入；`sendRuntimeMessage` |
 
@@ -542,14 +542,15 @@ owner 在准入时拒绝不是价格 tick 整数倍的订单价（`limit_off_tic
   - 记录与 `outcomes` 由单独 goroutine 写（队列 1024）。因运行自身原因没用上的 `ok` 回答（迟到、`bar_expired`、`stale_bar`、结束时未交付）改为 `expired` 并带原因码，回放同样不开仓；回放能自行复现的拒绝（复权、价格走出范围）只记 `outcomes`。进场的记录经闸门得 `EntryID`，订单号写回 `outcomes` 与记录（`EffectPassed`）；从未进场的记 `dropped`/`blocked`。提议开仓不送逐单复核。
   - `Status().Propose`（`aientry.Status`）：发出的模型调用（`asked`）、回答、`none`、失败、开仓订单数、按原因的未开仓数、最近原因、熔断与本次运行用量。
   - AI 提议的开仓不交给逐单复核器。
-- **逐单复核**（`adviceReviewer`，`ai_advice.review.entries` 或 `exits_every` 开启，`shadow`/`paper` 下）：询问模型“会怎么做”，只写记录与 `outcomes` 行，不持有任何改单手段、不向闸门返回值。自带一个固定为 `ModeShadow` 的 `advice.Engine`（与姿态共用存储），记录进不了生效时间轴。开启时构造函数对 `IsReal()` 或 prod/test 报错。
+- **逐单复核**（`adviceReviewer`，`ai_advice.review.entries` 或 `exits_every` 开启，`shadow`/`paper` 下）：询问模型“会怎么做”，写记录与 `outcomes` 行，不持有任何改单手段、不向闸门返回值。自带一个 `advice.Engine`（与姿态共用存储；仅 `review.apply` 且 `paper` 时为 `ModePaper`，其余为 `ModeShadow`），复核记录进不了姿态时间轴。开启时构造函数对 `IsReal()` 或 prod/test 报错。
   - **姿态优先**：复核与姿态用同一供应商账户时会分走速率与配额，而取不到姿态会让 `paper` 拒绝开仓。因此在下列情况下不发起复核、并每 20ms 检查、取消在途调用（`adviceSupervisor.postureTrouble`）：任一引擎近 15 分钟内被供应商以限流、配额或过载拒绝（`provider_quota`）；仅 `posture.source: builtin` 时还有：某策略最近一次提问失败（`posture_failing`）、姿态轮次进行中（`posture_priority`，开始前先等其结束）、某策略没有生效姿态（`posture_missing`）。`review.model` 可指定独立的模型条目；`paper` 下与姿态同条目时启动告警。已经用掉的供应商额度无法收回，只有独立的密钥能完全隔离。
   - 构造失败（模型条目无法建立等）只记错误日志，姿态照常；`Status().Review.Unavailable` 给出原因。
   - 开仓：闸门把每笔受约束的开仓交给复核（`EntryID`；没有生效姿态时也给），记下请求的值副本（至多 256 条、保留 1 分钟），`EntryOrdered` 只在内存中判断并入队（容量 64，满则丢弃计数），在交易协程上不做 I/O、不持跨 I/O 的锁、恢复 panic。`paper` 拒绝的开仓当场计 `posture_blocked`；`shadow` 的订单是真实的，一律复核。不问：周期短于 5 分钟或非 K 线、带辅助决策周期的作业；没有成为订单的计 `no_order`。同一策略、品种、方向两问至少相隔 max(一根 bar, 15 分钟)。截止时间取 `deadline` 与该 bar 下一次收盘中较早者。
   - 持仓：`exits_every>0` 时调度器每分钟 `poke`，单独的 goroutine 读 `AdvicePositions`；每个持仓按开仓起的整 `exits_every` 提问一次（启动时已过的节拍不补），浮亏到止损距离一半（无止损时到 3 倍波动）再问一次；同一持仓两问至少 15 分钟、每日至多 12 次。时钟被往回校正超过 60 秒时丢弃这些记账。
   - 2 个 worker；预算（`review.budget`，与姿态分开，美元上限默认 4、模型无单价时不设）随 UTC 日逐步开放（起始 15%），持仓提问至多用其中 60%；连续 5 次失败熔断 10 分钟起、翻倍到 2 小时，与姿态熔断互不影响。超时、超预算、无数据、读不到持仓、panic 一律跳过并按种类与原因计数（`Status().Review.Skipped`、`SkippedByKind`）。
   - 快照：提问时冻结，只含已收盘 bar（开仓时最多等 5 秒刚收盘的那根）的通用特征（列名限字母数字下划线）、订单或持仓自身参数与账户比例（金额仅 `share_account_data`），不超过 8 KiB；不含 `tag`、策略与账户名、以往 `reason`。开仓的 `posture_ratio` 是真实订单的比例（`shadow` 恒为 1，影子姿态本会留下的比例另为 `hypothetical_posture_ratio`，没有生效姿态记 `posture: none`）；`positions_on_instrument` 不含被复核的订单。
-  - `outcomes` 行恒为 `hypothetical`，订单按 `history_key` 关联；持仓复核在回答到达时重读平仓价与持有比例。
+  - 回答本身的 `outcomes` 行恒为 `hypothetical`，订单按 `history_key` 关联；持仓复核在回答到达时重读平仓价与持有比例。
+  - **生效**（`advice_apply.go`，`review.apply`）：`adviceReviewer` 实现 `engine.ReviewPort`（绑定见 `bindAdviceService`；改单规则见 [04](04_strategy_runtime.md)「复核生效」）。状态 `ok` 且要求改动的回答按策略、品种、周期暂存（至多 512 条，超出 `expired_queue_full`；作业 10 个周期没有 bar 记 `expired_no_bar`，停止时记 `expired_run_ended`），提问失败什么都不做。持仓提问的截止时间不晚于下一根 bar 收盘；快照另带 `entry_bar_ms` 供回放定位。结果由单独 goroutine 写 `apply` 行并（`paper`）`Mark` 记录的 `effect`。状态 `review` 另有 `apply`、`applied`（`veto`/`close`/`shrink`/`reduce`/`stop`）与按原因的 `dropped`。熔断只计实际发出的提问。
 - **关停**：`OnClose` 取消进行中的提问，`OnCloseWait` 等待全部 goroutine、写完排队的记录后关闭存储。
 
 #### execution 路径的维护任务（`runtime/live_crons.go`）
