@@ -46,16 +46,19 @@ func (k *KillSwitch) State() KillSwitchState {
 	return k.state
 }
 
-// Trip stops Agent-driven writes. Repeated calls keep the first reason and time but still notify subscribers
-// of the new cause.
+// Trip stops Agent-driven writes. A call while the switch is already on changes nothing and notifies nobody:
+// the first reason and time stand.
 func (k *KillSwitch) Trip(reason, by string) KillSwitchState {
 	if k == nil {
 		return KillSwitchState{}
 	}
 	k.mu.Lock()
-	if !k.state.On {
-		k.state = KillSwitchState{On: true, Reason: reason, By: by, AtMS: time.Now().UnixMilli()}
+	if k.state.On {
+		st := k.state
+		k.mu.Unlock()
+		return st
 	}
+	k.state = KillSwitchState{On: true, Reason: reason, By: by, AtMS: time.Now().UnixMilli()}
 	st := k.state
 	subs := append([]func(KillSwitchState){}, k.subs...)
 	k.on.Store(true)

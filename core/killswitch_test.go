@@ -19,8 +19,8 @@ func TestKillSwitchTripResetAndSubscribers(t *testing.T) {
 	if k.Tripped() || reset.On || reset.By != "admin" {
 		t.Fatalf("reset: %+v", reset)
 	}
-	if len(seen) != 3 || !seen[0].On || !seen[1].On || seen[2].On {
-		t.Fatalf("subscribers must hear every trip and reset: %+v", seen)
+	if len(seen) != 2 || !seen[0].On || seen[1].On {
+		t.Fatalf("subscribers hear the trip once and the reset: %+v", seen)
 	}
 }
 

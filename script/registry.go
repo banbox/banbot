@@ -3,6 +3,7 @@ package script
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"sync"
 	"sync/atomic"
 )
@@ -194,8 +195,9 @@ func (r *Registry) Activate(name string, version int) (*Program, error) {
 	return p, nil
 }
 
-// rollbackLocked switches to the nearest lower, non-bad, compilable version.
-// Returns the new version (0 = disabled because none is healthy).
+// rollbackLocked switches to a healthy, compilable version that has been active before: a version that was
+// only stored never goes live this way. An automatic rollback (markBad) takes the one activated most recently;
+// a requested one takes the nearest lower version. Returns ErrNoPrevious when there is none.
 func (r *Registry) rollbackLocked(name string, markBad bool) (*Program, int, error) {
 	e := r.entry(name, true)
 	cur := int(e.version.Load())
@@ -209,13 +211,16 @@ func (r *Registry) rollbackLocked(name string, markBad bool) (*Program, int, err
 	if markBad && cur > 0 {
 		e.bad[cur] = true
 	}
-	hist, err := r.store.History(name)
+	candidates, err := r.store.Activated(name)
 	if err != nil {
 		return nil, 0, err
 	}
-	for i := len(hist) - 1; i >= 0; i-- {
-		v := hist[i].N
-		if v >= cur || e.bad[v] {
+	if !markBad {
+		slices.Sort(candidates)
+	}
+	for i := len(candidates) - 1; i >= 0; i-- {
+		v := candidates[i]
+		if v == cur || !markBad && v > cur || e.bad[v] {
 			continue
 		}
 		p, n, err := r.compileVersion(name, v)

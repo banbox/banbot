@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"sync"
 	"time"
@@ -39,6 +40,8 @@ type Store interface {
 	// Active returns the active version (0 if none) and its info.
 	Active(name string) (int, VersionInfo, error)
 	History(name string) ([]VersionInfo, error)
+	// Activated lists the versions that have ever been active, the latest activation last.
+	Activated(name string) ([]int, error)
 }
 
 // ErrNotFound is returned for unknown scripts/versions.
@@ -49,6 +52,16 @@ type storeIndex struct {
 	Active   int           `json:"active"`
 	// ActivatedMS is when Active was set (absent in older index files).
 	ActivatedMS int64 `json:"activatedMS,omitempty"`
+	// Activated holds every version that has been active, in order of its latest activation.
+	Activated []int `json:"activated,omitempty"`
+}
+
+// activations is Activated, which an index written before it was recorded knows only for the active version.
+func (ix *storeIndex) activations() []int {
+	if len(ix.Activated) == 0 && ix.Active > 0 {
+		return []int{ix.Active}
+	}
+	return ix.Activated
 }
 
 type fileStore struct {
@@ -234,9 +247,11 @@ func (s *fileStore) SetActive(name string, version int) error {
 			return ErrNotFound
 		}
 	}
+	ix.Activated = ix.activations()
 	ix.Active = version
 	ix.ActivatedMS = 0
 	if version != 0 {
+		ix.Activated = append(slices.DeleteFunc(ix.Activated, func(v int) bool { return v == version }), version)
 		ix.ActivatedMS = time.Now().UnixMilli()
 	}
 	return s.save(name, ix)
@@ -261,6 +276,19 @@ func (s *fileStore) Active(name string) (int, VersionInfo, error) {
 	}
 	vi.ActivatedMS = ix.ActivatedMS
 	return ix.Active, vi, nil
+}
+
+func (s *fileStore) Activated(name string) ([]int, error) {
+	if err := checkName(name); err != nil {
+		return nil, err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	ix, err := s.load(name)
+	if err != nil {
+		return nil, err
+	}
+	return slices.Clone(ix.activations()), nil
 }
 
 func (s *fileStore) History(name string) ([]VersionInfo, error) {
