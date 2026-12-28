@@ -9,11 +9,7 @@ stake_amount: 200
 wallet_amounts:
   USDT: 3000
 pairs: [ETH]
-run_policy:
-  - name: ma:demo
-    run_timeframes: [8h]
-    # pairs: [BTC]
-    params: {atr: 15}
+run_policy: []
 # Live trading needs exchange credentials. Uncomment this block and export BNB_API_KEY / BNB_API_SECRET
 # before running `trade`; a live run without them is refused. Backtests do not need it.
 # accounts:

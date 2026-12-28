@@ -8,6 +8,7 @@ import (
 
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/entry"
+	_ "github.com/banbox/banbot/strat/examples" // the banbot binary registers them, so init picks one
 )
 
 // A fresh install works for backtesting without any environment variable: `init` succeeds, and the configuration it
@@ -29,6 +30,9 @@ func TestFreshInitNeedsNoEnvironmentForBacktest(t *testing.T) {
 	}
 	if spec.View().TimeRange == nil || len(spec.View().Accounts) != 0 {
 		t.Fatalf("time range %v, accounts %v", spec.View().TimeRange, spec.View().Accounts)
+	}
+	if len(spec.View().Policies) == 0 || spec.View().Policies[0].Name != "examples:ma_cross" || spec.View().Env != "dry_run" {
+		t.Fatalf("a fresh workspace starts on paper with a sample of this binary: %q %v", spec.View().Env, spec.View().Policies)
 	}
 	for _, purpose := range []string{ValidateForBacktest, ValidateForConfig} {
 		res := ValidateConfigFor(&config.LoadOptions{DataDir: dir, Env: config.EnvExpandAll()}, purpose, true)

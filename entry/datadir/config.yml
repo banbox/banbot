@@ -1,5 +1,5 @@
 name: ban
-env: prod
+env: dry_run  # paper trading; set prod or test for real or testnet accounts
 leverage: 2
 limit_vol_secs: 5
 markets:
@@ -145,4 +145,4 @@ api_server:
     - user: ban
       pwd: '123'
       allow_ips: []
-      acc_roles: {user1: admin}
+      acc_roles: {default: admin, user1: admin}

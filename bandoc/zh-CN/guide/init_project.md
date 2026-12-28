@@ -95,7 +95,7 @@ go build -o bot
 
 生成的 `config.local.yml` 不需要任何环境变量：`init` 和之后的 `backtest` 等命令都可直接运行。实盘用的交易所凭据块（`accounts.user1.prod`，值为 `${BNB_API_KEY}`、`${BNB_API_SECRET}`）以注释形式附在文件末尾；做实盘时取消注释并在启动前导出这两个变量，变量未设置时实盘命令会以 `env_var_missing` 拒绝启动（见[凭据与环境变量](./configuration.md#凭据与环境变量)）。
 
-将生成的 `config.local.yml` 中 `run_policy` 设置为 `name: ma:demo`、`engine: time_series` 和 `run_timeframes: [15m]`，并配置钱包、品种与回测时间范围，再执行 `./bot backtest --datadir /path/to/bandata`。Windows 使用 `go build -o bot.exe` 编译，并在 PowerShell 中将 `./bot` 替换为 `.\bot.exe`。
+新工作区默认是模拟盘（`env: dry_run`），示例策略取自执行 `init` 的可执行文件：注册了 `ma:demo` 时用它，否则用内置的 `examples:ma_cross`。将生成的 `config.local.yml` 中 `run_policy` 设置为 `name: ma:demo`、`engine: time_series` 和 `run_timeframes: [15m]`，并配置钱包、品种与回测时间范围，再执行 `./bot backtest --datadir /path/to/bandata`。Windows 使用 `go build -o bot.exe` 编译，并在 PowerShell 中将 `./bot` 替换为 `.\bot.exe`。
 
 `OnData` 统一接收主周期、辅助周期和自定义序列事件；此示例仅处理主周期。只想处理主周期时也可改用 `OnBar`。`Enter`/`Exit`将请求入队，由订单管理器处理；返回成功不代表已成交。更多订阅与错误处理见[自定义策略](./strat_custom.md)。
 

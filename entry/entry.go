@@ -24,6 +24,7 @@ import (
 	"github.com/banbox/banbot/pkg/cliui"
 	"github.com/banbox/banbot/pkg/fsx"
 	"github.com/banbox/banbot/runtime"
+	"github.com/banbox/banbot/strat"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
 	"github.com/banbox/banexg/log"
@@ -294,7 +295,13 @@ func RunInit(p Process) *errs.Error {
 	}
 	p.Load.DataDir = dataDir
 	fmt.Printf("BanDataDir=%s\n", dataDir)
-	err := datadir.InitDataDirAt(dataDir)
+	var sample *datadir.Sample
+	registered := strat.SnapshotStrategyFactories()
+	if s, ok := datadir.PickSample(func(name string) bool { _, found := registered[name]; return found }); ok {
+		sample = &s
+	}
+	fresh := !fsx.Exists(filepath.Join(dataDir, "config.yml")) && !fsx.Exists(filepath.Join(dataDir, "config.local.yml"))
+	err := datadir.InitDataDirWith(dataDir, sample)
 	if err != nil {
 		return err
 	}
@@ -303,9 +310,17 @@ func RunInit(p Process) *errs.Error {
 		return err
 	}
 	log.Info("init done")
+	switch {
+	case !fresh:
+	case sample == nil:
+		fmt.Println("No sample strategy is registered in this binary: run_policy is empty, add your own before running.")
+	default:
+		fmt.Printf("Sample strategy: %s; the new workspace trades on paper (env: dry_run).\n", sample.Name)
+	}
 	fmt.Printf("Next: set the strategy, pairs and dates in %s\n"+
 		"      the default database is QuestDB (install it once with: bot tool install-questdb), or set database.db_type: timescale\n"+
-		"      then run: bot backtest --datadir %q  (or the Web UI: bot web --datadir %q)\n",
-		filepath.Join(dataDir, "config.local.yml"), dataDir, dataDir)
+		"      then run: bot backtest --datadir %q  (or the Web UI: bot web --datadir %q)\n"+
+		"      paper trading: bot trade --datadir %q\n",
+		filepath.Join(dataDir, "config.local.yml"), dataDir, dataDir, dataDir)
 	return nil
 }
