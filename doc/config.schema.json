@@ -2818,7 +2818,7 @@
               "number",
               "null"
             ],
-            "description": "Share of the account capital in [0,1] (explicit engine only), not an alias of stake_rate.",
+            "description": "Share of the account capital in [0,1], not an alias of stake_rate. Time-series strategies of one account need no engine for it (the unweighted share the rest; a lone strategy without engine ignores it); with a factor policy or an explicit engine every strategy of the account needs one. The sum may not exceed 1 and a time-series weight may not be 0.",
             "minimum": 0,
             "maximum": 1
           },
@@ -2951,7 +2951,7 @@
               "string",
               "null"
             ],
-            "description": "Engine running the policy: time_series (default), factor, or the name of an engine the running binary registered; any other value is rejected (the key is reserved, strategy parameters go under params). An explicit engine enables id/account/capital_weight/factor keys.",
+            "description": "Engine running the policy: time_series (default), factor, or the name of an engine the running binary registered; any other value is rejected (the key is reserved, strategy parameters go under params). An explicit engine enables id/account/factor keys.",
             "enum": [
               "time_series",
               "factor"

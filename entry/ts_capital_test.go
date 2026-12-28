@@ -64,7 +64,9 @@ func TestTimeSeriesCapitalSplit(t *testing.T) {
 			}
 		})
 	}
-	u := tsPolicies(t, "  - {name: a, capital_weight: 0.7}\n  - {name: b, capital_weight: 0.7}\n")
+	// config refuses weights above 1 at load; the split refuses them as well
+	u := tsPolicies(t, "  - {name: a, capital_weight: 0.5}\n  - {name: b, capital_weight: 0.5}\n")
+	u.Policies[1].More["capital_weight"] = 0.7
 	if _, _, err := timeSeriesCapital(u, "default", 3000); err == nil {
 		t.Fatal("weights above 1 accepted")
 	}

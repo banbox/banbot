@@ -1,7 +1,6 @@
 package entry
 
 import (
-	"fmt"
 	"math"
 	"math/big"
 	"strconv"
@@ -18,7 +17,7 @@ import (
 // several strategies.
 //
 // capital_weight written on a policy without `engine` is read here too, for several strategies only: a single one
-// keeps the capital it has always been registered with.
+// keeps the capital it has always been registered with. config refuses at load what cannot be split.
 func timeSeriesCapital(u *config.Config, account string, total float64) (capital map[ledger.StrategyID]dnum.Dec, defaulted bool, err error) {
 	var ids []ledger.StrategyID
 	policies := map[ledger.StrategyID]*config.RunPolicyConfig{}
@@ -43,7 +42,7 @@ func timeSeriesCapital(u *config.Config, account string, total float64) (capital
 	left := big.NewRat(1, 1)
 	var rest []ledger.StrategyID
 	for _, id := range ids {
-		weight, ok, err := configuredCapitalWeight(policies[id])
+		weight, ok, err := policies[id].ConfiguredCapitalWeight()
 		if err != nil {
 			return nil, false, err
 		}
@@ -68,21 +67,4 @@ func timeSeriesCapital(u *config.Config, account string, total float64) (capital
 		}
 	}
 	return capital, len(ids) > 1 && len(rest) == len(ids), nil
-}
-
-// configuredCapitalWeight is the capital_weight the policy writes, with or without `engine`.
-func configuredCapitalWeight(p *config.RunPolicyConfig) (float64, bool, error) {
-	if p.CapitalWeight != nil {
-		return *p.CapitalWeight, true, nil
-	}
-	value, ok := p.More["capital_weight"]
-	if !ok {
-		return 0, false, nil
-	}
-	weight, err := strconv.ParseFloat(fmt.Sprint(value), 64)
-	if err != nil || !(weight >= 0 && weight <= 1) {
-		return 0, false, config.NewIssue(config.CodeCapitalWeightInvalid, "run_policy.capital_weight",
-			"run_policy %q: capital_weight must be a number between 0 and 1", p.Name)
-	}
-	return weight, true, nil
 }

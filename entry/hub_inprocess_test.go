@@ -1,6 +1,7 @@
 package entry
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -97,6 +98,8 @@ type inprocLayout struct {
 	want                     int
 	// wallet is the wallet_amounts of the run ("" = {USD: 1000}); fx the fx_rates ("" = none)
 	wallet, fx string
+	// policies are the run_policy entries, %[1]s being the strategy ("" = one plain entry)
+	policies string
 }
 
 var inprocSingle = inprocLayout{markets: "{crypto: {venue: binance, type: linear}}", accounts: "{default: {}}", pairs: "['ASSET1/USD:USD']", want: 1}
@@ -140,7 +143,7 @@ func newInprocRunOf(t *testing.T, env, extra string, layout inprocLayout) *inpro
 		extra += "fx_rates: " + layout.fx + "\n"
 	}
 	body := "env: " + env + "\nmarkets: " + layout.markets + "\nbase_currency: USD\npairs: " + layout.pairs + "\nwallet_amounts: " + layout.wallet + "\naccounts: " + layout.accounts + "\ndatabase:\n  url: " + strconv.Quote(backend.URL) + "\n  db_type: timescale\n  auto_create: true\n  migrate: true\n" + extra +
-		"run_policy:\n  - name: " + r.strategy + "\n    run_timeframes: [1m]\n"
+		"run_policy:\n" + fmt.Sprintf(cmp.Or(layout.policies, "  - name: %[1]s\n    run_timeframes: [1m]\n"), r.strategy)
 	spec, err := config.LoadSpec(liveLoad(&config.LoadOptions{NoDefault: true, DataDir: dataDir, ConfigData: body}), false)
 	if err != nil {
 		t.Fatal(err)
@@ -292,6 +295,16 @@ func TestPlainDryRunTradeHostsTheHubInProcessAndFills(t *testing.T) {
 	}
 	if _, ok := r.spec.View().Execution["hub_socket"]; ok {
 		t.Fatal("hosting the Hub changed the loaded configuration")
+	}
+}
+
+// RT7-001: two strategies with capital_weight and no `engine` start and trade, their weights declared to the Hub.
+func TestPlainDryRunTradeWithWeightedStrategies(t *testing.T) {
+	layout := inprocSingle
+	layout.policies = "  - {name: %[1]s, run_timeframes: [1m], capital_weight: 0.5}\n  - {name: %[1]s, run_timeframes: [1m], capital_weight: 0.3}\n"
+	r := newInprocRunOf(t, "dry_run", "", layout)
+	if err := r.runUntilFilled(r.env()); err != nil {
+		t.Fatal(err)
 	}
 }
 

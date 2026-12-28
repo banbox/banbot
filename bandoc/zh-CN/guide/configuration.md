@@ -972,7 +972,7 @@ accounts:
 | `engine` | string |  | `time_series` / `factor` | 运行引擎：time_series（默认）、factor，或运行的二进制注册的引擎名；其他值会被拒绝（该键保留，策略参数写在 params 下） |
 | `id` | string |  |  | 策略唯一标识（需显式 engine） |
 | `account` | string |  |  | 策略交易的账户（需显式 engine） |
-| `capital_weight` | number |  | >= 0, <= 1 | 账户资金占比 [0,1]（需显式 engine） |
+| `capital_weight` | number |  | >= 0, <= 1 | 账户资金占比 [0,1]，不同于 stake_rate。同账户的时序策略不写 engine 也生效（未设置的平分剩余部分；单个且未写 engine 的策略忽略此项）；账户上有 factor 策略或显式 engine 的权重时，每个策略都要设置。合计不能超过 1，时序策略的权重不能为 0 |
 | `<因子键>` | 映射 | | | `engine: factor` 的因子引擎键，直接写在策略下：`archive`, `chunks`, `snapshot`, `combo`, `portfolio`, `decision`, `research`, `manifest`, `prices`, `funding_source`, `initial_nav`, `max_records`, `definition`, `expressions`, `option_expiry_source`, `terminal_settlement_source`, `pit_min_universe_ratio`, `pit_delist_penalty_bps`, `universe`, `rolling_universe`, `screen` |
 
 #### `pairmgr`

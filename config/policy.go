@@ -136,18 +136,35 @@ func (c *Config) Engines() []string {
 }
 
 // MarshalYAML writes the policy flat. A policy that names its engine (or carries factor keys) is written as a
-// map so the factor keys sit beside the strategy fields; every other policy keeps the plain struct layout.
+// map so the factor keys sit beside the strategy fields, and so is one that holds engine keys without `engine`;
+// every other policy keeps the plain struct layout.
 func (p *RunPolicyConfig) MarshalYAML() (any, error) {
 	if p == nil {
 		return nil, fmt.Errorf("policy configuration is required")
 	}
 	type plain RunPolicyConfig // same fields, no methods
-	if p.Engine == "" || (p.Engine == EngineTimeSeries && !p.ExplicitEngine && p.StrategyID == "" && p.Account == "" && p.CapitalWeight == nil && len(p.Factor) == 0) {
-		view := *p
-		view.Engine = ""
-		return (*plain)(&view), nil
+	view := *p
+	// The engine keys a policy without `engine` keeps in More have the names of typed fields, which yaml.v3 refuses
+	// (with a panic) for an inlined map: they are written back beside the fields.
+	held := make(map[string]any)
+	for _, key := range policyEngineKeys {
+		if value, ok := p.More[key]; ok {
+			held[key] = value
+		}
 	}
-	raw, err := yaml.Marshal((*plain)(p))
+	if len(held) > 0 {
+		view.More = maps.Clone(p.More)
+		for key := range held {
+			delete(view.More, key)
+		}
+	}
+	if p.Engine == "" || (p.Engine == EngineTimeSeries && !p.ExplicitEngine && p.StrategyID == "" && p.Account == "" && p.CapitalWeight == nil && len(p.Factor) == 0) {
+		view.Engine = ""
+		if len(held) == 0 {
+			return (*plain)(&view), nil
+		}
+	}
+	raw, err := yaml.Marshal((*plain)(&view))
 	if err != nil {
 		return nil, err
 	}
@@ -160,7 +177,29 @@ func (p *RunPolicyConfig) MarshalYAML() (any, error) {
 			fields[key] = value
 		}
 	}
+	maps.Copy(fields, held)
 	return fields, nil
+}
+
+// ConfiguredCapitalWeight is the capital_weight the policy writes, with or without `engine`; ok is false when it
+// writes none.
+func (p *RunPolicyConfig) ConfiguredCapitalWeight() (weight float64, ok bool, err error) {
+	if p.CapitalWeight != nil {
+		weight = *p.CapitalWeight
+	} else {
+		value, written := p.More["capital_weight"]
+		if !written {
+			return 0, false, nil
+		}
+		if weight, err = strconv.ParseFloat(fmt.Sprint(value), 64); err != nil {
+			weight = math.NaN()
+		}
+	}
+	if !(weight >= 0 && weight <= 1) {
+		return 0, false, NewIssue(CodeCapitalWeightInvalid, "run_policy.capital_weight",
+			"run_policy %q: capital_weight must be a number between 0 and 1", p.Name)
+	}
+	return weight, true, nil
 }
 
 // decodePolicy builds one policy from its merged YAML mapping. factor keys of an explicit factor policy are
@@ -281,28 +320,56 @@ func (c *Config) validatePolicies() error {
 		}
 	}
 	for account, policies := range groups {
-		enabled := false
-		for _, policy := range policies {
-			enabled = enabled || policy.EngineKind() == EngineFactor || policy.CapitalWeight != nil
+		if err := checkCapitalWeights(account, policies); err != nil {
+			return err
 		}
-		if !enabled {
+	}
+	return nil
+}
+
+// checkCapitalWeights applies to the policies of one account, at load, every capital_weight rule a start applies, so
+// that a configuration is refused when it is checked and not when the bot starts.
+//
+// With a factor policy or a weight on a policy that names its engine, several policies all need a weight. Time-series
+// strategies without `engine` may be weighted in part: the others share what the weights leave. A lone strategy
+// without `engine` keeps all the capital whatever it writes. A time-series strategy cannot have weight 0, and the
+// weights may not exceed 1 together.
+func checkCapitalWeights(account string, policies []*RunPolicyConfig) error {
+	factor, declared, written := false, false, false
+	for _, policy := range policies {
+		factor = factor || policy.EngineKind() == EngineFactor
+		declared = declared || policy.CapitalWeight != nil
+		_, ok := policy.More["capital_weight"]
+		written = written || ok
+	}
+	strict := factor || declared
+	// Pure time-series strategies without weights keep legacy stake sizing, even when there are many.
+	if !strict && (!written || len(policies) < 2) {
+		return nil
+	}
+	sum, bare := new(big.Rat), 0
+	for _, policy := range policies {
+		weight, ok, err := policy.ConfiguredCapitalWeight()
+		if err != nil {
+			return err
+		}
+		if !ok {
+			bare++
 			continue
-		} // Pure TS keeps legacy stake sizing, even with many strategies.
-		sum := new(big.Rat)
-		for _, policy := range policies {
-			if policy.CapitalWeight == nil {
-				if len(policies) > 1 {
-					return NewIssue(CodeCapitalWeightMissing, "run_policy.capital_weight", "account %q: all participating strategies require explicit capital_weight", account)
-				}
-				sum.Add(sum, big.NewRat(1, 1)) // One budgeted strategy defaults to the available capital.
-			} else {
-				weight, _ := new(big.Rat).SetString(strconv.FormatFloat(*policy.CapitalWeight, 'f', -1, 64))
-				sum.Add(sum, weight)
-			}
 		}
-		if sum.Cmp(big.NewRat(1, 1)) > 0 {
-			return NewIssue(CodeCapitalWeightSum, "run_policy.capital_weight", "account %q: capital_weight sum exceeds 1", account)
+		if weight == 0 && policy.IsEngine(EngineTimeSeries) { // a time-series strategy needs capital to start
+			return NewIssue(CodeCapitalWeightInvalid, "run_policy.capital_weight",
+				"run_policy %q: capital_weight 0 leaves the strategy no capital; remove the strategy or give it a share", policy.Name)
 		}
+		exact, _ := new(big.Rat).SetString(strconv.FormatFloat(weight, 'f', -1, 64))
+		sum.Add(sum, exact)
+	}
+	if strict && bare > 0 && len(policies) > 1 {
+		return NewIssue(CodeCapitalWeightMissing, "run_policy.capital_weight", "account %q: all participating strategies require explicit capital_weight", account)
+	}
+	if full := sum.Cmp(big.NewRat(1, 1)); full > 0 || full == 0 && bare > 0 {
+		return NewIssue(CodeCapitalWeightSum, "run_policy.capital_weight",
+			"account %q: capital_weight leaves no capital for every strategy (the sum may not exceed 1)", account)
 	}
 	return nil
 }

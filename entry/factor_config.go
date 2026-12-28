@@ -580,12 +580,26 @@ func policyAccount(u *config.Config, policy *config.RunPolicyConfig) string {
 }
 
 // Shared tasks validate explicit allocations before assembly. An exclusive
-// strategy retains the account's full capital and its existing sizing.
+// strategy retains the account's full capital and its existing sizing, also when it writes a capital_weight
+// without `engine`.
 func policyCapitalWeight(u *config.Config, policy *config.RunPolicyConfig, account string) float64 {
 	if policy.CapitalWeight != nil {
 		return *policy.CapitalWeight
 	}
-	return 1
+	weight, ok, err := policy.ConfiguredCapitalWeight()
+	if !ok || err != nil {
+		return 1
+	}
+	sharing := 0
+	for _, other := range u.Policies {
+		if mixedLivePolicyAccount(u, other, account) {
+			sharing++
+		}
+	}
+	if sharing < 2 {
+		return 1
+	}
+	return weight
 }
 
 func deriveArchiveIdentity(c *runner.Config) error {
