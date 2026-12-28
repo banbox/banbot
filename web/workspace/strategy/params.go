@@ -13,6 +13,7 @@ import (
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/factor/runner"
+	"github.com/banbox/banbot/pkg/childenv"
 	"github.com/banbox/banbot/strat"
 	"github.com/banbox/banbot/web/workspace/fail"
 )
@@ -82,7 +83,14 @@ func Available(ctx context.Context) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	output, err := exec.CommandContext(ctx, exe, "tool", "list_strats").Output()
+	cmd := exec.CommandContext(ctx, exe, "tool", "list_strats")
+	// the executable holds the user's strategies, whose init() runs: no environment of this process, no HOME
+	cleanup, err := childenv.Isolate(cmd, childenv.Strategy())
+	if err != nil {
+		return nil, fmt.Errorf("list strategies: %w", err)
+	}
+	defer cleanup()
+	output, err := cmd.Output()
 	if err != nil {
 		return nil, fmt.Errorf("list strategies: %w", err)
 	}

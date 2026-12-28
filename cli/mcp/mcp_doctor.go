@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/banbox/banbot/pkg/childenv"
 	"github.com/banbox/banbot/web/dev"
 	"github.com/banbox/banbot/web/mcp"
 	protocol "github.com/modelcontextprotocol/go-sdk/mcp"
@@ -46,6 +47,11 @@ func newMCPDoctorCommand() *cobra.Command {
 			defer cancel()
 			child := exec.CommandContext(ctx, entry.Command, entry.Args...)
 			child.Dir = entry.Args[2]
+			cleanup, err := childenv.Isolate(child, childenv.Strategy(childenv.ConfigRefs(entry.Args[4], entry.Args...)...))
+			if err != nil {
+				return err
+			}
+			defer cleanup()
 			client := protocol.NewClient(&protocol.Implementation{Name: "banbot-mcp-doctor", Version: "1"}, nil)
 			session, err := client.Connect(ctx, &protocol.CommandTransport{
 				Command: child, TerminateDuration: time.Second, MaxLineLength: 4 << 20,

@@ -23,6 +23,7 @@ import (
 	"time"
 
 	"github.com/banbox/banbot/internal/goroutine"
+	"github.com/banbox/banbot/pkg/childenv"
 	"github.com/banbox/banbot/web/workspace/fail"
 	tasks "github.com/banbox/banbot/web/workspace/task"
 	"go.uber.org/zap"
@@ -530,7 +531,11 @@ func (p *Service) run(ctx context.Context, cancel context.CancelFunc, t *task, r
 // is disabled to make the cross compile independent of the host C toolchain.
 func runGoBuild(ctx context.Context, goos, goarch, out string) (string, error) {
 	cmd := exec.CommandContext(ctx, "go", "build", "-trimpath", "-ldflags=-s -w", "-o", out)
-	cmd.Env = append(os.Environ(), "CGO_ENABLED=0", "GOOS="+goos, "GOARCH="+goarch)
+	env, err := childenv.Build("")
+	if err != nil {
+		return "", err
+	}
+	childenv.Exact(cmd, childenv.Set(env, "CGO_ENABLED=0", "GOOS="+goos, "GOARCH="+goarch))
 	output, err := cmd.CombinedOutput()
 	return string(output), err
 }

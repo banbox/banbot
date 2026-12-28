@@ -16,6 +16,7 @@ import (
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/opt"
 	"github.com/banbox/banbot/orm/ormu"
+	"github.com/banbox/banbot/pkg/childenv"
 	tasks "github.com/banbox/banbot/web/workspace/task"
 	"go.uber.org/zap"
 )
@@ -228,6 +229,11 @@ func (s *Scheduler) runOptimize(task *ormu.Task, lease *Lease) error {
 	if err != nil {
 		return err
 	}
+	cleanup, err := childenv.Isolate(cmd, cmd.Env)
+	if err != nil {
+		return err
+	}
+	defer cleanup()
 	log, err := os.OpenFile(filepath.Join(dir, "command.log"), os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
 	if err != nil {
 		return err
@@ -273,7 +279,7 @@ func (s *Scheduler) optimizeCommand(exe, dir string, launch OptimizeLaunch) (*ex
 		return nil, err
 	}
 	cmd := exec.CommandContext(s.deps.Ctx, exe, args...)
-	cmd.Env = append(os.Environ(), "BanDataDir="+s.deps.DataDir(), "BanStratDir="+s.deps.StrategyDir())
+	childenv.Exact(cmd, s.strategyEnv(cmd.Args))
 	ConfigureProcessTree(cmd)
 	return cmd, nil
 }

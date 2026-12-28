@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/banbox/banbot/pkg/childenv"
 	"github.com/banbox/banbot/web/workspace/fail"
 	workspacetask "github.com/banbox/banbot/web/workspace/task"
 )
@@ -23,7 +24,10 @@ func badBuild(msg string) error { return &Error{Status: http.StatusBadRequest, M
 
 // BuildEnvs lists the GOOS/GOARCH pairs the Go toolchain can build for.
 func BuildEnvs(ctx context.Context) ([]string, error) {
-	output, err := exec.CommandContext(ctx, "go", "tool", "dist", "list").Output()
+	cmd := exec.CommandContext(ctx, "go", "tool", "dist", "list")
+	childenv.Exact(cmd, childenv.Strategy())
+	cmd.Env = childenv.Set(cmd.Env, "HOME="+os.TempDir())
+	output, err := cmd.Output()
 	if err != nil {
 		return nil, fmt.Errorf("execute command failed: %w", err)
 	}

@@ -25,6 +25,7 @@ import (
 	"time"
 
 	"github.com/banbox/banbot/internal/goroutine"
+	"github.com/banbox/banbot/pkg/childenv"
 	"github.com/banbox/banbot/script"
 )
 
@@ -72,7 +73,7 @@ func Run(ctx context.Context, cmd *exec.Cmd, request, response any, lim Limits) 
 		return fmt.Errorf("sandbox: encode request: %w", err)
 	}
 	if cmd.Env == nil {
-		cmd.Env = os.Environ()
+		cmd.Env = childenv.Strategy() // the child runs user scripts: never the parent's environment
 	}
 	cmd.Env = append(cmd.Env, memEnv+"="+strconv.FormatInt(lim.MemoryBytes, 10))
 	var stdout, stderr capped

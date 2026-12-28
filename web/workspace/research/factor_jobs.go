@@ -20,6 +20,7 @@ import (
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/factor/research"
 	"github.com/banbox/banbot/internal/goroutine"
+	"github.com/banbox/banbot/pkg/childenv"
 	"github.com/banbox/banbot/web/workspace/fail"
 	"github.com/banbox/banbot/web/workspace/task/sched"
 	"gopkg.in/yaml.v3"
@@ -367,7 +368,7 @@ func (j *FactorJobs) command(ctx context.Context, exe, dir string) *exec.Cmd {
 	cmd := exec.CommandContext(ctx, exe, "research", "--no-default", "--net-off",
 		"--level", "error", "--datadir", dir, "--config", filepath.Join(dir, "config.yml"))
 	cmd.Dir = dir
-	cmd.Env = []string{"BanDataDir=" + dir, "GOMEMLIMIT=768MiB", "GOMAXPROCS=2"}
+	childenv.Exact(cmd, []string{"BanDataDir=" + dir, "GOMEMLIMIT=768MiB", "GOMAXPROCS=2"})
 	sched.ConfigureProcessTree(cmd)
 	return cmd
 }

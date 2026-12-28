@@ -14,7 +14,7 @@
 - **btime**：时钟与时间解析。`ClockState` 是每个 Runtime 独立的回测/实盘时钟；没有包级模拟时钟：包级只有读真实时间的 `UTCStamp/UTCTime`，回测时间只存在于各 Runtime 自己的 `ClockState`。会话/UTC 日历原语在 `market/calendar`，不在 `btime`。
 - **marketstate**（L2，依赖 `orm`）：实时价格缓存（`PriceState`）、爬虫进度（`PairCopiedState`）、Runtime 的 `MarketState`。价格与进度只有 `*PriceState` / `*PairCopiedState` / `*MarketState` 方法，没有包级读写函数。
 - **sched**：cron 调度器工厂（`Scheduler`、`NewSchedulerWithConfig`）与 cron 表达式辅助（`NewCronScheduler`、`CronAlign`）。
-- **工具包**（`pkg/` 下的通用库，目录名即包名，均为 L0；`TestPkgImportGuard` 限定它们只 import 标准库、`pkg/*`、`btime`、`core`、`internal/goroutine`、`internal/registry`（测试另可用 `internal/testutil`）与批准表内的第三方模块，不得 import 其他 banbot 包）：`pkg/banio`（BanIO TCP 通信，被 `data`、`orm`、`notify/channel` 使用）、`pkg/stats`（Sharpe/Sortino/Ulcer/回撤/期望/KMeans/数值辅助/资产评分，纯数学）、`pkg/stats/corr`（相关性矩阵与图片渲染）与 `pkg/stats/risk`（协方差、线代、组合分配，见 [07](07_factor_engine.md)）、`pkg/fsx`（文件/目录/CSV/gob/字体与 YAML 文本合并）、`pkg/textx`（文本、哈希、随机串）、`pkg/colls`（泛型集合助手）、`pkg/sysx`（Docker/语言/CPU profile/加解密/HTTP 包装/`Setup`）、`pkg/exprlang`（标量表达式的词法/解析/AST、解析限额、实参个数与常量折叠检查；只依赖标准库，被 `orm/derive` 与 `factor/expr` 共用）、`pkg/cliui`（终端进度条、分阶段进度、进度事件输出、继承进度描述符的复制、交互确认、打开浏览器）、`notify/mail`（SMTP 邮件队列与发送器）。周期辅助 `RoundSecsTF`、`SecsToTfNum` 在 `market/calendar`，周期合成 `BuildOHLCV`、`FillOHLCVLacks` 在 `market/calendar/ohlcv`。
+- **工具包**（`pkg/` 下的通用库，目录名即包名，均为 L0；`TestPkgImportGuard` 限定它们只 import 标准库、`pkg/*`、`btime`、`core`、`internal/goroutine`、`internal/registry`（测试另可用 `internal/testutil`）与批准表内的第三方模块，不得 import 其他 banbot 包）：`pkg/banio`（BanIO TCP 通信，被 `data`、`orm`、`notify/channel` 使用）、`pkg/stats`（Sharpe/Sortino/Ulcer/回撤/期望/KMeans/数值辅助/资产评分，纯数学）、`pkg/stats/corr`（相关性矩阵与图片渲染）与 `pkg/stats/risk`（协方差、线代、组合分配，见 [07](07_factor_engine.md)）、`pkg/fsx`（文件/目录/CSV/gob/字体与 YAML 文本合并）、`pkg/textx`（文本、哈希、随机串）、`pkg/childenv`（运行或编译策略代码的子进程环境，只依赖标准库，见下文「子进程环境」）、`pkg/colls`（泛型集合助手）、`pkg/sysx`（Docker/语言/CPU profile/加解密/HTTP 包装/`Setup`）、`pkg/exprlang`（标量表达式的词法/解析/AST、解析限额、实参个数与常量折叠检查；只依赖标准库，被 `orm/derive` 与 `factor/expr` 共用）、`pkg/cliui`（终端进度条、分阶段进度、进度事件输出、继承进度描述符的复制、交互确认、打开浏览器）、`notify/mail`（SMTP 邮件队列与发送器）。周期辅助 `RoundSecsTF`、`SecsToTfNum` 在 `market/calendar`，周期合成 `BuildOHLCV`、`FillOHLCVLacks` 在 `market/calendar/ohlcv`。
 - **audit**（L5，业务层）：只读审计。数据刷新的差异分层（`StageRefresh`）、平盘告警（`DetectFlatMarket`）、历史资金费审计（`AuditFunding`）。只产出报告，不写库、不发单；依赖 `execution`/`factor`/`orm`，因此位于业务层。
 - **internal/archtest**：架构护栏测试（`go test ./internal/archtest/`，CI 必跑），守卫清单与各规则见「进程与运行时 → internal/archtest 守卫一览」。带 allowlist 的守卫（`globals_allowlist.txt`、`complexity_allowlist.txt`、`clone_allowlist.txt`、`xc7_*_allowlist.txt`、`sdk_reach_allowlist.txt`）都只许减少，条目消失即失败，用对应 `UPDATE_*` 环境变量重新生成。`internal/testenv`（L8）仅供测试 import。
 - **internal/fsroot**：把配置给出的文件路径限定在一个目录树内（机制见「策略 SDK 边界」）。`Open(dirs...)` 要求每个目录已存在，各持一个 `os.Root` 句柄，第一个是相对路径的基准（`Close` 释放；`With(dir)` 追加宿主选定的输出目录；`Dir()` 返回基准目录，`Confined()` 区分受限与零值/`Unconfined()`）；`Unconfined()` 是命令行操作者的受信配置，只取绝对路径；`(*Root).Resolve(path)` 把相对路径落在根下，含 `..`、根外绝对路径、经符号链接（对最长已存在前缀求值）逃出根的路径一律拒绝并包装 `ErrEscape`，零值/nil 拒绝全部。文件操作 `Open/Create/OpenFile/MkdirAll/Rename/Remove/ReadFile` 都经 `os.Root` 完成，检查之后目录被换成符号链接时操作失败（fail closed）；`Resolve` 只用于提前报错与命名。同进程里直接使用 `os` 的代码不受约束，宿主须另行限制 `os`/`syscall`（bandoc `strat_custom#sdk_trust`）。配置结构体里携带无方法的 `Grant`（`GrantOf`/`UnconfinedGrant`/`RootOf`），使配置值不暴露任何文件操作；类型在 `internal/` 下，策略代码无法构造非零根。调用点：`entry/factor_config.go`（数据目录 + 配置文件所在目录为根，无数据目录时命令行用 `Unconfined`）、`factor/runner`（`InputConfig.Files`、`WriteRunArtifact`）。
@@ -351,6 +351,16 @@ run_policy:
 - `audit.StageRefresh(baseline, candidate)`：以 `fstore.VersionStore` 归档形式输出 staged 结果，只写候选记录，不删除基线独有行，不覆盖已存在的 stage 文件。
 - `audit.DetectFlatMarket(rows, policy)`：统计同一 `(source, timeframe, time)` 下 OHLC 全相同且成交量为 0 的标的比例。
 - `audit.AuditFunding(venue, ledger)`：比较交易所资金费与账本结算事件，输出差异报告。
+
+## 子进程环境（`pkg/childenv`）
+
+banbot 为运行或编译策略代码而启动的进程不继承父进程环境（`os.Environ()`）。
+
+- **运行策略代码**（工作台回测/优化子进程、`tool list_strats`、`mcp doctor` 启动的策略二进制、`script/sandbox.Run` 未给 `cmd.Env` 时）：`Strategy(refs...)` = 基础名单（`PATH`、`TMPDIR`、`TZ`、语言、证书、`GOMAXPROCS`/`GOMEMLIMIT`）、路径与开关类控制变量（`BanDataDir`、`BanStratDir`、`BanScriptDir`、`BanScriptManaged`、`BANBOT_ERROR_FORMAT`、`BANBOT_VERIFY_VALUE`）、代理变量（URL 里的口令随之进入）、配置文件以 `${NAME}` 引用的名字（`ConfigRefs`：数据目录的 `*.yml`/`*.yaml` 与 `-config` 指向的文件）、`BanChildEnvPass`（逗号分隔的名字，运营者追加）。`Isolate` 把 `HOME` 换成每次新建、结束即删的空目录。
+- **编译**（工作台构建与打包）：`Build(dir)` = 基础名单、代理与 `go env` 读出的 Go 设置和缓存目录；`HOME` 为 `<用户缓存目录>/banbot-build/home`，`GOENV=off`、`GOAUTH=off`、git 全局配置指向空设备（经 netrc 或 git 配置认证的私有模块需改用带凭据的 `GOPROXY`）。
+- 模拟盘部署与因子研究子进程只拿各自固定的几个变量。
+
+这不是文件系统沙箱：子进程与父进程同一系统用户，仍可按绝对路径读取该用户能读的文件。
 
 ## 进程与运行时
 

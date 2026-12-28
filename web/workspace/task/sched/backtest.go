@@ -13,6 +13,7 @@ import (
 
 	"github.com/banbox/banbot/internal/goroutine"
 	"github.com/banbox/banbot/orm/ormu"
+	"github.com/banbox/banbot/pkg/childenv"
 	"github.com/banbox/banbot/pkg/sysx"
 	tasks "github.com/banbox/banbot/web/workspace/task"
 	"go.uber.org/zap"
@@ -59,7 +60,13 @@ func (s *Scheduler) execute(task *ormu.Task) {
 		return
 	}
 	cmd := exec.CommandContext(s.deps.Ctx, exePath, append([]string{"backtest"}, strings.Split(task.Args, " ")...)...)
-	cmd.Env = append(os.Environ(), "BanDataDir="+s.deps.DataDir(), "BanStratDir="+s.deps.StrategyDir())
+	cleanup, err := childenv.Isolate(cmd, s.strategyEnv(cmd.Args))
+	if err != nil {
+		s.logger().Error("prepare backtest process failed", zap.Error(err))
+		s.Finish(task, err)
+		return
+	}
+	defer cleanup()
 	lease.Attach(cmd)
 
 	started := time.Now()
@@ -254,4 +261,11 @@ func (s *Scheduler) Finish(task *ormu.Task, runErr error, elapsed ...time.Durati
 	}); err != nil {
 		s.logger().Error("update task status failed", zap.Error(err))
 	}
+}
+
+// strategyEnv is the environment of a process that runs strategy code (pkg/childenv): the names the operator's
+// configuration refers to, and the directories of this workbench.
+func (s *Scheduler) strategyEnv(args []string) []string {
+	data := s.deps.DataDir()
+	return childenv.Set(childenv.Strategy(childenv.ConfigRefs(data, args...)...), "BanDataDir="+data, "BanStratDir="+s.deps.StrategyDir())
 }

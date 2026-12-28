@@ -15,6 +15,7 @@ import (
 
 	"github.com/banbox/banbot/internal/goroutine"
 	"github.com/banbox/banbot/internal/lifecycle"
+	"github.com/banbox/banbot/pkg/childenv"
 )
 
 const (
@@ -155,7 +156,7 @@ func (m *Manager) Start(id string, port int, cfg []byte, dataDir, strategyDir st
 	}
 	cmd := command(exe, "trade", "--no-default", "--config", filepath.Join(m.dir, cfgPath),
 		"--datadir", filepath.Join(m.dir, "robot"))
-	cmd.Env = deployChildEnv(strategyDir)
+	childenv.Exact(cmd, deployChildEnv(strategyDir))
 	address := fmt.Sprintf("http://127.0.0.1:%d", port)
 	output := &deployOutput{bound: make(chan struct{})}
 	stdout := &deployStream{output: output, address: address}

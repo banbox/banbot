@@ -2,6 +2,7 @@ package editor
 
 import (
 	"context"
+	"github.com/banbox/banbot/pkg/childenv"
 	"net"
 	"os"
 	"os/exec"
@@ -13,14 +14,18 @@ import (
 // global internet it falls back to the goproxy.cn mirror.
 func GoBuild(ctx context.Context, outputPath, goos, goarch string) ([]byte, error) {
 	cmd := exec.CommandContext(ctx, "go", "build", "-o", outputPath)
-	cmd.Env = append(os.Environ(), "GOARCH="+goarch, "GOOS="+goos)
+	env, err := childenv.Build("")
+	if err != nil {
+		return nil, err
+	}
+	childenv.Exact(cmd, childenv.Set(env, "GOARCH="+goarch, "GOOS="+goos))
 	if os.Getenv("GOPROXY") == "" {
 		conn, err := net.DialTimeout("tcp", "google.com:443", 3*time.Second)
 		if conn != nil {
 			conn.Close()
 		}
 		if err != nil {
-			cmd.Env = append(cmd.Env, "GO111MODULE=on", "GOPROXY=https://goproxy.cn,direct")
+			childenv.Exact(cmd, childenv.Set(cmd.Env, "GO111MODULE=on", "GOPROXY=https://goproxy.cn,direct"))
 		}
 	}
 	return cmd.CombinedOutput()
