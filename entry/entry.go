@@ -320,7 +320,7 @@ func RunInit(p Process) *errs.Error {
 	fmt.Printf("Next: set the strategy, pairs and dates in %s\n"+
 		"      the default database is QuestDB (install it once with: bot tool install-questdb), or set database.db_type: timescale\n"+
 		"      then run: bot backtest --datadir %q  (or the Web UI: bot web --datadir %q)\n"+
-		"      paper trading: bot trade --datadir %q\n",
+		"      paper trading: bot trade --datadir %q; to connect an AI client: bot mcp setup --help\n",
 		filepath.Join(dataDir, "config.local.yml"), dataDir, dataDir, dataDir)
 	return nil
 }

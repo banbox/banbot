@@ -127,6 +127,6 @@ func NewCommand(factory dev.ServerFactory) *cobra.Command {
 	flags.StringVar(&args.StrategyDir, "project-dir", "", "strategy project directory")
 	flags.StringVar(&researchRoot, "research-root", "", "explicit root for external strategy research runs")
 	command.AddCommand(newMCPConfigCommand(), newMCPInstallCommand(), newMCPDoctorCommand(), newMCPScaffoldCommand())
-	command.AddCommand(newMCPGatewayCommand(), newMCPConnectCommand(), newMCPTokenCommand(), newMCPSkillsCommand(), newMCPStatusCommand())
+	command.AddCommand(newMCPGatewayCommand(), newMCPConnectCommand(), newMCPTokenCommand(), newMCPSkillsCommand(), newMCPStatusCommand(), newMCPSetupCommand())
 	return command
 }
