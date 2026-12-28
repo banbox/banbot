@@ -113,6 +113,9 @@ Distortions a backtest cannot avoid up front are collected when it ends into the
 | `ADVICE_REPLAY_GAPS` | high | the replayed recording has holes: entries in them were refused, and strategies that read the posture found none. `detail.entryShare` and `detail.viewShare` are their part of all entries and reads, `share` is the larger one | check whether questions failed, the recorder was off or records are missing |
 | `ADVICE_BEFORE_MODEL_CUTOFF` | high | the replayed time lies before the knowledge cutoff of a model that answered, which may have known the outcome | replay only what was recorded after the cutoff |
 | `ADVICE_NOT_APPLIED` | low | `ai_advice.mode` is `shadow` or `paper`, which does nothing in a backtest: no AI took part and the result is the one of `off` | use `replay` to backtest AI decisions |
+| `ADVICE_PROPOSALS_IGNORED` | high | the recording holds AI-proposed entries but `ai_advice.propose.enabled` is false: none was applied, so this is not the recorded run | switch `propose.enabled` on, see [AI advice](./ai_advice.md#propose_replay) |
+| `ADVICE_PROPOSAL_MISS` | high | proposals that are not in the recording opened nothing (`on_miss: block`): strategy, `Facts` or data differ from the recorded run | replay with the recorded strategy and data, or record again |
+| `ADVICE_REVIEW_APPLY_IGNORED` | low | `ai_advice.review.apply` is set, but a backtest does not replay reviews | information only |
 
 `bt_volume_cap_pct` (default 0, off): above 0 an entry fill is capped at that percent of the quote turnover of the bar that fills it (every entry, not only those with an explicit notional); the rest is not filled and a remainder below the lot size is refused as `below_lot`. Data without turnover is not capped. Gross profit is profit plus fees, turnover is 2x the entry notionals, and slippage is estimated from `bt_slippage_bps`.
 

@@ -126,6 +126,7 @@ curl -sS 'http://127.0.0.1:8001/api/bot/advice/decisions?limit=5' -H "X-Authoriz
 
 - **Status**: mode, posture source, the posture of each strategy and instrument with the time it has left, today's calls, tokens and cost (the limits are shared by every bot that uses the data directory), the reason the model is not asked, skipped ticks, failures and clock lead. In `shadow` mode a label says that nothing is enforced. When advice is not enabled, the page shows the configuration to start with.
 - **Decisions**: newest first, with what each did (shadow ones are "not enforced"), latency and cost; filter by kind, instrument or status and open one for its frozen input, raw answer and validation result. The effect is the strongest recorded on any entry; a posture row also shows how many of the entries it decided passed, were made smaller or were refused.
+- **AI-proposed entries** (only with `propose` on): questions, answers, failures and entry orders of this run, and the proposals without an entry by reason; see [Try it on Paper](#propose_paper).
 - **Entries refused today**: in `paper` mode, the entries AI advice refused in the current UTC day by reason, each linked to the decision that caused it.
 - **Scoring**: per model and prompt version, the profit difference made by the restrictions first, then hit rate and Brier score, only from 30 judged samples. Enforced decisions are shown apart from "if enforced" ones, which are hypothetical. It describes past paper decisions and is no evidence of future benefit.
 - **Single-order reviews (records only)**: whether they are on (or that review could not start and why; postures are unaffected), your own usage and the limit that applies, the breaker, counts, reasons for skipping (including queue drops), today's results and scores, all hypothetical. A coverage table lists asked, answered, timed out, failed and skipped per kind. Position-review scores are kept apart by trigger (`cadence` / `adverse`), never pooled. An entry restriction is a hit only when the order lost; a position review is a hit when leaving at the quoted price would have beaten the real exit; answers that arrived after the fill or exit are unscored.
@@ -200,7 +201,7 @@ Backtests neither ask nor replay reviews; reviews in a recording are only counte
 
 ## AI-Proposed Entries {#propose}
 
-`ai_advice.propose` lets a **strategy written for it** ask a model for an entry. It is **off by default** and meant for backtest replay and paper trading only; **paper trading cannot ask yet** (a trading process refuses to start with `propose.enabled: true`), and `env: prod` / `test` always refuse to start. It does not claim to improve returns.
+`ai_advice.propose` lets a **strategy written for it** ask a model for an entry. It is **off by default** and meant for paper trading and backtest replay only; `env: prod` / `test` always refuse to start. It is experimental and does not claim to improve returns.
 
 The model decides three things: the direction (long, short or none), the fraction of the maximum size the strategy set, and the stop price. Instrument, leverage, the maximum size and the order type come from code; the stop must be on the losing side within the distances the strategy gave. No answer, a late one, or one that breaks a rule opens **nothing**.
 
@@ -229,9 +230,52 @@ return &strat.TradeStrat{
 - Exits stay the strategy's own; `ProposalTakeProfit` adds a take-profit price.
 - With a posture source configured the posture also gates proposed entries; for proposals alone set `posture.source: off`.
 
-Replay: set `mode: replay` and `propose.enabled: true`. The model sees price ratios, relative volume, the strategy's `Facts` and account ratios; a replay looks the recording up by the same input, so changed `Facts` or data are not found (`on_miss: error` fails the backtest, `block` skips). `proposals` in `advice.json` counts hits, other account states, misses, answers without entry and entry orders placed (`entered` includes orders that never filled, which the order history does not keep).
+### Try it on Paper {#propose_paper}
 
-## Replay in a Backtest
+The built-in example `examples:ai_entry` is written as above: it asks while it holds nothing (stop 0.5% to 3% away, at most half of a normal entry), places a limit order that lasts one bar, and closes after `hold` bars (default 12). Change two places of the [paper configuration](#paper): make the `run_policy` entry `{name: 'examples:ai_entry', engine: time_series, run_timeframes: [15m]}`, and replace `ai_advice` with the following (`review.budget` holds the daily limits):
+
+```yaml
+ai_advice:
+  mode: shadow                     # records proposals only; switch to paper to enter on them
+  posture:
+    source: off                    # proposals only; with builtin the posture gates proposed entries too
+  propose:
+    enabled: true
+    model: advisor                 # ai_advice.model when omitted
+    deadline: 20s                  # 5s to 60s, never past the next close
+    calls_per_run: 200             # most questions of this run, 0 = no limit
+    # usd_per_run: 1               # cost cap of this run, needs price_in / price_out
+  review:
+    budget:                        # daily limits, shared by proposals and order reviews
+      calls_per_day: 150
+      tokens_per_day: 400000
+```
+
+All the model can influence is **the direction, the ratio (at most the size the strategy set) and the stop price**; instrument, leverage, order type, validity and exits are out of its reach. A question holds price ratios, relative volume, the strategy's `Facts` and account ratios; amounts are sent only with `share_account_data: true`. Only strategies `ai_advice` covers, on the default account only, may ask (other accounts get `not_covered`).
+
+Asking never holds up a bar: the answer is used with the next bar at the latest. No answer in time, a failed call, an answer against the rules, a used-up budget or a full queue just mean **no entry**; after 5 failures in a row asking pauses (10 minutes, doubling up to 2 hours).
+
+The **AI-proposed entries** block of the **AI decisions** page and `propose` of `/advice/status` count questions, answers, failures, entry orders and the proposals without an entry by reason. Common reason codes:
+
+| Code | Meaning |
+| --- | --- |
+| `model_none` | the model saw no entry |
+| `timeout` | no answer before the next bar |
+| `error`, `invalid`, `refused` | the call failed, the answer broke a rule, the model refused |
+| `over_budget` | the daily or per-run limit is used up |
+| `queue_full`, `breaker` | too many questions waiting, paused after failures |
+| `posture_priority` | posture questions or a provider rate limit come first |
+| `bar_expired`, `stale_bar` | the bar or the answer came too late |
+| `stale_price`, `price_rescaled` | the price left what the answer allows, prices were adjusted |
+| `shadow` | mode `shadow`, recorded only |
+
+The decisions page filtered by kind `entry_proposal` shows the frozen input, the model's text and the outcome of every question. In the scores proposals form a group of their own that only says whether closed orders won: there is no run without the model to compare with, so it is no evidence that the model helps.
+
+### Replay {#propose_replay}
+
+Download `/advice/export` and [replay it in a backtest](#replay) with `mode: replay` and `propose.enabled: true` (same strategy, timeframe, data and `Facts` as recorded). The replay looks the recording up by the same input; a proposal the paper run dropped for being late is recorded as expired, so the replay enters nothing for it either. Changed `Facts` or data are not found (`on_miss: error` fails the backtest, `block` skips). `proposals` in `advice.json` counts hits, other account states, misses, answers without entry and entry orders placed (`entered` includes orders that never filled, which the order history does not keep). Fills and account state can differ between paper and backtest, so the orders need not match one by one.
+
+## Replay in a Backtest {#replay}
 
 A backtest never calls a model. What a model would have answered at a past time cannot be reproduced, and it may already "know" what the market did next, so a backtest can only replay decisions that were **recorded at the time**:
 
