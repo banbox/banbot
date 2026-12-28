@@ -2,7 +2,7 @@
 title: "Options and Bonds"
 ---
 
-banbot can simulate listed options and cash bonds in **back-tests**: premium and short margin, expiry settlement, accrued interest and coupons are handled by the account ledger from the instrument's rules. **Live trading and real-time dry-run (`env: prod`, `env: dry_run`) support single-leg options and bonds** with the same accounting; multi-leg orders, portfolio margin and inverse options are not supported. This page states what works, what is refused, and how to configure it. See [Trading Rules](./trading_rules.md) for instrument rules in general and [Multi-Market Configuration](./multi_market.md) for how markets are written.
+banbot can simulate listed options and cash bonds in **back-tests**: premium and short margin, expiry settlement, accrued interest and coupons are handled by the account ledger from the instrument's rules. **Live trading and real-time dry-run (`env: prod`, `env: test`, `env: dry_run`) support single-leg options and bonds** with the same accounting; multi-leg orders, portfolio margin and inverse options are not supported. This page states what works, what is refused, and how to configure it. See [Trading Rules](./trading_rules.md) for instrument rules in general and [Multi-Market Configuration](./multi_market.md) for how markets are written.
 
 ## Support Matrix
 
