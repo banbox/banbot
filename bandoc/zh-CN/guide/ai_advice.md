@@ -102,7 +102,7 @@ ai_advice:
 
 ```sh
 export BOT_DATABASE_URL='postgresql://user:password@127.0.0.1:5432/banbot?sslmode=disable'
-export BOT_JWT_SECRET="$(openssl rand -base64 48)" BOT_PASSWORD='choose-one'
+export BOT_JWT_SECRET="$(openssl rand -base64 48)" BOT_PASSWORD='<12个字符以上>'
 export ADVISOR_API_KEY='...' ADVISOR_BASE_URL='https://your-provider/v1'
 ./bot trade --datadir "$PWD/data" --no-default --config advice.yml
 ```

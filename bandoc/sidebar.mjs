@@ -290,6 +290,13 @@ export default [
         "slug": "advanced/ai_operate"
       },
       {
+        "label": "五分钟接入 AI 客户端",
+        "translations": {
+          "en-US": "Connect an AI client in five minutes"
+        },
+        "slug": "advanced/ai_connect"
+      },
+      {
         "label": "MCP 研究工具",
         "translations": {
           "en-US": "MCP research tools"

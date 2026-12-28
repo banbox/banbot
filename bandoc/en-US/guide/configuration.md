@@ -273,7 +273,7 @@ accounts:
       - name: wx_bot
         to_user: ChannelUserID
     api_server:  # password & role for dashboard ui
-      pwd: abc
+      pwd_hash: "<bcrypt hash>"
       role: admin  # admin/guest
 database:  # Database configuration, supports QuestDB and TimescaleDB
   max_pool_size: 50
@@ -357,7 +357,7 @@ api_server:  # For external control of the bot or access to dashboard via API
   CORS_origins: []  # When accessed through banweb, add banweb's origin here
   users:
     - user: ban
-      pwd: "123"
+      pwd_hash: "<bcrypt hash>"  # from htpasswd -nBC 12 ban (the text after the colon)
       allow_ips: []
       exp_hours: 168  # Token expiry in hours, default 168
       acc_roles:

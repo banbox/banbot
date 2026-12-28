@@ -270,7 +270,7 @@ accounts:
       - name: wx_bot
         to_user: ChannelUserID
     api_server:  # 通过Dashboard访问的密码和角色
-      pwd: abc
+      pwd_hash: "<bcrypt hash>"
       role: admin  # 可选admin/guest
 database:  # 数据库配置，支持 QuestDB 和 TimescaleDB
   max_pool_size: 50  # 连接池最大大小
@@ -354,7 +354,7 @@ api_server:  # 供外部通过api控制机器人
   CORS_origins: []  # 通过 banweb 访问时，需在此加入其来源地址
   users:
     - user: ban
-      pwd: "123"
+      pwd_hash: "<bcrypt hash>"  # htpasswd -nBC 12 ban 输出中冒号后的内容
       allow_ips: []
       exp_hours: 168  # token 过期小时数，默认168
       acc_roles:
