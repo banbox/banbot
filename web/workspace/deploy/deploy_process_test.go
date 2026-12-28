@@ -22,10 +22,17 @@ import (
 
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/internal/lifecycle"
+	"github.com/banbox/banbot/testguard"
 	"github.com/gofiber/fiber/v2"
 )
 
 const deployFixtureSecret = "fixture-secret"
+
+// deployTestChild runs TestDeployProcessChild in this test binary. The manager gives a child only its allow-listed
+// environment, so env(1) adds the guard's marker; without it the child's guard removes the BanStratDir it was given.
+func deployTestChild(exe string, args ...string) *exec.Cmd {
+	return exec.Command("/usr/bin/env", append([]string{testguard.DoneEnv + "=1", exe, "-test.run=^TestDeployProcessChild$", "--"}, args...)...)
+}
 
 func deployFixture(id string, port int) []byte {
 	return []byte(fmt.Sprintf(`name: deploy-%s
@@ -81,7 +88,7 @@ func TestDeployProcessGracefulStopAndReload(t *testing.T) {
 		if exe != realExe || !reflect.DeepEqual(args, want) {
 			t.Fatalf("unexpected command %q %q", exe, args)
 		}
-		return exec.Command(exe, append([]string{"-test.run=^TestDeployProcessChild$", "--", deployFixtureSecret, strategy, address}, args...)...)
+		return deployTestChild(exe, append([]string{deployFixtureSecret, strategy, address}, args...)...)
 	}
 	started, err := m.Start("first", port, deployFixture("first", port), base, strategy)
 	if err != nil || started.Status != deployStarting || started.DashURL != "" {
@@ -142,7 +149,7 @@ func TestDeployProcessGracefulStopAndReload(t *testing.T) {
 		if args[len(args)-1] != filepath.Join(base, "deploy", "robot") {
 			t.Fatalf("redeployment changed the robot datadir: %q", args)
 		}
-		return exec.Command(exe, "-test.run=^TestDeployProcessChild$", "--", deployFixtureSecret, "fail")
+		return deployTestChild(exe, deployFixtureSecret, "fail")
 	}
 	if _, err := restored.Start("SECOND", port, deployFixture("SECOND", port), base, strategy); err != nil {
 		t.Fatal(err)
@@ -190,7 +197,7 @@ func TestDeployProcessDoesNotUseForeignDashboard(t *testing.T) {
 	address := foreign.Listener.Addr().String()
 	port := foreign.Listener.Addr().(*net.TCPAddr).Port
 	m := &Manager{command: func(exe string, _ ...string) *exec.Cmd {
-		return exec.Command(exe, "-test.run=^TestDeployProcessChild$", "--", deployFixtureSecret, "occupied", address)
+		return deployTestChild(exe, deployFixtureSecret, "occupied", address)
 	}}
 	t.Cleanup(m.Close)
 	if _, err := m.Start("busy", port, deployFixture("busy", port), t.TempDir(), ""); err != nil {
@@ -209,7 +216,7 @@ func TestDeployProcessStopsWhenDashboardStartupTimesOut(t *testing.T) {
 	m := &Manager{
 		startupTimeout: 300 * time.Millisecond,
 		command: func(exe string, _ ...string) *exec.Cmd {
-			return exec.Command(exe, "-test.run=^TestDeployProcessChild$", "--", deployFixtureSecret, "no-dashboard")
+			return deployTestChild(exe, deployFixtureSecret, "no-dashboard")
 		},
 	}
 	t.Cleanup(m.Close)
@@ -355,7 +362,7 @@ func TestDeployProcessRecordsOneSectionPerMarket(t *testing.T) {
 	m := &Manager{}
 	t.Cleanup(m.Close)
 	m.command = func(exe string, args ...string) *exec.Cmd {
-		return exec.Command(exe, append([]string{"-test.run=^TestDeployProcessChild$", "--", deployFixtureSecret, strategy, address}, args...)...)
+		return deployTestChild(exe, append([]string{deployFixtureSecret, strategy, address}, args...)...)
 	}
 	cfg := strings.Replace(string(deployFixture("first", port)), "  crypto: {venue: binance, type: linear}\naccounts:\n  paper: {venue: binance}\n",
 		"  crypto: {venue: binance, type: linear}\n  us_stock: {data: eodhd, broker: alpaca, type: spot}\naccounts:\n  paper: {venue: binance}\n  paper_stock: {venue: alpaca}\n", 1)

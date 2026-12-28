@@ -40,9 +40,10 @@ import (
 const (
 	LiveEnv  = "BAN_TEST_LIVE"
 	AllowEnv = "BAN_TEST_ALLOW_HOSTS"
-	// doneEnv marks the environment as already cleaned, so that a test which re-executes its own binary keeps the
-	// fake values it passes to the child.
-	doneEnv = "BAN_TEST_GUARDED"
+	// DoneEnv marks the environment as already cleaned, so that a test which re-executes its own binary keeps the
+	// fake values it passes to the child. A test whose child gets an allow-listed environment has to set it there
+	// itself, or the child drops BanStratDir and BanDataDir again.
+	DoneEnv = "BAN_TEST_GUARDED"
 )
 
 var (
@@ -57,9 +58,9 @@ func init() {
 	if !testing.Testing() || os.Getenv(LiveEnv) == "1" {
 		return
 	}
-	if os.Getenv(doneEnv) == "" {
+	if os.Getenv(DoneEnv) == "" {
 		scrubEnv()
-		_ = os.Setenv(doneEnv, "1")
+		_ = os.Setenv(DoneEnv, "1")
 	}
 	guardNetwork(parseAllow(os.Getenv(AllowEnv)))
 }
