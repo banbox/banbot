@@ -4,6 +4,8 @@ title: "MCP research tools"
 
 Start from the strategy project directory with the Banbot binary that contains its strategies. MCP uses the developer Web data directory and database configuration.
 
+To let an AI client ask a paper robot for trades, follow [Connect an AI client in five minutes](./ai_connect.md).
+
 ## Local stdio
 
 From your strategy project, build its binary and point it at an initialized research data directory and its database. Run these commands from the project root.
@@ -373,7 +375,7 @@ api_server:
 
 ```sh
 export BOT_DATABASE_URL='postgresql://user:password@127.0.0.1:5432/banbot?sslmode=disable'
-export BOT_JWT_SECRET="$(openssl rand -base64 48)" BOT_PASSWORD='choose-one'
+export BOT_JWT_SECRET="$(openssl rand -base64 48)" BOT_PASSWORD='<12-or-more-characters>'
 ./bot trade --datadir "$PWD/data" --no-default --config paper_ai.yml
 ```
 

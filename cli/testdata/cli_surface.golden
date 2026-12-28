@@ -625,6 +625,26 @@ use="scaffold" short="add agent guidance and a read-only MCP example to a strate
 args=ok,no,no,no
   --apply short="" type=bool default="false" hidden=false noopt="true" usage="write missing scaffold files"
   --project-dir short="" type=string default="" hidden=false noopt="" usage="strategy project directory (defaults to the working directory)"
+## banbot mcp setup
+use="setup" short="write the smallest configuration that lets an AI client ask for trades" aliases=[] hidden=false runnable=true
+long="Enable the robot's MCP endpoint and approvals with one approval rule: the named pairs only, entries and\ncloses only, caps derived from the stake, no script permissions. Every request still needs a person to\napprove it. Without --apply it only prints the change. A real account needs --allow-real and\napi_server.mcp.allow_real_account in the configuration; setup never sets that itself.\n--apply is refused while an administrator of the account has a weak password." example=""
+args=ok,no,no,no
+  --account short="" type=string default="" hidden=false noopt="" usage="account the AI client may act on (default: the only one)"
+  --allow-real short="" type=bool default="false" hidden=false noopt="true" usage="accept a real-money account (needs api_server.mcp.allow_real_account)"
+  --allow-weak-password short="" type=bool default="false" hidden=false noopt="true" usage="apply despite a weak administrator password: env dry_run with a loopback bind only"
+  --apply short="" type=bool default="false" hidden=false noopt="true" usage="write the change (a backup of the original is kept)"
+  --client short="" type=string default="auto" hidden=false noopt="" usage="AI client named in the next steps: claude-code, codex, cursor, claude-desktop, vscode, gemini-cli, windsurf, generic or auto"
+  --config short="" type=stringArray default="[]" hidden=false noopt="" usage="extra config path the robot is started with; may be repeated"
+  --datadir short="" type=string default="" hidden=false noopt="" usage="data directory (defaults to BanDataDir)"
+  --dry-run short="" type=bool default="true" hidden=false noopt="true" usage="only print the change, which is the default without --apply"
+  --exit-only short="" type=bool default="false" hidden=false noopt="true" usage="allow closing orders only (level operate)"
+  --key short="" type=string default="" hidden=false noopt="" usage="name one paired key (tk_...) instead of every key"
+  --max-order short="" type=float64 default="0" hidden=false noopt="" usage="entry amount cap per order (default: the configured stake)"
+  --no-env-expand short="" type=bool default="false" hidden=false noopt="true" usage="reject ${VAR} references in the configuration (env_expand_disabled) instead of reading the process environment"
+  --pairs short="" type=stringSlice default="[]" hidden=false noopt="" usage="exact pairs the AI client may act on, comma separated (required)"
+  --replace-rule short="" type=bool default="false" hidden=false noopt="true" usage="replace an existing rule of the same account and principal"
+  --strategies short="" type=stringSlice default="[]" hidden=false noopt="" usage="strategies it may act on (default: those run on the account)"
+  --user short="" type=string default="" hidden=false noopt="" usage="dashboard user who creates the key, when several administer the account"
 ## banbot mcp skills
 use="skills" short="install the Banbot Agent Skills for a client" aliases=[] hidden=false runnable=false
 ## banbot mcp skills install
@@ -635,6 +655,17 @@ args=ok,no,no,no
   --project-dir short="" type=string default="" hidden=false noopt="" usage="project directory for project scope"
   --scope short="" type=string default="user" hidden=false noopt="" usage="user or project (claude-code)"
   --uninstall short="" type=bool default="false" hidden=false noopt="true" usage="remove skills installed by this command"
+## banbot mcp status
+use="status" short="show what an AI client can do with this workspace, and what stops it" aliases=[] hidden=false runnable=true
+long="Read the configuration the live robot would load (no running server is needed) and print whether MCP and\napprovals are on, the paired keys, what each AI principal may ask for, and every problem found.\nWith --expect the command exits 2 when that intent cannot work." example=""
+args=ok,no,no,no
+  --account short="" type=string default="" hidden=false noopt="" usage="only this account"
+  --config short="" type=stringArray default="[]" hidden=false noopt="" usage="extra config path the robot is started with; may be repeated"
+  --datadir short="" type=string default="" hidden=false noopt="" usage="data directory (defaults to BanDataDir)"
+  --expect short="" type=string default="" hidden=false noopt="" usage="exit 2 unless an AI client can do this: read, operate or trade"
+  --json short="" type=bool default="false" hidden=false noopt="true" usage="emit a versioned JSON result on stdout"
+  --no-env-expand short="" type=bool default="false" hidden=false noopt="true" usage="reject ${VAR} references in the configuration (env_expand_disabled) instead of reading the process environment"
+  --url short="" type=string default="" hidden=false noopt="" usage="also check the running robot at this dashboard address"
 ## banbot mcp token
 use="token" short="manage local research API tokens (a person at the keyboard only)" aliases=[] hidden=false runnable=false
   --datadir short="" type=string default="" hidden=false noopt="" usage="research data directory (defaults to BanDataDir)"
