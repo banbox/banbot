@@ -387,7 +387,7 @@ K 线只存原始价。有因子线（`orm.FactorLine`，`Queries.GetFactorLine(
 - **execution 路径的实盘钩子**（`runtime/live_hooks.go`，由 `BindFactorTSJobs` 末尾的 `bindLiveHooks` 和 `feedFactorTS` 触发；`feedFactorTS` 先调 `publishSeries`、`batchFeed`，再 `UpdateByDataSeries` 与 `Trader.FeedDataSeries`）：
   - 批量回调：绑定时若有策略设置了 `OnBatchJobs` 或 `OnBatchInfos`，才启用。预热行在新 bar 结束时同步 `trader.TryFireBatches(…, warmup=true)`（`biz/trader/jobs.go`）（预热不下单，并推进 `LastBatchMS`）；实盘行布置延迟 `core.DelayBatchMS` 的定时器，到点后以当前时钟触发，仍有未完成周期则同样延迟重试；定时器在 runtime 停止时取消，回调受回调租约保护并回收 panic。
   - `SetSeriesObserver(fn)`：每条非预热行（`Values` 为拷贝）以 `spider.SeriesMsg` 形态经容量 256 的有界队列交给单个 worker，队列满则丢行，慢观察者不拖慢行情，panic 被回收。入口层把它接到 `(*LiveShell).PublishSeries`（仪表盘实时图表）与 K 线延迟监控的收数进度（`entry/execution_robot.go:startExecutionRobotCrons`）。
-  - `strat_perf`：绑定时实盘调用 `config.LoadScopedPerfs`、其余调用 `config.LoadPerfsWithCoreState`（未启用或文件不存在时无效）；逐单得分更新由 `runtime/perf_update.go` 完成（见上表与 `05_biz_orders_live.md`）。评分决定开单金额，故实盘（含 dry_run）按 `core.PerfScope{Bot: 配置名, Env, Account: runtime 默认账户}` 各写 `<数据目录>/strat_perfs/<bot>.<env>.<account>.yml`（大写字母写作 `!`+小写，其他非 `[a-z0-9_-]` 字节写作 `%XX`；临时文件改名替换），读取先取数据目录的 `strat_perfs.yml`（不按归属区分的旧文件）再用自己的文件逐条覆盖；旧文件不再被实盘改写。回测仍读数据目录的 `strat_perfs.yml`、写结果目录。评分文件的 job 键为 `策略_sid_周期`（`core.KeyStratSidTf`，sid 为品种 sid，不再是品种名）；旧格式文件的条目不会匹配任何 job，被忽略。
+  - `strat_perf`：绑定时实盘调用 `config.LoadScopedPerfs`、其余调用 `config.LoadPerfsWithCoreState`（未启用或文件不存在时无效）；逐单得分更新由 `runtime/perf_update.go` 完成（见上表与 `05_biz_orders_live.md`）。评分决定开单金额，故实盘（含 dry_run）按 `core.PerfScope{Bot: 配置名, Env, Account: runtime 默认账户}` 各写 `<数据目录>/strat_perfs/<bot>.<env>.<account>.yml`（大写字母写作 `!`+小写，其他非 `[a-z0-9_-]` 字节写作 `%XX`；临时文件改名替换），读取先取数据目录的 `strat_perfs.yml`（不按归属区分的旧文件）再用自己的文件逐条覆盖；旧文件不再被实盘改写。超过 200 字节的文件名截断并以 `~`+范围哈希结尾。仍沿用旧文件且数值未变的 job 不写入自己的文件（移走旧文件即回到 1.0）；`prod`/`test` 启动时对这些 job 记一次告警（含分数与文件路径）。`SetJobPerf(key, nil)` 删除的评分在自己的文件里记为 `deleted`，旧文件不会带回。写失败时每次运行记一次错误级日志（含路径）。分数不在任何接口里展示。回测仍读数据目录的 `strat_perfs.yml`、写结果目录。评分文件的 job 键为 `策略_sid_周期`（`core.KeyStratSidTf`，sid 为品种 sid，不再是品种名）；旧格式文件的条目不会匹配任何 job，被忽略。
 - **动态品种（`UpdatePairs`）在 execution 路径不可用**：`PairUpdateHooks` 只在回测安装（`opt/backtest.go` 调 `Strategies.SetPairUpdateHooks`），`applyPairUpdate` 在 `SubWarmPairs` 缺失时返回 `pair updates are not available in this runtime: …`，品种在启动时固定、须写入配置。
 
 - 基本面时点视图：`FinView` 只暴露订阅声明的字段，没有报告币种折算；`DataFields.IsWarmUp` 是最近一次发布时所在事件的预热标记，不随每根 bar 更新。按需装载在 Job 的第一个事件内同步执行同步与查询（大品种池应走批量装载）。execution 实盘路径（`InstallTimeSeriesLive`）不经过 `SeriesRuntime.Ensure`，其基本面由各 Job 的首个事件按需装载。
@@ -401,3 +401,10 @@ K 线只存原始价。有因子线（`orm.FactorLine`，`Queries.GetFactorLine(
 - 本地拼接的连续合约的实时行情（把合约的实时 bar 重标到连续合约并监视映射合约）未接入：实盘/模拟盘需要连续合约自己的数据到达。
 - 信任边界与稳定 import 集合的守卫见「策略 SDK 与引擎边界」。
 - **策略静态检查**（`strat/lint`，纯 go/ast、不看类型）：`lint.Check(name, src) []Finding`（`rule`/`severity`/`line`/`message`/`suggest`）。规则都是单向的（只在文件内模式无歧义时报），只提示不改源码（多数会改变策略语义，需人决定）：`no-exit-path`（有入场调用、全文没有任何出场/止损/止盈/OnCheckExit/组合再平衡）、`info-callback-order`（`DataHandlers` 的 Info/Trades/Depth/Live 与旧式 OnInfoBar/OnBatchInfos 回调里下单且未调用 `ProcessJobOrders`）、`od-chg-new`、`stop-price-vs-distance`（`StopLossDist`/`TakeProfitDist`/`StopLossVal`/`TakeProfitVal` 收到价位表达式，`ExitTrigger.Price` 收到 `atr*k` 距离；变量只解析到其唯一的算术 `:=` 定义）、`highest-includes-current`、`constant-zero-variable`（仅指标名形如 `stLine`/`*Line`/`*Band`，参数型默认 0 不报）、`pure-stop-no-bars`（low）。`migrate-strategy` 对转换后的源码运行它，结果在 `MigrationFile.Lint`（`--json` 的 `lint[]`，文本输出 `lint` 行），不计入站点与退出状态；`TestRules` 覆盖每条规则的命中与不命中。重测审计语料（3549 个迁移后策略）上被否决的规则（状态锁、止损符号判断、pip/point 名称）命中率与基线无差异，未实现为规则。
+
+## 升级行为：`strat_perfs.yml` 按归属拆分
+
+- 名称含 `_` 的策略评分现在会持久化：首次写入并重启后这些 job 从保存的评分开始而不是 1.0。
+- 机器人或账户改名回退到旧文件评分；`test`→`prod` 不带评分；多账户机器人每个账户各自学习。
+- 回测（`strat_perf` 启用时）和复制 `strat_perfs.yml` 的脚本看到冻结的旧评分；实盘评分在 `<数据目录>/strat_perfs/`。
+- 嵌入方：`State.DumpPerfs` 现在包含带下划线的策略、创建目录、以改名替换文件（保留原权限，新文件 0644；符号链接写到目标，悬空链接拒绝）；`trader.StrategyEquityArgs` 新增 `Account`、`BaseSince`；`sqlitex` 建表在事务里执行并对 `SQLITE_LOCKED` 重试。
