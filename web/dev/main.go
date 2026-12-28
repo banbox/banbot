@@ -104,10 +104,10 @@ func runWebWithFactory(ag *CmdArgs, factory ServerFactory) error {
 	regPing(app, func() string { return server.McpURL })
 	server.RegAPI(app.Group("/api/dev"))
 	if err := server.serveStatic(app); err != nil {
-		if !server.SetupOnly {
-			return err
-		}
-		server.Logger().Warn("setup API is available without Web UI assets", zap.Error(err))
+		// the API and the MCP endpoint do not need the UI, so start without it
+		server.Logger().Warn("Web UI assets are not installed; serving the API and MCP without the UI: run `bot tool install-ui`",
+			zap.Error(err))
+		ui.ServeMissing(app)
 	}
 	if ag.MCP && !server.SetupOnly {
 		stopMCP, err := server.listenMCP(ag)
