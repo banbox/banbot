@@ -45,7 +45,7 @@ const (
 	defaultReviewTokens = 400_000
 	// defaultReviewUSD is what the default tokens cost at most at 2.5 / 10 USD per million input / output tokens.
 	defaultReviewUSD      = 4.0
-	defaultReviewDeadline = 20 * time.Second
+	defaultReviewDeadline = 20 * time.Second // also of entry proposals
 	minReviewDeadline     = 5 * time.Second
 	maxReviewDeadline     = time.Minute
 	minReviewExitsEvery   = 15 * time.Minute
@@ -73,6 +73,7 @@ type AIAdviceConfig struct {
 	Policies         []string        `yaml:"policies,omitempty,flow" mapstructure:"policies" doc:"run_policy names it applies to (name, name_2 ... when a name repeats); empty = all." doc_zh:"生效的 run_policy 名（同名策略为 name、name_2 ……）；为空表示全部"`
 	Posture          AIAdvicePosture `yaml:"posture,omitempty" mapstructure:"posture" doc:"Market posture: which sides may be opened and at what fraction of the size." doc_zh:"市场姿态：允许开哪个方向、按多大比例开仓"`
 	Review           AIAdviceReview  `yaml:"review,omitempty" mapstructure:"review" doc:"Review of single orders of a dry_run: recorded and scored as hypothetical, never applied, whatever mode says." doc_zh:"dry_run 的逐单复核：只作为假设记录与打分，任何 mode 下都不生效"`
+	Propose          AIAdvicePropose `yaml:"propose,omitempty" mapstructure:"propose" doc:"AI-proposed entries, which a strategy asks for with StratJob.Propose. Off by default; only backtest replay and paper trading, refused with env prod or test." doc_zh:"AI 提议开仓（策略用 StratJob.Propose 请求）。默认关闭；仅用于回测回放与模拟盘，env 为 prod 或 test 时拒绝启动"`
 	Budget           AIAdviceBudget  `yaml:"budget,omitempty" mapstructure:"budget" doc:"Limits of one UTC day; nothing is asked once one is reached." doc_zh:"每个 UTC 日的用量上限，任一项用完后不再提问"`
 	ShareAccountData bool            `yaml:"share_account_data,omitempty" mapstructure:"share_account_data" doc:"true sends account amounts to the model; false (default) only ratios." doc_zh:"true 时把账户金额发给模型；默认 false，只发送比例"`
 	OutcomeDays      int             `yaml:"outcome_days,omitempty" mapstructure:"outcome_days" schema:"default=180 min=0" doc:"Days for which it is kept what the postures did to each entry, which their score is taken from; 0 = 180. The decisions themselves are never deleted." doc_zh:"姿态对每笔开仓的处理结果（打分依据）保留的天数，0 为 180；决策记录本身从不删除"`
@@ -90,8 +91,33 @@ type AIAdviceReview struct {
 	ExitsEvery string               `yaml:"exits_every,omitempty" mapstructure:"exits_every" doc:"Interval of asking about each open position, 15m to 24h, e.g. 4h; empty asks about none. A position that moves half way to its stop is asked about once more." doc_zh:"逐个询问持仓的间隔，15m 到 24h，如 4h；为空则不询问。浮亏达到止损距离一半的持仓会额外询问一次"`
 	Model      string               `yaml:"model,omitempty" mapstructure:"model" doc:"llm_models entry that answers reviews; empty uses ai_advice.model. A separate entry with a key of its own keeps reviews out of the rate limit and quota of the postures." doc_zh:"回答复核的 llm_models 条目；留空沿用 ai_advice.model。使用带独立密钥的条目，复核就不占用姿态的速率限制与配额"`
 	Deadline   string               `yaml:"deadline,omitempty" mapstructure:"deadline" schema:"default=20s" doc:"Longest wait for an answer, 5s to 60s; for an entry never past the next close of its bar." doc_zh:"等待回答的最长时间，5s 到 60s；开仓复核不超过该 K 线的下一次收盘"`
-	Budget     AIAdviceReviewBudget `yaml:"budget,omitempty" mapstructure:"budget" doc:"Limits of one UTC day for reviews only; ai_advice.budget and these never count against each other." doc_zh:"仅用于复核的每个 UTC 日上限；与 ai_advice.budget 互不占用"`
+	Budget     AIAdviceReviewBudget `yaml:"budget,omitempty" mapstructure:"budget" doc:"Limits of one UTC day for reviews and entry proposals; ai_advice.budget and these never count against each other." doc_zh:"复核与提议开仓的每个 UTC 日上限；与 ai_advice.budget 互不占用"`
+	Apply      bool                 `yaml:"apply,omitempty" mapstructure:"apply" doc:"Applying review answers that only reduce risk, paper trading only. Not available yet: a trading run with a mode other than off refuses true; refused with env prod or test." doc_zh:"让只降低风险的复核结果生效，仅限模拟盘。尚未实现：mode 不为 off 的交易运行拒绝 true；env 为 prod 或 test 时拒绝启动"`
 }
+
+// AIAdvicePropose configures AI-proposed entries. The maximum size and the stop range come from the strategy, not
+// from here.
+type AIAdvicePropose struct {
+	Enabled  bool   `yaml:"enabled,omitempty" mapstructure:"enabled" doc:"true answers StratJob.Propose. Takes effect in a backtest with mode replay; paper trading is not available yet. Refused with env prod or test whatever mode says." doc_zh:"true 时响应 StratJob.Propose。回测需 mode: replay；模拟盘尚不可用。无论 mode 如何，env 为 prod 或 test 时拒绝启动"`
+	Model    string `yaml:"model,omitempty" mapstructure:"model" doc:"llm_models entry that proposes; empty uses ai_advice.model." doc_zh:"提议使用的 llm_models 条目；留空沿用 ai_advice.model"`
+	Deadline string `yaml:"deadline,omitempty" mapstructure:"deadline" schema:"default=20s" doc:"Longest wait for a proposal, 5s to 60s, never past the next close of its bar." doc_zh:"等待提议的最长时间，5s 到 60s，且不超过该 K 线的下一次收盘"`
+}
+
+// ProposeModel is the llm_models entry that proposes entries.
+func (a *AIAdviceConfig) ProposeModel() string { return cmp.Or(a.Propose.Model, a.Model) }
+
+// ProposeDeadline is propose.deadline with its default.
+func (a *AIAdviceConfig) ProposeDeadline() (time.Duration, error) {
+	deadline, err := adviceDuration("propose.deadline", a.Propose.Deadline, defaultReviewDeadline)
+	if err == nil && (deadline < minReviewDeadline || deadline > maxReviewDeadline) {
+		err = adviceIssue(CodeInvalidValue, "propose.deadline", "must be between %s and %s", minReviewDeadline, maxReviewDeadline)
+	}
+	return deadline, err
+}
+
+// ActsOnEntries reports whether the section has something to do besides postures and hypothetical reviews, which
+// lets posture.source be off.
+func (a *AIAdviceConfig) ActsOnEntries() bool { return a.Propose.Enabled || a.Review.Apply }
 
 type AIAdviceReviewBudget struct {
 	CallsPerDay  int      `yaml:"calls_per_day,omitempty" mapstructure:"calls_per_day" schema:"default=150 min=0" doc:"Review calls per day, for all accounts and bots of the data directory." doc_zh:"每日复核调用次数上限，由数据目录内全部账户与机器人合用"`
@@ -298,6 +324,9 @@ func (c *Config) validateAdvice() error {
 	if err := a.Review.validate(); err != nil {
 		return err
 	}
+	if _, err := a.ProposeDeadline(); err != nil {
+		return err
+	}
 	if len(c.Policies) > 0 && len(c.TimeSeriesPolicies()) == 0 {
 		return adviceIssue(CodeInvalidValue, "mode", "only time_series policies take advice, this configuration has none")
 	}
@@ -352,6 +381,9 @@ func (c *Config) ValidateAdviceReplay() error {
 	if err := c.refuseAdviceRelay(); err != nil {
 		return err
 	}
+	if c.AdviceMode() != AdviceOff && c.AIAdvice.Propose.Enabled {
+		return adviceIssue(CodeInvalidValue, "propose.enabled", "AI-proposed entries are not implemented yet, set it to false")
+	}
 	return c.ValidateAdvicePolicies()
 }
 
@@ -392,13 +424,22 @@ func (c *Config) NarrowAdvice() {
 }
 
 // ValidateAdviceLive is the start-up check of a trading run. Only a dry_run may use ai_advice, and what it needs
-// must be there: a run never starts with the advice silently missing. A missing section and mode off always pass.
+// must be there: a run never starts with the advice silently missing. A missing section and mode off pass, except
+// that a real or testnet run refuses propose.enabled and review.apply whatever mode says: a configuration that asks
+// for a model to act must never start there.
 func (c *Config) ValidateAdviceLive() error {
+	if a := c.AIAdvice; a != nil && a.ActsOnEntries() && core.RealEnv(c.Env) {
+		key := "review.apply"
+		if a.Propose.Enabled {
+			key = "propose.enabled"
+		}
+		return adviceIssue(CodeInvalidValue, key, "true is refused with env %s: ai_advice is experimental and never trades a real or testnet account, set it to false or use env dry_run", c.Env)
+	}
 	mode := c.AdviceMode()
 	if mode == AdviceOff {
 		return nil
 	}
-	if c.Env == core.RunEnvProd || c.Env == core.RunEnvTest {
+	if core.RealEnv(c.Env) {
 		return adviceIssue(CodeInvalidValue, "mode", "%s is refused with env %s: ai_advice is experimental and never trades a real or testnet account, use off or env dry_run", mode, c.Env)
 	}
 	if mode == AdviceReplay {
@@ -419,6 +460,9 @@ func (c *Config) ValidateAdviceLive() error {
 	if err := c.validateAdviceReview(); err != nil {
 		return err
 	}
+	if err := c.validateAdviceActs(); err != nil {
+		return err
+	}
 	if mode == AdvicePaper && c.Unnamed() { // shadow warns when it starts
 		return NewIssue(CodeRequired, "name", "name: ai_advice mode paper needs a name for the bot: bots without one that use the same data directory and account name would apply each other's decisions")
 	}
@@ -436,6 +480,44 @@ func (c *Config) validateAdviceReview() error {
 	if name == "" {
 		return adviceIssue(CodeRequired, "model", "name the llm_models entry that answers")
 	}
+	if err := c.validateAdviceEntry(name, path); err != nil {
+		return err
+	}
+	if c.Unnamed() {
+		return NewIssue(CodeRequired, "name", "name: ai_advice.review needs a name for the bot: bots without one that use the same data directory and account name would mix their reviews")
+	}
+	return nil
+}
+
+// validateAdviceActs checks propose.enabled and review.apply of a paper or shadow run, and then refuses both: no
+// trading run acts on them yet.
+func (c *Config) validateAdviceActs() error {
+	a := c.AIAdvice
+	if a.Review.Apply && (c.AdviceMode() != AdvicePaper || !a.Review.Enabled()) {
+		return adviceIssue(CodeInvalidValue, "review.apply", "needs mode paper and review.entries or review.exits_every")
+	}
+	if a.Propose.Enabled {
+		name, path := a.ProposeModel(), "propose.model"
+		if name == "" {
+			return adviceIssue(CodeRequired, "model", "name the llm_models entry that answers")
+		}
+		if err := c.validateAdviceEntry(name, path); err != nil {
+			return err
+		}
+		if c.Unnamed() {
+			return NewIssue(CodeRequired, "name", "name: ai_advice.propose needs a name for the bot: bots without one that use the same data directory and account name would mix their records")
+		}
+		return adviceIssue(CodeInvalidValue, "propose.enabled", "AI-proposed entries are not implemented for trading runs yet, set it to false")
+	}
+	if a.Review.Apply {
+		return adviceIssue(CodeInvalidValue, "review.apply", "applying reviews is not implemented yet, set it to false")
+	}
+	return nil
+}
+
+// validateAdviceEntry checks that the llm_models entry name, given by the key path, can be asked under the limits
+// of review.budget.
+func (c *Config) validateAdviceEntry(name, path string) error {
 	model, err := c.GetLLMModel(name)
 	if err != nil || model == nil {
 		return adviceIssue(CodeInvalidValue, path, "llm_models has no entry %q", name)
@@ -443,11 +525,8 @@ func (c *Config) validateAdviceReview() error {
 	if keyless := (model.APIType == "" || model.APIType == "openai") && model.BaseURL != ""; model.APIKey == "" && !keyless {
 		return adviceIssue(CodeRequired, path, "llm_models.%s has no api_key", name)
 	}
-	if usd := r.Budget.USDPerDay; usd != nil && *usd > 0 && (!positive(model.PriceIn) || !positive(model.PriceOut)) {
+	if usd := c.AIAdvice.Review.Budget.USDPerDay; usd != nil && *usd > 0 && (!positive(model.PriceIn) || !positive(model.PriceOut)) {
 		return adviceIssue(CodeRequired, "review.budget.usd_per_day", "needs price_in and price_out of llm_models.%s", name)
-	}
-	if c.Unnamed() {
-		return NewIssue(CodeRequired, "name", "name: ai_advice.review needs a name for the bot: bots without one that use the same data directory and account name would mix their reviews")
 	}
 	return nil
 }
@@ -461,6 +540,9 @@ func (c *Config) validateAdviceSource() error {
 	case PosturePush:
 		return nil
 	case PostureOff:
+		if c.AIAdvice.ActsOnEntries() {
+			return nil
+		}
 		return adviceIssue(CodeInvalidValue, "posture.source", "off leaves nothing to decide, set mode: off instead")
 	}
 	if err := c.validateAdviceModel(); err != nil {

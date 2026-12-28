@@ -223,7 +223,7 @@ func checkStopInput(kind Kind, b Bounds) error {
 // decodeAnswer reads exactly one flat JSON object with known, unique, case-sensitive keys.
 func decodeAnswer(raw []byte) (a Answer, err error) {
 	if len(raw) > maxAnswerBytes || !utf8.Valid(raw) {
-		return a, errors.New("answer is too long or not UTF-8")
+		return a, coded(CodeBadJSON, errors.New("answer is too long or not UTF-8"))
 	}
 	fields, err := flatObject(raw)
 	if err != nil {
@@ -234,7 +234,7 @@ func decodeAnswer(raw []byte) (a Answer, err error) {
 		switch name {
 		case "action", "reason", "allow_long", "allow_short", "ratio", "stop_price", "confidence":
 		default:
-			return a, errors.New("unknown field")
+			return a, coded(CodeBadField, errors.New("unknown field"))
 		}
 		if val == nil {
 			continue // null counts as absent
@@ -268,21 +268,21 @@ func decodeAnswer(raw []byte) (a Answer, err error) {
 			}
 		}
 		if !ok {
-			return a, fmt.Errorf("field %s has the wrong type", name)
+			return a, coded(CodeBadField, fmt.Errorf("field %s has the wrong type", name))
 		}
 	}
 	a.Reason = flattenLayout(a.Reason)
 	switch {
 	case !hasConfidence || a.Confidence < 0 || a.Confidence > 1:
-		return a, errors.New("confidence must be in [0,1]")
+		return a, coded(CodeBadCommon, errors.New("confidence must be in [0,1]"))
 	case !hasReason || !plainText(a.Reason):
-		return a, fmt.Errorf("reason must be one line of plain text of at most %d characters", maxReasonRunes)
+		return a, coded(CodeBadCommon, fmt.Errorf("reason must be one line of plain text of at most %d characters", maxReasonRunes))
 	}
 	return a, nil
 }
 
 func flatObject(raw []byte) (map[string]any, error) {
-	bad := errors.New("answer is not a single flat JSON object")
+	bad := coded(CodeBadJSON, errors.New("answer is not a single flat JSON object"))
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.UseNumber()
 	if tok, err := dec.Token(); err != nil || tok != json.Delim('{') {
@@ -296,7 +296,7 @@ func flatObject(raw []byte) (map[string]any, error) {
 			return nil, bad
 		}
 		if _, dup := fields[key]; dup {
-			return nil, errors.New("duplicate field")
+			return nil, coded(CodeBadField, errors.New("duplicate field"))
 		}
 		val, err := dec.Token()
 		if _, nested := val.(json.Delim); err != nil || nested {
@@ -410,13 +410,13 @@ func checkFields(kind Kind, a Answer) error {
 	allow, ratio, stop, known := actionFields(kind, a.Action)
 	switch {
 	case !known:
-		return errors.New("unknown action")
+		return coded(CodeBadAction, errors.New("unknown action"))
 	case !allow.allows(a.AllowLong != nil) || !allow.allows(a.AllowShort != nil):
-		return fmt.Errorf("action %s: allow_long and allow_short are wrong for it", a.Action)
+		return coded(CodeExtraField, fmt.Errorf("action %s: allow_long and allow_short are wrong for it", a.Action))
 	case !ratio.allows(a.Ratio != nil):
-		return fmt.Errorf("action %s: ratio is missing or not allowed", a.Action)
+		return coded(fieldCode(ratio, CodeBadRatio), fmt.Errorf("action %s: ratio is missing or not allowed", a.Action))
 	case !stop.allows(a.StopPrice != nil):
-		return fmt.Errorf("action %s: stop_price is missing or not allowed", a.Action)
+		return coded(fieldCode(stop, CodeBadStopSide), fmt.Errorf("action %s: stop_price is missing or not allowed", a.Action))
 	}
 	return nil
 }
@@ -437,7 +437,7 @@ func postureVerdict(a Answer) (Verdict, error) {
 // partialRatio returns a ratio in (0,1].
 func partialRatio(a Answer) (float64, error) {
 	if *a.Ratio <= 0 || *a.Ratio > 1 {
-		return 0, errors.New("ratio must be in (0,1]")
+		return 0, coded(CodeBadRatio, errors.New("ratio must be in (0,1]"))
 	}
 	return *a.Ratio, nil
 }
@@ -446,11 +446,11 @@ func partialRatio(a Answer) (float64, error) {
 func stopBehindPrice(side string, ref, stop float64) error {
 	switch {
 	case !finite(ref) || ref <= 0 || !finite(stop) || stop <= 0:
-		return errors.New("stop and reference price must be positive")
+		return coded(CodeBadStopSide, errors.New("stop and reference price must be positive"))
 	case side == SideLong && stop < ref, side == SideShort && stop > ref:
 		return nil
 	}
-	return errors.New("stop is on the wrong side of the price or the side is unknown")
+	return coded(CodeBadStopSide, errors.New("stop is on the wrong side of the price or the side is unknown"))
 }
 
 // tighterStop checks a new stop against the existing one. strict requires it to be closer than the existing one.
@@ -527,7 +527,7 @@ func proposeVerdict(a Answer, b Bounds) (Verdict, error) {
 		return Verdict{}, nil
 	}
 	if b.Side != "" && b.Side != a.Action {
-		return Verdict{}, errors.New("direction is not allowed here")
+		return Verdict{}, coded(CodeBadSide, errors.New("direction is not allowed here"))
 	}
 	ratio, err := partialRatio(a)
 	if err != nil {
@@ -541,7 +541,7 @@ func proposeVerdict(a Answer, b Bounds) (Verdict, error) {
 		return Verdict{}, err
 	}
 	if dist := math.Abs(b.RefPrice - stop); dist > b.MaxStopDist*b.RefPrice || dist < b.MinStopDist*b.RefPrice {
-		return Verdict{}, errors.New("stop is outside the allowed distance")
+		return Verdict{}, coded(CodeBadStopDistance, errors.New("stop is outside the allowed distance"))
 	}
 	return Verdict{Kind: KindPropose, Allow: true, Ratio: ratio, StopPrice: stop, Side: a.Action,
 		AllowLong: a.Action == SideLong, AllowShort: a.Action == SideShort}, nil

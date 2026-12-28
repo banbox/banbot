@@ -460,6 +460,11 @@ llm_models:  # 浏览器助手使用的模型，按键排序选用首个；仅�
 #       calls_per_day: 150
 #       tokens_per_day: 400000
 #       usd_per_day: 4  # 默认 4（模型条目无 price_in 与 price_out 时不设）；0 为不限
+#     apply: false  # 让只降低风险的复核结果生效（仅模拟盘）；尚未实现；env 为 prod/test 时 true 拒绝启动
+#   propose:  # AI 提议开仓（策略调用 StratJob.Propose）；默认关闭，仅回测回放与模拟盘；env 为 prod/test 时拒绝启动
+#     enabled: false
+#     model: ""  # 提议用的 llm_models 条目，空则沿用 model
+#     deadline: 20s  # 等待提议的最长时间，5s 到 60s，不超过该 K 线的下一次收盘
 #   budget:  # 每个 UTC 日的上限，共用数据目录的账户合计
 #     calls_per_day: 200
 #     tokens_per_day: 300000
