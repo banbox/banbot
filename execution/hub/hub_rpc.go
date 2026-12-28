@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/banbox/banbot/core"
@@ -22,6 +23,8 @@ import (
 
 	"github.com/banbox/banbot/internal/goroutine"
 	"github.com/banbox/banbot/internal/lifecycle"
+	"github.com/banbox/banexg/log"
+	"go.uber.org/zap"
 )
 
 const HubMaxRequestBytes = 4 << 20
@@ -153,18 +156,25 @@ type HubClient struct {
 	Transport *http.Transport `json:"-"`
 	// local, when set, answers calls in process (LocalHubPort) instead of over the socket.
 	local *HubCore
+	// noRiskLifts: the Hub of the current connection does not take PendingCommand.RiskLifts; a new connection
+	// asks again. oldHubWarned limits the warning about it to one per client.
+	noRiskLifts  atomic.Bool
+	oldHubWarned atomic.Bool
 }
 
 // NewHubClient returns a client of the Hub socket. It owns one keep-alive transport: calls from any number of
 // goroutines reuse its connections.
 func NewHubClient(socketPath string) *HubClient {
+	client := &HubClient{}
 	transport := &http.Transport{
 		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+			client.noRiskLifts.Store(false)
 			return (&net.Dialer{}).DialContext(ctx, "unix", socketPath)
 		},
 		MaxIdleConns: 16, MaxIdleConnsPerHost: 16, IdleConnTimeout: 25 * time.Second,
 	}
-	return &HubClient{Client: &http.Client{Transport: transport, Timeout: hubClientTimeout}, Transport: transport}
+	client.Client, client.Transport = &http.Client{Transport: transport, Timeout: hubClientTimeout}, transport
+	return client
 }
 
 // Close only releases client connections. Accepted hub accounts remain active.
@@ -269,7 +279,26 @@ func (c *HubClient) ObservePendingFeed(ctx context.Context, account ledger.Accou
 }
 
 func (c *HubClient) ApplyPendingCommand(ctx context.Context, account ledger.AccountKey, command accountpkg.PendingCommand) (int64, error) {
-	return CallHub(ctx, c, RoutePendingCommand, HubAccountCmd[accountpkg.PendingCommand]{account, command})
+	if c.noRiskLifts.Load() {
+		command.RiskLifts = nil
+	}
+	revision, err := CallHub(ctx, c, RoutePendingCommand, HubAccountCmd[accountpkg.PendingCommand]{account, command})
+	if command.RiskLifts == nil || command.Action != accountpkg.PendingCreate || !errors.Is(err, errHubStatusUnknownRoute) {
+		return revision, err
+	}
+	// A Hub older than the field refuses the whole request, and the robot sends its commands in order: resend
+	// without the count, or this create holds up every command behind it, exits included.
+	command.RiskLifts = nil
+	revision, err = CallHub(ctx, c, RoutePendingCommand, HubAccountCmd[accountpkg.PendingCommand]{account, command})
+	if errors.Is(err, errHubStatusUnknownRoute) || errors.Is(err, ErrHubRequestFailed) {
+		return revision, err // not shown to be the field
+	}
+	c.noRiskLifts.Store(true)
+	if c.oldHubWarned.CompareAndSwap(false, true) {
+		log.Warn("execution: the hub does not take the freeze counter; entries submitted during a freeze can be sent after the unfreeze, upgrade the hub",
+			zap.String("account", account.Account), zap.String("venue", account.VenueSessionIdentity))
+	}
+	return revision, err
 }
 
 func (c *HubClient) PendingOrders(ctx context.Context, account ledger.AccountKey) ([]ledger.PendingDefinition, error) {

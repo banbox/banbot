@@ -2,6 +2,7 @@ package venue
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"testing"
 
@@ -43,6 +44,26 @@ func TestRiskLiftsWireForm(t *testing.T) {
 		again, err := json.Marshal(gotCommand)
 		if err != nil || !bytes.Equal(again, body) {
 			t.Errorf("the replay body changed: %s, then %s (%v)", body, again, err)
+		}
+	}
+}
+
+// The count is a precondition of admission, not part of a command's identity: a command accepted once replays
+// when it is resent without the count (to a hub that did not take it) or with it again.
+func TestRiskLiftsIsNotCommandIdentity(t *testing.T) {
+	b, _ := strategyService(t, true)
+	ctx := context.Background()
+	command := admTSCreate("a", "a1", 1, 60_000, "1m")
+	count := uint64(0)
+	command.RiskLifts = &count
+	first, err := b.ApplyPendingCommand(ctx, command, 100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, resent := range []*uint64{nil, &count} {
+		command.RiskLifts = resent
+		if revision, err := b.ApplyPendingCommand(ctx, command, 101); err != nil || revision != first {
+			t.Fatalf("resent with %v: revision %d of %d, %v", resent, revision, first, err)
 		}
 	}
 }

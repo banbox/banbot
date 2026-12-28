@@ -103,6 +103,14 @@ func (b *SharedAccountBorrow) ApplyPendingCommand(caller context.Context, comman
 	if err := json.Unmarshal(body, &owned); err != nil {
 		return 0, err
 	}
+	// The lift count is a precondition of admission, not part of the command: the same command resent without it
+	// (to or from a hub that does not take it) must still replay.
+	unconditioned := owned
+	unconditioned.RiskLifts = nil
+	identity, err := json.Marshal(unconditioned)
+	if err != nil {
+		return 0, err
+	}
 	var revision int64
 	// a routine reconciliation cycle holds the account unready for a moment: wait it out instead of refusing
 	if err = b.service.awaitReconcileCycle(b.Ctx, caller); err != nil {
@@ -112,7 +120,7 @@ func (b *SharedAccountBorrow) ApplyPendingCommand(caller context.Context, comman
 		ctx, done := JoinedOperationContext(b.Ctx, caller)
 		defer done()
 		var err error
-		revision, err = s.ApplyPendingCommand(ctx, owned, sha256.Sum256(body), now)
+		revision, err = s.ApplyPendingCommand(ctx, owned, sha256.Sum256(identity), now)
 		return err
 	})
 	// An uncertain send may have committed the command and projection already.

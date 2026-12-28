@@ -197,6 +197,12 @@ type fvHeldPort struct {
 	*testkit.LocalHubPort
 	hold atomic.Pointer[chan struct{}]
 	down atomic.Bool // the hub is unreachable for entry commands
+	via  atomic.Pointer[fvPendingSender]
+}
+
+// fvPendingSender routes entry commands elsewhere than the account's hub port.
+type fvPendingSender struct {
+	apply func(context.Context, ledger.AccountKey, exacct.PendingCommand) (int64, error)
 }
 
 func (p *fvHeldPort) ApplyPendingCommand(ctx context.Context, key ledger.AccountKey, command exacct.PendingCommand) (int64, error) {
@@ -205,6 +211,9 @@ func (p *fvHeldPort) ApplyPendingCommand(ctx context.Context, key ledger.Account
 	}
 	if p.down.Load() {
 		return 0, exacct.ErrHubRequestFailed
+	}
+	if via := p.via.Load(); via != nil {
+		return via.apply(ctx, key, command)
 	}
 	return p.LocalHubPort.ApplyPendingCommand(ctx, key, command)
 }
