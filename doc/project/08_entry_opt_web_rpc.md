@@ -1519,7 +1519,7 @@ binance,BTC/USDT:USDT,2022-01-01,5,0.001,0.0004
 
 - **兑换**：`POST {base}/api/connect/exchange`，请求 `{code, preview?}`，响应 `{server_name,url,auth:{type,token},level,role,node?,account?,expires_at}`；`preview:true` 只返回将授予的内容而不消耗配对码、不含令牌。研究端兑换接口挂在 `--mcp` 监听器上（`web/connect/service.go` 的 `WithExchange`，请求体上限 4096 字节、限流来源为 TCP 对端地址、响应 `no-store`），实盘端为公开的 `/api/connect/exchange`（`web/live/access/connect_api.go`）。
 - **研究端管理**（沿用 Web 登录与同源检查）：`POST /api/dev/connect/code`、`GET /api/dev/connect/tokens`、`POST /api/dev/connect/revoke`（`web/dev/deploy/ops_setup.go`、`web/workspace/access/keys.go`）。研究端创建者固定为 `web-ui`，上限 `operate`；MCP 地址在每次调用时读取（`bot web` 先注册路由、后启动 MCP 监听），MCP HTTP 未监听时创建配对码返回 `conflict`。
-- **实盘端管理**：`POST /api/bot/connect/code`（JWT 须为刚登录验证过的会话，账户角色 `admin`，body 带 `password` 重新验证并受登录限流；`api_server.mcp.enable` 必须开启；级别不超过 `min(api_server.mcp.level, 用户 mcp_level)`，scope 默认当前账户，其中每个账户都须是调用者管理的账户）、`GET /api/bot/connect/tokens`（仅自己创建的）、`POST /api/bot/connect/revoke`（同样要求刚登录验证过的会话）。
+- **实盘端管理**：`POST /api/bot/connect/code`（JWT 须为刚登录验证过的会话，账户角色 `admin`，body 带 `password` 重新验证并受登录限流；`api_server.mcp.enable` 必须开启；级别不超过 `min(api_server.mcp.level, 用户 mcp_level)`，超限时 403 指出限制它的键 `api_server.mcp.level` 或该用户的 `mcp_level` 及现值（`levelRefusal`）；scope 默认当前账户，其中每个账户都须是调用者管理的账户）、`GET /api/bot/connect/tokens`（仅自己创建的）、`POST /api/bot/connect/revoke`（同样要求刚登录验证过的会话）。
 - **创建响应**：`{code,expires_at,token_ttl_seconds,level,role,client,server_name,url,prompt}`。
 - **MCP 传输**：研究端见上文「API 令牌」。实盘端经 `mcpTokenAuth`（`Access.McpTokenAuth`，仅用于 `/api/mcp`），令牌以创建者身份运行，受用户 `allow_ips`、`mcp_level`、`acc_roles`、令牌 scope 与 `api_server.mcp.level` 约束，不带 JWT 过期与验证标记，因而不能审批、创建令牌或访问其它仪表盘接口。
 

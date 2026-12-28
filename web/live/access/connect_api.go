@@ -2,6 +2,7 @@ package access
 
 import (
 	"context"
+	"strconv"
 	"strings"
 
 	"github.com/banbox/banbot/config"
@@ -259,6 +260,11 @@ func (h *Access) createConnectCode(ctx context.Context, cfg config.LiveMCPConfig
 			return pairing.CodeResponse{}, forbidden("scope contains an account you do not administer")
 		}
 	}
+	if level, _, _, err := req.Resolve(); err == nil {
+		if reason := levelRefusal(level, cfg.Level, u); reason != "" {
+			return pairing.CodeResponse{}, forbidden(reason)
+		}
+	}
 	mcpURL := base + mcp.HTTPPath
 	return h.connectService().Code(connect.Issue{
 		Audience: pairing.AudienceLive, Request: req, Scope: scope, Account: account,
@@ -266,4 +272,23 @@ func (h *Access) createConnectCode(ctx context.Context, cfg config.LiveMCPConfig
 		ServerName: pairing.EntryName(pairing.AudienceLive, account), URL: mcpURL,
 		DefaultLabel: account, ExchangeBase: base,
 	})
+}
+
+// levelRefusal names the configuration keys that keep a key of level from being created: the robot's
+// api_server.mcp.level and the creator's own mcp_level, whichever are lower. An unset key means read.
+func levelRefusal(level pairing.Level, robotLevel string, u *config.UserConfig) string {
+	var limits []string
+	for _, limit := range []struct{ key, value string }{
+		{"api_server.mcp.level", robotLevel},
+		{"mcp_level of user " + strconv.Quote(u.Username) + " in api_server.users", u.MCPLevel},
+	} {
+		if allowed := common.LiveMCPLevel(limit.value); level > levelToPairing(allowed) {
+			limits = append(limits, limit.key+" is `"+levelName(allowed)+"`")
+		}
+	}
+	if len(limits) == 0 {
+		return ""
+	}
+	return "this robot cannot issue a `" + level.String() + "` key: " + strings.Join(limits, " and ") +
+		"; raise it in the configuration and restart the bot"
 }
