@@ -392,6 +392,25 @@ To send alerts from the scheduled process, pass `--services-config inspect-servi
 
 Keep `results_dir` across restarts and use one scheduled inspector per target. A persistent finding can alert again when `repeat_after` elapses. If the inspector cannot read or write deduplication state, it still publishes snapshots and skips alerts for that target in the current sweep.
 
+## Behaviour on upgrade: paper history and performance scores {#upgrade-history-scores}
+
+This applies to a bot upgraded from a version in which `dry_run` accounts shared one order history and all runs of a data directory shared `strat_perfs.yml`.
+
+**Order history of dry-run accounts**
+
+- Each account now has its own history. The old one stays with one account: the first by name that has orders in it. Nothing is moved or deleted; every other account still sees the orders it had written there, and its new ones are separate.
+- The equity curve recorded before the upgrade stays with that one account and may mix several accounts (marked `history_shared_across_accounts`).
+- A renamed account is a new account with an empty history.
+- One bot run as separate processes, one account each: the first process takes the old history. If it has no orders of its own there (for example it was renamed), it shows the old orders until the process of the account that wrote them has started once; from then on each account sees its own.
+
+**Strategy performance scores (`strat_perf`)**
+
+- Live runs, dry runs included, write `<data dir>/strat_perfs/<bot>.<env>.<account>.yml`. Long names are shortened and end in a hash. A job without a score in that file is still sized from `strat_perfs.yml`; on `prod` and `test` the log lists those jobs once at start-up. Moving `strat_perfs.yml` away starts them at 1.0.
+- Each account of a multi-account bot now learns separately.
+- Renaming a bot or an account falls back to the scores of `strat_perfs.yml`. Moving from `test` to `prod` carries no scores over.
+- Scores of strategies with `_` in their name are now saved. After the first write and the next restart such jobs start from the saved score instead of 1.0.
+- `strat_perfs.yml` no longer changes. Backtests with `strat_perf` and scripts that copy it see the old scores; the current ones are in `strat_perfs/`.
+
 ## Factor and cross-sectional engine
 
 Factor/mixed live strategies also default to Hub. They do not require a factory named `verified-session`; that name is a custom production embedding example. Missing real execution, normalized metadata, data visibility/funding or reconciliation evidence fails startup. Provider registration and YAML validation do not establish real-venue acceptance.
