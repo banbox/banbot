@@ -570,13 +570,16 @@ K 线延迟监控只在交易时段内告警：时段日历品种的收数进度
 
 #### 订单历史任务
 
+**升级行为**：旧版本各账户共用的历史按下述认领规则归属；旧权益快照只归 owner 且可能混有多账户；账户改名即新账户；分进程运行时先启动且自己没有订单的 owner，在订单所属账户启动前仍能看到旧订单（与改名无法区分）。`InitLiveTasksWithState` 期望一次传入 dry_run 的全部账户：认领结果依赖账户集合。
+
 订单库里一次运行的历史属于一个 `bottask`（`orm/ormo/task_identity.go`，`mode='live'`）：
 
 - 真实环境（`prod`、`test`）：每账户一个 `<bot>/<账户>`。
 - dry_run：每账户一个。第一个占有机器人名任务 `<bot>` 的账户（其 `bottask.info` 记 `TaskOwner{account}`，单账户机器人即它）继续用它，其余账户用 `dry_run:<bot>/<账户>`。模拟与真实任务名不同，模拟账户转 `prod` 后从空历史开始。
-- 没有 owner 的 `<bot>` 任务（来自各账户共用一个任务的版本）：归本次运行账户（按名称排序）中第一个在其订单 `archive_key` 里出现过的账户，都没出现则归第一个；不移动、不改写任何行，其他账户从空历史开始并记一条日志。本次运行不止一个账户且该任务已有订单或权益快照时，另记 `shared_since`：之后读这个任务按账户过滤。owner 记下后不再变化，账户改名即是一个新账户。
+- 没有 owner 的 `<bot>` 任务（来自各账户共用一个任务的版本）：归本次运行账户（按名称排序）中第一个在其订单 `archive_key` 里出现过的账户，都没出现则归第一个；不移动、不改写任何行。该任务已有订单或权益快照，且本次运行不止一个账户、或订单行同时点名 owner 与别的账户时，另记 `shared_since`：之后读这个任务按账户过滤。
+- 非 owner 账户在 `<bot>` 任务里有自己的订单时，其任务 `info` 记 `earlier_task`；订单读取（`GetOrders`、`AccountTaskPairs`、`ClosedProfitSumOf`，含归档去重、统计、AI 建议评分）由 `taskHistory` 把那些行并入本账户历史（`order_lifecycle` 同样放行）；权益快照不并入。账户出现订单时若 `<bot>` 任务尚未标记 `shared_since`（按账户分进程、后启动者），当场补记；已在运行的 owner 进程在下一次 `CollectEquityInputs`（记录器每 5 分钟、权益查询）重读任务后按账户过滤。owner 记下后不再变化，账户改名即是一个新账户。
 - `InitLiveTasksWithState` 在一个 `BEGIN IMMEDIATE` 事务里查找、认领、创建，同时启动的账户与进程得到一致结果。实盘驱动在启动各账户机器人之前对全部跑时序策略的账户调用一次（`entry/engine_live.go:prepareOrderHistory` → `orders.PrepareTimeSeriesOrderTasks`；失败只告警，机器人各自重试）；`live close-order` 用全部可交易账户调用它。
-- 只读查找用 `ormo.FindLiveTask`（不创建、不认领；`access.accountToShow` 用它决定是否列出已移除账户）。
+- 只读查找用 `ormo.FindLiveTask`（不创建、不认领；无自己任务的账户在 `<bot>` 任务里有订单时返回它；`access.accountToShow` 用它决定是否列出已移除账户）。
 
 ### 12. live 外壳生命周期（runtime/live_shell.go）
 

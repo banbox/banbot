@@ -23,8 +23,10 @@ import (
 //     "dry_run:<bot>/<account>" for every other one.
 //
 // A task "<bot>" without an owner comes from a version in which the accounts of a dry run shared it. It goes to the
-// first account, in name order, that has orders in it, else to the first account of the run. Nothing moves: the
-// other accounts start a new history and the rows stay where they are.
+// first account, in name order, that has orders in it, else to the first account of the run. Nothing moves: every
+// other account gets a new task and, when the bot's task holds orders of its own, reads them from there too
+// (TaskOwner.EarlierTask, taskCondition). The owner's reads are filtered by account once another account is known to
+// have rows in the task.
 
 const dryTaskPrefix = "dry_run:"
 
@@ -34,6 +36,8 @@ type TaskOwner struct {
 	// SharedSince is set on a task that several accounts had written to before it got its owner: the time (ms) it
 	// got one. Rows from before may belong to other accounts, so reads of the task filter by account.
 	SharedSince int64 `json:"shared_since,omitempty"`
+	// EarlierTask is set on the task of an account that does not own the bot's task but has orders in it.
+	EarlierTask int64 `json:"earlier_task,omitempty"`
 }
 
 // Owner reads the owner record of the task; zero for a task without one.
@@ -59,8 +63,8 @@ func liveTask(ctx context.Context, q *Queries, name string) (*BotTask, error) {
 }
 
 // FindLiveTask looks up the task that holds the history of an account without creating or claiming one; nil when
-// the account has none. A dry-run account may get the task named after the bot although it is not its owner, when
-// that task holds shared history: the caller then filters by account.
+// the account has none. A dry-run account without a task of its own may get the task named after the bot although it
+// is not its owner, when that task holds its orders: the caller then filters by account.
 func FindLiveTask(ctx context.Context, q *Queries, bot, account string, real bool) (*BotTask, error) {
 	if real {
 		return liveTask(ctx, q, bot+"/"+account)
@@ -74,7 +78,12 @@ func FindLiveTask(ctx context.Context, q *Queries, bot, account string, real boo
 		return nil, err
 	}
 	if owner := task.Owner(); owner.Account != "" && owner.Account != account && owner.SharedSince == 0 {
-		return nil, nil
+		var found bool
+		err = q.db.QueryRowContext(ctx, "select exists(select 1 from iorder where task_id=$1 and "+
+			archiveAccountIs("$2")+")", task.ID, account).Scan(&found)
+		if err != nil || !found {
+			return nil, err
+		}
 	}
 	return task, nil
 }
@@ -149,10 +158,10 @@ func assignDryTasks(ctx context.Context, tx *sql.Conn, q *Queries, nowMS int64, 
 		return err
 	}
 	owner := base.Owner()
-	// hasData tells whether the bot's task had history before this start.
+	// hasData tells whether the bot's task had history before this start, named whose orders it holds.
 	hasData := false
+	var named []string
 	if base != nil {
-		var named []string
 		if named, hasData, err = taskAccounts(ctx, tx, base.ID); err != nil {
 			return err
 		}
@@ -161,22 +170,17 @@ func assignDryTasks(ctx context.Context, tx *sql.Conn, q *Queries, nowMS int64, 
 			if i := slices.IndexFunc(missing, func(a string) bool { return slices.Contains(named, a) }); i >= 0 {
 				owner.Account = missing[i]
 			}
-			if len(accounts) > 1 && hasData {
+			if hasData && (len(accounts) > 1 || len(named) > 1 && slices.Contains(named, owner.Account)) {
 				owner.SharedSince = nowMS
 			}
-			info, err := json.Marshal(owner)
-			if err != nil {
+			if err := setOwner(ctx, tx, base, owner); err != nil {
 				return err
 			}
-			if _, err = tx.ExecContext(ctx, "update bottask set info=? where id=?", string(info), base.ID); err != nil {
-				return err
-			}
-			base.Info = string(info)
 			if owner.SharedSince > 0 {
 				account, others := owner.Account, strings.Join(slices.DeleteFunc(slices.Clone(accounts), func(a string) bool { return a == owner.Account }), ",")
 				*notes = append(*notes, func() {
-					log.Info("dry-run history was shared by the accounts of this bot: it stays with one account, the others start a new one",
-						zap.String("bot", bot), zap.String("keeps", account), zap.String("start_new", others))
+					log.Info("dry-run history was shared by the accounts of this bot: it stays with one account, each other account reads its own orders from it",
+						zap.String("bot", bot), zap.String("keeps", account), zap.String("other_accounts", others))
 				})
 			}
 		}
@@ -195,18 +199,46 @@ func assignDryTasks(ctx context.Context, tx *sql.Conn, q *Queries, nowMS int64, 
 			tasks[account] = base
 			continue
 		}
-		task, err := add(DryRunTaskName(bot, account), "")
+		info := TaskOwner{Account: account}
+		if slices.Contains(named, account) {
+			info.EarlierTask = base.ID
+			// The owner took the task while this account did not run: from now on its reads are filtered too.
+			if owner.SharedSince == 0 {
+				owner.SharedSince = nowMS
+				if err := setOwner(ctx, tx, base, owner); err != nil {
+					return err
+				}
+			}
+		}
+		text, err := json.Marshal(info)
+		if err != nil {
+			return err
+		}
+		task, err := add(DryRunTaskName(bot, account), string(text))
 		if err != nil {
 			return err
 		}
 		tasks[account] = task
 		if hasData {
 			*notes = append(*notes, func() {
-				log.Info("new dry-run history for account: the earlier history of the bot belongs to another account",
-					zap.String("bot", bot), zap.String("account", account), zap.String("earlier_owner", owner.Account))
+				log.Info("new dry-run history task for account: its earlier orders, if any, are still read from the bot's task",
+					zap.String("bot", bot), zap.String("account", account), zap.String("bot_task_owner", owner.Account),
+					zap.Bool("has_earlier_orders", info.EarlierTask > 0))
 			})
 		}
 	}
+	return nil
+}
+
+func setOwner(ctx context.Context, tx *sql.Conn, task *BotTask, owner TaskOwner) error {
+	info, err := json.Marshal(owner)
+	if err != nil {
+		return err
+	}
+	if _, err = tx.ExecContext(ctx, "update bottask set info=? where id=?", string(info), task.ID); err != nil {
+		return err
+	}
+	task.Info = string(info)
 	return nil
 }
 

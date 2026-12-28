@@ -2,6 +2,7 @@ package ormo
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"strings"
@@ -132,6 +133,9 @@ type GetOrdersArgs struct {
 	// Account leaves out the rows whose archive key names another account; rows without a key are kept.
 	Account string
 
+	// earlier is filled by GetOrders from the task, see taskHistory.
+	earlier taskHistory
+
 	Status  int // 0 represents all, 1 represents open interest, 2 represents historical orders 0表示所有，1表示未平仓，2表示历史订单
 	OrderBy string
 }
@@ -141,17 +145,65 @@ var ErrOrderReadLimit = errors.New("order history exceeds the row limit")
 // accountCondition leaves out the rows whose archive key ("venue|account|settlement|strategy|lot", see
 // ArchiveKeyAccount) names another account than parameter n; rows without a key are kept.
 func accountCondition(n int) string {
-	key := "case when json_valid(info) then json_extract(info,'$." + OdInfoArchiveKey + "') end"
+	key := archiveKeyExpr
 	return fmt.Sprintf(" and coalesce(substr(%[1]s, instr(%[1]s,'|')+1, length($%[2]v)+1), $%[2]v||'|') = $%[2]v||'|' ", key, n)
 }
 
-// AccountTaskPairs is GetTaskPairs of one account of a shared history. unattributed reports that a matching closed
-// row names no account.
+const archiveKeyExpr = "case when json_valid(info) then json_extract(info,'$." + OdInfoArchiveKey + "') end"
+
+// archiveAccountIs holds for a row whose archive key names the account given by the SQL expression.
+func archiveAccountIs(account string) string {
+	return fmt.Sprintf("substr(%[1]s, instr(%[1]s,'|')+1, length(%[2]s)+1) = %[2]s||'|'", archiveKeyExpr, account)
+}
+
+// taskHistory is where the orders of a task's history are: the task itself and, for the task of a dry-run account
+// that had orders in the bot's task before it got its own (TaskOwner.EarlierTask), that account's rows there.
+type taskHistory struct {
+	task, earlier int64
+	account       string
+}
+
+// historyOf reads the history of a task; a task the database does not hold has only itself.
+func (q *Queries) historyOf(ctx context.Context, taskID int64) (taskHistory, *errs.Error) {
+	res := taskHistory{task: taskID}
+	if taskID <= 0 {
+		return res, nil
+	}
+	task, err := q.GetTask(ctx, taskID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return res, nil
+	} else if err != nil {
+		return res, errs.New(core.ErrDbReadFail, err)
+	}
+	owner := task.Owner()
+	res.earlier, res.account = owner.EarlierTask, owner.Account
+	return res, nil
+}
+
+// condition is the "and ..." of the history over rows with task_id and info, numbering its parameters after params.
+func (h taskHistory) condition(params []any) (string, []any) {
+	n := len(params) + 1
+	if h.earlier <= 0 {
+		return fmt.Sprintf("and task_id=$%v ", n), append(params, h.task)
+	}
+	return fmt.Sprintf("and task_id in ($%[1]v,$%[2]v) and (task_id=$%[1]v or %[3]s) ", n, n+1,
+		archiveAccountIs(fmt.Sprintf("$%v", n+2))), append(params, h.task, h.earlier, h.account)
+}
+
+// AccountTaskPairs is GetTaskPairs over the whole history of a task, of one account of a shared one ("" = all).
+// unattributed reports that a matching closed row names no account, when an account is given.
 func (q *Queries) AccountTaskPairs(ctx context.Context, arg GetTaskPairsParams, account string) (pairs []string, unattributed bool, err_ *errs.Error) {
-	key := "case when json_valid(info) then json_extract(info,'$." + OdInfoArchiveKey + "') end"
-	text := fmt.Sprintf("select symbol, max(status>=%d and %s is null) from iorder where task_id=$1 and enter_at>=$2 and enter_at<=$3 %s group by symbol order by symbol",
-		InOutStatusFullExit, key, accountCondition(4))
-	rows, err := q.db.QueryContext(ctx, text, arg.TaskID, arg.EnterAt, arg.EnterAt_2, account)
+	history, err_ := q.historyOf(ctx, arg.TaskID)
+	if err_ != nil {
+		return nil, false, err_
+	}
+	condition, params := history.condition([]any{arg.EnterAt, arg.EnterAt_2})
+	if account != "" {
+		condition, params = condition+accountCondition(len(params)+1), append(params, account)
+	}
+	text := fmt.Sprintf("select symbol, max(status>=%d and %s is null) from iorder where enter_at>=$1 and enter_at<=$2 %s group by symbol order by symbol",
+		InOutStatusFullExit, archiveKeyExpr, condition)
+	rows, err := q.db.QueryContext(ctx, text, params...)
 	if err != nil {
 		return nil, false, errs.New(core.ErrDbReadFail, err)
 	}
@@ -163,12 +215,19 @@ func (q *Queries) AccountTaskPairs(ctx context.Context, arg GetTaskPairsParams, 
 		if err = rows.Scan(&symbol, &keyless); err != nil {
 			return nil, false, errs.New(core.ErrDbReadFail, err)
 		}
-		pairs, unattributed = append(pairs, symbol), unattributed || keyless
+		pairs, unattributed = append(pairs, symbol), unattributed || keyless && account != ""
 	}
 	if err = rows.Err(); err != nil {
 		return nil, false, errs.New(core.ErrDbReadFail, err)
 	}
 	return pairs, unattributed, nil
+}
+
+func (a GetOrdersArgs) history() taskHistory {
+	if a.earlier.task == a.TaskID {
+		return a.earlier
+	}
+	return taskHistory{task: a.TaskID}
 }
 
 // iorderQuery plans the read of the order rows matching args: the statement and its parameters. Pure.
@@ -179,8 +238,9 @@ func iorderQuery(args GetOrdersArgs) (string, []interface{}) {
 	b.WriteString(" from iorder where 1=1 ")
 	sqlParams := make([]interface{}, 0, 2)
 	if args.TaskID > 0 {
-		b.WriteString(fmt.Sprintf("and task_id=$%v ", len(sqlParams)+1))
-		sqlParams = append(sqlParams, args.TaskID)
+		var condition string
+		condition, sqlParams = args.history().condition(sqlParams)
+		b.WriteString(condition)
 	}
 	if args.AfterID > 0 {
 		b.WriteString(fmt.Sprintf(" and id > $%v ", len(sqlParams)+1))
@@ -279,9 +339,12 @@ func exorderQuery(args GetOrdersArgs, iorderIDs []int64) (string, []interface{})
 	b.WriteString(exOrderFields)
 	b.WriteString(" from exorder where 1=1 ")
 	sqlParams := make([]interface{}, 0, 2)
-	if args.TaskID > 0 {
+	if h := args.history(); h.task > 0 && h.earlier > 0 {
+		b.WriteString(fmt.Sprintf("and task_id in ($%v,$%v) ", len(sqlParams)+1, len(sqlParams)+2))
+		sqlParams = append(sqlParams, h.task, h.earlier)
+	} else if h.task > 0 {
 		b.WriteString(fmt.Sprintf("and task_id=$%v ", len(sqlParams)+1))
-		sqlParams = append(sqlParams, args.TaskID)
+		sqlParams = append(sqlParams, h.task)
 	}
 	b.WriteString("and inout_id in (")
 	for i, id := range iorderIDs {
@@ -305,6 +368,11 @@ func (q *Queries) GetOrders(ctx context.Context, args GetOrdersArgs) ([]*InOutOr
 	if args.TaskID < 0 {
 		return nil, nil
 	}
+	history, err := q.historyOf(ctx, args.TaskID)
+	if err != nil {
+		return nil, err
+	}
+	args.earlier = history
 	sqlText, sqlParams := iorderQuery(args)
 	iorders, err := q.getIOrders(ctx, sqlText, sqlParams)
 	if err != nil || len(iorders) == 0 {

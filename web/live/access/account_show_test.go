@@ -57,8 +57,9 @@ func TestAccountToShowNeedsOwnPaperHistory(t *testing.T) {
 		}
 		return got
 	}
-	if show("shared") || show("stranger") || show("seed") {
-		t.Fatal("a task another account owns and nobody shared shows only its owner")
+	// the rows are "shared"'s own, whoever owns the task; its owner has none
+	if !show("shared") || show("stranger") || show("seed") {
+		t.Fatalf("owned task: shared=%v stranger=%v seed=%v", show("shared"), show("stranger"), show("seed"))
 	}
 	if _, err := conn.ExecContext(ctx, `update bottask set info='{"account":"seed","shared_since":1}'`); err != nil {
 		t.Fatal(err)

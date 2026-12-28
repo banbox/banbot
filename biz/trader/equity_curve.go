@@ -112,6 +112,12 @@ func CollectEquityInputs(ctx context.Context, deps *biz.RuntimeDeps, account str
 	if err != nil {
 		return in, err
 	}
+	if !in.Real {
+		// another process of the bot may have recorded that the task is shared since this one started
+		if task, taskErr := ormo.New(conn).GetTask(ctx, in.TaskID); taskErr == nil && task.Info != deps.Orders.GetTask(account).Info {
+			deps.Orders.SetTask(account, task)
+		}
+	}
 	of := ""
 	if deps.Orders.GetTask(account).Owner().SharedSince > 0 {
 		of = account

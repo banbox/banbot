@@ -148,3 +148,95 @@ func TestClosedProfitSumOfSharedTask(t *testing.T) {
 		}
 	}
 }
+
+// history reads the closed orders and their profit of the task an account runs on.
+func (d *identityDB) history(task *BotTask, account string) (int, float64) {
+	d.t.Helper()
+	state := NewOrderState()
+	defer func() { _ = state.SQLite().Close() }()
+	state.BindTradesPath(d.path)
+	_, conn, err := state.Conn(context.Background(), true)
+	if err != nil {
+		d.t.Fatal(err)
+	}
+	defer conn.Close()
+	of := ""
+	if task.Owner().SharedSince > 0 {
+		of = account
+	}
+	orders, err := New(conn).GetOrders(context.Background(), GetOrdersArgs{TaskID: task.ID, Status: 2, Account: of})
+	if err != nil {
+		d.t.Fatal(err)
+	}
+	sum, err := ClosedProfitSumOf(context.Background(), conn, task.ID, of)
+	if err != nil {
+		d.t.Fatal(err)
+	}
+	pairs, _, err := New(conn).AccountTaskPairs(context.Background(), GetTaskPairsParams{TaskID: task.ID, EnterAt_2: 1 << 60}, of)
+	if err != nil || (len(pairs) > 0) != (len(orders) > 0) {
+		d.t.Fatal(pairs, len(orders), err)
+	}
+	return len(orders), sum
+}
+
+// legs gives the orders of legacy their entry legs, which reads require.
+func (d *identityDB) legs() {
+	d.exec(`insert into exorder(task_id,inout_id,symbol,enter,order_type,order_id,side,create_at,price,average,amount,filled,status,fee,fee_quote,fee_type,update_at)
+		select task_id,id,symbol,1,'','','buy',1,1,1,1,1,4,0,0,'',1 from iorder`)
+}
+
+// Accounts run as processes of their own, in either order: each ends up with its own orders only.
+func TestDryRunSeparateProcesses(t *testing.T) {
+	for _, order := range [][]string{{"user1", "user2"}, {"user2", "user1"}} {
+		d := newIdentityDB(t)
+		d.legacy("user1", "user2") // profits 10 and 20
+		d.legs()
+		d.start(false, order[0])
+		d.start(false, order[1])
+		for account, want := range map[string]float64{"user1": 10, "user2": 20} {
+			task := d.start(false, account)[account]
+			if n, sum := d.history(task, account); n != 1 || sum != want {
+				t.Errorf("%v %s: %d orders, profit %v, task %+v", order, account, n, sum, task)
+			}
+		}
+	}
+}
+
+// The first process to start has no orders of its own: it keeps the task unfiltered only until the account that
+// owns the orders starts, so that an account renamed before the upgrade still sees its history.
+func TestDryRunFirstProcessWithoutOwnOrders(t *testing.T) {
+	d := newIdentityDB(t)
+	d.legacy("user1")
+	d.legs()
+	first := d.start(false, "user2")["user2"]
+	if n, _ := d.history(first, "user2"); first.Name != "bot" || n != 1 {
+		t.Fatalf("a renamed account keeps the history: %+v %d", first, n)
+	}
+	second := d.start(false, "user1")["user1"]
+	if n, sum := d.history(second, "user1"); n != 1 || sum != 10 {
+		t.Fatalf("user1 reads its earlier orders: %+v %d %v", second, n, sum)
+	}
+	first = d.start(false, "user2")["user2"]
+	if n, sum := d.history(first, "user2"); first.Owner().SharedSince == 0 || n != 0 || sum != 0 {
+		t.Fatalf("user2 must not keep user1's orders: %+v %d %v", first, n, sum)
+	}
+}
+
+// An account that does not get the bot's task still reads the orders it had there, and only those.
+func TestDryRunOtherAccountsKeepTheirOrders(t *testing.T) {
+	d := newIdentityDB(t)
+	d.legacy("user1", "user2", "user2", "")
+	d.legs()
+	got := d.start(false, "user1", "user2", "user3")
+	for account, want := range map[string]struct {
+		n   int
+		sum float64
+	}{"user1": {2, 50}, "user2": {2, 50}, "user3": {0, 0}} { // rows without a key stay with the owner
+		if n, sum := d.history(got[account], account); n != want.n || sum != want.sum {
+			t.Errorf("%s: %d orders, profit %v, want %+v (%+v)", account, n, sum, want, got[account])
+		}
+	}
+	if got["user3"].Owner().EarlierTask != 0 || got["user2"].Owner().EarlierTask != got["user1"].ID {
+		t.Errorf("earlier task: %+v %+v", got["user2"], got["user3"])
+	}
+}

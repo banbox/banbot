@@ -211,7 +211,7 @@ func ListEquitySnapshots(ctx context.Context, db DBTX, taskID, startMS, stopMS i
 	return res, nil
 }
 
-// ClosedProfitSum is the summed Profit of the finished orders of a task.
+// ClosedProfitSum is the summed Profit of the finished orders of a task's history (taskCondition).
 func ClosedProfitSum(ctx context.Context, db DBTX, taskID int64) (float64, *errs.Error) {
 	return ClosedProfitSumOf(ctx, db, taskID, "")
 }
@@ -219,9 +219,14 @@ func ClosedProfitSum(ctx context.Context, db DBTX, taskID int64) (float64, *errs
 // ClosedProfitSumOf is ClosedProfitSum of one account of a shared task (GetOrdersArgs.Account); "" sums all.
 func ClosedProfitSumOf(ctx context.Context, db DBTX, taskID int64, account string) (float64, *errs.Error) {
 	var sum float64
-	query, args := `select coalesce(sum(profit), 0) from iorder where task_id=$1 and status=$2`, []any{taskID, InOutStatusFullExit}
+	history, herr := New(db).historyOf(ctx, taskID)
+	if herr != nil {
+		return 0, herr
+	}
+	condition, args := history.condition([]any{InOutStatusFullExit})
+	query := `select coalesce(sum(profit), 0) from iorder where status=$1 ` + condition
 	if account != "" {
-		query, args = query+accountCondition(3), append(args, account)
+		query, args = query+accountCondition(len(args)+1), append(args, account)
 	}
 	e := db.QueryRowContext(ctx, query, args...).Scan(&sum)
 	if e != nil {

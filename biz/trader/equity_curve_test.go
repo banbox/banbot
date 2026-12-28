@@ -167,3 +167,22 @@ func TestEquityRecorderReanchorsSharedTask(t *testing.T) {
 		t.Fatalf("base of another account kept: %+v", rows)
 	}
 }
+
+// Another process may mark a paper task shared after this one read it: the next reading takes that over.
+func TestCollectEquityInputsRereadsSharedMark(t *testing.T) {
+	rec, state, task, _, _ := equityRecorderFixture(t)
+	_, conn, err := state.Conn(context.Background(), true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, e := conn.ExecContext(context.Background(), `update bottask set info='{"account":"acc","shared_since":5}' where id=$1`, task); e != nil {
+		t.Fatal(e)
+	}
+	conn.Close()
+	if _, err := CollectEquityInputs(context.Background(), rec.deps, "acc", false); err != nil {
+		t.Fatal(err)
+	}
+	if got := state.GetTask("acc").Owner().SharedSince; got != 5 {
+		t.Fatalf("shared_since = %d", got)
+	}
+}
