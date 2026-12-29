@@ -177,6 +177,7 @@ pairs: [BTC/USDT, AAPL.US, 600519.SH]
 | `price_off_tick` | 限价不是最小变动价位的整数倍 |
 | `no_margin_model`、`underlying_unavailable` | 期权卖出开仓：没有任何来源声明保证金，或保证金所需的标的价格未知 |
 | `roll_close_failed`、`roll_close_deferred` | 换月：实盘旧合约平不掉（持仓留在旧合约），或回测旧合约在重试上限内平不掉，按其最后已知价格平仓 |
+| `protection_not_applied`、`order_edit_not_applied` | 实盘改单最终未生效：止损/止盈/追踪止损，或入场/出场限价；订单保持账户实际持有的值 |
 
 策略在运行时通过 `OnEvent` 的 `EvtOrderRejected` 收到同样的原因码，见[自定义策略](./strat_custom.md#multi_market)。各市场的规则来源见[交易规则](./trading_rules.md)。
 
