@@ -2,7 +2,7 @@
 name: banbot-live-ops
 description: "Review Banbot live status, risks, orders, and logs. Follow the operator approval workflow for live changes."
 metadata:
-  version: "0.3.0"
+  version: "0.4.0"
 ---
 
 <!-- Generated from kb/skills. Regenerate with go run ./packaging/mcp. -->

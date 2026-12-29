@@ -2,7 +2,7 @@
 name: banbot-factor-research
 description: "Research Banbot factor and statistical-arbitrage strategies: data, preflight, backtests, interpretation and robustness."
 metadata:
-  version: "0.3.0"
+  version: "0.4.0"
 ---
 
 <!-- Generated from kb/skills. Regenerate with go run ./packaging/mcp. -->

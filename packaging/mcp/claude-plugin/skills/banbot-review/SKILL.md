@@ -2,7 +2,7 @@
 name: banbot-review
 description: "Review Banbot trading results: orders, performance, attribution and comparison with backtests."
 metadata:
-  version: "0.3.0"
+  version: "0.4.0"
 ---
 
 <!-- Generated from kb/skills. Regenerate with go run ./packaging/mcp. -->

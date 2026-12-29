@@ -2,7 +2,7 @@
 name: banbot-paper-graduation
 description: "Read-only checklist of whether a Banbot paper (dry_run) robot has proven enough; it reports and never starts, stops or promotes anything."
 metadata:
-  version: "0.3.0"
+  version: "0.4.0"
 ---
 
 <!-- Generated from kb/skills. Regenerate with go run ./packaging/mcp. -->

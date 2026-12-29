@@ -2,7 +2,7 @@
 name: banbot-troubleshoot
 description: "Decision tree for Banbot connection, permission, data, build, reconciliation and kill-switch problems."
 metadata:
-  version: "0.3.0"
+  version: "0.4.0"
 ---
 
 <!-- Generated from kb/skills. Regenerate with go run ./packaging/mcp. -->

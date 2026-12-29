@@ -2,7 +2,7 @@
 name: banbot-data-maintenance
 description: "Check Banbot data coverage and gaps, download missing data safely and verify the result."
 metadata:
-  version: "0.3.0"
+  version: "0.4.0"
 ---
 
 <!-- Generated from kb/skills. Regenerate with go run ./packaging/mcp. -->
