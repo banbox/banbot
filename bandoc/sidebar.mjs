@@ -319,6 +319,13 @@ export default [
         "slug": "guide/upgrade_0_4"
       },
       {
+        "label": "从 v1.0.15 升级到 v1.1.0",
+        "translations": {
+          "en-US": "Upgrading from v1.0.15 to v1.1.0"
+        },
+        "slug": "guide/upgrade_1_1"
+      },
+      {
         "label": "升级指南：配置与策略",
         "translations": {
           "en-US": "Upgrade guide: configuration and strategies"

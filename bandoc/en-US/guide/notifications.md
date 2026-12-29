@@ -104,7 +104,7 @@ signal_push:
 
 ### Message format {#signal_format}
 
-Each message is one JSON object (`signal_version` 3). Fields are only appended, never renamed: the first rows are the version 1 fields, followed by the instrument identity fields appended in version 2 and the leg intent fields appended in version 3.
+Each message is one JSON object (`signal_version` 4). Fields are only appended, never renamed: the first rows are the version 1 fields, followed by the instrument identity fields appended in version 2 and the leg intent fields appended in version 3.
 
 | Field | Meaning |
 | --- | --- |
@@ -116,8 +116,8 @@ Each message is one JSON object (`signal_version` 3). Fields are only appended, 
 | `market` | Label of the runtime market serving the instrument; empty when no market does |
 | `venue` | Trading venue id of that market; empty when the market has no broker account |
 | `asset`, `kind`, `scope` | Asset class (`crypto`/`stock`/`etf`/`index`/`future`/`forex`/`cfd`/`bond`), instrument kind (`spot`/`perp`/`future`/`option`), scope (listing MIC or venue id) |
-| `base`, `quote`, `multiplier` | Base currency, quote currency, contract multiplier |
-| `signal_version` | Message version, currently 3; a message without it is version 1 |
+| `base`, `quote`, `multiplier` | Base currency, quote currency, value of one unit of quantity (1 for linear crypto contracts since version 4; the venue contract size before) |
+| `signal_version` | Message version, currently 4; a message without it is version 1 |
 | `is_exit`, `position_side` | The role the engine gave the leg when it created it (version 3): `is_exit` is true for an exit leg (closes or reduces the position) and false for the entry leg; the venue reduce-only order flag is not a field (the engine does not record whether a leg carried it, spot has none, and an exit leg only reduces by construction); `position_side` is `long` or `short`, the side of the position the leg belongs to (the venue position side in hedge mode, the order direction in one-way and spot markets). A spot sell of held coins, a buy closing a one-way short and the closing leg of either side in hedge mode are all `is_exit`, so a receiver need not infer closes from `entry_local_id`; messages of version 1 and 2 lack these fields and can fall back to a non-empty `entry_local_id` |
 
 When the catalog does not know the `sid`, `market`, `venue`, `asset`, `kind`, `scope`, `base` and `quote` are empty and `multiplier` is 0; `sid` and `signal_version` are still set.

@@ -29,6 +29,7 @@ BanBot文档项目旨在为BanBot量化交易机器人的用户和开发者提�
 - options_bonds.md: 期权与债券：回测，以及实盘与 dry_run 账户的单腿期权与债券；多腿、组合保证金与反向期权类型化拒绝；规则数据与限制。
 - reports.md: 报告口径：交易日、基准货币换算与年化。
 - upgrade_guide.md: 升级指南：`tool config-upgrade` 升级配置、`tool migrate-strategy` 迁移策略源码，及需要人工决定的条目。
+- upgrade_1_1.md: 从 v1.0.15 升级到 v1.1.0：升级步骤、不兼容变化、行为变化、新增配置与命令、AI 功能、需核对的已修复问题。
 - upgrade_0_4.md: 从 v0.9.x 升级到 v1.0：配置、策略 API、数据库迁移与回退、接口载荷、命令行的变化与升级检查清单。
 - strat_api_migration.md: 策略 API 迁移对照表（TradeStrat 拆为 Spec/Handlers、单一 OnData 入口、选项式 Enter/Exit、strat/kit 会话函数、引擎方法移到 engine.Of(job)，作者方法按分面 Orders/Feeds/Facts/Wallet 分组、JS 适配器移到 script/stratjs）。
 - strat_project_upgrade.md: 实战升级一个 v0.9.x 策略项目：预览与应用迁移、升级依赖、手工改写对照（品种、工具函数、数据源、因子拆包、入口命令、测试）、配置校验、与旧引擎的回测对照和预期差异、常见问题、检查清单。
