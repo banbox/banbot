@@ -1,39 +1,39 @@
-# 因果检查
+# Causality checks
 
-冻结源含前视时，先按[适配规则](conversion.md#数据与机制缺口)改写为因果版本。转换和修复后逐条核对。在报告中记录实际信号输入、可见时点、订单提交与成交的样本。
+When the frozen source contains lookahead, first rewrite it into a causal version per the [adaptation rules](conversion.md#data-and-mechanism-gaps). Check item by item after conversion and fixes. Record in the report samples of actual signal inputs, visibility times, order submissions and fills.
 
-- 当根的 high/low/close/volume 只在该 bar 完成后使用。盘中触发只能用之前提交的挂单或已经观测到的更细流。更新止损的 bar 不得回头触发刚更新的止损。
-- 对所有多周期、跨品种和派生数据，以决策时点向后对齐。使用 `ref.TimeStop <= decisionMS`，同时验证回调顺序、历史长度、缺口和最大陈旧时间。同时收盘的组合腿，确认两腿都到达才决策。保证指标缓存时间与原始 bar 对齐，数据不足或 NaN 时不触发。 有缓存的滚动指标按输入流逐根推进，门控只控制何时读取或交易。只在某个分支需要极值时，可直接从已闭合的相邻原始 bar 复算。短跑跨过分支关闭后再开启的区间，验证窗口成员与连续输入一致。
-- 资金费、衍生流与修订值用实际发布时间，事件发生时点可能更早。截面排名、价格尺度、缺失填补和滚动估计只用当时可见的数据和品种。禁止负滞后、居中窗口、未来回填、全区间归一化、用期末持仓反算信号。
-- 日历边界在运行前确定。缺失的最后一根、窗口末强平和聚合的未闭合尾桶不能成为正常策略触发条件。
-- 冻结二进制、配置、行情快照后，用主留出相同起点重跑一个较短的留出 `prefix`。保留足够的共同区间及有效信号、成交和日权益。
+- The current bar's high/low/close/volume may be used only after the bar completes. Intrabar triggers can only use previously submitted resting orders or finer streams already observed. The bar that updates a stop-loss must not retroactively trigger the newly updated stop.
+- Align all multi-timeframe, cross-symbol and derived data backward from the decision time. Use `ref.TimeStop <= decisionMS`, and also verify callback order, history length, gaps and maximum staleness. For portfolio legs closing at the same time, confirm both have arrived before deciding. Make sure indicator cache times align with raw bars, and do not trigger on insufficient data or NaN. Cached rolling indicators advance bar by bar over the input stream; gates only control when to read or trade. When an extreme is needed only in one branch, it can be recomputed directly from closed adjacent raw bars. A short run spans a range where the branch closes and reopens, verifying window membership agrees with continuous input.
+- Funding, derived streams and revised values use their actual publication time; the event may have happened earlier. Cross-sectional ranks, price scales, missing-value filling and rolling estimates use only data and symbols visible at the time. No negative lag, centered windows, future backfill, full-range normalization or back-computing signals from final positions.
+- Calendar boundaries are determined before the run. A missing last bar, end-of-window forced liquidation and unclosed aggregated tail buckets must not become normal strategy trigger conditions.
+- After freezing the binary, config and market snapshot, rerun a shorter holdout `prefix` with the same start as the primary holdout. Keep a large enough common range with valid signals, fills and daily equity.
 
-模板开启 `bt_record_signals`。对所有入选试验，用当前工作区技能指定的验收工具检查主 bar 开盘毫秒加周期时长不晚于信号时点。在严格早于截短终点的共同区间比较完整信号和模拟成交，并对照订单和权益前缀。订单和日权益比较留出缩短末日的强平缓冲。
+The template enables `bt_record_signals`. For all selected trials, use the acceptance tool specified by the current workspace skill to check that the main bar's open milliseconds plus the timeframe duration is not later than the signal time. Compare complete signals and simulated fills over the common range strictly earlier than the truncation end, and compare order and equity prefixes. Order and daily equity comparisons leave a buffer for the forced liquidation on the last day of the shortened run.
 
-共同前缀没有已平仓订单时，门禁核对入场信号顺序、模拟成交（含仍持有仓位的入场成交）和逐日盯市权益。两边均零信号、零模拟成交，且至少 10 个日权益点一致、两边各自平直时通过，输出 `no_signals_in_prefix`。若有入场信号，继续要求两边信号和模拟成交一致、至少一次入场成交以及 10 个一致日权益点，通过时输出 `no_closed_orders_in_prefix`。证据不足时可仅改 `time_end` 后移截点，仍须早于主留出终点。前缀不一致或零信号却权益波动时查明原因。
+When the common prefix has no closed orders, the gate checks entry signal order, simulated fills (including entry fills of positions still held) and daily mark-to-market equity. When both sides have zero signals and zero simulated fills, at least 10 daily equity points agree and both are flat, it passes and outputs `no_signals_in_prefix`. If there are entry signals, both sides must still have matching signals and simulated fills, at least one entry fill and 10 matching daily equity points, and passing outputs `no_closed_orders_in_prefix`. When evidence is insufficient, only `time_end` may be moved later, still earlier than the primary holdout end. Find the cause when prefixes disagree or equity moves with zero signals.
 
-跨品种、跨周期、自定义流或预计算派生值，要把真实额外输入名写进 `experiment.json` 的 `visibility_sources`。在读取后、请求前用 `job.Strat.WriteOutput("visibility "+string(jsonBytes), false)` 记录每次决策实际用到的输入。日志行 JSON 字段如下。普通主周期策略无额外源时用空数组。
+For cross-symbol, cross-timeframe, custom streams or precomputed derived values, write the real extra input names into `visibility_sources` of `experiment.json`. After reading and before requesting, record with `job.Strat.WriteOutput("visibility "+string(jsonBytes), false)` the inputs actually used by each decision. The JSON fields of a log line are as follows. A plain main-timeframe strategy with no extra source uses an empty array.
 
 ```json
 {"symbol":"BTC/USDT:USDT","timeframe":"5m","strategy":"ComplexResearch","time_ms":1735733100000,"inputs":{"ETH@1h":{"source_ms":1735729200000,"available_ms":1735732800000}}}
 ```
 
-`source_ms` 是该样本时间，`available_ms` 为真实收盘或发布时刻。保留与引擎 `signals.jsonl` 匹配的策略、品种、周期和信号时点。短跑逐种检查主动策略信号，涵盖入场、日终清仓和主动保护退出。退出沿用入场参考值时，关联订单并保留原输入时间戳，同时记录退出时新读取的额外输入。将实际决策的额外输入列入 `visibility_sources`，主周期和仅供引擎结算或撮合的数据无需声明。 首次保护随入场请求提交时也须在提交前写输入轨迹。为同步拒单保留同一决策键及拒绝原因，并核对无成交及无残留挂单。共同前缀内的输入记录也必须一致。门禁覆盖实际日志和共同窗口。源码仍需检查输入提取、标签泄漏、同根成交顺序和下单前的可见性。
+`source_ms` is the time of that sample and `available_ms` the real close or publication time. Keep strategy, symbol, timeframe and signal time matching the engine's `signals.jsonl`. A short run checks each kind of active strategy signal, covering entry, end-of-day liquidation and active protective exit. When an exit keeps the entry reference value, associate the order and keep the original input timestamp, and also record extra inputs newly read at exit. List the extra inputs of actual decisions in `visibility_sources`; the main timeframe and data only for engine settlement or matching need not be declared. When the first protection is submitted with the entry request, the input trail must also be written before submission. Keep the same decision key and rejection reason for synchronous rejections, and check there are no fills and no leftover resting orders. Input records within the common prefix must also agree. The gate covers the actual logs and the common window. The source still needs checking for input extraction, label leakage, same-bar fill order and visibility before ordering.
 
-## 独立因果复核
+## Independent causality review
 
-因果改写、预计算特征、跨流输入、Renko 或粗周期内触价按风险补做下列适用检查。复用冻结 trial 和日志。把核查的代码位置、样本时间及剩余假设写入报告。
+For causal rewrites, precomputed features, cross-stream inputs, Renko or coarse-timeframe touches, add the applicable checks below according to risk. Reuse frozen trials and logs. Write the reviewed code locations, sample times and remaining assumptions into the report.
 
-- **后缀扰动。** 将同一段输入分别接上两种明显不同的后缀，运行实际的指标或信号实现，核对共有部分的特征、得分和方向。遇到标签训练，验证提前一根仍不可见、到达当根才更新。给出结果改变的原始实现反例及因果改写的判定样本。
-- **数据可见时间。** 选真实订单决策点，用冻结原始时间键重连实际使用的样本、可见时点、订单准入及成交。跨腿排名复算当时品种集与分数；只有代理发布时间时，披露延迟假设并解释结果对该假设的依赖。
-- **粗周期盘中成交。** 以订单 ID 核对实际提交、保护规则生效和模拟成交。按[报告证据门禁](audit.md#报告证据门禁)以更细物理 K 线检查主留出所有模拟成交。区分滑点、保护成交与期末强平。粗 OHLC 能支持价格达到但细流无法支持时点时，在报告保留该偏差和盈亏影响。缺少足够细的可见流时，将盘中成交时间列为模拟。
+- **Suffix perturbation.** Append two clearly different suffixes to the same input, run the actual indicator or signal implementation, and check features, scores and directions on the common part. With label training, verify it is still invisible one bar early and updates only on the arrival bar. Give the original implementation's counterexample where results change and the judged sample of the causal rewrite.
+- **Data visibility time.** Pick real order decision points and reconnect, by the frozen original time keys, the samples actually used, visibility times, order admission and fill. Recompute the symbol set and scores at the time for cross-leg ranking; with only proxy publication times, disclose the delay assumption and explain how results depend on it.
+- **Coarse-timeframe intrabar fills.** Verify by order ID the actual submission, protective rule taking effect and simulated fill. Check all simulated fills of the primary holdout with finer physical candles per the [report evidence gate](audit.md#report-evidence-gate). Distinguish slippage, protective fills and end-of-window liquidation. When coarse OHLC supports reaching the price but a fine stream cannot support the timing, keep that deviation and its profit and loss effect in the report. Without a fine enough visible stream, list the intrabar fill time as simulated.
 
-### 同刻保护单
+### Same-moment protective orders
 
-粗周期在收盘更新止损或止盈时，先在 probe 构造收盘前最后一根 1m 只触及新保护价的反例。按订单 ID 记录旧价、新价、细周期实际撮合完成时点、保护变更生效时点和模拟成交毫秒。用已接受的订单状态取证，保护变更前的成交只能受旧保护价影响。
+When a coarse timeframe updates a stop-loss or take-profit at close, first build in the probe a counterexample where the last 1m before the close touches only the new protective price. Record by order ID the old price, new price, fine-timeframe actual matching completion time, protection change effective time and simulated fill milliseconds. Take evidence from the accepted order state; fills before the protection change can only be affected by the old protective price.
 
-若粗周期回调先于同收盘键的 1m 撮合，等同标的的主 bar 闭合且该细周期实际完成撮合，再检查订单仍活跃并通过运行时队列提交变更。两种回调顺序均要复验。缺同刻细流时记录当次处理，策略输入保留原主周期。检查更新前最后一根无法触发新价、更新后首个可执行事件能触发新价，再扩展矩阵。普通截短前缀可能重复同一撮合顺序，仍保留独立时序反例。 若请求在辅助回调生成，用实际引擎准入和成交确认所属交易 job 的队列已提交。需要显式提交时用 `ProcessRuntimeOrders()` 并查其结果，保留同刻两种到达顺序的对照。记录保护旧价时，在修改运行时对象前复制标量，保留旧价、新价与生效时点。
+If the coarse callback precedes the 1m matching of the same close key, wait until the same instrument's main bar closes and that fine timeframe has actually completed matching, then check the order is still active and submit the change through the runtime queue. Both callback orders must be revalidated. When the same-moment fine stream is missing, record how it was handled that time and keep the original main timeframe for strategy inputs. Check that the last bar before the update cannot trigger the new price and the first executable event after it can, before expanding the matrix. An ordinary truncated prefix may repeat the same matching order, so still keep an independent timing counterexample. If the request is generated in an auxiliary callback, confirm with actual engine admission and fill that the owning trading job's queue has submitted. When explicit submission is needed use `ProcessRuntimeOrders()` and check its result, keeping a comparison of the two arrival orders at the same moment. When recording the old protective price, copy the scalar before modifying the runtime object, keeping the old price, new price and effective time.
 
-定时清仓与细周期保护共享收盘键时，probe 加一组最后一根 1m 触发旧保护和一组未触发的对照。按订单 ID 核对旧保护先按细流成交，清仓请求只作用于撮合后存续的仓位。同步核对最后一分钟、清仓请求与成交毫秒，以及缺细流时的处理。修复影响账本时保留反例并按原冻结协议重跑。
+When a timed liquidation shares the close key with fine-timeframe protection, add to the probe a comparison of a last 1m that triggers the old protection and one that does not. Verify by order ID that the old protection fills first by the fine stream and the liquidation request acts only on positions surviving matching. Synchronously check the last minute, liquidation request and fill milliseconds, and the handling when the fine stream is missing. When a fix affects the ledger, keep the counterexample and rerun per the original frozen protocol.
 
-同批第二腿的限价撮合若按秒选价，再用实际准入毫秒与成交毫秒做可见性复验。保留 `T` 与 `T+1 ms` 两笔以及修复前后的请求、成交和日权益。成交早于准入即记录为异常，即使账本收益相同。确需局部引擎修正时冻结构建覆盖与哈希，沿用同一配置重跑并披露偏差。
+If limit matching of the second leg of a batch picks the price by the second, revalidate visibility with actual admission milliseconds and fill milliseconds. Keep both the `T` and `T+1 ms` trades and the requests, fills and daily equity before and after the fix. A fill earlier than admission is recorded as an anomaly even if the ledger return is the same. When a local engine fix is truly needed, freeze the build overlay and hash, rerun with the same config and disclose the deviation.

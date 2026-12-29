@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/banbox/banbot/kb"
+	"github.com/banbox/banbot/pkg/sysx"
 	"github.com/banbox/banbot/web/mcp/pairing"
 	"github.com/spf13/cobra"
 )
@@ -51,9 +52,12 @@ func skillDescription(body string) string {
 	return "Banbot workflow"
 }
 
+// systemSkillLang is the language skills are installed in when none is asked for: the system locale.
+func systemSkillLang() string { return kb.LangOf(sysx.GetSystemLanguage()) }
+
 // installSkills writes the embedded workflows as <dir>/<name>/SKILL.md. Folders
 // not created by this command are never overwritten.
-func installSkills(out io.Writer, client, dir, scope, project string, uninstall bool) error {
+func installSkills(out io.Writer, client, dir, scope, project, lang string, uninstall bool) error {
 	if dir == "" {
 		var err error
 		if dir, err = skillsDir(client, scope, project); err != nil {
@@ -74,11 +78,15 @@ func installSkills(out io.Writer, client, dir, scope, project string, uninstall 
 			}
 			continue
 		}
-		body, err := kb.GetSkill(name)
+		body, err := kb.GetSkillIn(lang, name)
 		if err != nil {
 			return err
 		}
-		content := fmt.Sprintf("---\nname: %s\ndescription: \"%s\"\n---\n\n%s\n\n%s\n", name, skillDescription(body), skillMarker, body)
+		description := kb.SkillDescription(name)
+		if lang == kb.LangCN && kb.HasSkillText(lang, name) {
+			description = skillDescription(body)
+		}
+		content := fmt.Sprintf("---\nname: %s\ndescription: \"%s\"\n---\n\n%s\n\n%s\n", name, description, skillMarker, body)
 		if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
 			return err
 		}
@@ -101,7 +109,7 @@ func installSkills(out io.Writer, client, dir, scope, project string, uninstall 
 
 func newMCPSkillsCommand() *cobra.Command {
 	root := &cobra.Command{Use: "skills", Short: "install the Banbot Agent Skills for a client"}
-	var client, dir, scope, project string
+	var client, dir, scope, project, lang string
 	var uninstall bool
 	install := &cobra.Command{Use: "install", Short: "write the built-in Banbot skills into the client's skills directory", Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
@@ -116,13 +124,17 @@ func newMCPSkillsCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			return installSkills(cmd.ErrOrStderr(), c, dir, scope, abs, uninstall)
+			if lang == "" {
+				lang = systemSkillLang()
+			}
+			return installSkills(cmd.ErrOrStderr(), c, dir, scope, abs, lang, uninstall)
 		}}
 	f := install.Flags()
 	f.StringVar(&client, "client", pairing.ClientClaudeCode, "claude-code or codex (others need --dir)")
 	f.StringVar(&dir, "dir", "", "skills directory to write")
 	f.StringVar(&scope, "scope", "user", "user or project (claude-code)")
 	f.StringVar(&project, "project-dir", "", "project directory for project scope")
+	f.StringVar(&lang, "lang", "", "skill language: en or cn (default: cn on a Chinese system locale, else en)")
 	f.BoolVar(&uninstall, "uninstall", false, "remove skills installed by this command")
 	root.AddCommand(install)
 	return root

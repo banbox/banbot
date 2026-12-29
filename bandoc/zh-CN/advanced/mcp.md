@@ -52,6 +52,8 @@ claude plugin install banbot --marketplace banbox/banbot
 
 更多打包细节见 [packaging/mcp](https://github.com/banbox/banbot/blob/main/packaging/mcp/README.md)；独立 skills 可装入支持 `SKILL.md` 的客户端。
 
+skills 有英文（默认）和中文两种版本，名称相同。插件内置英文版。`get_skill` 与 `get_strategy_research_guide` 传 `lang: "cn"` 返回中文。`bot mcp skills install`、`banbot research install`、`banbot research init` 支持 `--lang en|cn`；不传时（以及使用 `--skills` 时），系统语言为中文则安装中文版，否则英文版。其中六个 skill（实盘操作、策略迁移、优化、研究和两个脚本 skill）只有英文版。
+
 需要项目指南和只读示例时，可在项目根目录执行以下命令，也可以在「新建策略」时勾选「添加 Agent 指南和只读 MCP 示例」。
 
 ```sh

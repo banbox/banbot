@@ -681,7 +681,7 @@ func newMCPConnectCommand() *cobra.Command {
 			fmt.Fprintf(out, "Token saved to %s (owner-only). It expires %s.\n", tokenFile, got.ExpiresAt.Local().Format("2006-01-02 15:04"))
 			if skills {
 				for _, c := range clients {
-					if err := installSkills(out, c, "", scope, project, false); err != nil {
+					if err := installSkills(out, c, "", scope, project, systemSkillLang(), false); err != nil {
 						fmt.Fprintf(out, "skills: %v\n", err)
 					}
 				}

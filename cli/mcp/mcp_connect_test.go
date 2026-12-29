@@ -13,7 +13,9 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode"
 
+	"github.com/banbox/banbot/kb"
 	"github.com/banbox/banbot/web/mcp"
 	"github.com/banbox/banbot/web/mcp/pairing"
 )
@@ -323,6 +325,36 @@ func TestTokenCommandRefusesLevelRaiseWithoutTerminal(t *testing.T) {
 	}
 	if list, _, _ = runMCPCommand(t, "token", "list", "--datadir", dir); !strings.Contains(list, "revoked") {
 		t.Fatalf("revoke not visible: %q", list)
+	}
+}
+
+func TestSkillsInstallLanguages(t *testing.T) {
+	front := func(lang, name string) (string, string) {
+		t.Helper()
+		dir := t.TempDir()
+		args := []string{"skills", "install", "--client", "claude-code", "--dir", dir}
+		if lang != "" {
+			args = append(args, "--lang", lang)
+		}
+		if _, _, err := runMCPCommand(t, args...); err != nil {
+			t.Fatal(err)
+		}
+		data, err := os.ReadFile(filepath.Join(dir, name, "SKILL.md"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		lines := strings.Split(string(data), "\n")
+		return lines[1], lines[2]
+	}
+	for _, name := range kb.ListSkills() {
+		enName, enDesc := front("en", name)
+		cnName, _ := front("cn", name)
+		if enName != "name: "+name || cnName != enName || strings.ContainsFunc(enDesc, func(r rune) bool { return unicode.Is(unicode.Han, r) }) {
+			t.Fatalf("%s: en %q %q, cn %q", name, enName, enDesc, cnName)
+		}
+	}
+	if _, _, err := runMCPCommand(t, "skills", "install", "--dir", t.TempDir(), "--lang", "fr"); err == nil {
+		t.Fatal("an unsupported language was accepted")
 	}
 }
 

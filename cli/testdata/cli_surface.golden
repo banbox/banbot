@@ -652,6 +652,7 @@ use="install" short="write the built-in Banbot skills into the client's skills d
 args=ok,no,no,no
   --client short="" type=string default="claude-code" hidden=false noopt="" usage="claude-code or codex (others need --dir)"
   --dir short="" type=string default="" hidden=false noopt="" usage="skills directory to write"
+  --lang short="" type=string default="" hidden=false noopt="" usage="skill language: en or cn (default: cn on a Chinese system locale, else en)"
   --project-dir short="" type=string default="" hidden=false noopt="" usage="project directory for project scope"
   --scope short="" type=string default="user" hidden=false noopt="" usage="user or project (claude-code)"
   --uninstall short="" type=bool default="false" hidden=false noopt="true" usage="remove skills installed by this command"
@@ -746,11 +747,13 @@ args=no,no,ok,no
   --banbot-source short="" type=string default="" hidden=false noopt="" usage="optional local Banbot source checkout"
   --config short="" type=string default="" hidden=false noopt="" usage="self-contained YAML pointing to local research data"
   --id short="" type=string default="" hidden=false noopt="" usage="run ID (defaults to the run directory name)"
+  --lang short="" type=string default="" hidden=false noopt="" usage="skill language: en or cn (default: cn on a Chinese system locale, else en)"
   --markets short="" type=string default="" hidden=false noopt="" usage="Banbot JSON market snapshot"
   --protocol short="" type=string default="" hidden=false noopt="" usage="preset (default, smoke, light) or complete protocol JSON file"
 ## banbot research install
 use="install SKILLS_DIR" short="export the strategy-research skill, references and tools" aliases=[] hidden=false runnable=true
 args=no,ok,no,no
+  --lang short="" type=string default="" hidden=false noopt="" usage="skill language: en or cn (default: cn on a Chinese system locale, else en)"
 ## banbot research plan
 use="plan RUN_DIR PLAN.json" short="append matrix rows or withdraw an unsubmitted trial with a reason" aliases=[] hidden=false runnable=true
 args=no,no,ok,no

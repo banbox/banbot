@@ -13,14 +13,16 @@ import (
 	"path/filepath"
 	"runtime"
 	"strconv"
+	"strings"
 
 	"github.com/banbox/banbot/core"
+	"github.com/banbox/banbot/kb"
 	"gopkg.in/yaml.v3"
 )
 
 const Skill = "strategy-research"
 
-//go:embed strategy-research/SKILL.md strategy-research/references/*.md
+//go:embed strategy-research/SKILL.md strategy-research/SKILL_cn.md strategy-research/references/*.md
 //go:embed strategy-research/scripts/verify_fills.py strategy-research/scripts/coverage.py strategy-research/scripts/random_entry_baseline.py
 //go:embed strategy-research/scripts/run_io.py strategy-research/scripts/mcp_stdio.py
 //go:embed workspace/main.go.txt workspace/strategy.go.txt workspace/build.sh
@@ -31,38 +33,72 @@ func References() []string {
 	entries, _ := fs.ReadDir(assets, path.Join(Skill, "references"))
 	names := make([]string, 0, len(entries))
 	for _, entry := range entries {
-		if !entry.IsDir() && path.Ext(entry.Name()) == ".md" {
+		if !entry.IsDir() && path.Ext(entry.Name()) == ".md" && !strings.HasSuffix(entry.Name(), cnSuffix) {
 			names = append(names, entry.Name())
 		}
 	}
 	return names
 }
 
-// Guide returns the workflow or one named reference.
-func Guide(reference string) (string, error) {
+// Markdown files are English; a Chinese translation sits next to each as <name>_cn.md.
+const cnSuffix = "_" + kb.LangCN + ".md"
+
+// localized returns the embedded file serving name in lang, falling back to the English file.
+func localized(lang, name string) string {
+	if lang == kb.LangCN && path.Ext(name) == ".md" {
+		cn := strings.TrimSuffix(name, ".md") + cnSuffix
+		if _, err := fs.Stat(assets, cn); err == nil {
+			return cn
+		}
+	}
+	return name
+}
+
+func checkLang(lang string) error {
+	if lang != "" && lang != kb.LangCN && lang != kb.LangEN {
+		return fmt.Errorf("unsupported lang %q, want cn or en", lang)
+	}
+	return nil
+}
+
+// Guide returns the workflow or one named reference in English.
+func Guide(reference string) (string, error) { return GuideIn(kb.LangEN, reference) }
+
+// GuideIn returns the workflow or one named reference in the given language ("cn" or "en"; empty means "en").
+func GuideIn(lang, reference string) (string, error) {
+	if err := checkLang(lang); err != nil {
+		return "", err
+	}
 	file := path.Join(Skill, "SKILL.md")
 	if reference != "" {
-		if path.Base(reference) != reference || path.Ext(reference) != ".md" {
+		if path.Base(reference) != reference || path.Ext(reference) != ".md" || strings.HasSuffix(reference, cnSuffix) {
 			return "", fmt.Errorf("expected a reference filename ending in .md")
 		}
 		file = path.Join(Skill, "references", reference)
 	}
-	data, err := assets.ReadFile(file)
+	data, err := assets.ReadFile(localized(lang, file))
 	return string(data), err
 }
 
-// Install publishes a new skill directory under dir.
-func Install(dir string) error {
+// Install publishes a new English skill directory under dir.
+func Install(dir string) error { return InstallIn(kb.LangEN, dir) }
+
+// InstallIn publishes a new skill directory under dir in the given language. File names are the same in every
+// language.
+func InstallIn(lang, dir string) error {
+	if err := checkLang(lang); err != nil {
+		return err
+	}
 	return publishDir(filepath.Join(dir, Skill), func(root string) error {
-		return fs.WalkDir(assets, Skill, func(path string, entry fs.DirEntry, err error) error {
-			if err != nil || path == Skill {
+		return fs.WalkDir(assets, Skill, func(name string, entry fs.DirEntry, err error) error {
+			if err != nil || name == Skill || strings.HasSuffix(name, cnSuffix) {
 				return err
 			}
-			target := filepath.Join(root, path[len(Skill)+1:])
+			target := filepath.Join(root, name[len(Skill)+1:])
 			if entry.IsDir() {
 				return os.Mkdir(target, 0755)
 			}
-			data, err := assets.ReadFile(path)
+			data, err := assets.ReadFile(localized(lang, name))
 			if err != nil {
 				return err
 			}
@@ -103,6 +139,7 @@ type InitOptions struct {
 	Source, Dir, Config, Markets, BanbotSource string
 	ID                                         string
 	Protocol                                   *Protocol
+	Lang                                       string // language of the workspace skill: "en" (default) or "cn"
 }
 
 // Init freezes the source and market rules in a private strategy project.
@@ -216,7 +253,7 @@ func InitContents(opts InitOptions, sourceName string, source, rawConfig, market
 			return err
 		}
 		skillDir := filepath.Join(workspace, ".agents", "skills")
-		if err := Install(skillDir); err != nil {
+		if err := InstallIn(opts.Lang, skillDir); err != nil {
 			return err
 		}
 		binarySum, err := fileSHA256(executable)

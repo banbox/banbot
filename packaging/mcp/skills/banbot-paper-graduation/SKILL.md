@@ -9,20 +9,20 @@ metadata:
 
 Banbot live tools come from a `banbot-live-<name>` server and fleet tools from `banbot-fleet`. If they are not available, follow the banbot-onboarding and banbot-connect skills. Every write follows banbot-risk-confirm; real-account approvals are made by the human in the dashboard.
 
-# Banbot 模拟盘毕业清单
+# Banbot paper trading graduation checklist
 
-目标：核对一个模拟盘（`dry_run`）跑得是否够扎实。本清单只读取和汇报：不启动、不停止、不改动任何机器人或部署，不切换账户或环境，不提交任何任务或申请。是否进入下一步由用户自己决定和操作（见 `banbot-deploy-check`）。
+Goal: check whether a paper (`dry_run`) bot has run solidly enough. This checklist only reads and reports: it does not start, stop or change any bot or deployment, does not switch accounts or environments, and does not submit any task or request. Whether to move to the next step is decided and done by the user (see `banbot-deploy-check`).
 
-开始前问清：看哪台机器人和账户、对照哪次回测（任务 ID）、用户要求的最短运行天数和最少成交笔数。没有给出就问，不自己定门槛。
+Ask before starting: which bot and account, which backtest to compare against (task ID), and the minimum number of days running and minimum number of filled trades the user requires. Ask if not given; do not set the thresholds yourself.
 
-逐项记“通过 / 未过 / 无法核对”，每项写明数据来自哪个工具、什么时间：
+Record each item as "pass / fail / cannot verify", stating for each which tool the data came from and at what time:
 
-1. 身份：`get_bot_info` 确认在运行且是模拟盘；不是就停下说明。
-2. 时长与样本：`get_performance`、`list_orders` 看覆盖天数和成交笔数是否达到用户的门槛。
-3. 首笔对账：最早的进出场订单用 `get_order_detail`、`get_order_lifecycle`、`get_kline` 核对价格、时间、数量、手续费。
-4. 与回测一致：`list_backtests`、`get_backtest_summary` 取同策略同周期，比较信号数量、成交价偏差、费用和回撤。
-5. 订单与对账：`get_exec_status` 无 unknown；没有长期未成交、被拒绝或缺止损的订单。
-6. 稳定性：`tail_log` 无反复出现的错误；`query_audit` 无异常的远程操作。
-7. 风控与告警：`get_risk_summary`、`get_kill_switch`、`get_notification_status` 显示限额已设、告警能送达。
+1. Identity: `get_bot_info` confirms it is running and is a paper bot; if not, stop and say so.
+2. Duration and sample: `get_performance`, `list_orders` to see whether days covered and filled trades reach the user's thresholds.
+3. First-trade reconciliation: for the earliest entry and exit orders, check price, time, quantity and fee with `get_order_detail`, `get_order_lifecycle` and `get_kline`.
+4. Consistency with the backtest: `list_backtests`, `get_backtest_summary` for the same strategy and timeframe, comparing signal count, fill price deviation, fees and drawdown.
+5. Orders and reconciliation: `get_exec_status` has no unknown; no orders that stay unfilled for long, are rejected, or lack a stop-loss.
+6. Stability: `tail_log` shows no recurring errors; `query_audit` shows no unusual remote operations.
+7. Risk control and alerts: `get_risk_summary`, `get_kill_switch`, `get_notification_status` show that limits are set and alerts can be delivered.
 
-输出：一张清单、未过和无法核对的项及各自的下一步、什么情况会推翻“可以进入下一步”的判断。读不到的数据写“读不到”，不当 0，不替用户勾选。
+Output: a checklist, the failed and unverifiable items with the next step for each, and what would overturn the judgment "ready for the next step". Write "cannot read" for data that cannot be read, do not treat it as 0, and do not tick items on the user's behalf.

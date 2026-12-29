@@ -1,32 +1,32 @@
-# 成交与交付核查
+# Fill and delivery verification
 
-## 报告证据门禁
+## Report evidence gate
 
-先运行通用审计，复用账本和报告工具，再补策略特有的复算。前缀对照使用相同配置、数据、二进制和起点，仅收短终点。成本压力每次改一个因素。
+Run the general audit first, reusing the ledger and report tools, then add strategy-specific recomputation. Prefix comparisons use the same config, data, binary and start point, shortening only the end point. Cost stress changes one factor at a time.
 
-用 `research_audit` 或 `banbot research audit RUN_DIR PRIMARY --fidelity adapted` 生成审计、价域证据、评级、指标和报告证据文本。无数据连接时用 `offline: true` 或 `--offline`，复算已有价域证据并显示跳过的独立行情查询。
+Use `research_audit` or `banbot research audit RUN_DIR PRIMARY --fidelity adapted` to generate the audit, price-domain evidence, rating, metrics and report evidence text. Without a data connection use `offline: true` or `--offline`, which recomputes existing price-domain evidence and shows the skipped independent market data queries.
 
-在线审计同步执行，每根未缓存的 K 线查询各有 5 秒超时，整个调用遵从客户端的取消或截止时间。成交多时可能需要更长的客户端时限。超时或取消后用相同参数重新执行审计。候选周期列表变化记为 `timeframes_changed`，筛选下限低于默认值记为 `screen_minimum_reduced`。旧产物如使用合并标签，可重新审计并登记指标。
+Online audit runs synchronously, each uncached candle query has its own 5-second timeout, and the whole call obeys the client's cancellation or deadline. Many fills may need a longer client limit. After a timeout or cancellation, rerun the audit with the same arguments. A change in the candidate timeframe list is recorded as `timeframes_changed`, and a screening floor below the default as `screen_minimum_reduced`. If old artifacts use merged labels, they can be re-audited and their metrics registered.
 
-- Go 审计核对时间窗、双边费用、有符号资金费、已平仓利润、完整日权益 UPI 和原始摘要。前缀排除终止边界影响。压力对照列出订单路径是否一致及可比价格方向。复盘每个旗标。遇到可识别的重复尾点时用配置时长重新年化，要求 UI 和修正后的 UPI 与引擎一致。 若截短窗盘中终点产生无法按该口径解释的重复日权益尾点，保留原始试验与差异，改用有足够共同证据的 UTC 日界，例如空仓午夜。只改终点，重新核查可比信号、成交和日权益。
-- 报告记录通过的 `no_signals_in_prefix` 或 `no_closed_orders_in_prefix`，证据不足时按[因果检查](lookahead.md)复核。
-- 可选 Python 分析工具 `verify_fills.py` 输出各品种归因、开仓名义本金、持仓并发及最大赢家贡献。`--primary TRIAL_ID --fill-tf 1m` 抽查成交所在的物理 OHLCV，`--funding` 在近似资金费率为零时对照实际结算。行情读取使用已配置的 `psql` 连接，或启动工作区二进制的只读 MCP。检查未比较笔数、覆盖、残差和结算边界。需留档时保存 JSON，再在报告链接。
-- 从策略源码和选定原始行情复核信号可见时间、预热、跨市场对齐、全窗拟合、样本外切分及止损更新。成交所在 bar 的 OHLC 只提供价域证据，记录订单类型、同根事件顺序、延迟/流动性和期末平仓哪些可复算。前缀一致仅支持共同区间。若漂亮结果集中在一笔、一日、一个参数或一个市场窗口，加深对应复核。
-- 同时报最大赢家占盈利单总额、占正净利润的比例及扣除该笔后的已平仓净额。后者是归因，不能据此换算 UPI 或模拟没有该笔的路径。用训练邻域、冻结留出和同窗成本压力解释稳定性。邻域参数产生完全相同订单的，不计为独立的稳定性证据，避免夸大稳定性。UPI 从 `dailyEquity` 复算，空仓或 UI 为零时保留 null。
+- The Go audit checks time windows, two-sided fees, signed funding, closed profit, complete daily-equity UPI and original digests. The prefix excludes end-boundary effects. Stress comparisons list whether order paths agree and the direction of comparable prices. Review every flag. On an identifiable duplicate tail point, re-annualize with the configured duration, requiring the UI and corrected UPI to match the engine. If an intraday end point of a truncated window produces a duplicate daily-equity tail point that cannot be explained on that basis, keep the original trial and the difference, and switch to a UTC day boundary with enough common evidence, such as a flat midnight. Change only the end point and recheck comparable signals, fills and daily equity.
+- The report records a passed `no_signals_in_prefix` or `no_closed_orders_in_prefix`; when evidence is insufficient, review per the [causality checks](lookahead.md).
+- The optional Python analysis tool `verify_fills.py` outputs per-symbol attribution, opening notional, position concurrency and the largest winner's contribution. `--primary TRIAL_ID --fill-tf 1m` spot-checks the physical OHLCV where fills happened, and `--funding` compares actual settlements when the approximate funding rate is zero. Market data is read through the configured `psql` connection, or by starting the workspace binary's read-only MCP. Check uncompared trade counts, coverage, residuals and settlement boundaries. Save JSON when an archive is needed, then link it in the report.
+- Review signal visibility time, warmup, cross-market alignment, full-window fitting, out-of-sample splitting and stop-loss updates from the strategy source and the selected raw market data. The OHLC of the fill bar only provides price-domain evidence; record which of order type, same-bar event order, latency/liquidity and end-of-window liquidation can be recomputed. Prefix agreement only supports the common range. If good results concentrate in one trade, one day, one parameter or one market window, deepen the corresponding review.
+- Also report the largest winner's share of total winning orders, its share of positive net profit and the closed net profit after removing that trade. The latter is attribution; do not derive UPI from it or simulate a path without that trade. Explain stability with the training neighborhood, the frozen holdout and same-window cost stress. Neighborhood parameters that produce identical orders do not count as independent stability evidence, to avoid overstating stability. UPI is recomputed from `dailyEquity`; keep null when flat or when UI is zero.
 
-Go 审计读取主留出的全部引擎成交，优先用本地物理 1m 核对时间和价域。记录更粗流回退、缺档、终点强平和入场信号关联。价域按配置单向滑点放宽。窗外、早于信号或超价域标 D。仅有同级或更粗流、缺档、缺入场信号时证据不足，至多 C。检查保护单的生效时刻与同根顺序，解释 OHLC 支持范围内的盘中路径仍由模拟决定。前缀匹配后继续做这一检查。
+The Go audit reads all engine fills of the primary holdout and prefers checking time and price domain against local physical 1m data. It records fallback to coarser streams, missing bars, forced liquidation at the end and entry-signal association. The price domain is widened by the configured one-sided slippage. Outside the window, earlier than the signal or beyond the price domain is marked D. With only same-level or coarser streams, missing bars or a missing entry signal, evidence is insufficient and the rating is at most C. Check the effective time of protective orders and the same-bar order, and explain that the intrabar path within what OHLC supports is still decided by simulation. Continue this check after prefix matching.
 
-遇到 `outside_physical_range`，取订单方向、类型、实际成交毫秒和对应物理 1m，按该引擎版本的路径重算取价、单向滑点和冻结市场精度。若只有报价档取整使成交略超连续价域，报告记录订单 ID、未取整边界、取整后成交和差额，保留当前门禁旗标与等级。仅有小价差时仍需复现确切成交价。
+On `outside_physical_range`, take the order direction, type, actual fill milliseconds and the corresponding physical 1m, and recompute the price taken, one-sided slippage and frozen market precision along that engine version's path. If only price-tick rounding puts the fill slightly beyond the continuous price domain, the report records the order ID, the unrounded boundary, the rounded fill and the difference, and keeps the current gate flag and rating. Even a small price difference still requires reproducing the exact fill price.
 
-主留出目标为正时，用协议 `stress_bps` 指定的单边滑点档复跑冻结主窗。基线已达指定档时使用更高档。复用其余配置、二进制、行情和成本参数，并披露订单路径有无改变。缺少压力证据会限制评级。
+When the primary holdout target is positive, rerun the frozen main window with the one-sided slippage level given by the protocol's `stress_bps`. If the baseline already reaches the given level, use a higher one. Reuse the remaining config, binary, market data and cost parameters, and disclose whether order paths changed. Missing stress evidence limits the rating.
 
-同一批输入、二进制和 trial 结果沿用已有审计产物。诊断从首个失败门禁的报错和关联证据入手。修正参数、代码或时序后复验受影响的试验，再重生成其对应审计。
+The same batch of inputs, binary and trial results reuses existing audit artifacts. Start diagnosis from the first failing gate's error and associated evidence. After correcting parameters, code or timing, revalidate the affected trials and then regenerate their audits.
 
-在 `report.md` 链接 `report-evidence.md`。试验或报告更新后重生成证据。正文写判定、策略偏差、覆盖和断点、成本及风险和少量可复核示例。可用 `verify_fills.py --markdown` 补充归因。
+Link `report-evidence.md` in `report.md`. Regenerate evidence after trials or reports are updated. The body states the verdict, strategy deviations, coverage and breakpoints, costs and risks and a few verifiable examples. `verify_fills.py --markdown` can add attribution.
 
-训练与主留出说明实际天数、交易数、参数组数与预算。默认周期中有成交的结果全负而冻结调参组转正时标「调参依赖」，单列零成交周期和邻域缺档。稳定性结论用[冻结复验](replay.md#冻结复验)的中位数和最差窗口。报告需覆盖复验样本的局限及有无成本翻负。
+For training and the primary holdout, state the actual days, trade count, number of parameter sets and budget. If all default timeframes with fills are negative while the frozen tuned set turns positive, label it "reliant on tuning" and list zero-fill timeframes and missing neighborhood levels separately. The stability conclusion uses the median and worst window of [frozen revalidation](replay.md#frozen-revalidation). The report must cover the limits of the revalidation sample and whether costs turn it negative.
 
-主留出零成交时，Go 核查整窗无闭仓和模拟成交、日权益平直，再从已审计的训练或冻结复验中找一个有闭仓的窗口。`metrics.json` 记录 `outcome: no_trade_holdout`、主试验的 `upi: null` 和 `activity_witness`，评级含 `no_trade`。没有有成交的见证窗口时，重开 conversion 排查全窗空跑。
+When the primary holdout has zero fills, Go verifies that the whole window has no closed position and no simulated fill and that daily equity is flat, then looks for a window with a closed position in the audited training or frozen revalidation. `metrics.json` records `outcome: no_trade_holdout`, the main trial's `upi: null` and `activity_witness`, and the rating contains `no_trade`. When there is no witness window with fills, reopen conversion to investigate the empty whole window.
 
 ```sh
 banbot research check "$run_dir"
@@ -34,8 +34,8 @@ banbot research register-metrics "$run_dir"
 banbot research stage "$run_dir" report done
 ```
 
-对应 MCP 工具为 `research_check`、`research_register_metrics`、`research_stage`。指标登记保存在每个 run 的 `metrics-registration.json`。按 `grade`、`confidence`、`risk_flags` 和 `review_reasons` 读取评级依据。
+The corresponding MCP tools are `research_check`, `research_register_metrics` and `research_stage`. Metric registration is saved in each run's `metrics-registration.json`. Read the rating grounds from `grade`, `confidence`, `risk_flags` and `review_reasons`.
 
-- D 可疑。共同前缀或成交时序、价域不一致直接触发。主留出目标与收益均为正时，单笔盈利集中度超过协议阈值、成本压力后翻负、默认筛选全负且调参转正、正目标冻结组的有效邻参非正，或达到复验样本要求且目标中位数非正，均可触发。D 可同时存在低置信。
-- C 低置信。按实际窗长、冻结训练与留出笔数、复验证据、参数预算、前缀和成本证据判断。短窗同时检查覆盖端点，记录哪些数据真正缺失及哪些来自实验切窗。
-- A 稳健。证据达到样本要求，主留出和成本压力仍为正，参数邻域稳定或不适用，且复验最差目标值（默认 Steady）仍为正。其余证据够读的结果为 B 一般，包括重复亏损的结果。原始低笔数、高 UPI、邻域和复验旗标继续展示。
+- D suspicious. Triggered directly by inconsistency in the common prefix or in fill timing or price domain. When the primary holdout target and return are both positive, it can also be triggered by single-trade profit concentration above the protocol threshold, turning negative after cost stress, all-negative default screening that turns positive with tuning, non-positive valid neighboring parameters of a positive-target frozen set, or a non-positive target median once the revalidation sample requirement is met. D can coexist with low confidence.
+- C low confidence. Judged from the actual window length, frozen training and holdout trade counts, revalidation evidence, parameter budget, prefix and cost evidence. For short windows also check coverage end points, recording which data is truly missing and which comes from the experiment's window cutting.
+- A robust. Evidence meets sample requirements, the primary holdout and cost stress remain positive, the parameter neighborhood is stable or not applicable, and the worst revalidation target value (default Steady) is still positive. Other results with sufficient evidence to read are B average, including repeated losses. Original low-trade-count, high-UPI, neighborhood and revalidation flags remain displayed.

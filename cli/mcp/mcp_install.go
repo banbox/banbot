@@ -138,7 +138,7 @@ func newMCPInstallCommand() *cobra.Command {
 						_, err = fmt.Fprintf(out, "Dry run: would %s the Banbot skills in %s\n", operation, dir)
 					}
 				} else {
-					err = installSkills(out, client, "", scope, project, uninstall)
+					err = installSkills(out, client, "", scope, project, systemSkillLang(), uninstall)
 				}
 			}
 			if err == nil && preview && snippet != nil {

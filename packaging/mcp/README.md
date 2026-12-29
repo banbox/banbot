@@ -45,7 +45,8 @@ the result checks), `banbot-challenge` (adversarial review), `banbot-optimize`,
 `banbot-factor-research`, `banbot-data-maintenance`, `banbot-live-ops`,
 `banbot-script-write`, `banbot-script-ops` and `banbot-migrate-strategy` (old
 strategy source to the current API). They are written for users with no
-technical background. Live diagnostics and the fleet gateway are separate
+technical background. The plugin and standalone folders carry the English text;
+see [Languages](#languages) for Chinese. Live diagnostics and the fleet gateway are separate
 connections (`banbot-live-<name>`, `banbot-fleet`) set up with `banbot-connect`.
 See the Claude Code [plugin manifest], [marketplace] and [MCP configuration]
 references.
@@ -61,10 +62,21 @@ such as `.claude/skills/` in a Claude Code project. Each folder has a
 the plugin manifest. Configure any Banbot tools you want
 to use separately.
 
+## Languages
+
+Every skill keeps one name in all languages. English is the default. The sources
+are `kb/skills/<name>_en.md` and `<name>_cn.md`; `banbot-live-ops`,
+`banbot-migrate-strategy`, `banbot-optimize`, `banbot-research`,
+`banbot-script-ops` and `banbot-script-write` exist in English only, which is
+served for both. The MCP tool `get_skill` takes `lang` (`en` or `cn`).
+`bot mcp skills install` takes `--lang en|cn`; without it, and for
+`--skills` on `mcp install` and `mcp connect`, a Chinese system locale installs
+Chinese and any other installs English.
+
 ## Regenerate and verify
 
 Run from the repository root with the repository's Go toolchain. The generator
-uses Banbot's embedded `kb/skills/*.md` sources and the Go standard library.
+uses Banbot's embedded `kb/skills/*_en.md` sources and the Go standard library.
 It writes both skill trees. Check mode reports drift without writing.
 
 ```sh
@@ -75,8 +87,9 @@ claude plugin validate . --strict
 claude plugin validate packaging/mcp/claude-plugin --strict
 ```
 
-Edit the source workflow in `kb/skills/` and regenerate its distributed
-copies. For a new workflow, add its description in `generate.go` (and to `liveSkills` there if it belongs with live connections). `kb` tests check the registered list, that every `banbot-*` cross reference and backticked tool name exists, that no skill tells a client to send `confirm: true`, and that the review checklists name no write tool. When a
+Edit the source workflow in `kb/skills/`, both language files, and regenerate
+its distributed copies. For a new workflow, add its description to
+`kb/skills.go` (and to `liveSkills` in `generate.go` if it belongs with live connections). `kb` tests also check that the two languages of each skill, and of `research/strategy-research`, have the same headings, code blocks, inline code and link targets. `kb` tests check the registered list, that every `banbot-*` cross reference and backticked tool name exists, that no skill tells a client to send `confirm: true`, and that the review checklists name no write tool. When a
 workflow is removed, remove its distributed directories before regenerating.
 Bump the plugin manifest version and regenerate when releasing updated contents.
 
