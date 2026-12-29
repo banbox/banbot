@@ -50,7 +50,7 @@ title: "Dashboard 与统计 API 载荷"
 | `schema_version` | 1 |
 | `name` | 机器人名称（配置 `name`） |
 | `token` | JWT，之后放入 `X-Authorization: Bearer …` |
-| `env` | 运行环境：`prod` 或 `dry_run` |
+| `env` | 运行环境：`prod`、`test` 或 `dry_run` |
 | `markets` | 运行的市场列表，元素 `{label, profile, data_venue, trade_venue?, type?}` |
 | `accounts` | 账户名到角色的映射 |
 

@@ -70,7 +70,7 @@ banbot是一个高性能、易用、多品种、多策略、多周期、多账�
 | 行情与下单 | `alpaca` `aster` `backpack` `binance` `bingx` `bitget` `bybit` `coinbase` `cryptocom` `ctrader` `deribit` `dydx` `edgex` `extended` `gate` `grvt` `htx` `hyperliquid` `ig` `kis` `kraken` `kucoin` `lighter` `longbridge` `mexc` `oanda` `okx` `pacifica` `paradex` `saxo` `tiger` `tqsdk` `tradovate` `webull` `zerodha` |
 | 仅行情与参考数据 | `china` `databento` `eodhd` `massive` `tushare` `ustreasury` |
 
-数据查询和历史回测的市场能力由 banexg 适配器决定。默认 Hub 实时执行接受 `prod`/`dry_run` 账户，现货、股票、线性与反向合约按品种注册；实盘期权与实物交割合约不支持，见[共享账户与 Hub](./execution.md)。符号命名示例不代表所有交易所都支持该市场。各场所提供的数据、品种与交易能力以 banexg 对应适配器的说明为准。
+数据查询和历史回测的市场能力由 banexg 适配器决定。默认 Hub 实时执行接受 `prod`/`test`/`dry_run` 账户，现货、股票、线性与反向合约按品种注册；单腿期权与债券受支持（见[期权与债券](./options_bonds.md)）；多腿期权、反向期权与实物交割期货被拒绝，见[共享账户与 Hub](./execution.md)。符号命名示例不代表所有交易所都支持该市场。各场所提供的数据、品种与交易能力以 banexg 对应适配器的说明为准。
 
 ## 技能要求
 * Linux/Windows基本操作（环境变量、命令行、编辑配置文件）

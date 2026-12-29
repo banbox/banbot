@@ -376,7 +376,7 @@ llm_models:  # LLM model configs keyed by model name; called explicitly by strat
 
 ```
 
-The block above is a field reference, not a runnable live configuration. Default Hub live entry does not support `env: test`. Ordinary `trade`, including pure time-series, uses the shared Hub and requires `prod` / `dry_run` plus complete account execution declarations; spot, shares, linear and inverse contracts are registered per instrument, while options and physically delivered contracts are refused per instrument. Changing only `env: prod` does not make this template runnable. Follow [shared accounts and Hub](./execution.md) for instruments, funding, risk, store, sender leases, and accounts, then start Hub first.
+The block above is a field reference, not a runnable live configuration. Ordinary `trade`, including pure time-series, uses the shared Hub, which accepts `prod`, `test` and `dry_run` and needs complete account execution declarations (derived from the ordinary configuration where it can be); spot, shares, linear and inverse contracts are registered per instrument; single-leg options and bonds are supported (see [Options and bonds](./options_bonds.md)); multi-leg and inverse options and physically delivered futures are refused. Changing only `env: prod` does not make this template runnable. Follow [shared accounts and Hub](./execution.md) for instruments, funding, risk, store, sender leases, and accounts, then start Hub first.
 
 
 ## Markets, Venues and Accounts

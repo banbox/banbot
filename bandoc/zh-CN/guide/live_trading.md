@@ -78,7 +78,7 @@ export BanDataDir=/ban/data
 
 行情服务（spider）与机器人之间使用带版本号的二进制帧协议，两端必须同时升级到同一版本；版本不符时连接会被拒绝并在日志中说明。实盘接入的并发度由配置 `ingress_workers` 控制（默认 CPU 核数）。
 
-启动前可先做两步只读预检（详见[CLI JSON 契约](./cli_json.md)）：`bot tool validate-config --for live --config live.yml --json` 静态检查 `trade` 启动前不需联网的全部规则（运行计划、策略、`prod` 凭据字段、API 访问与角色、通知渠道），不要求时间范围（`trade` 与 `hub` 启动时同样不要求，二者与该预检用同一组加载选项 `entry.LiveLoadOptions`），不连网络和数据库；`bot tool check-account --config live.yml --json` 按配置 `env` 对应的凭据（`prod`）联网体检账户（凭据有效性、交易权限、持仓/保证金模式、余额；按配置为账户声明的市场类型逐个检查，`--type` 可指定类型或 `all`），`dry_run` 账户没有凭据而被跳过，不下单、不取账户租约，可与运行中的机器人并行执行。
+启动前可先做两步只读预检（详见[CLI JSON 契约](./cli_json.md)）：`bot tool validate-config --for live --config live.yml --json` 静态检查 `trade` 启动前不需联网的全部规则（运行计划、策略、`prod`/`test` 凭据字段、API 访问与角色、通知渠道），不要求时间范围（`trade` 与 `hub` 启动时同样不要求，二者与该预检用同一组加载选项 `entry.LiveLoadOptions`），不连网络和数据库；`bot tool check-account --config live.yml --json` 按配置 `env` 对应的凭据（`prod` 或 `test`）联网体检账户（凭据有效性、交易权限、持仓/保证金模式、余额；按配置为账户声明的市场类型逐个检查，`--type` 可指定类型或 `all`），`dry_run` 账户没有凭据而被跳过，不下单、不取账户租约，可与运行中的机器人并行执行。
 
 `trade` 启动时（内嵌账户；Hub 账户在注册时由 Hub 检查）对每个账户运行同一套账户检查，规则如下：
 
