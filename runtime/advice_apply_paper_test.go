@@ -206,3 +206,13 @@ func TestAdviceApplyRecordsWhatWasNotAsked(t *testing.T) {
 		return len(recs) == 1 && recs[0].Error == advice.NotAskedPrefix+reviewSkipRate && recs[0].Seq == 1 && recs[0].Charge == (advice.Usage{})
 	})
 }
+
+// A cut that would leave next to nothing closes the whole position, as it does in a backtest.
+func TestAdviceApplyAlmostWholeCut(t *testing.T) {
+	r := positionRun(t, false, `{"action":"reduce","ratio":0.995,"stop_price":null,"confidence":0.6,"reason":"r"}`, nil)
+	row := r.review(t, 1, 100)
+	r.next(t, 100)
+	if got := r.steps(t); row.Act != advice.EffectExited || row.Ratio != 0 || got != 0 {
+		t.Fatalf("%+v, position %d", row, got)
+	}
+}
