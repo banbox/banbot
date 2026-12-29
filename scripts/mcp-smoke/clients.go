@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/banbox/banbot/orm/ormu"
+	"github.com/banbox/banbot/pkg/childenv"
 	protocol "github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/pelletier/go-toml/v2"
 )
@@ -25,6 +26,10 @@ type serverConfig struct {
 	Type    string            `json:"type" toml:"type"`
 	URL     string            `json:"url" toml:"url"`
 }
+
+// stdioFixturePass declares the fixture switch to banbot's child environment allow list. It names itself too,
+// because the fixture server starts further children of its own.
+const stdioFixturePass = childenv.PassEnv + "=" + stdioFixtureEnv + "," + childenv.PassEnv
 
 func decodeClientConfig(client string, raw []byte) (serverConfig, error) {
 	var config struct {
@@ -91,7 +96,8 @@ func runClients(ctx context.Context, bin string, verbose bool) error {
 	doctor := exec.CommandContext(ctx, bin, "mcp", "doctor", "--binary", fixtureBin,
 		"--datadir", filepath.Join(root, "claude-code read-only"), "--project-dir", project,
 		"--config", configPath, "--strategy", stdioFixtureStrategy)
-	doctor.Env = append(os.Environ(), stdioFixtureEnv+"=1")
+	// The doctor gives the strategy binary an allow-listed environment, so the fixture switch is declared.
+	doctor.Env = append(os.Environ(), stdioFixtureEnv+"=1", stdioFixturePass)
 	output, err := doctor.CombinedOutput()
 	if err != nil {
 		return fmt.Errorf("MCP doctor: %w: %s", err, strings.TrimSpace(string(output)))
@@ -157,7 +163,8 @@ func checkClient(ctx context.Context, bin, client string, paths clientPaths, all
 	for _, name := range slices.Sorted(maps.Keys(server.Env)) {
 		child.Env = append(child.Env, name+"="+server.Env[name])
 	}
-	child.Env = append(child.Env, stdioFixtureEnv+"=1")
+	// The server passes the switch on to the children it starts, whose environment is allow-listed too.
+	child.Env = append(child.Env, stdioFixtureEnv+"=1", stdioFixturePass)
 	if verbose {
 		child.Stderr = os.Stderr
 	}
