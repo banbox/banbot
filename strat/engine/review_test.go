@@ -13,6 +13,7 @@ import (
 )
 
 type fakeReviews struct {
+	held  [][3]float64
 	calls []ReviewCall
 	done  []ReviewResult
 }
@@ -21,6 +22,10 @@ func (f *fakeReviews) TakeReviews(AdviceSubject, []ReviewOrder) []ReviewCall {
 	calls := f.calls
 	f.calls = nil
 	return calls
+}
+
+func (f *fakeReviews) StopHeld(_ AdviceSubject, orderID int64, _ string, wanted, kept, _ float64) {
+	f.held = append(f.held, [3]float64{float64(orderID), wanted, kept})
 }
 
 func (f *fakeReviews) ReviewDone(_ ReviewCall, r ReviewResult) { f.done = append(f.done, r) }
@@ -57,7 +62,7 @@ func newReviewRig(t *testing.T, mode string, filled bool) *reviewRig {
 func (r *reviewRig) apply(calls ...ReviewCall) []ReviewResult {
 	r.t.Helper()
 	r.port.calls, r.port.done = calls, nil
-	jobStateOf(r.job).ApplyAdviceReview(r.job)
+	jobStateOf(r.job).ApplyAdviceReview(r.job, nil)
 	if len(r.port.done) != len(calls) {
 		r.t.Fatalf("%d of %d calls answered", len(r.port.done), len(calls))
 	}
@@ -238,7 +243,7 @@ func TestReviewApplyOptOutAndPosition(t *testing.T) {
 	}
 	Of(r.job).SetWarmUp(true)
 	r.port.calls = []ReviewCall{entryCall(advice.Verdict{})}
-	jobStateOf(r.job).ApplyAdviceReview(r.job)
+	jobStateOf(r.job).ApplyAdviceReview(r.job, nil)
 	if len(r.port.calls) != 1 {
 		t.Fatal("taken during warm-up")
 	}
@@ -282,7 +287,7 @@ func TestBindReviewMatrix(t *testing.T) {
 	for _, env := range []core.EnvKind{core.EnvProd, core.EnvTest} {
 		jobStateOf(r.job).Core.SetEnv(env)
 		r.port.calls = []ReviewCall{entryCall(advice.Verdict{})}
-		jobStateOf(r.job).ApplyAdviceReview(r.job)
+		jobStateOf(r.job).ApplyAdviceReview(r.job, nil)
 		if len(r.port.calls) != 1 || len(r.exits()) != 0 {
 			t.Fatal("applied on", env)
 		}
@@ -292,7 +297,7 @@ func TestBindReviewMatrix(t *testing.T) {
 func TestReviewApplyOffAllocatesNothing(t *testing.T) {
 	job, _, _ := advisedJob(t, nil)
 	state := jobStateOf(job)
-	if n := testing.AllocsPerRun(100, func() { state.ApplyAdviceReview(job) }); n != 0 {
+	if n := testing.AllocsPerRun(100, func() { state.ApplyAdviceReview(job, nil) }); n != 0 {
 		t.Fatal("allocations", n)
 	}
 }

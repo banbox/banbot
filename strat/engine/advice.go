@@ -140,6 +140,9 @@ func (s *State) adviceSubject(job *strat.StratJob) AdviceSubject {
 // GateEntry implements strat.AdviceHost.
 func (s *State) GateEntry(job *strat.StratJob, req *strat.EnterReq, at strat.AdviceEntry) strat.AdviceGate {
 	pass := strat.AdviceGate{Act: strat.AdvicePass, Ratio: 1}
+	if s.reviewCooling(job, req.Short) {
+		return strat.AdviceGate{Act: strat.AdviceBlock, Reason: strat.RejectAdviceCooldown}
+	}
 	b := s.advice()
 	if b == nil {
 		if s.adviceMissing() {

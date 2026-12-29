@@ -40,6 +40,7 @@ A refused entry sends the `EvtOrderRejected` event and is counted in `rejectCoun
 | `advice_scale_zero` | the side is allowed, at fraction 0 |
 | `advice_miss` | replay: the recording does not cover this time |
 | `advice_invalid` | the gate gave no usable answer |
+| `advice_cooldown` | [`review.apply`](#review_apply) vetoed or closed an order of this side lately |
 
 Only time-series strategies (`time_series`) are covered. A backtest with `replay` refuses to start when the same run has a `factor` policy; test the time-series strategies on their own.
 
@@ -214,7 +215,21 @@ With `review.apply: true` the answers of reviews act on the orders of a paper ac
 
 **What it cannot do**: open or enlarge anything, widen or remove a stop, change the leverage, instrument or side, or touch any order but the one reviewed. A new stop must be closer than the one in force, on the losing side of the price (and of the limit price of an entry that waits), and at least a minimum gap away, so that it is not an exit under another name.
 
-**When it acts.** Answers never hold up a bar. An answer is taken at the next bar of the strategy that closes after it arrived, after the strategy's own callbacks. **Your strategy wins**: if it exits the order on that bar, or the order is already exiting, the answer is dropped. At most one answer changes an order per bar, and each answer is used once. A late answer is applied only if it still lowers risk then: a veto of an entry that has filled closes it; a stop that is no longer closer is skipped; an order that has closed is left alone. If the question fails, times out or is answered against the rules, the order stays exactly as the strategy has it.
+**When it acts.** Answers never hold up a bar. An answer is taken at the next bar of the strategy that closes after it arrived, after the strategy's own callbacks. An answer more than 3 bars old by then (after a gap in the data, say) is recorded as expired and not applied. **Your strategy wins**: if it exits the order on that bar, or the order is already exiting, the answer is dropped. At most one answer changes an order per bar, and each answer is used once. A late answer is applied only if it still lowers risk then: a veto of an entry that has filled closes it; a stop that is no longer closer, or that the price has reached or nearly reached by the time it would be set, is skipped; an order that has closed is left alone. If the question fails, times out or is answered against the rules, the order stays exactly as the strategy has it.
+
+**The stop of a review stays.** While a stop set by a review is in force, a request of your strategy that would loosen it (a looser price, no stop, or a smaller share) leaves the review's stop in place; the strategy can still move it closer. The first time this happens to an order it is recorded (`held`). The hold ends when the order closes, or when a stop that closes only a part has been used.
+
+**The stop is confirmed.** `stop_moved` is recorded only after the order system holds the new stop. If it cannot be confirmed, the record says `refused`. In a paper run the confirmation can briefly delay the bar that applies it (at most a few seconds when the order system is busy).
+
+**Bounds on a wrong model.** A cut that would leave less than the smallest order of the market, or less than 1% of the order, closes the whole order.
+
+| Setting (`ai_advice.review`) | Default | Effect |
+| --- | --- | --- |
+| `veto_cooldown` | `15m` | after a review vetoes or closes an order, new entries of the same strategy, instrument and side are refused (`advice_cooldown`); `0s` turns it off |
+| `max_actions_per_position` | `3` | most actions reviews take on one order |
+| `max_actions_per_day` | `20` | most actions reviews take per strategy in a UTC day, counted since the robot started |
+
+The worst a wrong or hostile model can do is this: close every position it is asked about early, paying fees and missing what the trade would have made, up to the caps above. It cannot make any position larger, open one, or loosen a stop, so exposure never grows.
 
 **One strategy can opt out** while the others are applied: set `no_review_apply: true` on its `run_policy` entry. Its reviews are still recorded.
 
@@ -226,7 +241,7 @@ With `review.apply: true` the answers of reviews act on the orders of a paper ac
 
 **Reading the results.** A review that changed an order is counted in `review.applied` of `/advice/score` and is **not scored**: a paper run cannot know what the order would have done otherwise. A vetoed entry never traded, a closed position never ran on, and later entries depend on both. Other reviews of an order that was changed are left out (`review.altered`). To compare, replay the same recording twice in a backtest, with `review.apply` true and false, and compare the two reports. That shows what the recorded answers changed on the recorded bars, not how good the model is.
 
-**Replay.** A backtest with `mode: replay` and `review.apply: true` applies the recorded answers at the same bars with the same rules. Entry reviews are found by strategy, instrument, bar, tag and side; position reviews by the open position with that side, tag and entry bar. A run that differs from the paper one (other data, fills or strategy) shows it in `reviews` of `advice.json` and in the warning `ADVICE_REVIEW_DIVERGED`.
+**Replay.** A backtest with `mode: replay` and `review.apply: true` applies the recorded answers at the same bars with the same rules. Entry reviews are found by strategy, instrument, bar, tag and side; position reviews by the open position with that side, tag and entry bar (of several, the one in the same order; each answer gets its own order). An entry the paper run did not ask about for its rate or budget limit is recorded as such and counts as `not_asked`, not as a miss. A run that differs from the paper one (other data, fills or strategy) shows it in `reviews` of `advice.json` and in the warning `ADVICE_REVIEW_DIVERGED`.
 
 ## AI-Proposed Entries {#propose}
 
@@ -348,7 +363,7 @@ The result directory has one more file, `advice.json`:
 | `recorded_ms`, `covered_ms` | start and end of the recorded time; the periods in it with a posture of any strategy or instrument |
 | `entries` | `hit` (a posture was valid), `gap` (hole in the recording), `miss` (outside it); `passed`, `scaled`, `scaled_refused` (shrunk, then refused below the minimum order), `blocked` (gaps and misses included) and `by_reason` |
 | `proposals` | Only with [proposals](#propose): `hit`, `drifted`, `miss`, `none`, `entered` |
-| `reviews` | Only with [`review.apply`](#review_apply): `hit`, `drifted` (another entry price, or another effect than the paper run recorded), `miss` (entries without a recorded review, left as they are), `applied`, `unused` |
+| `reviews` | Only with [`review.apply`](#review_apply): `hit`, `drifted` (another entry price, or another effect than the paper run recorded), `miss` (entries without a recorded review, left as they are), `applied`, `unused`, `not_asked` (skipped by the paper run for its rate or budget), `held` (orders whose looser stop was held back) |
 | `reviews_ignored` | [reviews](#review) in a recording whose reviews the run does not apply |
 | `views`, `view_gaps`, `view_misses`, `first_miss_ms` | reads of the posture by a strategy: all, in a hole of the recording, outside it; first missing moment, 0 when there is none |
 | `before_model_cutoff` | `true` when replayed time lies before the model's knowledge cutoff: it may have known the outcome, so the result is not reliable and the report warns with `ADVICE_BEFORE_MODEL_CUTOFF`. Present only when the `llm_models` entry has a `knowledge_cutoff` |

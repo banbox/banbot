@@ -44,6 +44,17 @@ func newHubTSFixture(t *testing.T, callback ords.FnOdCb) *hubTSFixture {
 
 func newHubTSFixtureWithLogger(t *testing.T, callback ords.FnOdCb, logger *zap.Logger) *hubTSFixture {
 	t.Helper()
+	return newHubTSFixtureFull(t, callback, logger, nil)
+}
+
+// newHubTSFixtureWith lets a test change the bridge before the manager is built.
+func newHubTSFixtureWith(t *testing.T, change func(*biz.HubOrderBridgeConfig)) *hubTSFixture {
+	t.Helper()
+	return newHubTSFixtureFull(t, nil, nil, change)
+}
+
+func newHubTSFixtureFull(t *testing.T, callback ords.FnOdCb, logger *zap.Logger, change func(*biz.HubOrderBridgeConfig)) *hubTSFixture {
+	t.Helper()
 	owner := newSharedTriggerFixtureWithAdapter(t, nil, true)
 	hub, err := hubpkg.NewHub(func(context.Context, hubpkg.HubAccountRegistration) (hubpkg.HubAccountBinding, error) {
 		var service *exacct.SharedAccount
@@ -69,6 +80,9 @@ func newHubTSFixtureWithLogger(t *testing.T, callback ords.FnOdCb, logger *zap.L
 		t.Fatal(err)
 	}
 	bridge := &biz.HubOrderBridgeConfig{Client: client, Account: owner.key, Bridge: *owner.bridge, WriterID: "test-robot", StatePath: filepath.Join(dir, "robot.json"), SyncSend: true}
+	if change != nil {
+		change(bridge)
+	}
 	rt, err := owner.process.NewRuntime(Options{Mode: core.RunModeLive, Env: core.RunEnvDryRun, HubOrderBridge: bridge, Logger: logger})
 	if err != nil {
 		t.Fatal(err)

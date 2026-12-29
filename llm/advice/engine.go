@@ -355,6 +355,17 @@ func (e *Engine) finish(ctx context.Context, rec Record, deadlineMS int64) (Reco
 	return rec, rec.Verdict
 }
 
+// NotAskedPrefix starts the error of a record that NotAsked wrote.
+const NotAskedPrefix = "not asked: "
+
+// NotAsked records that a point was passed over before anything was asked, so that a replay of the run does not take
+// it for a gap in the recording. It costs nothing.
+func (e *Engine) NotAsked(ctx context.Context, pt Point, why string) {
+	rec := e.newRecord(pt, e.o.Mode)
+	rec.InputJSON = "{}"
+	e.refuse(ctx, rec, StatusOverBudget, errors.New(NotAskedPrefix+why))
+}
+
 func (e *Engine) newRecord(pt Point, mode Mode) Record {
 	now := e.nowMS()
 	return Record{ID: e.o.NewID(time.UnixMilli(now)), SchemaVersion: SchemaVersion, Point: pt, Identity: e.o.Identity, Key: pt.Key(),

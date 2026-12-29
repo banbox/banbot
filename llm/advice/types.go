@@ -133,6 +133,7 @@ const (
 	EffectExited    Effect = "exited"
 	EffectStopMoved Effect = "stop_moved"
 	EffectDropped   Effect = "dropped"
+	EffectStopHeld  Effect = "stop_held" // a looser stop of the strategy was held back
 )
 
 // SchemaVersion is the version of the Record layout.

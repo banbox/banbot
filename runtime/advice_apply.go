@@ -2,6 +2,7 @@ package runtime
 
 import (
 	"context"
+	"fmt"
 	"maps"
 	"slices"
 	"strconv"
@@ -19,13 +20,11 @@ import (
 
 const (
 	// applyWaiting bounds the answers that wait for a bar of their job; more are recorded as not taken.
-	applyWaiting = 512
-	applyWrites  = 1024
-	// an answer whose job has had no bar for applyStaleBars of its timeframe is not taken any more
-	applyStaleBars = 10
-	applyFull      = "expired_queue_full"
-	applyNoBar     = "expired_no_bar"
-	applyRunEnded  = "expired_run_ended"
+	applyWaiting  = 512
+	applyWrites   = 1024
+	applyFull     = "expired_queue_full"
+	applyNoBar    = "expired_no_bar" // its job had no bar while it was usable
+	applyRunEnded = "expired_run_ended"
 )
 
 // Keys of AdviceReviewStatus.Applied.
@@ -35,6 +34,7 @@ const (
 	appliedShrink = "shrink" // an entry made smaller
 	appliedReduce = "reduce" // a part of a position closed
 	appliedStop   = "stop"   // a stop moved closer
+	appliedHeld   = "held"   // a looser stop of the strategy held back
 )
 
 type applyKey struct{ policy, instrument, timeframe string }
@@ -78,7 +78,9 @@ func (r *adviceReviewer) offer(item reviewItem, rec advice.Record, v advice.Verd
 	if a.call.OrderID == 0 {
 		return
 	}
-	r.expire(func(w applyAnswer) bool { return w.barMS+applyStaleBars*reviewTFMS(w.key.timeframe) < rec.VisibleAtMS }, applyNoBar)
+	r.expire(func(w applyAnswer) bool {
+		return w.barMS+engine.ReviewMaxBars*reviewTFMS(w.key.timeframe) < rec.VisibleAtMS
+	}, applyNoBar)
 	r.mu.Lock()
 	n := len(r.taken)
 	for _, list := range r.waiting {
@@ -122,40 +124,70 @@ func (r *adviceReviewer) notTaken(a applyAnswer, reason string) {
 		AtMS: a.call.VisibleMS, Hypothetical: r.apply == config.AdviceShadow})
 }
 
-// TakeReviews implements engine.ReviewPort.
+// TakeReviews implements engine.ReviewPort. An answer that is too old by now is recorded as expired instead.
 func (r *adviceReviewer) TakeReviews(sub engine.AdviceSubject, _ []engine.ReviewOrder) []engine.ReviewCall {
 	key := applyKey{sub.Policy, sub.Instrument, sub.TimeFrame}
+	tfMS := reviewTFMS(sub.TimeFrame)
+	var due, stale []applyAnswer
 	r.mu.Lock()
-	defer r.mu.Unlock()
 	list := r.waiting[key]
 	if len(list) == 0 {
+		r.mu.Unlock()
 		return nil
 	}
-	var due []applyAnswer
 	list = slices.DeleteFunc(list, func(a applyAnswer) bool {
 		if !a.call.Due(sub, a.barMS) {
 			return false
 		}
-		due = append(due, a)
+		r.taken[a.call.RecordID] = a
+		if a.call.Stale(sub, a.barMS, tfMS) {
+			stale = append(stale, a)
+		} else {
+			due = append(due, a)
+		}
 		return true
 	})
-	r.waiting[key] = list
-	if len(list) == 0 {
+	if r.waiting[key] = list; len(list) == 0 {
 		delete(r.waiting, key)
+	}
+	r.mu.Unlock()
+	for _, a := range stale {
+		r.notTaken(a, engine.ReviewStale)
 	}
 	slices.SortFunc(due, func(a, b applyAnswer) int { return engine.CompareReviewCalls(a.call, b.call) })
 	calls := make([]engine.ReviewCall, len(due))
 	for i, a := range due {
 		calls[i] = a.call
-		r.taken[a.call.RecordID] = a
 	}
 	return calls
+}
+
+// StopHeld implements engine.ReviewPort: memory only.
+func (r *adviceReviewer) StopHeld(sub engine.AdviceSubject, orderID int64, recordID string, wanted, kept, price float64) {
+	r.mu.Lock()
+	r.applied[appliedHeld]++
+	r.mu.Unlock()
+	order := advice.OrderRef{ID: strconv.FormatInt(orderID, 10)}
+	r.write(applyWrite{record: recordID, row: advice.Outcome{ID: recordID + "/h/" + order.ID, RecordID: recordID, AtMS: sub.NowMS,
+		Instrument: sub.Instrument, Act: advice.EffectStopHeld, Ratio: 1, Reason: fmt.Sprintf("kept %v, strategy asked %v", kept, wanted),
+		Trigger: advice.TriggerApply, OrderRef: order, Quote: price}, held: true})
+}
+
+func (r *adviceReviewer) write(w applyWrite) {
+	select {
+	case r.writes <- w:
+	default:
+		log.Warn("ai_advice.review: the records fall behind, one is lost")
+	}
 }
 
 type applyWrite struct {
 	row    advice.Outcome
 	record string
 	order  string
+	held   bool          // a row only: the record keeps the effect of what was done
+	skip   *advice.Point // an entry that was not asked about, for the replay of the run
+	why    string
 }
 
 // ReviewDone implements engine.ReviewPort: memory only.
@@ -178,11 +210,7 @@ func (r *adviceReviewer) ReviewDone(call engine.ReviewCall, res engine.ReviewRes
 	w := applyWrite{record: call.RecordID, order: a.order.ID, row: advice.Outcome{ID: call.RecordID + "/a", RecordID: call.RecordID,
 		AtMS: res.AtMS, Instrument: a.key.instrument, Side: a.side, Act: res.Effect, Ratio: res.Keep, Reason: res.Reason,
 		Hypothetical: res.Hypothetical, Trigger: advice.TriggerApply, OrderRef: a.order, Quote: res.Price, Held: res.Held}}
-	select {
-	case r.writes <- w:
-	default:
-		log.Warn("ai_advice.review: the records fall behind, one is lost")
-	}
+	r.write(w)
 }
 
 // appliedActions are the keys of Applied an action counts under.
@@ -226,8 +254,12 @@ func (r *adviceReviewer) writeApplied(w applyWrite) {
 	defer r.recovered("record what a review did")
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.s.ctx), adviceStoreWait)
 	defer cancel()
+	if w.skip != nil {
+		r.engine.NotAsked(ctx, *w.skip, w.why)
+		return
+	}
 	err := r.s.store.AddOutcomes(ctx, []advice.Outcome{w.row}, nil)
-	if err == nil && !w.row.Hypothetical {
+	if err == nil && !w.row.Hypothetical && !w.held {
 		order := w.order
 		switch w.row.Act {
 		case advice.EffectBlocked, advice.EffectDropped:

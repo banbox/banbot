@@ -50,6 +50,12 @@ func applying(path string, change ...func(*config.Config)) func(*config.Config) 
 // recording the answers before the replay looks them up. The answers go through every action in turn.
 func recordReviews(t *testing.T, mode advice.Mode) (*offlineRun, string) {
 	t.Helper()
+	return recordReviewsOf(t, reviewStrat, mode, nil)
+}
+
+// recordReviewsOf is recordReviews of a strategy; position, when given, answers the n-th question about a position.
+func recordReviewsOf(t *testing.T, strategy string, mode advice.Mode, position func(n int, price float64) string) (*offlineRun, string) {
+	t.Helper()
 	ctx, dir := context.Background(), t.TempDir()
 	store, err := advice.OpenStore(ctx, filepath.Join(dir, "advice.sqlite"))
 	if err != nil {
@@ -63,7 +69,7 @@ func recordReviews(t *testing.T, mode advice.Mode) (*offlineRun, string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	bt, btErr := newOfflineBackTest(t, reviewStrat, applying(emptyRecording(t)))
+	bt, btErr := newOfflineBackTest(t, strategy, applying(emptyRecording(t)))
 	if btErr != nil {
 		t.Fatal(btErr)
 	}
@@ -101,6 +107,9 @@ func recordReviews(t *testing.T, mode advice.Mode) (*offlineRun, string) {
 		price := value.(float64)
 		answer := []string{`{"action":"hold"`, `{"action":"reduce","ratio":0.5`, `{"action":"exit"`,
 			`{"action":"tighten_stop","stop_price":` + number(price*0.97)}[asked/2%4] + `,"confidence":0.7,"reason":"r"}`
+		if position != nil {
+			answer = position(asked, price)
+		}
 		ask(advice.Point{Kind: advice.KindExit, Policy: sub.Policy, Account: "default", Instrument: sub.Instrument, TimeFrame: sub.TimeFrame,
 			BarEndMS: bar, Tag: orders[0].EnterTag, Side: advice.SideLong, Seq: asked},
 			advice.Bounds{Side: advice.SideLong, RefPrice: price, NoStop: true, MinGap: 0.001},

@@ -15,6 +15,7 @@ import (
 const (
 	RejectAdviceDirection = "advice_direction"  // the posture does not allow new positions of this side
 	RejectAdviceStale     = "advice_stale"      // no posture is in force
+	RejectAdviceCooldown  = "advice_cooldown"   // ai_advice.review closed an order of this side lately
 	RejectAdviceScaleZero = "advice_scale_zero" // the posture allows the side at size zero
 	RejectAdviceMiss      = "advice_miss"       // backtest: the recording does not cover this time
 	RejectAdviceInvalid   = "advice_invalid"    // the gate gave no usable answer

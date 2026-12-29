@@ -4616,11 +4616,19 @@
         },
         {
           "kind": "method",
+          "name": "InOutOrder.HeldReviewStop"
+        },
+        {
+          "kind": "method",
           "name": "InOutOrder.HoldAmount"
         },
         {
           "kind": "method",
           "name": "InOutOrder.HoldCost"
+        },
+        {
+          "kind": "method",
+          "name": "InOutOrder.HoldReviewStop"
         },
         {
           "kind": "method",
@@ -4677,6 +4685,10 @@
         {
           "kind": "method",
           "name": "InOutOrder.Reject"
+        },
+        {
+          "kind": "method",
+          "name": "InOutOrder.ReleaseReviewStop"
         },
         {
           "kind": "method",
@@ -4998,6 +5010,7 @@
         "RefineSplit",
         "RefineTo",
         "RegisterStrategy",
+        "RejectAdviceCooldown",
         "RejectAdviceDirection",
         "RejectAdviceInvalid",
         "RejectAdviceMiss",
@@ -5279,6 +5292,10 @@
         {
           "kind": "const",
           "name": "RebalanceActionScaleIn"
+        },
+        {
+          "kind": "const",
+          "name": "RejectAdviceCooldown"
         },
         {
           "kind": "const",

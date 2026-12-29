@@ -1136,7 +1136,7 @@ func (m *TSOrderMgr) RelayOrders(ods []*ormo.InOutOrder) *errs.Error {
 		req.CallbackPct, req.ActivationPrice = source.GetInfoFloat64(ormo.OdInfoCallbackPct), source.GetInfoFloat64(ormo.OdInfoActivePrice)
 		info := map[string]any{}
 		for key, value := range source.Info {
-			if !strings.HasPrefix(key, "shared_") {
+			if !strings.HasPrefix(key, "shared_") && !strings.HasPrefix(key, "review_") {
 				info[key] = value
 			}
 		}

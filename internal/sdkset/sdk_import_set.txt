@@ -1390,8 +1390,10 @@ orm/ormo method InOutOrder.GetStopLoss
 orm/ormo method InOutOrder.GetTakeProfit
 orm/ormo method InOutOrder.GetTakeProfits
 orm/ormo method InOutOrder.GrossProfit
+orm/ormo method InOutOrder.HeldReviewStop
 orm/ormo method InOutOrder.HoldAmount
 orm/ormo method InOutOrder.HoldCost
+orm/ormo method InOutOrder.HoldReviewStop
 orm/ormo method InOutOrder.IsDirty
 orm/ormo method InOutOrder.IsLocalStopLoss
 orm/ormo method InOutOrder.IsLocalTakeProfit
@@ -1406,6 +1408,7 @@ orm/ormo method InOutOrder.Notional
 orm/ormo method InOutOrder.RealEnterMS
 orm/ormo method InOutOrder.RealExitMS
 orm/ormo method InOutOrder.Reject
+orm/ormo method InOutOrder.ReleaseReviewStop
 orm/ormo method InOutOrder.RescalePriceLevels
 orm/ormo method InOutOrder.ResolveTakeProfits
 orm/ormo method InOutOrder.Save
@@ -1499,6 +1502,7 @@ strat const RebalanceActionClose
 strat const RebalanceActionOpen
 strat const RebalanceActionReduce
 strat const RebalanceActionScaleIn
+strat const RejectAdviceCooldown
 strat const RejectAdviceDirection
 strat const RejectAdviceInvalid
 strat const RejectAdviceMiss

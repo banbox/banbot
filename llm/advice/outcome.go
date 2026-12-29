@@ -101,7 +101,7 @@ func (s *sqliteStore) AddOutcomes(ctx context.Context, rows []Outcome, orders ma
 			acts = append(acts, EffectExited, EffectStopMoved)
 		}
 		if o.Trigger == TriggerApply {
-			acts = append(acts, EffectDropped)
+			acts = append(acts, EffectDropped, EffectStopHeld)
 		}
 		if o.ID == "" || o.RecordID == "" || !slices.Contains(acts, o.Act) {
 			return errors.New("advice: an outcome needs an ID, a record and what was done")

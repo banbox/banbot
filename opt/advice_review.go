@@ -7,6 +7,7 @@ import (
 	"math"
 	"slices"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/banbox/banbot/llm/advice"
@@ -28,6 +29,10 @@ type AdviceReviews struct {
 	Miss    int `json:"miss"`    // entries of the run that were reviewed under no record; they are left as they are
 	Applied int `json:"applied"` // answers that changed an order
 	Unused  int `json:"unused"`  // recorded within the replayed time and never used
+	// NotAsked are entries the paper run passed over for its rate or budget limit: left as they are, and no miss.
+	NotAsked int `json:"not_asked"`
+	// Held counts orders whose strategy asked for a looser stop than a review had set.
+	Held int `json:"held"`
 }
 
 type reviewSubject struct{ policy, instrument, timeframe string }
@@ -43,8 +48,10 @@ type reviewRecorded struct {
 	record  advice.Record
 	bounds  advice.Bounds
 	entryMS int64 // bar in which a reviewed position was entered, 0 when the recording does not say
+	seq     int   // ordinal among the positions of that bar, side and tag
 	used    bool
 	drifted bool
+	skipped bool // the paper run did not ask
 }
 
 type reviewWaiting struct {
@@ -60,6 +67,7 @@ type reviewReplay struct {
 	named     map[string]*reviewRecorded // entry ID -> review, until the entry has its order
 	waiting   map[reviewSubject][]reviewWaiting
 	taken     map[string]*reviewRecorded // by record ID
+	claims    map[string]int64           // order of the recording -> order of this run
 	entryIDs  int
 	counts    AdviceReviews
 	// entryAsked and positionsDue run before a lookup; a test records the answers there, as a paper run would
@@ -70,7 +78,7 @@ type reviewReplay struct {
 func (a *adviceReplay) loadReviews() error {
 	r := &reviewReplay{entries: map[reviewEntryPoint]*reviewRecorded{}, positions: map[reviewSubject][]*reviewRecorded{},
 		seqs: map[reviewEntryPoint]int{}, named: map[string]*reviewRecorded{}, waiting: map[reviewSubject][]reviewWaiting{},
-		taken: map[string]*reviewRecorded{}}
+		taken: map[string]*reviewRecorded{}, claims: map[string]int64{}}
 	for _, rec := range a.records {
 		if rec.Kind != advice.KindEntry && rec.Kind != advice.KindExit {
 			continue
@@ -94,6 +102,7 @@ func (r *reviewReplay) add(rec advice.Record) error {
 			Account struct {
 				Position struct {
 					EntryBarMS int64 `json:"entry_bar_ms"`
+					EntrySeq   int   `json:"entry_seq"`
 				} `json:"position"`
 			} `json:"account"`
 		} `json:"data"`
@@ -101,7 +110,8 @@ func (r *reviewReplay) add(rec advice.Record) error {
 	if err := json.Unmarshal([]byte(rec.InputJSON), &input); err != nil {
 		return fmt.Errorf("record %s: %w", rec.ID, err)
 	}
-	got := &reviewRecorded{record: rec, bounds: input.Bounds, entryMS: input.Data.Account.Position.EntryBarMS}
+	got := &reviewRecorded{record: rec, bounds: input.Bounds, entryMS: input.Data.Account.Position.EntryBarMS,
+		seq: input.Data.Account.Position.EntrySeq, skipped: rec.Status == advice.StatusOverBudget && strings.HasPrefix(rec.Error, advice.NotAskedPrefix)}
 	subject := reviewSubject{rec.Policy, rec.Instrument, rec.TimeFrame}
 	r.all = append(r.all, got)
 	if rec.Kind == advice.KindEntry {
@@ -135,6 +145,10 @@ func (a *adviceReplay) nameReview(ask engine.AdviceAsk, req *strat.EnterReq, gat
 		return
 	}
 	got.used = true
+	if got.skipped {
+		r.counts.NotAsked++
+		return
+	}
 	got.drifted = math.Abs(got.bounds.RefPrice-ask.Price) > 1e-6*math.Abs(ask.Price)
 	if gate.EntryID == "" {
 		r.entryIDs++
@@ -190,6 +204,16 @@ func (a *adviceReplay) TakeReviews(sub engine.AdviceSubject, orders []engine.Rev
 		return true
 	})
 	tfMS := int64(utils2.TFToSecs(sub.TimeFrame)) * 1000
+	// a paper run takes an answer only while it is fresh
+	calls = slices.DeleteFunc(calls, func(c engine.ReviewCall) bool {
+		if !c.Stale(sub, r.taken[c.RecordID].record.BarEndMS, tfMS) {
+			return false
+		}
+		r.taken[c.RecordID].used = false
+		delete(r.taken, c.RecordID)
+		return true
+	})
+	claimed := map[int64]bool{} // one answer per order and bar, as far as positions go
 	if r.positionsDue != nil {
 		r.positionsDue(sub, orders)
 	}
@@ -198,14 +222,24 @@ func (a *adviceReplay) TakeReviews(sub engine.AdviceSubject, orders []engine.Rev
 		if rec.BarEndMS >= sub.BarMS {
 			break
 		}
-		if got.used || a.cfg.Review.ExitsEvery == "" || rec.VisibleAtMS > sub.BarMS || sub.BarMS-rec.BarEndMS > 10*tfMS {
+		if got.used || a.cfg.Review.ExitsEvery == "" || rec.VisibleAtMS > sub.BarMS ||
+			(engine.ReviewCall{VisibleMS: rec.VisibleAtMS}).Stale(sub, rec.BarEndMS, tfMS) {
 			continue
 		}
-		order, found := reviewedPosition(orders, got, tfMS)
+		order, found := r.claims[rec.OrderID], false
+		if order != 0 && !claimed[order] {
+			found = slices.ContainsFunc(orders, func(od engine.ReviewOrder) bool { return od.ID == order })
+		} else if order == 0 {
+			order, found = reviewedPosition(orders, got, tfMS, claimed)
+		}
 		if !found {
 			continue
 		}
 		got.used = true
+		claimed[order] = true
+		if rec.OrderID != "" {
+			r.claims[rec.OrderID] = order
+		}
 		if call, asks := got.call(); asks {
 			call.OrderID = order
 			r.taken[call.RecordID] = got
@@ -217,9 +251,11 @@ func (a *adviceReplay) TakeReviews(sub engine.AdviceSubject, orders []engine.Rev
 }
 
 // reviewedPosition is the open order a recorded position review is about: the filled one of its side and enter tag
-// entered nearest its entry bar, at most one bar apart; a recording that does not say the bar needs there to be one.
-func reviewedPosition(orders []engine.ReviewOrder, got *reviewRecorded, tfMS int64) (id int64, found bool) {
+// entered nearest its entry bar, at most one bar apart, not one another answer of this bar is about; of several of one
+// bar, the one of the recorded ordinal. A recording that does not say the bar needs there to be one.
+func reviewedPosition(orders []engine.ReviewOrder, got *reviewRecorded, tfMS int64, claimed map[int64]bool) (id int64, found bool) {
 	best, n := int64(math.MaxInt64), 0
+	var same []int64
 	for _, od := range orders {
 		if od.EnterMS == 0 || advice.SideOf(od.Short) != got.record.Side || od.EnterTag != got.record.Tag {
 			continue
@@ -233,11 +269,19 @@ func reviewedPosition(orders []engine.ReviewOrder, got *reviewRecorded, tfMS int
 				continue
 			}
 		}
-		if gap < best {
-			best, id, found = gap, od.ID, true
+		switch {
+		case gap < best:
+			best, same = gap, []int64{od.ID}
+		case gap == best:
+			same = append(same, od.ID)
 		}
 	}
-	return id, found && (got.entryMS > 0 || n == 1)
+	if len(same) == 0 || got.entryMS == 0 && n != 1 {
+		return 0, false
+	}
+	slices.Sort(same)
+	id = same[min(got.seq, len(same)-1)]
+	return id, !claimed[id]
 }
 
 // ReviewDone implements engine.ReviewPort.
@@ -264,6 +308,13 @@ func (a *adviceReplay) ReviewDone(call engine.ReviewCall, res engine.ReviewResul
 	}
 }
 
+// StopHeld implements engine.ReviewPort.
+func (a *adviceReplay) StopHeld(engine.AdviceSubject, int64, string, float64, float64, float64) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.reviews.counts.Held++
+}
+
 // reviewCounts completes the counts at the end of the run; a.mu is held. A record of a paper run that applied says
 // what it did there, so a replay that ends otherwise has drifted.
 func (a *adviceReplay) reviewCounts(fromMS, toMS int64) AdviceReviews {
@@ -272,6 +323,7 @@ func (a *adviceReplay) reviewCounts(fromMS, toMS int64) AdviceReviews {
 	for _, got := range r.all {
 		rec := got.record
 		switch {
+		case got.skipped:
 		case got.used && got.drifted:
 			out.Drifted++
 		case got.used:

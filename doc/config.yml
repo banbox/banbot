@@ -461,6 +461,9 @@ llm_models:  # 浏览器助手使用的模型，按键排序选用首个；仅�
 #       tokens_per_day: 400000
 #       usd_per_day: 4  # 默认 4（模型条目无 price_in 与 price_out 时不设）；0 为不限
 #     apply: false  # 让复核结果改动模拟盘订单，只朝降低风险的方向；需 mode paper（shadow 只记录本会执行的动作）；env 为 prod/test 时 true 拒绝启动；run_policy 的 no_review_apply 让单个策略退出
+#     veto_cooldown: 15m  # apply：复核否决或平仓后，同策略同标的同方向暂停新开仓的时长；0s 关闭
+#     max_actions_per_position: 3  # apply：单个订单最多的复核动作数
+#     max_actions_per_day: 20  # apply：每个策略每个 UTC 日最多的复核动作数（启动起计）
 #   propose:  # AI 提议开仓（策略调用 StratJob.Propose）；默认关闭，仅模拟盘与回测回放；env 为 prod/test 时拒绝启动
 #     enabled: false
 #     model: ""  # 提议用的 llm_models 条目，空则沿用 model

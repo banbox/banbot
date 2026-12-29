@@ -965,7 +965,7 @@ func (t *Trader) onAccountDataSeriesJob(odMgr accountpkg.IOrderMgr, job *strat.S
 			return errs.NewMsg(core.ErrRunTime, "order manager is not available for account %s", account)
 		}
 		if !isBatch || barExpired { // a batch job takes its reviews after OnBatchJobs
-			t.strategyState().ApplyAdviceReview(job) // after the strategy's exits, which win
+			t.strategyState().ApplyAdviceReview(job, reviewBook(odMgr)) // after the strategy's exits, which win
 		}
 		_, _, err = odMgr.ProcessOrders(job)
 		if err != nil {

@@ -1225,7 +1225,8 @@ func (o *SimBroker) applyEntryInfo(od *ormo.InOutOrder, req *strat.EnterReq) {
 }
 
 func applyEntryExitTriggers(od *ormo.InOutOrder, req *strat.EnterReq, enterPrice float64) *errs.Error {
-	if req.StopLoss > 0 {
+	// a review that moved the stop of the waiting entry closer replaced the entry's own
+	if req.StopLoss > 0 && od.GetInfoFloat64(ormo.OdInfoReviewStop) == 0 {
 		err := od.SetExitTrigger(ormo.OdInfoStopLoss, &ormo.ExitTrigger{
 			Price: req.StopLoss,
 			Limit: req.StopLossLimit,

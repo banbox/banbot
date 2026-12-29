@@ -571,12 +571,38 @@
               ],
               "description": "Interval of asking about each open position, 15m to 24h, e.g. 4h; empty asks about none. A position that moves half way to its stop is asked about once more."
             },
+            "max_actions_per_day": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "description": "With apply: most actions reviews take per policy in a UTC day, counted since the bot started; 0 = 20.",
+              "default": 20,
+              "minimum": 0
+            },
+            "max_actions_per_position": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "description": "With apply: most actions reviews take on one order; 0 = 3.",
+              "default": 3,
+              "minimum": 0
+            },
             "model": {
               "type": [
                 "string",
                 "null"
               ],
               "description": "llm_models entry that answers reviews; empty uses ai_advice.model. A separate entry with a key of its own keeps reviews out of the rate limit and quota of the postures."
+            },
+            "veto_cooldown": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "description": "With apply: after a review closed or vetoed an order, new entries of the same policy, instrument and side are refused for this long (advice_cooldown); 0s turns it off, at most 24h.",
+              "default": "15m"
             }
           },
           "description": "Review of single orders of a dry_run: recorded and scored as hypothetical. With review.apply, answers that lower risk also act on paper.",

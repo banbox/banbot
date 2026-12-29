@@ -24,6 +24,7 @@ const (
 type applyRun struct {
 	*adviceRun
 	model *scriptedModel
+	onBar func() // the strategy's part of the next bars
 }
 
 func newApplyRun(t *testing.T, mode, entry, exit string, change func(*config.AIAdviceConfig)) *applyRun {
@@ -54,7 +55,11 @@ func (r *applyRun) barAt(t *testing.T, ms int64, price float64) {
 		t.Fatal(err)
 	}
 	engine.Of(r.job).Eng().InitBar(r.open())
-	r.rt.Strategies.ApplyAdviceReview(r.job)
+	if r.onBar != nil {
+		r.onBar()
+	}
+	book, _ := r.manager.(engine.ReviewBook) // as the trader passes it
+	r.rt.Strategies.ApplyAdviceReview(r.job, book)
 	if _, _, err := r.manager.ProcessOrders(r.job); err != nil {
 		t.Fatal(err)
 	}

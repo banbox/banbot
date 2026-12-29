@@ -138,6 +138,7 @@ type reviewItem struct {
 	barMS    int64  // of a position
 	seq      int    // of a position
 	sameSide int    // positions of the policy on the instrument
+	entrySeq int    // of a position among those entered in the same bar with its side and tag
 	order    advice.OrderRef
 	deadline int64
 }
@@ -386,6 +387,7 @@ func (r *adviceReviewer) ordered(id string, order advice.OrderRef) {
 	key := reviewRateKey{e.policy, e.instrument, advice.SideOf(e.short)}
 	if last, ok := r.rates[key]; ok && now >= last && now-last < max(tfMS, reviewEntryGap.Milliseconds()) {
 		r.count(advice.KindEntry, reviewSkipRate)
+		r.notAsked(e, reviewSkipRate)
 		return
 	}
 	deadline := now + r.deadline.Milliseconds()
@@ -398,6 +400,16 @@ func (r *adviceReviewer) ordered(id string, order advice.OrderRef) {
 	default:
 		r.count(advice.KindEntry, reviewSkipQueue)
 	}
+}
+
+// notAsked keeps, for a replay of a run that applies, that an entry was passed over for the rate or budget limit. It
+// takes no lock and never waits.
+func (r *adviceReviewer) notAsked(e reviewEntry, why string) {
+	if r.apply == "" {
+		return
+	}
+	r.write(applyWrite{why: why, skip: &advice.Point{Kind: advice.KindEntry, Policy: e.policy, Account: r.s.account,
+		Instrument: e.instrument, TimeFrame: e.timeframe, BarEndMS: e.barMS, Tag: e.tag, Side: advice.SideOf(e.short), Seq: e.seq}})
 }
 
 // reviewTFMS is the length of a bar, 0 for a job that runs on events.
@@ -537,6 +549,9 @@ func (r *adviceReviewer) review(item reviewItem) {
 	limit, why := r.allowance(ctx, r.s.clock(), position)
 	if why != "" {
 		r.skip(kind, why)
+		if why == reviewSkipBudget && !position {
+			r.notAsked(item.entry, why)
+		}
 		return
 	}
 	var q question
@@ -565,7 +580,7 @@ func (r *adviceReviewer) review(item reviewItem) {
 	switch rec.Status {
 	case advice.StatusOK:
 	case advice.StatusOverBudget:
-		r.skip(kind, reviewSkipBudget)
+		r.skip(kind, reviewSkipBudget) // the engine recorded it
 		return
 	case advice.StatusExpired:
 		r.skip(kind, reviewSkipDeadline)
@@ -783,7 +798,14 @@ func (r *adviceReviewer) tick() {
 			continue
 		}
 		bar := now - now%d.tfMS
-		item := reviewItem{trigger: trigger, position: p, policy: d.policy, ins: d.ins, barMS: bar,
+		entrySeq := 0
+		for _, other := range open {
+			if other.OrderID < p.OrderID && other.Symbol == p.Symbol && other.Strategy == p.Strategy && other.TimeFrame == p.TimeFrame &&
+				other.Short == p.Short && other.EnterTag == p.EnterTag && other.EntryMS/d.tfMS == p.EntryMS/d.tfMS {
+				entrySeq++
+			}
+		}
+		item := reviewItem{trigger: trigger, entrySeq: entrySeq, position: p, policy: d.policy, ins: d.ins, barMS: bar,
 			seq:      r.seq(reviewSeqKey{advice.KindExit, d.policy, d.ins, p.TimeFrame, bar, p.EnterTag, advice.SideOf(p.Short)}),
 			sameSide: sameSide[reviewRateKey{d.policy, d.ins, advice.SideOf(p.Short)}],
 			deadline: now + r.deadline.Milliseconds()}

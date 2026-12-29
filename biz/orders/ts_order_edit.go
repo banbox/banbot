@@ -70,23 +70,33 @@ func (m *TSOrderMgr) EditOrder(od *ormo.InOutOrder, action string) {
 }
 
 func (m *TSOrderMgr) editLocked(od *ormo.InOutOrder, action string) error {
+	frozen, err := m.freezeEditLocked(od, action, nil)
+	if err != nil {
+		return err
+	}
+	return m.submitLocked(frozen)
+}
+
+// freezeEditLocked journals the command of an edit without sending it (m.mu held). stop, when given, is the stop
+// loss of an OdInfoStopLoss edit instead of the one on the order.
+func (m *TSOrderMgr) freezeEditLocked(od *ormo.InOutOrder, action string, stop *ormo.ExitTrigger) (*HubFrozenCommand, error) {
 	_, b, err := m.strategy(od.Strategy)
 	if err != nil {
-		return hubEditSkip(err)
+		return nil, hubEditSkip(err)
 	}
 	lotID, ok := od.Info["shared_lot"].(string)
 	if !ok {
-		return hubEditSkip(errors.New("biz: Hub edit missing lot"))
+		return nil, hubEditSkip(errors.New("biz: Hub edit missing lot"))
 	}
 	key := hubLotKey(b.ID, ledger.VirtualLotID(lotID))
 	lot := m.Journal.Lots[key]
 	if lot == nil {
-		return hubEditSkip(errors.New("biz: Hub edit lot is unmapped"))
+		return nil, hubEditSkip(errors.New("biz: Hub edit lot is unmapped"))
 	}
 	// Re-read the authoritative revision; an asynchronous trigger may have changed it.
 	definitions, err := m.Config.Client.PendingOrders(m.Ctx, m.Config.Account)
 	if err != nil {
-		return hubEditSkip(err)
+		return nil, hubEditSkip(err)
 	}
 	var p *ledger.PendingDefinition
 	for i := range definitions {
@@ -96,40 +106,44 @@ func (m *TSOrderMgr) editLocked(od *ormo.InOutOrder, action string) error {
 		}
 	}
 	if p == nil {
-		return hubEditSkip(errors.New("biz: Hub edit pending definition missing"))
+		return nil, hubEditSkip(errors.New("biz: Hub edit pending definition missing"))
 	}
 	plan := m.Journal.Plans[key]
 	if plan != nil && plan.Ladder != nil && action == ormo.OdInfoTakeProfit {
 		// The ladder owns the lot's take-profit; a single-level edit would
 		// silently replace the remaining rungs.
 		m.Deps.Logger().Warn("take-profit edit rejected: the lot has a take-profit ladder", zap.Int64("order_id", od.ID))
-		return errTSEntryRejected
+		return nil, errTSEntryRejected
 	}
 	command := exacct.PendingCommand{Strategy: b.ID, Lot: ledger.VirtualLotID(lotID), ExpectedRevision: p.CommandRevision}
 	var payload TimeSeriesEntryPayload
 	if err = json.Unmarshal(lot.Record.Metadata.Payload, &payload); err != nil {
-		return hubEditSkip(err)
+		return nil, hubEditSkip(err)
 	}
 	tick := m.Config.Bridge.Instruments[od.Symbol].PriceTick
 	switch action {
 	case ormo.OdActionLimitEnter:
 		if od.Enter == nil || od.Enter.Price <= 0 {
-			return hubEditSkip(errors.New("biz: missing edited Hub entry price"))
+			return nil, hubEditSkip(errors.New("biz: missing edited Hub entry price"))
 		}
 		command.Action = exacct.PendingEditLimit
 		command.Limit = dnum.NewFromFloat(roundToTick(od.Enter.Price, tick))
 		payload.Request.Limit = od.Enter.Price
 	case ormo.OdActionLimitExit:
 		if od.Exit == nil || od.Exit.Price <= 0 {
-			return hubEditSkip(errors.New("biz: missing edited Hub exit price"))
+			return nil, hubEditSkip(errors.New("biz: missing edited Hub exit price"))
 		}
 		command.Action = exacct.PendingEditExitLimit
 		command.Limit = dnum.NewFromFloat(roundToTick(od.Exit.Price, tick))
 	case ormo.OdInfoStopLoss:
 		payload.Request.StopLossVal = 0
 		payload.Request.StopLoss, payload.Request.StopLossLimit, payload.Request.StopLossRate, payload.Request.StopLossTag = 0, 0, 0, ""
-		if t := od.GetStopLoss(); t != nil && t.ExitTrigger != nil {
-			payload.Request.StopLoss, payload.Request.StopLossLimit, payload.Request.StopLossRate, payload.Request.StopLossTag = t.Price, t.Limit, t.Rate, t.Tag
+		next := stop
+		if t := od.GetStopLoss(); next == nil && t != nil {
+			next = t.ExitTrigger
+		}
+		if next != nil {
+			payload.Request.StopLoss, payload.Request.StopLossLimit, payload.Request.StopLossRate, payload.Request.StopLossTag = next.Price, next.Limit, next.Rate, next.Tag
 		}
 		command.Action = exacct.PendingSetProtections
 	case ormo.OdInfoTakeProfit:
@@ -144,10 +158,10 @@ func (m *TSOrderMgr) editLocked(od *ormo.InOutOrder, action string) error {
 		payload.Request.ActivationPrice = od.GetInfoFloat64(ormo.OdInfoActivePrice)
 		command.Action = exacct.PendingSetProtections
 	default:
-		return hubEditSkip(fmt.Errorf("biz: unsupported Hub edit %s", action))
+		return nil, hubEditSkip(fmt.Errorf("biz: unsupported Hub edit %s", action))
 	}
 	if err = validateRequestNumbers(&payload.Request); err != nil {
-		return hubEditSkip(err)
+		return nil, hubEditSkip(err)
 	}
 	if command.Action == exacct.PendingSetProtections {
 		// Order prices (protection limits) sit on the tick like the entry path's;
@@ -161,7 +175,7 @@ func (m *TSOrderMgr) editLocked(od *ormo.InOutOrder, action string) error {
 			// rung first so it is not re-armed.
 			snap, e := m.Config.Client.Snapshot(m.Ctx, m.Config.Account)
 			if e != nil {
-				return hubEditSkip(e)
+				return nil, hubEditSkip(e)
 			}
 			var held int64
 			for _, l := range snap.Lots {
@@ -179,7 +193,7 @@ func (m *TSOrderMgr) editLocked(od *ormo.InOutOrder, action string) error {
 	metadata := lot.Record.Metadata
 	metadata.Payload, err = json.Marshal(payload)
 	if err != nil {
-		return hubEditSkip(err)
+		return nil, hubEditSkip(err)
 	}
 	command.Metadata = &metadata
 	// Allocated last, so a skipped edit never consumes a command identity. If the
@@ -187,13 +201,13 @@ func (m *TSOrderMgr) editLocked(od *ormo.InOutOrder, action string) error {
 	// refuses this edit as stale and it is dropped (see sendLocked).
 	id, epoch, seq, err := m.nextLocked(b.ID)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	command.ID, command.StrategyEpoch, command.StrategySequence = id+hubFollowupEdit, epoch, seq
 	frozen := &HubFrozenCommand{Pending: &command, OrderID: od.ID}
 	m.Journal.Commands[string(b.ID)+"/edit/"+command.ID] = frozen
 	if err = m.saveLocked(); err != nil {
-		return err
+		return nil, err
 	}
-	return m.submitLocked(frozen)
+	return frozen, nil
 }

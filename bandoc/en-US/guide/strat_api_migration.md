@@ -244,3 +244,5 @@ Complete runnable pattern examples are in `strat/examples`: `ma_cross`, `multi_t
 Read-only methods added to the `strat` and `orm` SDK surface (nothing removed or renamed): `TradeStrat.CandidateTimeFrames` (the timeframes the strategy may run on, from the strategy or `run_timeframes`), `TradeStrat.SoleTimeFrame` (the only candidate timeframe when there is one and no `PickTimeFrame`), `Instrument.MissingFacts` (which facts an identity-only instrument lacks) and `Instrument.CalendarUnresolved` (the calendar ID is empty or not loaded).
 
 With the dependency at banexg v1.0.3, the banexg types on the SDK surface gain `Asset.UsedFromTotal` (sets `Used` to `Total − Free`); nothing was removed or renamed.
+
+Added for reviews that change paper orders (`ai_advice.review.apply`): `InOutOrder.HoldReviewStop`, `ReleaseReviewStop` and `HeldReviewStop` (the stop a review set, which a looser request does not replace) and `strat.RejectAdviceCooldown`. Nothing was removed or renamed; a strategy does not need to call them.

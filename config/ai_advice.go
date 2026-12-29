@@ -54,6 +54,10 @@ const (
 	maxReviewDeadline     = time.Minute
 	minReviewExitsEvery   = 15 * time.Minute
 	maxReviewExitsEvery   = 24 * time.Hour
+	defaultVetoCooldown   = 15 * time.Minute // one review interval of entries
+	maxVetoCooldown       = 24 * time.Hour
+	defaultMaxPerPosition = 3
+	defaultMaxPerDay      = 20
 )
 
 // ReviewLimits are the daily limits of reviews or of proposals with their defaults; USD 0 is no limit.
@@ -91,12 +95,16 @@ type AIAdvicePosture struct {
 }
 
 type AIAdviceReview struct {
-	Entries    bool                 `yaml:"entries,omitempty" mapstructure:"entries" doc:"true asks what it would do with every eligible new entry, after it became an order." doc_zh:"true 时对每笔符合条件的新开仓（已成为订单）询问模型会如何处理"`
-	ExitsEvery string               `yaml:"exits_every,omitempty" mapstructure:"exits_every" doc:"Interval of asking about each open position, 15m to 24h, e.g. 4h; empty asks about none. A position that moves half way to its stop is asked about once more." doc_zh:"逐个询问持仓的间隔，15m 到 24h，如 4h；为空则不询问。浮亏达到止损距离一半的持仓会额外询问一次"`
-	Model      string               `yaml:"model,omitempty" mapstructure:"model" doc:"llm_models entry that answers reviews; empty uses ai_advice.model. A separate entry with a key of its own keeps reviews out of the rate limit and quota of the postures." doc_zh:"回答复核的 llm_models 条目；留空沿用 ai_advice.model。使用带独立密钥的条目，复核就不占用姿态的速率限制与配额"`
-	Deadline   string               `yaml:"deadline,omitempty" mapstructure:"deadline" schema:"default=20s" doc:"Longest wait for an answer, 5s to 60s; for an entry never past the next close of its bar." doc_zh:"等待回答的最长时间，5s 到 60s；开仓复核不超过该 K 线的下一次收盘"`
-	Budget     AIAdviceReviewBudget `yaml:"budget,omitempty" mapstructure:"budget" doc:"Limits of one UTC day for reviews; ai_advice.budget, propose.budget and these never count against each other." doc_zh:"复核的每个 UTC 日上限；与 ai_advice.budget、propose.budget 互不占用"`
-	Apply      bool                 `yaml:"apply,omitempty" mapstructure:"apply" doc:"Let review answers change paper orders, only towards less risk: veto or shrink an entry, tighten its stop, reduce or close a position. Needs mode paper (shadow records what would be done, and a backtest replay applies a recording); refused with env prod or test. run_policy no_review_apply opts a policy out." doc_zh:"让复核结果改动模拟盘订单，只朝降低风险的方向：否决或缩小入场、收紧止损、减仓或平仓。需要 mode paper（shadow 只记录本会执行的动作，backtest replay 按录制执行）；env 为 prod 或 test 时拒绝启动；run_policy 的 no_review_apply 让单个策略退出"`
+	Entries    bool   `yaml:"entries,omitempty" mapstructure:"entries" doc:"true asks what it would do with every eligible new entry, after it became an order." doc_zh:"true 时对每笔符合条件的新开仓（已成为订单）询问模型会如何处理"`
+	ExitsEvery string `yaml:"exits_every,omitempty" mapstructure:"exits_every" doc:"Interval of asking about each open position, 15m to 24h, e.g. 4h; empty asks about none. A position that moves half way to its stop is asked about once more." doc_zh:"逐个询问持仓的间隔，15m 到 24h，如 4h；为空则不询问。浮亏达到止损距离一半的持仓会额外询问一次"`
+	Model      string `yaml:"model,omitempty" mapstructure:"model" doc:"llm_models entry that answers reviews; empty uses ai_advice.model. A separate entry with a key of its own keeps reviews out of the rate limit and quota of the postures." doc_zh:"回答复核的 llm_models 条目；留空沿用 ai_advice.model。使用带独立密钥的条目，复核就不占用姿态的速率限制与配额"`
+	Deadline   string `yaml:"deadline,omitempty" mapstructure:"deadline" schema:"default=20s" doc:"Longest wait for an answer, 5s to 60s; for an entry never past the next close of its bar." doc_zh:"等待回答的最长时间，5s 到 60s；开仓复核不超过该 K 线的下一次收盘"`
+	// the three below bound what a wrong or hostile model can do with apply
+	VetoCooldown          string               `yaml:"veto_cooldown,omitempty" mapstructure:"veto_cooldown" schema:"default=15m" doc:"With apply: after a review closed or vetoed an order, new entries of the same policy, instrument and side are refused for this long (advice_cooldown); 0s turns it off, at most 24h." doc_zh:"apply 时：复核否决或平掉订单后，同一策略、标的、方向的新入场在此时长内被拒绝（advice_cooldown）；0s 关闭，最长 24h"`
+	MaxActionsPerPosition int                  `yaml:"max_actions_per_position,omitempty" mapstructure:"max_actions_per_position" schema:"default=3 min=0" doc:"With apply: most actions reviews take on one order; 0 = 3." doc_zh:"apply 时：复核对单个订单最多执行的动作数；0 表示 3"`
+	MaxActionsPerDay      int                  `yaml:"max_actions_per_day,omitempty" mapstructure:"max_actions_per_day" schema:"default=20 min=0" doc:"With apply: most actions reviews take per policy in a UTC day, counted since the bot started; 0 = 20." doc_zh:"apply 时：每个策略每个 UTC 日最多执行的复核动作数，从机器人启动起计；0 表示 20"`
+	Budget                AIAdviceReviewBudget `yaml:"budget,omitempty" mapstructure:"budget" doc:"Limits of one UTC day for reviews; ai_advice.budget, propose.budget and these never count against each other." doc_zh:"复核的每个 UTC 日上限；与 ai_advice.budget、propose.budget 互不占用"`
+	Apply                 bool                 `yaml:"apply,omitempty" mapstructure:"apply" doc:"Let review answers change paper orders, only towards less risk: veto or shrink an entry, tighten its stop, reduce or close a position. Needs mode paper (shadow records what would be done, and a backtest replay applies a recording); refused with env prod or test. run_policy no_review_apply opts a policy out." doc_zh:"让复核结果改动模拟盘订单，只朝降低风险的方向：否决或缩小入场、收紧止损、减仓或平仓。需要 mode paper（shadow 只记录本会执行的动作，backtest replay 按录制执行）；env 为 prod 或 test 时拒绝启动；run_policy 的 no_review_apply 让单个策略退出"`
 }
 
 // AIAdvicePropose configures AI-proposed entries. The maximum size and the stop range come from the strategy, not
@@ -182,11 +190,30 @@ func (r AIAdviceReview) Limits() ReviewLimits {
 	return out
 }
 
+// ApplyLimits are the bounds of applying, with their defaults.
+func (r AIAdviceReview) ApplyLimits() (cooldown time.Duration, perPosition, perDay int, err error) {
+	if r.VetoCooldown != "0s" {
+		if cooldown, err = adviceDuration("review.veto_cooldown", r.VetoCooldown, defaultVetoCooldown); err != nil {
+			return 0, 0, 0, err
+		}
+	}
+	if cooldown > maxVetoCooldown {
+		return 0, 0, 0, adviceIssue(CodeInvalidValue, "review.veto_cooldown", "must be between 0s and %s", maxVetoCooldown)
+	}
+	if r.MaxActionsPerPosition < 0 || r.MaxActionsPerDay < 0 {
+		return 0, 0, 0, adviceIssue(CodeBelowMin, "review.max_actions_per_position", "limits must not be negative")
+	}
+	return cooldown, cmp.Or(r.MaxActionsPerPosition, defaultMaxPerPosition), cmp.Or(r.MaxActionsPerDay, defaultMaxPerDay), nil
+}
+
 func (r AIAdviceReview) validate() error {
 	if b := r.Budget; b.CallsPerDay < 0 || b.TokensPerDay < 0 || b.USDPerDay != nil && !(*b.USDPerDay >= 0) {
 		return adviceIssue(CodeBelowMin, "review.budget", "limits must not be negative")
 	}
-	_, _, err := r.Times()
+	if _, _, err := r.Times(); err != nil {
+		return err
+	}
+	_, _, _, err := r.ApplyLimits()
 	return err
 }
 

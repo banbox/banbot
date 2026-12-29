@@ -243,6 +243,7 @@ func (s *adviceSupervisor) positionQuestion(ctx context.Context, item reviewItem
 	if s.reviewer.apply != "" { // lets a replay find the position again
 		tfMS := adviceTFMS(p.TimeFrame)
 		position["entry_bar_ms"] = p.EntryMS - p.EntryMS%tfMS
+		position["entry_seq"] = item.entrySeq
 	}
 	if p.StopPrice > 0 {
 		position["stop_distance"] = advice.Round6(math.Abs(p.ExitQuote-p.StopPrice) / p.ExitQuote)
