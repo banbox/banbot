@@ -183,6 +183,7 @@ var pkg/banio.ErrShortFrame internal
 var pkg/stats.ErrNoNegativeResults internal
 var pkg/stats.errNegativeValueOutOfRange internal
 var pkg/stats.errZeroValue internal
+var script.ErrHostUnavailable internal
 var script.ErrNoPrevious internal
 var script.ErrNotFound internal
 var script/sandbox.ErrMemory internal
