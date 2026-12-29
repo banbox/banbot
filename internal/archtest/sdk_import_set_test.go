@@ -241,10 +241,10 @@ func TestEngineOnlyNamesExistAndStayOutOfTheSnapshot(t *testing.T) {
 	}
 }
 
-// pendingBanexgNames are exported by banexg after the release go.mod requires. banbot is built against that release
-// and against the banexg head (the site's replace), so the surface comparisons ignore them. When go.mod requires a
-// release that has them, fold them into the snapshot (UPDATE_SDK_SURFACE=1) and empty this list.
-var pendingBanexgNames = map[string]bool{"method OrderBook.Trim": true}
+// pendingBanexgNames are exported by banexg after the release go.mod requires. A build that replaces banexg with a
+// newer source sees them, so the surface comparisons ignore them. When go.mod requires a release that has them, fold
+// them into the snapshot (UPDATE_SDK_SURFACE=1) and drop them here.
+var pendingBanexgNames = map[string]bool{}
 
 // isPendingSDKName accepts "kind name" (the export) and "package kind name" (the snapshot).
 func isPendingSDKName(line string) bool {

@@ -745,6 +745,7 @@ github.com/banbox/banexg method OrderBook.SetQuote
 github.com/banbox/banexg method OrderBook.SetSide
 github.com/banbox/banexg method OrderBook.Snapshot
 github.com/banbox/banexg method OrderBook.SumVolTo
+github.com/banbox/banexg method OrderBook.Trim
 github.com/banbox/banexg method OrderBook.Update
 github.com/banbox/banexg method Precision.ToString
 github.com/banbox/banexg type Asset

@@ -14,7 +14,6 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/execution/account"
 	"github.com/banbox/banbot/execution/dnum"
 	"github.com/banbox/banbot/execution/ledger"
@@ -519,7 +518,7 @@ func venueSubmitRefusal(ctx context.Context, err error) (string, bool) {
 		return account.RejectVenueAccount, true
 	case errs.CodePositionModeConflict:
 		return account.RejectVenuePositionMode, true
-	case errs.CodeOrderRejected, core.ExgCodeClockSkew:
+	case errs.CodeOrderRejected, errs.CodeClockSkew:
 		// A refused request timestamp: every adapter that reports it (banexg ClockRejects) does so from the venue's
 		// authentication check, before the order exists, and never resends a trading request itself.
 		return storepkg.RejectVenueRefused, true

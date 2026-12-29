@@ -7134,6 +7134,10 @@
         },
         {
           "kind": "method",
+          "name": "OrderBook.Trim"
+        },
+        {
+          "kind": "method",
           "name": "OrderBook.Update"
         },
         {
