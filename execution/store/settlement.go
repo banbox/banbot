@@ -486,6 +486,9 @@ type AccountReconciliation struct {
 	// market distinguishes them, the account book's buckets are restated from it; side totals must agree.
 	Buckets map[string]ledger.VenuePosition `json:",omitempty"`
 	AtMS    int64
+	// LiftSticky marks a reconciliation that is an explicit act (process start-up, operator unfreeze or exchange
+	// alignment): it also lifts the freeze causes a routine reconciliation keeps (FreezeSticky).
+	LiftSticky bool `json:",omitempty"`
 }
 
 // ErrReconciliationCashMismatch: venue cash differs from the settled ledger
@@ -560,11 +563,15 @@ func (s *Store) Reconcile(ctx context.Context, event AccountReconciliation) (boo
 		if err := s.bookVenueBuckets(tx, event); err != nil {
 			return err
 		}
-		if err := noteRiskLift(tx, event.AtMS); err != nil {
+		lift, err := liftRiskFreeze(tx, event.LiftSticky, event.AtMS)
+		if err != nil {
 			return err
 		}
-		freeze := false
-		if err := s.CommitAccountEvent(tx, event.ID, dnum.Zero, &freeze); err != nil {
+		var freeze *bool
+		if lift {
+			freeze = new(bool)
+		}
+		if err := s.CommitAccountEvent(tx, event.ID, dnum.Zero, freeze); err != nil {
 			return err
 		}
 		applied = true

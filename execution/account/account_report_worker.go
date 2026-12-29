@@ -171,9 +171,10 @@ func (r *reconciler) reconcile(reason string) bool {
 // handled is false when the account is not reconciled and a full reconciliation is due; stop is true when a
 // failure froze the account.
 func (r *reconciler) advanceOnly() (handled, stop bool) {
-	reconciled := false
+	reconciled, held := false, false
 	err := r.borrow.WithState(func(s *SharedAccount) error {
 		if reconciled = s.Reconciled(); !reconciled {
+			held = s.stickyHeld.Load()
 			return nil
 		}
 		return s.AdvancePendingExecution(r.ctx, r.timing.Clock.NowMS())
@@ -185,7 +186,8 @@ func (r *reconciler) advanceOnly() (handled, stop bool) {
 		r.freeze.fail("private-periodic-pending-execution", err, r.timing.Clock.NowMS())
 		return true, true
 	}
-	return false, false
+	// A sticky freeze outlasts reconciliations: keep their normal interval instead of retrying on every tick.
+	return held, false
 }
 
 // afterOrderReport reconciles after a recovered order and advances pending execution.
