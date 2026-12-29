@@ -52,7 +52,7 @@ var uiOnlyRejectCodes = []string{
 	// reported by the robot when it gives up a change to an order, not by the Hub
 	"protection_not_applied", "order_edit_not_applied",
 	// reported by the advice gate of strat, not by the Hub
-	"advice_direction", "advice_stale", "advice_scale_zero", "advice_miss", "advice_invalid",
+	"advice_direction", "advice_stale", "advice_scale_zero", "advice_miss", "advice_invalid", "advice_cooldown",
 }
 
 // backendRejectCodes are the codes a refusal of the backend can carry that the Go sources enumerate.
@@ -68,7 +68,7 @@ func backendRejectCodes() []string {
 	}
 	codes = append(codes, refusal.Codes...)
 	return append(codes, strat.RejectAdviceDirection, strat.RejectAdviceStale, strat.RejectAdviceScaleZero,
-		strat.RejectAdviceMiss, strat.RejectAdviceInvalid)
+		strat.RejectAdviceMiss, strat.RejectAdviceInvalid, strat.RejectAdviceCooldown)
 }
 
 // Every listed code has a label key, and the key has a text in both languages.
