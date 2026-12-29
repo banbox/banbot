@@ -18,6 +18,7 @@ var childenvExempt = map[string]string{
 	"orm/storage/questdb.go:sysTotalMemMB":                           "reads the installed memory",
 	"orm/storage/questdb_install.go:installQdbBrew":                  "the operator's explicit install command (brew)",
 	"pkg/cliui/term.go:OpenBrowser":                                  "opens a URL in the user's browser",
+	"pkg/sysx/sys.go:appleLanguage":                                  "reads the macOS UI language",
 	"pkg/sysx/sys.go:detectLangCode":                                 "reads the system language",
 	"script/sandbox/mem_other.go:residentBytes":                      "ps of a process id",
 	"web/workspace/task/sched/process_other.go:ConfigureProcessTree": "taskkill of a process id",
