@@ -338,6 +338,9 @@ func (m *TSOrderMgr) pollOwned(restore bool) error {
 			}
 		}
 		if len(page.Events) == 0 || cursor >= page.Snapshot.Checkpoint {
+			if !restore {
+				return m.reportEditFailures()
+			}
 			return nil
 		}
 	}

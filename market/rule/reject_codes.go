@@ -19,20 +19,22 @@ const (
 	CodeUnderlyingUnavailable    = "underlying_unavailable"     // the underlying price the option margin needs is unknown
 	CodeRollCloseFailed          = "roll_close_failed"          // the old leg of a live contract roll could not be closed
 	CodeRollCloseDeferred        = "roll_close_deferred"        // the old leg of a back-test roll was closed at its last known price
+	CodeProtectionNotApplied     = "protection_not_applied"     // a stop-loss, take-profit or trailing change that is not in force at the account
+	CodeOrderEditNotApplied      = "order_edit_not_applied"     // an entry or exit limit change that is not in force at the account
 )
 
 // RejectCode describes one code of RejectCodes.
 type RejectCode struct {
 	Code string
 	// Layer is where the code is raised: "rule" (a Reason of the rule set), "sizing" (conversion and funding of
-	// the order), "ledger" (account admission) or "roll" (contract roll).
+	// the order), "ledger" (account admission), "roll" (contract roll) or "edit" (a change to an existing order).
 	Layer string
 }
 
 // RejectCodes is the closed list of the codes that can be a key of `rejectCounts`, in the order they are
 // documented: the rule reasons, then the engine's own codes.
 func RejectCodes() []RejectCode {
-	out := make([]RejectCode, 0, int(reasonCount)+12)
+	out := make([]RejectCode, 0, int(reasonCount)+14)
 	for r := Reason(1); r < reasonCount; r++ {
 		out = append(out, RejectCode{r.String(), "rule"})
 	}
@@ -41,6 +43,7 @@ func RejectCodes() []RejectCode {
 		{CodeSessionClosed, "ledger"}, {CodeUnknownInstrument, "ledger"}, {CodePositionClosed, "ledger"}, {CodeExpired, "ledger"},
 		{CodePriceOffTick, "ledger"}, {CodeNoMarginModel, "ledger"}, {CodeUnderlyingUnavailable, "ledger"},
 		{CodeRollCloseFailed, "roll"}, {CodeRollCloseDeferred, "roll"},
+		{CodeProtectionNotApplied, "edit"}, {CodeOrderEditNotApplied, "edit"},
 	} {
 		out = append(out, c)
 	}

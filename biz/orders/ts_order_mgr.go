@@ -50,8 +50,10 @@ type HubFrozenCommand struct {
 	// Rejected marks a command the owner refused before committing anything.
 	// It is finished: resending it unchanged would be refused forever.
 	Rejected bool `json:",omitempty"`
-	// Attempts counts the failed sends of an edit command (see sendLocked).
+	// Attempts counts the failed sends of an edit command (see finishEditLocked).
 	Attempts int `json:",omitempty"`
+	// Edit is what an edit command changes, so that it can be rebuilt on a newer state of its lot. Additive.
+	Edit *HubEdit `json:",omitempty"`
 	// DoneMS is when the command finished, on the committer's clock; the retention of finished commands counts
 	// from it (ts_command_retention.go). Additive: 0 in journals written before it, which start counting at
 	// their first sweep.
@@ -101,6 +103,8 @@ type HubOrderJournal struct {
 	// RollIntents are the entry legs of positions closed at a contract roll, recorded before the old leg is
 	// sent (hub_roll.go): a restart between the two legs places the missing one, once.
 	RollIntents map[string]*HubRollIntent `json:",omitempty"`
+	// EditFailures is the outbox of order edits that were given up (ts_order_edit.go). Additive.
+	EditFailures []hubEditFailure `json:",omitempty"`
 }
 
 type TSOrderMgr struct {
@@ -159,6 +163,7 @@ type TSOrderMgr struct {
 	sendWake        chan struct{}
 	sendDone        chan struct{}
 	sendReady       bool
+	acceptedSeq     map[ledger.StrategyID]uint64
 	unknownLots     map[int64]bool
 	UnknownSince    map[string]int64
 	UnknownNotified map[string]bool
@@ -523,21 +528,46 @@ func (m *TSOrderMgr) CleanUp() *errs.Error {
 func (m *TSOrderMgr) ResumeCommands() error {
 	// The owner accepts a strategy's commands only with a strictly increasing
 	// sequence, so unsent frozen commands are resent in sequence order (several
-	// can be pending after exits were frozen without sending).
-	pending := make([]*HubFrozenCommand, 0, len(m.Journal.Commands))
-	for _, command := range m.Journal.Commands {
-		if !command.Done {
-			pending = append(pending, command)
+	// can be pending after exits were frozen without sending). A rebuilt edit is
+	// a new command of a later round.
+	offered := map[*HubFrozenCommand]bool{}
+	for {
+		var pending []*HubFrozenCommand
+		for _, command := range m.Journal.Commands {
+			if !command.Done && !offered[command] {
+				pending = append(pending, command)
+			}
+		}
+		if len(pending) == 0 {
+			return nil
+		}
+		sort.SliceStable(pending, func(i, j int) bool { return hubCommandSequence(pending[i]) < hubCommandSequence(pending[j]) })
+		for _, command := range pending {
+			offered[command] = true
+			if command.Done {
+				continue // superseded while an earlier one was handled
+			}
+			m.logResend(command)
+			if err := m.sendLocked(command); err != nil && !errors.Is(err, errTSEntryRejected) && !errors.Is(err, errHubEditUnconfirmed) {
+				return err
+			}
 		}
 	}
-	sort.SliceStable(pending, func(i, j int) bool { return hubCommandSequence(pending[i]) < hubCommandSequence(pending[j]) })
-	for _, command := range pending {
-		m.logResend(command)
-		if err := m.sendLocked(command); err != nil && !errors.Is(err, errTSEntryRejected) && !errors.Is(err, errHubEditUnconfirmed) {
-			return err
-		}
+}
+
+// noteAcceptedLocked remembers the highest sequence the owner took from a strategy (memory only): an unsent command
+// below it can no longer be accepted as it is.
+func (m *TSOrderMgr) noteAcceptedLocked(command *HubFrozenCommand) {
+	strategy, seq := ledger.StrategyID(""), hubCommandSequence(command)
+	if command.Pending != nil {
+		strategy = command.Pending.Strategy
+	} else if command.Exit != nil {
+		strategy = command.Exit.Strategy
 	}
-	return nil
+	if m.acceptedSeq == nil {
+		m.acceptedSeq = map[ledger.StrategyID]uint64{}
+	}
+	m.acceptedSeq[strategy] = max(m.acceptedSeq[strategy], seq)
 }
 
 func hubCommandSequence(c *HubFrozenCommand) uint64 {
@@ -633,29 +663,15 @@ func (m *TSOrderMgr) finishSendLocked(command *HubFrozenCommand, results []exacc
 		return errTSEntryRejected
 	}
 	if err != nil && command.Pending != nil && command.Pending.Action != exacct.PendingCreate && m.Ctx.Err() == nil {
-		// An edit is advisory: the owner refused it (typed rejection, or a stale
-		// revision / vanished lot that arrives as a generic failure) or could not
-		// be reached. It is never resent forever and never stops the robot; a
-		// journal failure still does.
-		code, refused := exacct.RejectionCode(err)
-		command.Attempts++
-		if refused || command.Attempts >= hubEditAttempts {
-			m.finishCommandLocked(command, true)
-			m.Deps.Logger().Warn("hub edit dropped", zap.String("action", string(command.Pending.Action)), zap.String("reason", code), zap.Int("attempts", command.Attempts), zap.Int64("order_id", command.OrderID), zap.String("lot", string(command.Pending.Lot)), zap.Error(err))
-			if saveErr := m.saveLocked(); saveErr != nil {
-				return saveErr
-			}
-			return errTSEntryRejected
-		}
-		if saveErr := m.saveLocked(); saveErr != nil {
-			return saveErr
-		}
-		return fmt.Errorf("%w: %v", errHubEditUnconfirmed, err)
+		// An edit is never resent forever and never stops the robot; a journal
+		// failure still does.
+		return m.finishEditLocked(command, err)
 	}
 	if err != nil {
 		return err
 	}
 	m.finishCommandLocked(command, false)
+	m.noteAcceptedLocked(command)
 	if command.Pending != nil && command.Pending.Action == exacct.PendingCreate {
 		m.resolveEntryLocked(command.requestID, "")
 	}

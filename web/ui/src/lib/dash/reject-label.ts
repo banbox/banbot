@@ -36,6 +36,8 @@ const labels: Record<(typeof rejectCodes)[number], () => string> = {
 	rounds_to_zero: m.mm_reject_rounds_to_zero,
 	roll_close_deferred: m.mm_reject_roll_close_deferred,
 	roll_close_failed: m.mm_reject_roll_close_failed,
+	protection_not_applied: m.mm_reject_protection_not_applied,
+	order_edit_not_applied: m.mm_reject_order_edit_not_applied,
 	venue_refused: m.mm_reject_venue_refused,
 	venue_insufficient_funds: m.mm_reject_venue_insufficient_funds,
 	venue_insufficient_margin: m.mm_reject_venue_insufficient_margin,

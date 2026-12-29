@@ -140,6 +140,7 @@ Stop-Limit 入场、OCO 组、多级止盈和追踪止损在回测与实盘（�
 - 止损、止盈和追踪止损由 `execution.protection_mode` 决定：`software` 由 execution 引擎按价格监控触发（未设置时随 `execution.order_mode`：`local` → `software`，`exchange_first` → `native_preferred`），`native_preferred` 在适配器支持时优先挂交易所条件单，不支持时回退为引擎监控；追踪止损目前仍由引擎监控。程序停止期间 Hub 继续处理账户已有保护，Hub 不可用时本地保护不生效。
 - OCO 组内某挂单入场成交后，同组其余未成交挂单被撤销，出场标签 `oco_cancel`；默认 Hub 路径上，同一 tick 内同时可执行的成员只保留创建最早的一个（详见[自定义策略](./strat_custom.md)）。
 - 多级止盈在某级成交后才挂下一级；`MoveSLToBreakeven` 在该级成交后移动剩余仓位止损。
+- 实盘改单（`SetStopLoss`、`SetTakeProfit`、追踪止损、入场/出场限价）异步提交。同一订单的多次修改（含同一根 K 线内、上一次仍在途时）会合并或按账户最新状态重新提交，各字段以最后一次设置为准，互不覆盖。最终无法生效时，策略收到 `EvtOrderRejected`（`Enter=false`，原因 `protection_not_applied`：止损/止盈/追踪未生效；`order_edit_not_applied`：限价修改未生效），ERROR 日志写明订单与未生效的值，订单对象恢复为账户实际持有的值；收到后如仍需要该保护，应重新设置。
 - 回测专用的 `data_gap` / `delist` 强平标签与 `bt_*` 成本键在实盘不生效。
 
 ### 连续合约与除权结算
