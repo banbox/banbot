@@ -22,7 +22,6 @@ import (
 	exgvenue "github.com/banbox/banbot/exg/venue"
 	"github.com/banbox/banbot/internal/botlease"
 	"github.com/banbox/banbot/internal/goroutine"
-	"github.com/banbox/banbot/internal/startfail"
 	"github.com/banbox/banbot/market/rule"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
@@ -198,12 +197,6 @@ func (a *BanexgAdapter) indexInstruments() error {
 			// The account's strategy attribution, risk budget and venue cash reconciliation run in one
 			// currency; the multi-currency cash book alone is not enough to trade it live.
 			return ledger.Unsupported("live instrument settled in "+entry.Instrument.SettlementCurrency+" on an account whose settlement domain is "+a.config.Account.SettlementDomain, entry.Instrument.ID)
-		}
-		if entry.Instrument.IsInverse() {
-			// dry_run sizes, prices and values inverse contracts; no venue's real order, fill and fee reports of one
-			// have been verified against the ledger
-			return startfail.Refuse(ledger.Unsupported("real trading of an inverse (coin-margined) contract is not verified; run it in dry_run", entry.Instrument.ID),
-				"inverse_real_trading", map[string]any{"instrument": entry.Instrument.ID})
 		}
 		if entry.Instrument.Hedged() && !a.proof.TwoSidedPositions {
 			return ledger.Unsupported("two-sided positions on a venue session without the TwoSidedPositions proof", entry.Instrument.ID)

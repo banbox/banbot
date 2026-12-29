@@ -38,7 +38,7 @@ banbot tool new-ledger <数据目录> --name <机器人名> [--dry-run] [--force
   "problems":[{"code":"old_contract_units","instrument":"BTC/USDT:USDT","message":"…"}],"unchecked":[],"note":"","size_bytes":49152}]}
 ```
 
-`problems[].code`：`unreadable`、`money_scale_conflict`、`old_contract_units`、`rule_version_changed`（如 OKX 衍生品）、`instrument_mismatch`、`instrument_unusable`、`inverse_real_trading`。`unchecked` 非空（`money_scale`、`instruments`：账本旁没有 Hub 登记，或场所市场表取不到，原因见 `note`）时 `refused=false` 不代表这些项通过。有账本会被拒时退出码为 2。
+`problems[].code`：`unreadable`、`money_scale_conflict`、`old_contract_units`、`rule_version_changed`（如 OKX 衍生品）、`instrument_mismatch`、`instrument_unusable`。`unchecked` 非空（`money_scale`、`instruments`：账本旁没有 Hub 登记，或场所市场表取不到，原因见 `note`）时 `refused=false` 不代表这些项通过。有账本会被拒时退出码为 2。
 
 `size_bytes` 是账本文件加 `-wal`。达到 1 GiB 时带 `oversized: true` 与 `tables`（占用最多的表：`name`、`bytes` 含索引、`rows`）；大小本身不导致拒绝。
 
@@ -80,6 +80,10 @@ banbot tool check-ledger /path/to/execution --json    # 只读；与启动同一
 4. 品种主表在下一次同步市场时写入乘数 1 的新版本。回测在受影响品种上的数量口径变为标的币，最小下单量与步长按场所实际值生效，结果会与旧版本不同；旧回测报告里的数量是“张数口径”。
 
 Binance U 本位、Bybit、Bitget、BingX、Kraken、Deribit、Hyperliquid 等合约乘数为 1 的市场不受影响。
+
+## 币本位（反向）合约
+
+币本位合约可以在真实账户（`env: prod`、`test`）交易。账户的结算币是合约的结算币（如 `BTC`），`base_currency` 必须写这个结算币（否则 `execution_settlement_ambiguous`），`stake_amount`、`wallet_amounts` 按币计；一份配置只能交易一种结算币的反向合约。账本按张数和结算币记账，场所成交回报须带均价。下单、成交与手续费回报的处理只以离线假场所验证过，首次实盘请用小额核对账本与场所。
 
 ## 期权数量单位
 

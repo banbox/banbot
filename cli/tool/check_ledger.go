@@ -7,7 +7,7 @@ import (
 )
 
 // NewCheckLedger is `tool check-ledger`: it reports whether stored account ledgers would be refused at start
-// (money scale conflict, old contract units, changed rule version or units, inverse real trading). It reads the
+// (money scale conflict, old contract units, changed rule version or units). It reads the
 // ledgers and public market metadata only, so it can run beside a live bot.
 func NewCheckLedger() *cobra.Command {
 	cmd := &cobra.Command{Use: "check-ledger <ledger.db | execution dir>", Short: "check whether stored account ledgers would be refused at start, read-only", Args: cobra.ExactArgs(1)}

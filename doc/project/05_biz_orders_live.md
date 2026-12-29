@@ -212,7 +212,6 @@
     | `account_check_peer_failed` | 无 |
     | `capital_exceeds_balance` | `declared`,`settled_cash`（字符串） |
     | `leverage_tiers_not_loaded` | `account`,`venue` |
-    | `inverse_real_trading` | `instrument` |
     | `lease_superseded`、`lease_bound`、`account_in_use`、`paper_not_flat`、`policy_cancellation_recovery_required`、`clock_skew`、`unsupported_by_ledger` | 无 |
 
     新增错误类型/哨兵须在 `entry/testdata/start_reasons.txt` 声明是否为启动拒绝（`TestEveryErrorDeclaresItsStartReason`）。

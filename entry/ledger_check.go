@@ -31,14 +31,13 @@ const (
 	LedgerOldContractUnits    = "old_contract_units"
 	LedgerRuleVersionChanged  = "rule_version_changed" // for example OKX derivative ledgers of an earlier banexg
 	LedgerInstrumentMismatch  = "instrument_mismatch"
-	LedgerInverseRealTrading  = "inverse_real_trading"
 	LedgerInstrumentUnderived = "instrument_unusable" // the venue's market can no longer be turned into a descriptor
 )
 
 // The checks of one ledger. Those not run for it are listed in LedgerReport.Unchecked.
 const (
 	ledgerCheckMoneyScale  = "money_scale"
-	ledgerCheckInstruments = "instruments" // contract units, rule version, declared units, inverse real trading
+	ledgerCheckInstruments = "instruments" // contract units, rule version, declared units
 )
 
 // LedgerProblem is one reason the account of a ledger would be refused at start.
@@ -274,9 +273,6 @@ func checkDeclared(ctx context.Context, declaration hubHostDeclaration, key ledg
 	for _, unit := range declaration.Instruments {
 		fail := func(code, message string) {
 			problems = append(problems, LedgerProblem{Code: code, Instrument: unit.Symbol, Message: message})
-		}
-		if core.RealEnv(env) && unit.Instrument.IsInverse() {
-			fail(LedgerInverseRealTrading, "real trading of an inverse (coin-margined) contract is refused")
 		}
 		m, marketErr := exchange.GetMarket(unit.Symbol)
 		if marketErr != nil || m == nil {
