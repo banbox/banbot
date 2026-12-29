@@ -89,9 +89,7 @@ func RollPositions(strategies *engine.State, ours func(*strat.StratJob) bool, mg
 			continue
 		}
 		for _, l := range legs {
-			if err := job.Orders().RollEntry(l.od, l.qty, evt.PriceRatio); err != nil {
-				log.Warn("open the new contract at the roll failed", zap.String("sym", job.Ins.Symbol), zap.Error(err))
-			}
+			engine.Of(job).ContinueRoll(l.od, l.qty, evt.PriceRatio)
 		}
 	}
 }

@@ -50,8 +50,13 @@ type State struct {
 	tfPairHits    map[string]map[int32]int
 	jobPerfs      map[string]*JobPerf
 	stratPerfSta  map[string]*PerfSta
-	odBooks       map[int32]*banexg.OrderBook
-	orderMatchTfs map[string]bool
+	// bookkeeping of the score files (perf_file.go), guarded by flagsMu
+	perfFallback    map[string]JobPerf // scores taken from a data directory's strat_perfs.yml
+	perfDeleted     map[string]bool    // jobs removed with SetJobPerf(key, nil)
+	perfWriteFailed bool
+	perfFallbackSaw bool
+	odBooks         map[int32]*banexg.OrderBook
+	orderMatchTfs   map[string]bool
 	// refineTfs are the timeframes orders are matched on in place of a strategy timeframe (refine_tf)
 	refineTfs map[string]bool
 
@@ -889,6 +894,10 @@ func (s *State) SetJobPerf(key string, perf *JobPerf) {
 	}
 	if perf == nil {
 		delete(s.jobPerfs, key)
+		if s.perfDeleted == nil {
+			s.perfDeleted = make(map[string]bool)
+		}
+		s.perfDeleted[key] = true
 	} else {
 		s.jobPerfs[key] = cloneJobPerf(perf)
 	}

@@ -9,7 +9,7 @@ import (
 	"github.com/banbox/banexg"
 )
 
-func TestUnitMultiplier(t *testing.T) {
+func TestQtyMultiplierOfMarkets(t *testing.T) {
 	cases := []struct {
 		name   string
 		market banexg.Market
@@ -19,12 +19,12 @@ func TestUnitMultiplier(t *testing.T) {
 		{"linear crypto future", banexg.Market{Contract: true, Future: true, Linear: true, Asset: banexg.AssetCrypto, ContractSize: 100}, 1},
 		{"inverse contract", banexg.Market{Contract: true, Swap: true, Inverse: true, ContractSize: 100}, 100},
 		{"lot-quoted future", banexg.Market{Contract: true, Future: true, Linear: true, Asset: banexg.AssetFuture, ContractSize: 10}, 10},
-		{"crypto option", banexg.Market{Contract: true, Option: true, Linear: true, ContractSize: 0.01}, 0.01},
+		{"crypto option", banexg.Market{Contract: true, Option: true, Linear: true, ContractSize: 0.01}, 1},
 		{"spot", banexg.Market{Spot: true, ContractSize: 1}, 1},
 		{"unknown stays unknown", banexg.Market{Contract: true, Swap: true, Linear: true}, 0},
 	}
 	for _, c := range cases {
-		if got := rulemap.UnitMultiplier(&c.market); got != c.want {
+		if got := rulemap.QtyMultiplier(c.market.Asset, c.market.Inverse, c.market.Option, c.market.ContractSize); got != c.want {
 			t.Errorf("%s: %v, want %v", c.name, got, c.want)
 		}
 	}

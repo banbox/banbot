@@ -54,7 +54,7 @@ func (h *Safeguard) RuleOps() []op.Op {
 				if err != nil {
 					return st, err
 				}
-				h.Remote.RecordControlEvent(p.Account, p.User, "rules_sync", "ok")
+				h.Remote.RecordControlEvent(control.RemoteSourceWeb, p.Account, p.User, "rules_sync", "ok")
 				return st, nil
 			},
 		}.Bind(h),
@@ -90,7 +90,7 @@ func (h *Safeguard) RuleOps() []op.Op {
 					return signal.RulesState{}, err
 				}
 				st, err := c.Kill(p.User)
-				h.Remote.RecordControlEvent(p.Account, p.User, "rules_kill", "ok")
+				h.Remote.RecordControlEvent(control.RemoteSourceWeb, p.Account, p.User, "rules_kill", "ok")
 				return st, err
 			},
 		}.Bind(h),

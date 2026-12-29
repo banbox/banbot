@@ -4,10 +4,12 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"github.com/banbox/banbot/biz"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -29,6 +31,7 @@ import (
 type approvalNoteLog struct {
 	mu     sync.Mutex
 	events []string
+	all    []map[string]any
 }
 
 func (n *approvalNoteLog) add(msg map[string]any) {
@@ -36,6 +39,7 @@ func (n *approvalNoteLog) add(msg map[string]any) {
 	defer n.mu.Unlock()
 	event, _ := msg["event"].(string)
 	n.events = append(n.events, event)
+	n.all = append(n.all, msg)
 	for _, secret := range []string{liveApprovalPassword, "requester-password", "mock-admin-password", liveMCPSecret} {
 		if raw, _ := json.Marshal(msg); strings.Contains(string(raw), secret) {
 			panic("notification leaked a credential")
@@ -79,6 +83,7 @@ type realOpts struct {
 	extraTradable   bool
 	paperRuntime    bool
 	skipApprovalsOn bool
+	bind            func(*biz.RuntimeDeps)
 }
 
 func realApprovalConfig() config.LiveMCPConfig {
@@ -101,6 +106,9 @@ func realApprovalApp(t *testing.T, cfg config.LiveMCPConfig, opts realOpts) (*fi
 		opts.dir = t.TempDir()
 	}
 	deps := testHandlerDeps(t)
+	if opts.bind != nil {
+		opts.bind(deps)
+	}
 	deps.Core.SetMode(core.ModeLive)
 	if opts.paperRuntime {
 		deps.Core.SetEnv(core.EnvDryRun)
@@ -594,6 +602,7 @@ func TestRealKillSwitchLifecycle(t *testing.T) {
 		t.Fatalf("state %+v", h.Deps.Kill.State())
 	}
 	notes.waitFor(t, "kill_switch_tripped")
+	assertKillAudit(t, h, control.RemoteSourceWeb, "desk", "tripped")
 	if _, err := os.Stat(filepath.Join(dir, control.KillSwitchFile)); err != nil {
 		t.Fatalf("trip was not persisted: %v", err)
 	}
@@ -626,6 +635,7 @@ func TestRealKillSwitchLifecycle(t *testing.T) {
 		t.Fatalf("reset returned %d %s", status, body)
 	}
 	notes.waitFor(t, "kill_switch_reset")
+	assertKillAudit(t, h, control.RemoteSourceWeb, "approver", "reset")
 	if h.Deps.Kill.Tripped() {
 		t.Fatal("reset did not clear the switch")
 	}
@@ -732,6 +742,7 @@ func TestMCPKillSwitchTools(t *testing.T) {
 		t.Fatalf("trip failed: %s %+v", raw, h.Deps.Kill.State())
 	}
 	notes.waitFor(t, "kill_switch_tripped")
+	assertKillAudit(t, h, control.RemoteSourceMCP, "operator/test-client", "tripped")
 	reader, readerCtx := liveMCPSession(t, app, "reader", "acc")
 	rl, _ := reader.ListTools(readerCtx, nil)
 	for _, tool := range rl.Tools {
@@ -849,8 +860,19 @@ func TestRealConsecutiveFailuresTripKillSwitch(t *testing.T) {
 	}
 }
 
-func TestRealApprovalsDoNotTouchPaperNotifications(t *testing.T) {
-	app, h, notes := realApprovalApp(t, liveApprovalTestConfig(), realOpts{paperRuntime: true})
+// first is the first notification of event.
+func (n *approvalNoteLog) first(t *testing.T, event string) map[string]any {
+	t.Helper()
+	n.waitFor(t, event)
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	return n.all[slices.Index(n.events, event)]
+}
+
+func TestDryRunApprovalsNotifyWithTheDashboardLink(t *testing.T) {
+	cfg := liveApprovalTestConfig()
+	cfg.GatewayLink = &config.GatewayLinkConfig{DashboardURL: "https://bot.example.net/"}
+	app, h, notes := realApprovalApp(t, cfg, realOpts{paperRuntime: true})
 	manager := &liveMCPOrderManager{}
 	seedLiveApprovalOrders(h, manager, 1)
 	id, raw := requestClose(t, app, "paper", 1)
@@ -861,11 +883,43 @@ func TestRealApprovalsDoNotTouchPaperNotifications(t *testing.T) {
 		t.Fatalf("approve %d", got)
 	}
 	waitLiveApproval(t, app, id)
-	if notes.has("requested") || notes.has("dispatch_succeeded") {
-		t.Fatal("paper approvals must not send new notifications")
+	requested := notes.first(t, "requested")
+	link := "https://bot.example.net/dash/approvals?id=" + id
+	if requested["approval_url"] != link || requested["dry_run"] != true ||
+		!strings.Contains(requested["text"].(string), "[dry run]") || !strings.Contains(requested["text"].(string), link) {
+		t.Fatalf("requested = %v", requested)
 	}
+	notes.waitFor(t, "dispatch_succeeded")
 	preview := getLiveApproval(t, app, id)["preview"].(map[string]any)["notional"].(map[string]any)["USDT"].(float64)
 	if preview != 100 {
 		t.Fatalf("paper notional gained a slippage buffer: %v", preview)
+	}
+}
+
+// The audit filter of the page selects by source, so a kill switch event must carry where it was asked for.
+func assertKillAudit(t *testing.T, h *apiHandlers, source, actor, status string) {
+	t.Helper()
+	rows, err := h.Remote.RemoteAudit(control.RemoteAuditFilter{Account: "acc", Source: source, Action: "kill_switch", Limit: 10})
+	if err != nil || len(rows) == 0 || rows[0].Actor != actor || rows[0].Status != status {
+		t.Fatalf("kill switch audit of source %q: %+v (%v)", source, rows, err)
+	}
+}
+
+// Locked password re-checks never hold back tripping the kill switch.
+func TestKillSwitchTripIsNotLocked(t *testing.T) {
+	app, h, _ := realApprovalApp(t, realApprovalConfig(), realOpts{})
+	const path = "/api/bot/kill_switch"
+	reset := func() int {
+		status, _, _ := jsonRequest(t, app, http.MethodPost, path, "approver", map[string]any{"action": "reset", "password": "wrong"})
+		return status
+	}
+	for range 5 {
+		reset()
+	}
+	if status := reset(); status != http.StatusTooManyRequests {
+		t.Fatalf("reset after 5 wrong passwords returned %d", status)
+	}
+	if status, _, body := jsonRequest(t, app, http.MethodPost, path, "approver", map[string]any{"action": "trip"}); status != http.StatusOK || !h.Deps.Kill.Tripped() {
+		t.Fatalf("trip while locked returned %d %s", status, body)
 	}
 }

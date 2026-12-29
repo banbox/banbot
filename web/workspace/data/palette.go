@@ -22,6 +22,9 @@ const (
 	PaletteLimit = 8
 	walkEntries  = 4096
 	walkDepth    = 32
+	// taskSearchTimeout bounds one task query against a locked or stalled database. A healthy local query is
+	// far below it even on a loaded machine; a tighter bound dropped hits (partial) under load.
+	taskSearchTimeout = 2 * time.Second
 )
 
 // PaletteTaskKind maps a task mode of the task table to a palette hit kind. Label is the English text hits
@@ -131,7 +134,7 @@ func (p Palette) findTasks(ctx context.Context, query string, out *base.PaletteO
 		WHERE mode = ? AND id > 0 AND (instr(lower(? || ' #' || id), ?) > 0 OR instr(? || ' #' || id, ?) > 0)
 		ORDER BY id DESC LIMIT ?`
 	for _, kind := range p.TaskKinds {
-		searchCtx, cancel := context.WithTimeout(ctx, 250*time.Millisecond)
+		searchCtx, cancel := context.WithTimeout(ctx, taskSearchTimeout)
 		rows, err := conn.QueryContext(searchCtx, search, kind.Mode, kind.Label, query, kind.Zh, query, PaletteLimit)
 		if err != nil {
 			cancel()

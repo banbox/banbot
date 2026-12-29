@@ -20,16 +20,20 @@ go build -o bot
 ./bot web --datadir /path/to/data
 ```
 
-The WebUI has four options at the top: [Strategy]/[Backtest]/[Data]/[Live Trading].
+The sidebar leads from [Strategy] through [Backtest] to the data pages and deployment.
 
-You can first write a strategy in [Strategy]. If you want your new or modified strategy to take effect, you need to click the [Compile] button (refresh icon) in the upper right corner.
+You can first write a strategy in [Strategy]. If you want your new or modified strategy to take effect, you need to click the [Compile] button (refresh icon) in the upper right corner. When a build fails, a message shows the first lines of the compiler output (file and line); the full output is in the Task center.
 
-Then, configure the parameters and run the backtest in [Backtest].
+Then, configure the parameters and run the backtest in [Backtest]. Set the period (`time_start`, `time_end`), symbols (`pairs`), strategy and timeframes (`run_policy`), starting capital (`wallet_amounts`) and amount per order (`stake_amount`). Missing candles are downloaded when the run starts, where the data venue publishes public candles (unless `bt_no_kline_download` is on).
 
 After the backtest is finished, you can go to the backtest report page to view the detailed backtest report.
 
+Each backtest submitted in the WebUI runs in its own child process by default: a crashing strategy fails only that task and the WebUI keeps serving, and cancelling a task ends its process. When the exchange cannot be reached, the backtest runs offline on the instrument information already in the database and on the local K-lines; it downloads nothing, and `out.log` in the task directory records a warning. To run backtests inside the WebUI process instead (about 0.25 s faster per task, but a panic in a goroutine started by a strategy takes the whole WebUI down), set the environment variable `BANBOT_BACKTEST_EXECUTOR=inprocess` before starting it.
+
 #### Drill into a report
 
+- The list shows the backtest range in UTC, as written in the configuration; times elsewhere use the display timezone. A completed run that filled no orders is marked **No orders**. A run that processed no candles has no result: the report says so and hides the figures.
+- The headline return, risk, win-rate and fee figures have a short explanation behind their info icon. Profit is net of fees over the whole run; annualised return, Sharpe and Sortino are annualised, and an annualised figure from less than a year is labelled as an extrapolation.
 - Select a time window on the asset curve or enter start and end times. Run Logs, Orders, and Order Analysis use the same window. Logs match replay timestamps recognized in the message body. Clear the selection to see the full log.
 - Export metrics and group metrics from Overview, or export matching orders and cumulative fills from Orders. Each offers CSV and JSON. With `bt_record_signals` enabled, Order Analysis also exports recorded simulated fill events.
 - In Order Analysis, open **Additional time-series fields** to query local K-line columns or a registered custom source. Numeric values can be plotted, and the value table preserves NULL and field types.
@@ -86,12 +90,13 @@ To pin a backtest to a fixed market table, export a snapshot: `banbot tool marke
 
 ### Suspected Distortion (`distortionWarnings`)
 
-Distortions a backtest cannot avoid up front are collected when it ends into the top-level `distortionWarnings` of `detail.json` (`[]` when none; files written earlier lack the key). They are also printed in the CLI summary (red = high, yellow = medium, cyan = low) and shown as a banner on top of `assets.html`. Each entry has `code`, `severity` (`high` / `medium` / `low`), `message` (English), `messageZh`, `detail` (the numbers behind it) and optionally `suggest` (for example `{"refine_tf":"1m"}`). The thresholds are engine constants (`opt/distortion.go`).
+Distortions a backtest cannot avoid up front are collected when it ends into the top-level `distortionWarnings` of `detail.json` (`[]` when none; files written earlier lack the key). They are also printed in the CLI summary (red = high, yellow = medium, cyan = low) shown as a banner on top of `assets.html`, and listed above the figures on the web report's overview (advice warnings appear in the advice block instead). Each entry has `code`, `severity` (`high` / `medium` / `low`), `message` (English), `messageZh`, `detail` (the numbers behind it) and optionally `suggest` (for example `{"refine_tf":"1m"}`). The thresholds are engine constants (`opt/distortion.go`).
 
 | code | severity | trigger | what to do |
 |---|---|---|---|
 | `COARSE_BAR_NO_REFINE` | high | no `refine_tf`, main timeframe above 1m and either at least 15m or with stop/take-profit exits, and the affected orders (distinct orders that need an assumed path inside a bar: exit inside the entry bar, stop-loss and take-profit both reachable in one bar; several stop/limit entries of one instrument filling in the same bar, an OCO entry pair with both sides reachable, entries filling in a bar where another entry was refused for insufficient funds: there the order of the fills, and who still gets the margin, is the assumed path) are at least 5% (`DistCoarseMinRatio`) of the filled orders (the history order records; the child orders of a partial exit count separately) and at least 3 (`DistCoarseMinCount`: 1-2 orders show no pattern, which avoids small-sample false alarms) | backtest on the main timeframe first; only when this warning appears recheck with `refine_tf: 1m`. Do not enable it up front, the fine-timeframe matching costs a lot of time; fewer than 5% scattered orders give neither a warning nor a `suggest` |
 | `AUX_CALLBACK_ORDER_DROPPED` | high | orders were placed in an auxiliary callback (Info/Trades/Depth/Live) that never called `ProcessJobOrders`: they are dropped and the strategy trades less than written | call `orders.ProcessJobOrders(s)` in the callback (`defer` it at the top) |
+| `NO_DATA` | high | the run processed no candle, so there is no result: the 0% return and the ratios say nothing | download the period (`banbot kline down` or MCP `submit_data_download`), or pick a period that has data, and run again |
 | `AUX_TF_ORDER_DECISION` | low | orders came from an auxiliary-timeframe callback and were matched on the decision timeframe | information |
 | `UPI_METRIC_ARTIFACT` | high | `upiDaily / upiIntrabar > 20`, or in-market share below 5% with `upiDaily > 200` | use `upiIntrabar` |
 | `EQUITY_DEPLETED_NOT_LIQUIDATED` | high | bar-level drawdown of at least 90% without a liquidation | check leverage and `bt_liquidation_intrabar`, verify with `refine_tf` |
@@ -100,10 +105,18 @@ Distortions a backtest cannot avoid up front are collected when it ends into the
 | `HIGH_TURNOVER_LOW_EDGE` | high | turnover / initial equity above 100 and gross profit below fees + slippage, or fees + slippage at least 80% of the gross profit | raise the edge per trade or lower the turnover |
 | `CAPACITY_VOLUME_PARTICIPATION` | medium | some fills exceed 5% of their bar's turnover (max, p90 and count are given) | cut the size, or cap fills with `bt_volume_cap_pct` |
 | `ZERO_SLIPPAGE` | medium | `bt_slippage_bps` is 0 with more than 5000 orders | set a realistic slippage |
-| `REJECT_HEAVY` | low | refused orders exceed 50% of the filled orders. `insufficient_funds` also counts pending orders cancelled at fill time for lack of funds; the engine cannot yet tell that expected competition between resting orders from a genuinely refused entry by code, so this is only a low-level hint | may be expected resting-order competition (the first to fill wins, the rest are cancelled for lack of funds); rerun with more capital or smaller size only if path dependence matters |
+| `REJECT_HEAVY` | low | refused orders exceed 50% of the filled orders (entries refused by AI advice, or for their size after it shrank them, are not counted). `insufficient_funds` also counts pending orders cancelled at fill time for lack of funds; the engine cannot yet tell that expected competition between resting orders from a genuinely refused entry by code, so this is only a low-level hint | may be expected resting-order competition (the first to fill wins, the rest are cancelled for lack of funds); rerun with more capital or smaller size only if path dependence matters |
 | `LEVERAGE_OVER_LIMIT` | medium | an order used more leverage than configured (usually the strategy sets a higher one with `strat.Leverage`) | the configured leverage is not the effective one: confirm it is intended |
 | `CONCENTRATION` | medium | fewer than 200 orders and the top 3 orders or top 3 UTC days make more than 60% of the total profit | the result is not robust |
 | `NEG_STOP_PARAM` | medium | a stop-loss / take-profit threshold was negative and its absolute value was used (the Freqtrade convention); 0 still disables it | fix the parameter range |
+| `ADVICE_REPLAY_PARTIAL` | high | the replayed recording of AI decisions does not cover the whole run and `ai_advice.replay.on_miss` is `block`: every entry outside it was skipped | shorten the time range or export a longer recording, see [AI advice](./ai_advice.md) |
+| `ADVICE_REPLAY_GAPS` | high | the replayed recording has holes: entries in them were refused, and strategies that read the posture found none. `detail.entryShare` and `detail.viewShare` are their part of all entries and reads, `share` is the larger one | check whether questions failed, the recorder was off or records are missing |
+| `ADVICE_BEFORE_MODEL_CUTOFF` | high | the replayed time lies before the knowledge cutoff of a model that answered, which may have known the outcome | replay only what was recorded after the cutoff |
+| `ADVICE_NOT_APPLIED` | low | `ai_advice.mode` is `shadow` or `paper`, which does nothing in a backtest: no AI took part and the result is the one of `off` | use `replay` to backtest AI decisions |
+| `ADVICE_PROPOSALS_IGNORED` | high | the recording holds AI-proposed entries but `ai_advice.propose.enabled` is false: none was applied, so this is not the recorded run | switch `propose.enabled` on, see [AI advice](./ai_advice.md#propose_replay) |
+| `ADVICE_PROPOSAL_MISS` | high | proposals that are not in the recording opened nothing (`on_miss: block`): strategy, `Facts` or data differ from the recorded run | replay with the recorded strategy and data, or record again |
+| `ADVICE_PROPOSAL_UNUSED` | medium | recorded proposals within the replayed time were never asked for: the backtest held other positions than the recorded run on those bars, so its entries are not those of that run | read the result as a different run, see [replaying proposals](./ai_advice.md#propose_replay) |
+| `ADVICE_REVIEW_DIVERGED` | medium | with `ai_advice.review.apply`, the replayed reviews differ from the recorded run: entries without a record, reviews that ended otherwise, or records never used | see `reviews` in `advice.json` |
 
 `bt_volume_cap_pct` (default 0, off): above 0 an entry fill is capped at that percent of the quote turnover of the bar that fills it (every entry, not only those with an explicit notional); the rest is not filled and a remainder below the lot size is refused as `below_lot`. Data without turnover is not capped. Gross profit is profit plus fees, turnover is 2x the entry notionals, and slippage is estimated from `bt_slippage_bps`.
 

@@ -39,10 +39,12 @@ Fastest: use Docker via [runbanbot](https://github.com/banbox/runbanbot), which 
 git clone https://github.com/banbox/banstrats && cd banstrats   # example strategy project
 go mod tidy && go build -o bot
 ./bot init --datadir ~/bandata        # writes config.yml / config.local.yml
+./bot tool install-questdb            # once: the default database (or set database.db_type: timescale)
+./bot backtest --datadir ~/bandata    # downloads public candles (no API key) and runs the sample strategy
 ./bot web  --datadir ~/bandata        # Web UI http://127.0.0.1:8000 + MCP http://127.0.0.1:8001/api/mcp
 ```
 
-A generic prebuilt `bot` (enough for `bot mcp connect/doctor`) is attached to every release; install it with `scripts/install/install.sh` or `install.ps1`. Strategy work needs the binary compiled from your own strategy project.
+A generic prebuilt `bot` (enough for `bot mcp connect/doctor`) is attached to releases; install it with `scripts/install/install.sh` or `install.ps1`. Strategy work needs the binary compiled from your own strategy project.
 
 `bot web` serves the Web UI plus a local MCP endpoint. Both are loopback-only by default; binding `--host 0.0.0.0` requires `--password`. Disable MCP with `--mcp=false`, or restrict it to read/run with `--mcp-write=false`.
 
@@ -52,7 +54,7 @@ A generic prebuilt `bot` (enough for `bot mcp connect/doctor`) is attached to ev
 3. **Data** – download candles and other time series (funding rate, open interest, custom series); inspect coverage and gaps.
 4. **Backtest and optimize** – submit tasks, follow them in the task center, review signals/fills/equity, compare runs, tune parameters.
 5. **Paper and live** – preview and deploy a paper bot from a finished backtest, then run live through the shared-account Hub with the dashboard, approvals and notifications.
-6. **Operate with AI** – click "Connect AI" in the Web UI or dashboard and paste one sentence into your AI client; permissions are read / operate / trade, and real-account writes need approval.
+6. **Operate with AI** – click "Connect AI" in the Web UI or dashboard and paste one sentence into your AI client; permissions are read / operate / trade; order and strategy changes on a live bot need approval in the dashboard, and real accounts are off by default.
 
 Details: [Typical workflow](bandoc/en-US/guide/workflow.md) · [Quick start](bandoc/en-US/guide/quick_local.md) · [MCP guide](bandoc/en-US/advanced/mcp.md).
 
@@ -83,7 +85,7 @@ text, err := kb.GetKB("en", "ts", "factor")
 
 Or immediately test your idea using the [Banbot Workflow](https://www.banbot.site/zh-CN/ai).
 
-For live or research servers, `bot mcp connect <code>` pairs an AI client with one sentence; see [Work with AI](bandoc/en-US/advanced/ai_operate.md).
+For live or research servers, `bot mcp connect <code> --apply` pairs an AI client with one sentence; see [Work with AI](bandoc/en-US/advanced/ai_operate.md).
 
 ### Document
 Please go to [BanBot Website](https://www.banbot.site/) and the [documentation site](https://docs.banbot.site/) for documents; maintainers' module docs are in [doc/project](doc/project/README.md) and the repository doc index is [doc/README.md](doc/README.md).

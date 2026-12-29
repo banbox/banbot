@@ -113,6 +113,11 @@ func (c *APIServerConfig) Validate() error {
 			}
 		}
 	}
+	for i, user := range c.Users {
+		if user != nil && looksPaired(user.Username) {
+			return fmt.Errorf("api_server.users[%d]: the user name %q is reserved: %q names paired AI client keys", i, user.Username, PairedPrincipalPrefix)
+		}
+	}
 	if err := c.MCP.Approvals.ValidateStatic(); err != nil {
 		return err
 	}
@@ -138,6 +143,15 @@ func (c *APIServerConfig) LogSecurityWarnings() {
 	if (c.Turnstile.Enable || c.PowCaptcha.Enable) && c.TrustedProxyHeader == "" {
 		log.Info("api_server captcha enabled; behind Cloudflare or a reverse proxy also set api_server.trusted_proxy_header so rate limits use the real client IP")
 	}
+}
+
+// DashboardOrigin is the configured public address of the dashboard, or "" when none is set: links handed out
+// of the dashboard are only absolute with it.
+func (c LiveMCPConfig) DashboardOrigin() string {
+	if c.GatewayLink == nil {
+		return ""
+	}
+	return c.GatewayLink.HelloDashboardURL()
 }
 
 // MaxDashboardURLLen bounds a dashboard origin.

@@ -1,6 +1,8 @@
 package strat
 
 import (
+	"slices"
+
 	"github.com/banbox/banbot/orm/ormo"
 	"github.com/banbox/banexg/errs"
 )
@@ -102,6 +104,18 @@ func (e JobEngine) SetProjectedOrders(long, short []*ormo.InOutOrder) {
 			s.enteredNum++
 		}
 	}
+}
+
+// QueuedExits lists the exit requests that wait to be processed, without taking them. The requests are read only.
+func (e JobEngine) QueuedExits() []*ExitReq {
+	s := e.job
+	if s == nil {
+		return nil
+	}
+	state := s.executionState()
+	state.Mu.Lock()
+	defer state.Mu.Unlock()
+	return slices.Clone(s.exits)
 }
 
 // DropEntryRequests takes the queued entry requests without exits.
@@ -277,6 +291,10 @@ func (e JobEngine) OrderExtreme(orderID int64) float64 {
 // SubmitEnter queues a prebuilt entry request: the engine ingress of remote commands, roll hand-offs, the batch
 // rebalancer, script intents and tests. Strategy code uses StratJob.Enter, which builds the same request from options.
 func (e JobEngine) SubmitEnter(req *EnterReq) *errs.Error { return e.job.submitEnter(req) }
+
+// Refusal is the reason code of an entry request that OpenOrder refused without an error (the request was not
+// queued, the strategy receives EvtOrderRejected); "" when it was not refused.
+func (e JobEngine) Refusal(req *EnterReq) string { return req.refusal }
 
 // SubmitExit queues a prebuilt exit request (see SubmitEnter); strategy code uses StratJob.Exit.
 func (e JobEngine) SubmitExit(req *ExitReq) *errs.Error { return e.job.submitExit(req) }

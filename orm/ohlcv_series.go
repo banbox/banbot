@@ -27,14 +27,10 @@ func resampleOHLCVSeries(state SymbolSource, exs *Instrument, tf string, rows, p
 	if fromTFMS == 0 && len(rows) >= 2 {
 		fromTFMS = rows[len(rows)-1].TimeMS - rows[len(rows)-2].TimeMS
 	}
-	aggNum, cacheNum := 0, 0
-	if fromTFMS > 0 {
-		aggNum = int(toTFMS / fromTFMS)
-		cacheNum = len(rows)/max(aggNum, 1) + 3
-		if !cal.Full() {
-			// A session bar holds fewer source bars than its nominal length: learn the count from the data.
-			aggNum = 0
-		}
+	cacheNum := 0
+	if n := len(rows); fromTFMS > 0 && n > 0 && rows[0] != nil && rows[n-1] != nil {
+		// every bucket with a row is output, so sparse input needs room by its time span, not by its row count
+		cacheNum = min(n, int((rows[n-1].TimeMS-rows[0].TimeMS)/toTFMS)+2) + 1
 	}
 	result := make([]*DataSeries, 0, cacheNum+len(prev))
 	var big *DataSeries
@@ -48,7 +44,6 @@ func resampleOHLCVSeries(state SymbolSource, exs *Instrument, tf string, rows, p
 		}
 		bucketRows = aggregationRows(prev[len(prev)-1])
 	}
-	aggCnt := len(bucketRows)
 	flushExtra := func() error {
 		if big == nil || len(bucketRows) == 0 {
 			return nil
@@ -66,16 +61,12 @@ func resampleOHLCVSeries(state SymbolSource, exs *Instrument, tf string, rows, p
 				return nil, false, err
 			}
 			big.Closed = row.Closed
-			aggCnt++
 			continue
-		}
-		if aggCnt > aggNum {
-			aggNum = aggCnt
 		}
 		if err := flushExtra(); err != nil {
 			return nil, false, err
 		}
-		if keepOHLCVBucket(big, aggCnt, aggNum) {
+		if keepOHLCVBucket(big) {
 			big.aggRows = nil
 			result = append(result, big)
 		}
@@ -87,12 +78,11 @@ func resampleOHLCVSeries(state SymbolSource, exs *Instrument, tf string, rows, p
 		big.TimeMS = timeAlign
 		big.EndMS = timeEnd
 		bucketRows = []*DataSeries{row}
-		aggCnt = 1
 	}
 	if err := flushExtra(); err != nil {
 		return nil, false, err
 	}
-	if keepOHLCVBucket(big, aggCnt, aggNum) {
+	if keepOHLCVBucket(big) {
 		big.aggRows = append([]*DataSeries(nil), bucketRows...)
 		result = append(result, big)
 	}
@@ -175,18 +165,18 @@ func mergeOHLCVCore(dst, src *DataSeries) error {
 	if err != nil {
 		return errs.New(core.ErrInvalidBars, err)
 	}
-	if srcVolume <= 0 {
-		return nil
-	}
 	dstVolume, valueErr := dst.VolumeValue()
 	if valueErr != nil {
 		return valueErr
 	}
-	if dstVolume == 0 {
+	// Open, high, low and close of a bar come from the source bars that traded, as venues publish them: a bar
+	// without a trade only repeats the previous close. A bucket without any trade keeps its source bars' prices.
+	traded := srcVolume > 0
+	if traded && dstVolume == 0 {
 		putFloat(dst.Values, src.Values, "open", srcOpen)
 		putFloat(dst.Values, src.Values, "high", srcHigh)
 		putFloat(dst.Values, src.Values, "low", srcLow)
-	} else {
+	} else if traded || dstVolume == 0 {
 		dstHigh, valueErr := dst.HighValue()
 		if valueErr != nil {
 			return valueErr
@@ -198,13 +188,18 @@ func mergeOHLCVCore(dst, src *DataSeries) error {
 		putFloat(dst.Values, src.Values, "high", max(dstHigh, srcHigh))
 		putFloat(dst.Values, src.Values, "low", min(dstLow, srcLow))
 	}
-	putFloat(dst.Values, src.Values, "close", srcClose)
-	dst.Values["volume"] = dstVolume + srcVolume
+	if traded || dstVolume == 0 {
+		putFloat(dst.Values, src.Values, "close", srcClose)
+	}
+	if traded {
+		dst.Values["volume"] = dstVolume + srcVolume
+	}
 	ins := dst.Ins
 	if ins == nil {
 		ins = src.Ins
 	}
 	for _, field := range ins.BarFamily().Extra {
+		// every column follows its own rule whether or not the bar traded, as the SQL aggregation does
 		mergeBarField(dst.Values, src.Values, field)
 	}
 	return nil
@@ -346,12 +341,14 @@ func mergeOHLCVExtraFields(dst, src *DataSeries, rows []*DataSeries) error {
 	return nil
 }
 
-func keepOHLCVBucket(row *DataSeries, count, expected int) bool {
+// keepOHLCVBucket reports whether a bucket becomes a bar: any bucket with a source bar does, traded or not and
+// however few, as in the SQL aggregation of the stored timeframes.
+func keepOHLCVBucket(row *DataSeries) bool {
 	if row == nil {
 		return false
 	}
-	volume, err := row.VolumeValue()
-	return err == nil && (volume > 0 || count*5 > expected)
+	_, err := row.VolumeValue()
+	return err == nil
 }
 
 // IsStoredKlineTimeframe reports whether the timeframe has its own physical table.

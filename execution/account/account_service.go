@@ -10,12 +10,14 @@ import (
 	"math"
 	"path/filepath"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/banbox/banbot/execution/dnum"
 	"github.com/banbox/banbot/execution/ledger"
 	storepkg "github.com/banbox/banbot/execution/store"
 	"github.com/banbox/banbot/internal/botlease"
+	"github.com/banbox/banbot/internal/lifecycle"
 	"github.com/banbox/banexg/log"
 	"go.uber.org/zap"
 )
@@ -122,6 +124,7 @@ type SharedAccount struct {
 	reportCancel         context.CancelFunc
 	ReportDone           chan struct{} `json:"-"`
 	reportErrors         chan error
+	reportJournal        *lifecycle.Journal
 	ReportShutdownErr    error `json:"-"`
 	failureFreezeMu      sync.Mutex
 	listeners            map[uint64]func()
@@ -135,6 +138,10 @@ type SharedAccount struct {
 	quotes               pendingQuoteState // in-process quote bookkeeping of pending execution (pending_registry.go)
 	cycleMu              sync.Mutex        // guards cycle (reconcile_cycle.go)
 	cycle                chan struct{}     // open while the report worker runs a reconciliation cycle
+	cycleWasReady        bool              // the account was ready when that cycle began
+	exchangeReads        exchangeReads     // throttle of the dashboard's reads of the exchange (exchange_data.go)
+	uncountedWarnedMS    atomic.Int64      // last warning about an entry without a lift count (warnUncountedEntry)
+	stickyHeld           atomic.Bool       // a reconciliation left the account frozen behind a sticky cause
 }
 
 func NewSharedAccount(owner *AccountHandle, opts SharedExecutionOptions) (*SharedAccount, error) {
@@ -174,6 +181,14 @@ func NewSharedAccount(owner *AccountHandle, opts SharedExecutionOptions) (*Share
 		}
 	}
 	ctx, cancel := context.WithCancel(context.Background())
+	if err := store.CheckUnitMultipliers(ctx, opts.Instruments); err != nil {
+		cancel()
+		_ = store.Close()
+		if errors.Is(err, storepkg.ErrContractSizeUnits) {
+			err = fmt.Errorf("%w (store %s)", err, opts.StorePath)
+		}
+		return nil, err
+	}
 	guard := NewSubmitGuard(opts.SubmitGuard)
 	guard.Clock = opts.Timing.Clock
 	account := &SharedAccount{Ctx: ctx, cancel: cancel, Owner: owner, AccountStore: store, env: env, Guard: guard, Executor: &OwnerExecutor{Handle: owner, Token: owner.Token(), Store: store, Adapter: opts.Adapter, Guard: guard, Gate: &gateCache{}, Lease: opts.Lease, Leases: &strategyLeases{}}, Opts: opts}
@@ -347,11 +362,14 @@ func (b *SharedAccountBorrow) StrategyTotals(ctx context.Context, strategy ledge
 // Reconcile checks open-order identity in addition to cash and positions. Any
 // unmatched/manual order persists a risk freeze before returning. A failed or
 // incomplete snapshot never publishes ready and never clears a prior freeze.
+// It is the routine reconciliation: it succeeds but leaves the account frozen
+// and unready while a sticky freeze cause is active (store.FreezeSticky).
 func (b *SharedAccountBorrow) Reconcile(id string, nowMS int64) error {
-	return b.reconcile(id, nowMS, nil)
+	return b.reconcile(id, nowMS, nil, false)
 }
 
-func (b *SharedAccountBorrow) reconcile(id string, nowMS int64, finality *string) error {
+// liftSticky marks an explicit reconciliation (start-up, operator unfreeze).
+func (b *SharedAccountBorrow) reconcile(id string, nowMS int64, finality *string, liftSticky bool) error {
 	adopted := false
 	err := b.Use(func(s *SharedAccount) error {
 		s.Ready = false
@@ -391,7 +409,7 @@ func (b *SharedAccountBorrow) reconcile(id string, nowMS int64, finality *string
 			for _, o := range venue.OpenOrders {
 				if !o.Found || !o.Authoritative || !o.Complete || o.Canceled || o.Receipt.ExchangeID == "" || !(known[o.Receipt.ExchangeID] || uncertain[o.Receipt.ExchangeID]) || seen[o.Receipt.ExchangeID] {
 					freezeErr := s.FreezeFailure(detachedPersist(ctx), id+"/unmatched-order", nowMS)
-					return errors.Join(errors.New("execution: unmatched or incomplete venue open order freezes shared account"), freezeErr)
+					return errors.Join(fmt.Errorf("execution: unmatched or incomplete venue open order %s freezes shared account", o.Receipt.ExchangeID), freezeErr)
 				}
 				seen[o.Receipt.ExchangeID] = true
 			}
@@ -413,6 +431,17 @@ func (b *SharedAccountBorrow) reconcile(id string, nowMS int64, finality *string
 			if err != nil {
 				return err
 			}
+			if !cash.Equal(local.AccountSettledCash) {
+				restated, err := s.restateRounding(ctx, cash, nowMS)
+				if err != nil {
+					return err
+				}
+				if restated {
+					if local, err = s.AccountStore.Snapshot(ctx); err != nil {
+						return err
+					}
+				}
+			}
 			if s.Opts.TakeoverStrategy != "" && takeoverSnapshotMatches(local, cash, venue.Positions) {
 				records, err := s.AccountStore.AutoTakeoverExternal(ctx, s.Opts.TakeoverStrategy, nowMS)
 				if err != nil {
@@ -427,12 +456,13 @@ func (b *SharedAccountBorrow) reconcile(id string, nowMS int64, finality *string
 			// identify its revision. Repeated startup prefixes never alias a new
 			// authoritative snapshot; identical revisions remain idempotent.
 			revision, _ := json.Marshal(struct {
-				Cash      string
-				Positions map[string]int64
-				AtMS      int64
-			}{cash.String(), venue.Positions, nowMS})
+				Cash       string
+				Positions  map[string]int64
+				AtMS       int64
+				LiftSticky bool `json:",omitempty"`
+			}{cash.String(), venue.Positions, nowMS, liftSticky})
 			snapshotID := fmt.Sprintf("%s/%x", id, sha256.Sum256(revision))
-			record := storepkg.AccountReconciliation{ID: snapshotID, AccountCash: cash, Positions: venue.Positions, Buckets: venue.Buckets, AtMS: nowMS}
+			record := storepkg.AccountReconciliation{ID: snapshotID, AccountCash: cash, Positions: venue.Positions, Buckets: venue.Buckets, AtMS: nowMS, LiftSticky: liftSticky}
 			fees, limit, err := s.lateFeeAllowance(ctx, cash)
 			if err != nil {
 				return err
@@ -446,16 +476,29 @@ func (b *SharedAccountBorrow) reconcile(id string, nowMS int64, finality *string
 			}
 			_, err = s.AccountStore.Reconcile(ctx, record)
 			s.reportLateFees(fees, limit, ledgerCash.AccountSettledCash.Sub(cash), err == nil)
-			if err == nil {
-				s.Ready = true
+			if err != nil {
+				return err
 			}
-			return err
+			return s.publishReconciled(ctx)
 		})
 	})
 	if adopted {
 		b.service.NotifyCommitted()
 	}
 	return err
+}
+
+// restateRounding books a cash difference that is only rounding: of unrounded funding on a simulated account
+// (Store.RestatePaperRounding), or of the venue's own per-fill arithmetic on a real one (Store.RestateVenueRounding).
+func (s *SharedAccount) restateRounding(ctx context.Context, venueCash dnum.Dec, nowMS int64) (bool, error) {
+	if _, simulated := AsSimulated(s.Opts.Adapter); simulated {
+		return s.AccountStore.RestatePaperRounding(ctx, venueCash, nowMS)
+	}
+	booked, err := s.AccountStore.RestateVenueRounding(ctx, venueCash, nowMS)
+	if booked {
+		log.Info("execution: booked the venue's rounding of settled cash", zap.String("venue_cash", venueCash.String()))
+	}
+	return booked, err
 }
 
 // RecoverPersisted refreshes all transmitted durable orders before startup
@@ -750,6 +793,16 @@ func (b *SharedAccountBorrow) Rebalance(request ledger.CombinedRebalance, nowMS 
 func (s *SharedAccount) executorFor(ctx context.Context) *OwnerExecutor {
 	executor := *s.Executor
 	executor.Context = ctx
+	// the request of a limit order cancelled on the exchange ends with it; planning it again would undo the cancel
+	executor.VenueCanceled = func(ctx context.Context, order ledger.StoredOrder) error {
+		if order.Intent.Conditional != nil {
+			return s.noteNativeExitCanceled(ctx, order)
+		}
+		if !order.Intent.Limit.IsPositive() {
+			return nil
+		}
+		return s.endRefusedPending(ctx, []refusedOrder{{order: order, code: RejectVenueCanceled}}, s.Opts.Timing.WithDefaults().Clock.NowMS())
+	}
 	return &executor
 }
 

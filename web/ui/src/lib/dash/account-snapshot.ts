@@ -181,7 +181,7 @@ export function leverageText(leverage: number | null | undefined): string {
 		: '';
 }
 
-export type AlertKind = 'settlement' | 'order_halt' | 'roll_failed';
+export type AlertKind = 'risk_frozen' | 'settlement' | 'order_halt' | 'roll_failed' | 'exit_lost';
 
 export interface LiveAlert {
 	kind: AlertKind;
@@ -191,6 +191,10 @@ export interface LiveAlert {
 }
 
 interface StatusLike {
+	risk_frozen?: boolean | null;
+	account_ready?: boolean | null;
+	no_trade?: boolean;
+	entry_gate?: { allow_open: boolean; reasons?: { code: string }[] | null } | null;
 	settlement?: {
 		degraded?: boolean;
 		robot?: { Degraded?: boolean; Event?: string; Cause?: string; Since?: number } | null;
@@ -203,14 +207,64 @@ interface StatusLike {
 		limit?: number;
 		window_ms?: number;
 	} | null;
+	exit_alerts?:
+		| {
+				instrument: string;
+				strategy: string;
+				code: string;
+				retried?: boolean;
+				at_ms: number;
+		  }[]
+		| null;
 	roll_failures?:
 		{ from: string; to?: string; strategy: string; reason?: string; at_ms?: number }[] | null;
 }
 
-/** Visible alerts of the execution status: settlement degraded, order guard halted, roll failed. */
+/** Why new entries cannot be placed now, whatever the robot's own entry pause says: stable codes, in the
+ * order an operator has to act on them. */
+export type EntryBlockCode =
+	| 'no_trade'
+	| 'risk_frozen'
+	| 'account_not_ready'
+	| 'order_rate_halt'
+	| 'operator'
+	| 'loss_stop'
+	| 'maintenance_margin'
+	| 'gate';
+
+export function entryBlockReasons(status: StatusLike | null | undefined): EntryBlockCode[] {
+	const codes = new Set<EntryBlockCode>();
+	if (status?.no_trade) codes.add('no_trade');
+	if (status?.risk_frozen === true) codes.add('risk_frozen');
+	if (status?.account_ready === false) codes.add('account_not_ready');
+	if (status?.order_halt?.halted === true) codes.add('order_rate_halt');
+	if (status?.entry_gate?.allow_open === false) {
+		const reasons = status.entry_gate.reasons ?? [];
+		if (!reasons.length) codes.add('gate');
+		for (const { code } of reasons) {
+			codes.add(
+				code === 'operator' ||
+					code === 'loss_stop' ||
+					code === 'maintenance_margin' ||
+					code === 'order_rate_halt'
+					? code
+					: 'gate'
+			);
+		}
+	}
+	return [...codes];
+}
+
+/** Whether the account refuses new entries. */
+export function accountEntryBlocked(status: StatusLike | null | undefined): boolean {
+	return entryBlockReasons(status).length > 0;
+}
+
+/** Visible alerts of the execution status: risk freeze, settlement degraded, order guard halted, roll failed. */
 export function liveAlerts(status: StatusLike | null | undefined): LiveAlert[] {
 	const alerts: LiveAlert[] = [];
 	if (!status) return alerts;
+	if (status.risk_frozen === true) alerts.push({ kind: 'risk_frozen', detail: '' });
 	const s = status.settlement;
 	if (s?.degraded || s?.robot?.Degraded || s?.hub?.Degraded) {
 		const robot = s?.robot;
@@ -235,6 +289,14 @@ export function liveAlerts(status: StatusLike | null | undefined): LiveAlert[] {
 			kind: 'roll_failed',
 			detail: `${roll.from}${roll.to ? ' -> ' + roll.to : ''} (${roll.strategy})${roll.reason ? ': ' + roll.reason : ''}`,
 			sinceMS: roll.at_ms || undefined
+		});
+	}
+	// newest first; only the last few, the rest are in the log
+	for (const exit of [...(status.exit_alerts ?? [])].reverse().slice(0, 3)) {
+		alerts.push({
+			kind: 'exit_lost',
+			detail: `${exit.instrument} (${exit.strategy}) · ${exit.code}`,
+			sinceMS: exit.at_ms || undefined
 		});
 	}
 	return alerts;
@@ -270,11 +332,14 @@ export const rejectCodes = [
 	'entries_closed',
 	'account_not_ready',
 	'stale_entry',
+	'entry_before_unfreeze',
 	'fx_unavailable',
 	'value_unavailable',
 	'rounds_to_zero',
 	'roll_close_deferred',
 	'roll_close_failed',
+	'protection_not_applied',
+	'order_edit_not_applied',
 	'venue_refused',
 	'venue_insufficient_funds',
 	'venue_insufficient_margin',
@@ -286,7 +351,29 @@ export const rejectCodes = [
 	'venue_account_restricted',
 	'venue_position_mode',
 	'venue_throttled',
-	'venue_unknown_outcome'
+	'venue_unknown_outcome',
+	'advice_direction',
+	'advice_stale',
+	'advice_scale_zero',
+	'advice_miss',
+	'advice_invalid',
+	'advice_cooldown',
+	'insufficient_funds_pending',
+	'pair_banned',
+	'no_order_mode',
+	'account_entry_disabled',
+	'max_open_orders',
+	'max_simul_open',
+	'strategy_max_open',
+	'strategy_max_simul_open',
+	'open_disabled',
+	'size_rejected',
+	'ladder_unsupported',
+	'venue_minimum',
+	'invalid_request',
+	'instrument_not_traded',
+	'entry_failed',
+	'not_processed'
 ] as const;
 
 /** Rejection counts sorted by count (descending), then code; invalid counts are dropped. */

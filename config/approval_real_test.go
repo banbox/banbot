@@ -108,3 +108,32 @@ func TestApprovalPolicyDefaults(t *testing.T) {
 		t.Fatal("Validate must include the approval policy")
 	}
 }
+
+func TestApprovalRulePairedKeyPrincipals(t *testing.T) {
+	for principal, ok := range map[string]bool{
+		"trader": true, PairedKeysPrincipal: true, PairedPrincipal("tk_0123abcd"): true,
+		"agent:": false, "agent:tk_*": false, "agent:trader": false, "agent:tk_0123": false,
+	} {
+		if err := (LiveMCPApprovalRule{Principal: principal}).ValidateStatic(); (err == nil) != ok {
+			t.Fatalf("principal %q: %v", principal, err)
+		}
+	}
+}
+
+func TestPairedPrefixIsReserved(t *testing.T) {
+	for _, principal := range []string{"Agent:*", " agent:*", "agent:* ", "agent\uff1a*", "AGENT:tk_0123abcd", "agent : *", "agent:bob", " trader"} {
+		if (LiveMCPApprovalRule{Principal: principal}).ValidateStatic() == nil {
+			t.Errorf("principal %q accepted", principal)
+		}
+	}
+	for _, principal := range []string{"agent:*", "agent:tk_0123abcd", "trader", "agent-bot"} {
+		if err := (LiveMCPApprovalRule{Principal: principal}).ValidateStatic(); err != nil {
+			t.Errorf("principal %q: %v", principal, err)
+		}
+	}
+	for _, name := range []string{"agent:tk_0123abcd", "Agent:me"} {
+		if (&APIServerConfig{Users: []*UserConfig{{Username: name}}}).Validate() == nil {
+			t.Errorf("user %q accepted", name)
+		}
+	}
+}

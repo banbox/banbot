@@ -16,7 +16,7 @@ import (
 //
 // What is redacted follows the rules Desensitize applies to a loaded config, applied to the raw document:
 //
-//   - the value of every key whose name holds a credential (secretKeyName: secret, password, passphrase, pwd,
+//   - the value of every key whose name holds a credential (SecretKey: secret, password, passphrase, pwd,
 //     token, api key, access key, private key; `*_env` and `*_file` keys name where a credential is read from and
 //     are kept), at any depth and also for keys the schema does not know;
 //   - the whole blocks that may carry credentials: `mail`, `venues`, `accounts.<a>.prod|test`, `markets.<m>.options`,
@@ -72,13 +72,27 @@ var (
 	envPlaceholder = regexp.MustCompile(`\$\{[A-Za-z_][A-Za-z0-9_]*(?::-[^}]*)?\}`)
 	// userinfoPattern matches `scheme://user:password@` credentials embedded in a value.
 	userinfoPattern = regexp.MustCompile(`(?i)[a-z][a-z0-9+.-]*://[^\s/@:]*:[^\s/@]+@`)
+	// paramPattern matches a credential passed as a parameter of a connection string or URL query
+	// (`...;password=x;`, `?token=x`).
+	paramPattern = regexp.MustCompile(`(?i)\b(password|passwd|pwd|secret|token|api_?key|access_token|access_key|auth|signature|key)=([^;&\s"'<$]+)`)
 )
+
+// embedsCredential reports whether a value carries a credential inside it, whatever its key.
+func embedsCredential(value string) bool {
+	return userinfoPattern.MatchString(value) || paramPattern.MatchString(value)
+}
+
+// maskEmbedded masks only the credential parts inside a line of free text.
+func maskEmbedded(text string) string {
+	return paramPattern.ReplaceAllString(userinfoPattern.ReplaceAllString(text, redactedValue+"@"), "${1}="+redactedValue)
+}
 
 // redactBlockPaths are the keys whose whole subtree is redacted, keyed by their path from the document root
 // ("*" matches one map key).
 var redactBlockPaths = [][]string{
 	{"mail"}, {"venues"}, {"accounts", "*", "prod"}, {"accounts", "*", "test"}, {"markets", "*", "options"},
 	{"api_server", "mcp", "gateway_read"}, {"api_server", "mcp", "gateway_link"},
+	{"llm_models", "*", "base_url"}, // may name a private gateway
 }
 
 // channelPaths are the paths of the mappings whose children are notification channels.
@@ -113,9 +127,8 @@ func dsnKey(key string) bool {
 // a DSN or webhook, a credential block, a channel credential or a database URL).
 func secretChild(path []string, key string) bool {
 	child := append(path[:len(path):len(path)], key)
-	inChannel := len(path) > 0 && pathIs(path[:len(path)-1], channelPaths)
-	return secretKeyName(key) || dsnKey(key) || pathIs(child, redactBlockPaths) ||
-		inChannel && channelSecretKey(key) ||
+	return SecretKey(key) || dsnKey(key) || pathIs(child, redactBlockPaths) ||
+		channelChild(path) && channelSecretKey(key) ||
 		len(child) == 2 && child[0] == "database" && (key == "url" || key == "sid_registry_url")
 }
 
@@ -137,7 +150,7 @@ func redactNode(n *yaml.Node, path []string) {
 			redactNode(val, append(path[:len(path):len(path)], k.Value))
 		}
 	case yaml.ScalarNode:
-		if userinfoPattern.MatchString(n.Value) {
+		if embedsCredential(n.Value) {
 			redactScalar(n)
 		}
 	}
@@ -178,6 +191,16 @@ func redactScalar(n *yaml.Node) {
 	n.Tag, n.Style = "!!str", 0
 }
 
+// RedactComments masks the commented-out credential lines attached to node and to its mapping keys.
+func RedactComments(node *yaml.Node) {
+	redactComments(node)
+	if node.Kind == yaml.MappingNode {
+		for i := 0; i < len(node.Content); i += 2 {
+			redactComments(node.Content[i])
+		}
+	}
+}
+
 // redactComments masks credential `key: value` lines inside the comments attached to n.
 func redactComments(n *yaml.Node) {
 	n.HeadComment = redactCommentText(n.HeadComment)
@@ -209,16 +232,13 @@ func redactCommentLine(line string) string {
 		}
 		return line
 	}
-	if userinfoPattern.MatchString(line) {
-		return userinfoPattern.ReplaceAllString(line, "<redacted>@")
-	}
-	return line
+	return maskEmbedded(line)
 }
 
 // lineSecret reports whether a `key: value` line outside any known structure is redacted by key name or value.
 func lineSecret(key, value string) bool {
-	return secretKeyName(key) || dsnKey(key) || channelSecretKey(key) && strings.ToLower(key) != "key" ||
-		userinfoPattern.MatchString(value)
+	return SecretKey(key) || dsnKey(key) || channelSecretKey(key) && strings.ToLower(key) != "key" ||
+		embedsCredential(value)
 }
 
 // maskKeepingPlaceholders replaces the literal parts of s by "<redacted>" and keeps its ${VAR} placeholders
@@ -350,10 +370,7 @@ func redactLooseLine(line string) string {
 	if strings.ContainsAny(line, "{") {
 		line = redactFlow(line)
 	}
-	if userinfoPattern.MatchString(line) {
-		line = userinfoPattern.ReplaceAllString(line, "<redacted>@")
-	}
-	return line
+	return maskEmbedded(line)
 }
 
 // redactFlow masks the credential pairs and embedded credentials of the flow collections on one line.
@@ -365,8 +382,5 @@ func redactFlow(s string) string {
 		}
 		return pair
 	})
-	if userinfoPattern.MatchString(s) {
-		s = userinfoPattern.ReplaceAllString(s, "<redacted>@")
-	}
-	return s
+	return maskEmbedded(s)
 }

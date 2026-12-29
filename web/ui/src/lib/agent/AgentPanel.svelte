@@ -5,8 +5,23 @@
 	import { localizeHref } from '$lib/paraglide/runtime';
 	import { isApprovalID } from '$lib/dash/approval-id';
 	import { refreshApprovals } from '$lib/dash/approvals';
-	import { agentStatus, chat, reportUIResult, type ChatMessage, type PageContext } from './api';
+	import {
+		agentStatus,
+		cancelRun,
+		chat,
+		deleteSession,
+		followSession,
+		listSessions,
+		reportUIResult,
+		updateSession,
+		type ModelInfo,
+		type PageContext,
+		type SessionInfo
+	} from './api';
+	import { applyEvent, emptyLog, markedParts, type ChatMessage, type SessionLog } from './session';
 	import ResultView from './ResultView.svelte';
+	import { fmtTime } from '$lib/dateutil';
+	import { displayTimezone } from '$lib/stores/timezone';
 	import { parseResultView } from './result';
 	import { goto } from '$app/navigation';
 	import { registerUIHandler, runUICmd, type UIOutcome } from './uibus';
@@ -15,7 +30,7 @@
 	import { suggestionKeys } from './suggest';
 	import { describeTool, isKillSwitchResult, type ToolInfo } from './humanize';
 	import { resolveUIRoute } from './uiroutes';
-	import type { AgentEvent, AgentResult } from './stream';
+	import type { AgentEvent, AgentResult, AgentSource } from './stream';
 
 	let {
 		live,
@@ -39,12 +54,34 @@
 		state: 'done' | 'undone';
 		busy?: boolean;
 	};
-	type Entry = { message: ChatMessage } | { tool: AgentEvent } | { ui: UIEntry };
-	let entries = $state<Entry[]>([]);
+	let conversation = $state<SessionLog<UIEntry>>(emptyLog());
+	const entries = $derived(conversation.entries);
 	let draft = $state('');
 	let status = $state('loading');
-	let shareTradingData = $state<boolean>();
-	let failure = $state('');
+	let serverSharing = $state<{ trading: boolean; source: boolean }>();
+	let models = $state<ModelInfo[]>([]);
+	let defaultModel = $state('');
+	let model = $state('');
+	// Servers that store conversations; others keep the history in this browser.
+	let stored = $state(false);
+	let sessionID = $state('');
+	let sessions = $state<SessionInfo[]>([]);
+	let canFollow = $state(false);
+	let canCheck = $state(false);
+	let retentionDays = $state(0);
+	let followTasks = $state(false);
+	let dailyCheck = $state(false);
+	// Submitted tasks of this conversation that finish without a follow-up unless one is asked for.
+	const waiting = $derived(
+		canFollow && !followTasks ? (sessions.find((item) => item.id === sessionID)?.tasks ?? []) : []
+	);
+	const selected = $derived(models.find((item) => item.name === (model || defaultModel)));
+	const shareTradingData = $derived(
+		serverSharing && (selected ? selected.share_trading_data : serverSharing.trading)
+	);
+	const shareStrategySource = $derived(
+		serverSharing && (selected ? selected.share_strategy_source : serverSharing.source)
+	);
 	let killed = $state(false);
 	let running = $state(false);
 	let log = $state<HTMLDivElement>();
@@ -68,6 +105,26 @@
 		shareTradingData === undefined
 			? undefined
 			: (shareTradingData ? 'banbot.agent.v1/' : 'banbot.agent.private.v1/') + scope;
+	const sessionKey = () => 'banbot.agent.session/' + scope;
+	const modelKey = () => 'banbot.agent.model/' + scope;
+
+	function remember(key: string, value: string) {
+		try {
+			if (value) localStorage.setItem(key, value);
+			else localStorage.removeItem(key);
+		} catch {
+			// The conversation still works when browser storage is unavailable.
+		}
+	}
+
+	function recall(key: string) {
+		try {
+			return localStorage.getItem(key) ?? '';
+		} catch {
+			return '';
+		}
+	}
+
 	function history() {
 		const messages = entries
 			.flatMap((entry) =>
@@ -84,47 +141,182 @@
 	}
 
 	function persist() {
+		if (stored) return;
+		const key = storageKey();
+		if (key) remember(key, JSON.stringify(history()));
+	}
+
+	function localHistory() {
+		const next = emptyLog<UIEntry>();
 		try {
-			const key = storageKey();
-			if (key) localStorage.setItem(key, JSON.stringify(history()));
+			const saved = JSON.parse(recall(storageKey()!) || '[]');
+			if (Array.isArray(saved)) {
+				next.entries = saved.slice(-24).flatMap((message: ChatMessage) => {
+					if (
+						(message?.role === 'user' || message?.role === 'assistant') &&
+						typeof message.content === 'string'
+					) {
+						return [{ message }];
+					}
+					return [];
+				});
+			}
 		} catch {
-			// The conversation still works when browser storage is unavailable.
+			// Invalid or unavailable storage starts an empty conversation.
+		}
+		return next;
+	}
+
+	/** Leaves the current conversation; its run keeps going on the server. */
+	function reset() {
+		request?.abort();
+		conversation = emptyLog();
+		sessionID = '';
+		followTasks = false;
+		dailyCheck = false;
+		remember(sessionKey(), '');
+		persist();
+		composer?.focus();
+	}
+
+	async function refreshSessions() {
+		if (!stored) return;
+		try {
+			const list = await listSessions(live);
+			if (!mounted) return;
+			sessions = list.sessions;
+			canFollow = list.followTasks;
+			canCheck = list.dailyCheck;
+			retentionDays = list.retentionDays;
+			const current = sessions.find((item) => item.id === sessionID);
+			if (current) {
+				followTasks = current.follow_tasks;
+				dailyCheck = current.daily_check;
+				if (!running && (current.running || current.last_seq > conversation.seq)) {
+					void follow(current.id);
+				}
+			}
+		} catch {
+			// The next poll tries again.
 		}
 	}
 
-	function reset() {
-		entries = [];
-		failure = '';
-		persist();
-		composer?.focus();
+	async function open(id: string) {
+		reset();
+		if (!id) return;
+		sessionID = id;
+		model = sessions.find((item) => item.id === id)?.model || model;
+		remember(sessionKey(), id);
+		await follow(id);
+		await refreshSessions();
+	}
+
+	async function follow(id: string) {
+		if (running) return;
+		const controller = new AbortController();
+		request = controller;
+		running = true;
+		conversation.failure = '';
+		try {
+			await followSession(live, id, conversation.seq, controller.signal, (event) => {
+				if (controller.signal.aborted) return;
+				// Display commands replayed from an earlier request are not executed again.
+				if (event.type !== 'ui_cmd') receive(event);
+			});
+		} catch (error) {
+			if (!controller.signal.aborted && error instanceof Error) {
+				if (error.message === 'session_not_found') reset();
+				else conversation.failure = error.message;
+			}
+		} finally {
+			if (request === controller) {
+				running = false;
+				request = undefined;
+			}
+		}
+	}
+
+	function receive(event: AgentEvent) {
+		if (event.type === 'session' && event.session_id) {
+			sessionID = event.session_id;
+			conversation.seq = event.seq ?? 0;
+			remember(sessionKey(), sessionID);
+		} else if (event.type === 'status') {
+			status = event.code || 'chat_failed';
+		} else if (event.type === 'ui_cmd' && event.id && event.op) {
+			// Display commands from the assistant; the outcome answers the waiting tool call.
+			const { id, op, args } = event;
+			conversation.entries.push({ ui: { id, op, args: args ?? {}, state: 'done' } });
+			const slot = conversation.entries.at(-1) as { ui: UIEntry };
+			void runUICmd({ id, op, args }, { live }).then((outcome) => {
+				slot.ui.outcome = outcome;
+				return reportUIResult(live, id, outcome);
+			});
+		} else {
+			applyEvent(conversation, event);
+			if (event.type === 'tool_result') {
+				if (live && approvalID(event)) void refreshApprovals();
+				if (isKillSwitchResult(event.result)) killed = true;
+				else if (live && describeTool(event.name).write) void refreshKill();
+			}
+		}
+		void scroll();
 	}
 
 	async function refreshStatus() {
 		status = 'loading';
 		const next = await agentStatus(live);
 		if (!mounted) return;
-		if (!next.status && shareTradingData !== next.shareTradingData) {
-			shareTradingData = next.shareTradingData;
-			entries = [];
-			try {
-				const stored = JSON.parse(localStorage.getItem(storageKey()!) || '[]');
-				if (Array.isArray(stored)) {
-					entries = stored.slice(-24).flatMap((message) => {
-						if (
-							(message?.role === 'user' || message?.role === 'assistant') &&
-							typeof message.content === 'string'
-						) {
-							return [{ message }];
-						}
-						return [];
-					});
-				}
-			} catch {
-				// Invalid or unavailable storage starts an empty conversation.
+		if (!next.status) {
+			const changed = shareTradingData !== next.shareTradingData;
+			serverSharing = { trading: next.shareTradingData, source: next.shareStrategySource };
+			models = next.models;
+			defaultModel = next.defaultModel;
+			const saved = recall(modelKey());
+			model = models.some((item) => item.available && item.name === saved) ? saved : '';
+			stored = next.sessions;
+			if (stored) {
+				await refreshSessions();
+				const last = recall(sessionKey());
+				if (!sessionID && sessions.some((item) => item.id === last)) void open(last);
+			} else if (changed) {
+				conversation = localHistory();
 			}
 		}
 		status = next.status;
 		void scroll();
+	}
+
+	async function change(value: {
+		follow_tasks?: boolean;
+		daily_check?: boolean;
+		follow_task_id?: number;
+	}) {
+		if (!sessionID) return;
+		try {
+			await updateSession(live, sessionID, value);
+		} catch (error) {
+			conversation.failure = error instanceof Error ? error.message : 'chat_failed';
+		}
+		await refreshSessions();
+	}
+
+	async function remove() {
+		if (!sessionID || !window.confirm(m.agt_delete_confirm())) return;
+		try {
+			await deleteSession(live, sessionID);
+		} catch (error) {
+			conversation.failure = error instanceof Error ? error.message : 'chat_failed';
+			return;
+		}
+		reset();
+		await refreshSessions();
+	}
+
+	function stop() {
+		if (stored && sessionID) {
+			cancelRun(live, sessionID).catch(() => request?.abort());
+		} else request?.abort();
 	}
 
 	onMount(() => {
@@ -133,6 +325,9 @@
 		void refreshStatus();
 		void refreshKill();
 		void scroll();
+		const poll = setInterval(() => {
+			if (!running && !status) void refreshSessions();
+		}, 5000);
 		// Display-only navigation. Route names come from a fixed table, so the
 		// assistant cannot reach any other URL or submit anything by opening a page.
 		const offPages = registerUIHandler({
@@ -146,6 +341,7 @@
 			}
 		});
 		return () => {
+			clearInterval(poll);
 			offPages();
 			if (request) persist();
 			mounted = false;
@@ -179,9 +375,8 @@
 	async function submit(raw: string) {
 		const question = raw.trim();
 		if (running || status || !question) return;
-		entries.push({ message: { role: 'user', content: question } });
+		applyEvent(conversation, { type: 'user', text: question });
 		draft = '';
-		failure = '';
 		running = true;
 		const controller = new AbortController();
 		request = controller;
@@ -189,66 +384,75 @@
 		try {
 			await chat(
 				live,
-				history(),
-				context,
-				shareTradingData === true,
+				{
+					messages: stored ? [{ role: 'user', content: question }] : history(),
+					context,
+					shareTradingData: shareTradingData === true,
+					shareStrategySource: stored ? shareStrategySource === true : undefined,
+					model,
+					session: stored ? sessionID || 'new' : undefined,
+					follow_tasks: stored && !sessionID && followTasks ? true : undefined,
+					daily_check: stored && !sessionID && dailyCheck ? true : undefined
+				},
 				controller.signal,
 				(event) => {
-					if (controller.signal.aborted) return;
-					if (event.type === 'text' && event.text) {
-						const last = entries.at(-1);
-						if (last && 'message' in last && last.message.role === 'assistant') {
-							last.message.content += event.text;
-						} else {
-							entries.push({ message: { role: 'assistant', content: event.text } });
-						}
-					} else if (event.type === 'tool_call') {
-						entries.push({ tool: event });
-					} else if (event.type === 'tool_result') {
-						const matching = entries.findLast(
-							(entry) => 'tool' in entry && entry.tool.id === event.id
-						);
-						if (matching && 'tool' in matching) matching.tool = event;
-						else entries.push({ tool: event });
-						if (live && approvalID(event)) void refreshApprovals();
-						if (isKillSwitchResult(event.result)) killed = true;
-						else if (live && describeTool(event.name).write) void refreshKill();
-					} else if (event.type === 'ui_cmd' && event.id && event.op) {
-						// Display commands from the assistant; the outcome answers the waiting tool call.
-						const { id, op, args } = event;
-						entries.push({ ui: { id, op, args: args ?? {}, state: 'done' } });
-						const slot = entries.at(-1) as { ui: UIEntry };
-						void runUICmd({ id, op, args }, { live }).then((outcome) => {
-							slot.ui.outcome = outcome;
-							return reportUIResult(live, id, outcome);
-						});
-					} else if (event.type === 'error') {
-						failure = event.code || 'chat_failed';
-					} else if (event.type === 'status') {
-						status = event.code || 'chat_failed';
-					}
-					void scroll();
+					if (!controller.signal.aborted) receive(event);
 				}
 			);
 		} catch (error) {
 			if (!controller.signal.aborted) {
-				failure = error instanceof Error ? error.message : 'chat_failed';
-				if (failure === 'sharing_policy_changed') {
-					const last = entries.pop();
+				const code = error instanceof Error ? error.message : 'chat_failed';
+				conversation.failure = code;
+				if (code === 'sharing_policy_changed' || code === 'daily_limit') {
+					const last = conversation.entries.pop();
 					if (last && 'message' in last) draft = last.message.content;
 					persist();
-					await refreshStatus();
 				}
+				if (code === 'sharing_policy_changed') {
+					// A conversation holding data this model may not get is left for a new one.
+					if (stored) {
+						conversation = emptyLog();
+						sessionID = '';
+						remember(sessionKey(), '');
+						conversation.failure = code;
+					}
+					running = false;
+					await refreshStatus();
+				} else if (code === 'session_not_found') reset();
 			}
 		} finally {
-			running = false;
-			request = undefined;
+			if (request === controller) {
+				running = false;
+				request = undefined;
+			}
 			if (mounted) {
 				persist();
+				void refreshSessions();
 				await tick();
 				if (document.activeElement === document.body) composer?.focus();
 			}
 		}
+	}
+
+	function sourceNote(note: AgentSource['note']) {
+		return note === 'failed'
+			? m.agt_src_failed()
+			: note === 'withheld'
+				? m.agt_src_withheld()
+				: note === 'truncated'
+					? m.agt_src_truncated()
+					: '';
+	}
+
+	function noticeText(event: AgentEvent) {
+		if (event.type === 'paused') return m.agt_note_paused({ tool: event.name ?? '' });
+		if (event.type === 'notice') return m.agt_note_skipped({ reason: label(event.code ?? '') });
+		if (event.kind === 'daily') return m.agt_note_daily();
+		const status = event.status ?? '';
+		return m.agt_note_followup({
+			id: String(event.task_id ?? ''),
+			status: text('ux3_status_' + status) || status
+		});
 	}
 
 	const FORMS: Record<string, string> = {
@@ -368,10 +572,27 @@
 		}));
 	}
 
+	function unavailable(reason?: string) {
+		if (reason === 'anthropic_chat_unsupported') return m.agt_model_anthropic();
+		return reason === 'api_key_missing' ? m.agt_model_no_key() : m.agt_model_invalid();
+	}
+
 	function label(code: string) {
 		switch (code) {
 			case 'model_unconfigured':
 				return m.agent_model_unconfigured();
+			case 'model_key_missing':
+				return m.agent_model_key_missing();
+			case 'authentication_failed':
+				return m.agent_probe_auth_failed();
+			case 'model_not_found':
+				return m.agent_probe_not_found();
+			case 'rate_limited':
+				return m.agent_probe_rate_limit();
+			case 'provider_unavailable':
+				return m.agent_probe_unavailable();
+			case 'model_error':
+				return m.agent_chat_bad_response();
 			case 'access_disabled':
 				return m.agent_access_disabled();
 			case 'timeout':
@@ -382,6 +603,20 @@
 				return m.agent_step_limit();
 			case 'sharing_policy_changed':
 				return m.wp15_agent_policy_changed();
+			case 'model_unsupported':
+				return m.agt_model_unsupported();
+			case 'model_unknown':
+				return m.agt_model_unknown();
+			case 'sessions_unavailable':
+				return m.agt_sessions_unavailable();
+			case 'session_not_found':
+				return m.agt_session_missing();
+			case 'daily_limit':
+				return m.agt_daily_limit();
+			case 'interrupted':
+				return m.agt_interrupted();
+			case 'cancelled':
+				return m.agt_cancelled();
 			default:
 				return m.agent_error();
 		}
@@ -420,7 +655,7 @@
 			aria-label={m.agent_new_chat()}
 			class="btn btn-ghost btn-square btn-sm"
 			onclick={reset}
-			disabled={!entries.length || running}><Icon name="plus" class="size-4" /></button
+			disabled={!entries.length || (running && !stored)}><Icon name="plus" class="size-4" /></button
 		>
 		<button
 			type="button"
@@ -442,7 +677,86 @@
 			>
 		</p>
 	{/if}
-	{#if account || context.task_id || context.symbol || (!status && shareTradingData === true)}
+	{#if !status && (stored || models.length > 1)}
+		<div class="shrink-0 space-y-1 border-b border-base-300 px-3 py-2 text-xs">
+			{#if stored}
+				<div class="flex items-center gap-1">
+					<select
+						class="select select-xs min-w-0 flex-1"
+						aria-label={m.agt_conversation()}
+						value={sessionID}
+						onchange={(e) => void open(e.currentTarget.value)}
+					>
+						<option value="">{m.agt_new_conversation()}</option>
+						{#each sessions as item (item.id)}
+							<option value={item.id}
+								>{item.running ? '… ' : ''}{item.title} · {fmtTime(
+									item.updated_ms,
+									$displayTimezone,
+									true
+								)}</option
+							>
+						{/each}
+					</select>
+					<button
+						type="button"
+						class="btn btn-ghost btn-square btn-xs"
+						title={m.agt_delete()}
+						aria-label={m.agt_delete()}
+						disabled={!sessionID}
+						onclick={remove}><Icon name="trash" class="size-3.5" /></button
+					>
+				</div>
+			{/if}
+			<div class="flex flex-wrap items-center gap-x-3 gap-y-1">
+				{#if stored && canFollow}
+					<label class="flex items-center gap-1.5">
+						<input
+							type="checkbox"
+							class="checkbox checkbox-xs"
+							bind:checked={followTasks}
+							onchange={() => void change({ follow_tasks: followTasks })}
+						/>{m.agt_follow()}
+					</label>
+				{/if}
+				{#if stored && canCheck}
+					<label class="flex items-center gap-1.5">
+						<input
+							type="checkbox"
+							class="checkbox checkbox-xs"
+							bind:checked={dailyCheck}
+							onchange={() => void change({ daily_check: dailyCheck })}
+						/>{m.agt_daily()}
+					</label>
+				{/if}
+				{#if models.length > 1}
+					<label class="flex min-w-0 items-center gap-1.5">
+						{m.agt_model()}
+						<select
+							class="select select-xs min-w-0"
+							value={model || defaultModel}
+							disabled={running}
+							onchange={(e) => {
+								model = e.currentTarget.value === defaultModel ? '' : e.currentTarget.value;
+								remember(modelKey(), model);
+								if (!stored) conversation = localHistory();
+							}}
+						>
+							{#each models as item (item.name)}
+								<option value={item.name} disabled={!item.available}
+									>{item.name}{item.available ? '' : ` (${unavailable(item.reason)})`}</option
+								>
+							{/each}
+						</select>
+					</label>
+				{/if}
+			</div>
+			{#if stored && retentionDays}
+				<p class="bb-subtle">{m.agt_retention({ days: String(retentionDays) })}</p>
+			{/if}
+		</div>
+	{/if}
+	{#if account || context.task_id || context.symbol || (!status && (shareTradingData === true || shareStrategySource === true))}
 		<div class="shrink-0 space-y-1 border-b border-base-300 bg-base-200 px-3 py-2 text-xs">
 			{#if account || context.task_id || context.symbol}
 				<div class="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
@@ -455,6 +769,12 @@
 							>{context.symbol} {context.timeframe || ''}</span
 						>{/if}
 				</div>
+			{/if}
+			{#if !status && shareStrategySource === true}
+				<p class="flex items-start gap-1.5 bb-muted">
+					<Icon name="shield" class="mt-px size-3.5 shrink-0 text-warning" />
+					<span class="min-w-0">{m.agt_source_on()}</span>
+				</p>
 			{/if}
 			{#if !status && shareTradingData === true}
 				<p class="flex items-start gap-1.5 bb-muted">
@@ -526,9 +846,42 @@
 					</p>
 				{:else}
 					<p class="whitespace-pre-wrap wrap-anywhere leading-relaxed">
-						<span class="sr-only">{m.agent_title()}: </span>{entry.message.content}
+						<span class="sr-only"
+							>{m.agent_title()}:
+						</span>{#each markedParts(entry.message.content, entry.marks) as part, i (i)}{#if part.unmatched}<span
+									class="agt-unmatched"
+									title={m.agt_unmatched()}>{part.text}</span
+								>{:else}{part.text}{/if}{/each}
 					</p>
 				{/if}
+			{:else if 'sources' in entry}
+				{#if entry.sources.length}
+					<details class="agent-tool text-xs bb-subtle">
+						<summary class="flex cursor-pointer items-center gap-1.5">
+							<Icon name="chevron-right" class="agent-tool-caret size-3 shrink-0" lineWidth="2.5" />
+							{m.agt_src_count({ count: String(entry.sources.length) })}
+						</summary>
+						<ul class="mt-1 space-y-0.5 pl-4.5">
+							{#each entry.sources as source (source.id)}
+								<li class="wrap-anywhere">
+									<code>{source.tool}</code>
+									{source.label ?? ''}
+									{#if source.as_of_ms}
+										· {m.agt_src_as_of({ time: new Date(source.as_of_ms).toLocaleString() })}
+									{/if}
+									{#if source.note}· {sourceNote(source.note)}{/if}
+								</li>
+							{/each}
+						</ul>
+					</details>
+				{:else}
+					<p class="text-xs bb-subtle">{m.agt_src_none()}</p>
+				{/if}
+			{:else if 'notice' in entry}
+				<p class="flex items-start gap-1.5 text-xs bb-muted" role="status">
+					<Icon name="refresh" class="mt-px size-3.5 shrink-0" />
+					<span class="min-w-0 wrap-anywhere">{noticeText(entry.notice)}</span>
+				</p>
 			{:else if 'ui' in entry}
 				{@const ui = entry.ui}
 				<p class="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs bb-muted" role="status">
@@ -592,6 +945,10 @@
 								>{m.agent_needs_approval()}</span
 							>{/if}
 					</div>
+					{#if tool.withheld}<p class="px-2.5 pb-1.5 text-xs bb-muted">{m.agt_withheld()}</p>{/if}
+					{#if tool.result?.error?.reason && !blocked && !tool.withheld}
+						<p class="px-2.5 pb-1.5 text-xs bb-muted wrap-anywhere">{tool.result.error.reason}</p>
+					{/if}
 					{#if tool.result}
 						{#if approval}<p class="px-2.5 pb-1.5 text-xs">{m.agent_approval_submitted()}</p>{/if}
 						{@const view = tool.result.error ? undefined : parseResultView(tool.result.data)}
@@ -639,15 +996,34 @@
 			{/if}
 		{/each}
 	</div>
-	{#if failure}
+	{#if conversation.failure}
 		<p
 			role="alert"
 			class="flex shrink-0 items-start gap-1.5 border-t border-base-300 px-3 py-2 text-[0.8125rem] text-error"
 		>
 			<Icon name="alert" class="mt-0.5 size-4 shrink-0" /><span class="min-w-0 wrap-anywhere"
-				>{label(failure)}</span
+				>{label(conversation.failure)}</span
 			>
 		</p>
+	{/if}
+	{#if waiting.length}
+		<ul class="m-0 shrink-0 list-none space-y-1 border-t border-base-300 px-3 py-2 text-xs">
+			{#each waiting.slice(-3) as task (task.task_id)}
+				<li class="flex flex-wrap items-center gap-x-2 gap-y-1">
+					{#if task.follow}
+						<span class="min-w-0 flex-1">{m.ux5_follow_task_on({ id: task.task_id })}</span>
+					{:else}
+						<span class="min-w-0 flex-1">{m.ux5_follow_task_off({ id: task.task_id })}</span>
+						<button
+							type="button"
+							class="btn btn-xs"
+							onclick={() => void change({ follow_task_id: task.task_id })}
+							>{m.ux5_follow_task_enable()}</button
+						>
+					{/if}
+				</li>
+			{/each}
+		</ul>
 	{/if}
 	<form class="flex shrink-0 items-end gap-2 border-t border-base-300 p-2" onsubmit={send}>
 		<textarea
@@ -666,9 +1042,7 @@
 			}}
 		></textarea>
 		{#if running}
-			<button type="button" class="btn btn-sm" onclick={() => request?.abort()}
-				>{m.agent_stop()}</button
-			>
+			<button type="button" class="btn btn-sm" onclick={stop}>{m.agent_stop()}</button>
 		{:else}
 			<button type="submit" class="btn btn-primary btn-sm" disabled={!!status || !draft.trim()}
 				>{m.agent_send()}</button
@@ -681,6 +1055,11 @@
 	/* 用户消息靠右；助手回复与工具结果占满宽度 */
 	.agent-user {
 		margin-left: auto;
+	}
+	.agt-unmatched {
+		text-decoration: underline dashed;
+		text-underline-offset: 3px;
+		text-decoration-color: var(--color-warning);
 	}
 	.agent-suggest {
 		transition: background-color 150ms var(--bb-ease);

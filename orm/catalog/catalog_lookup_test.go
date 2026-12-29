@@ -53,6 +53,11 @@ func TestCatalogLookupSameSymbolInTwoMarkets(t *testing.T) {
 	if _, err = c.Lookup("AAA", "a", "b"); err == nil || !strings.Contains(err.Short(), "is ambiguous") {
 		t.Fatalf("Lookup over both labels = %v", err)
 	}
+	// an unlabelled pair name split by SplitPairName passes an empty label
+	label, plain := c.SplitPairName("BBB")
+	if ins, err := c.Lookup(plain, label); err != nil || ins == nil || ins.Scope != insA.Scope {
+		t.Fatalf("Lookup(BBB, \"\") = %v, %v", ins, err)
+	}
 	if ins, err := c.Lookup("BBB"); err != nil || ins == nil || ins.Scope != insA.Scope {
 		t.Fatalf("Lookup(BBB) = %v, %v", ins, err)
 	}

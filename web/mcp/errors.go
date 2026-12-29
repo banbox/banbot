@@ -36,6 +36,17 @@ type ToolError struct {
 	Retryable    bool   `json:"retryable"`
 	RetryAfterMS int64  `json:"retry_after_ms"`
 	Details      any    `json:"details,omitempty"`
+	// Next tells an agent what to do about the failure; MCP replies fill a default for some codes.
+	Next string `json:"next,omitempty"`
+}
+
+var defaultNext = map[string]string{
+	CodeUnauthorized: "Do not retry with the same credentials. Ask the user to reconnect this client with a valid token or password.",
+	CodeForbidden:    "Do not retry or work around it. Tell the user which permission or approval is missing and let them decide.",
+	CodeRateLimited:  "Wait (retry_after_ms when set) before retrying, and call less often.",
+	CodeConflict:     "Read the current state (digest, version or status) again before deciding whether to retry. Reuse an idempotency_key only for an identical request.",
+	CodeInProgress:   "The operation is still running. Check its status before calling again; do not start a duplicate.",
+	CodeNotFound:     "Look the identifier up with the matching list tool; do not guess IDs.",
 }
 
 func (e *ToolError) Error() string { return fmt.Sprintf("%s (%s): %s", e.Stage, e.Field, e.Reason) }
@@ -143,7 +154,16 @@ func Classify(err error) *ToolError {
 	return out
 }
 
+// normalizeError converts err to the ToolError of an MCP reply and fills the default next step.
 func normalizeError(err error) *ToolError {
+	failure := toolError(err)
+	if failure.Next == "" {
+		failure.Next = defaultNext[failure.Code]
+	}
+	return failure
+}
+
+func toolError(err error) *ToolError {
 	var failure *ToolError
 	if errors.As(err, &failure) {
 		copy := *failure

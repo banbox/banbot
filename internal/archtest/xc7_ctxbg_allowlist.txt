@@ -1,5 +1,6 @@
 # context.Background()/TODO()/WithoutCancel outside composition roots (see xc7_test.go). Counts may only shrink.
 # Format: <file> <count>  # reason
+biz/aientry/proposer.go 2  # WithoutCancel: questions still queued and records still to be written when the run ends must be stored, each write under its own time limit
 pkg/banio/banio.go 3  # connection lifecycle owner: derives its own cancelable root when no parent context was bound
 biz/orders/ts_order_mgr.go 1  # replay manager context: context.WithoutCancel keeps the runtime ctx values but cannot be cancelled, because a cancellable ctx makes every store query arm an interrupt watcher (hot-path allocations) and no goroutine waits on a replay ctx
 biz/trader/equity_curve.go 1  # WithoutCancel: the final equity snapshot is written while the runtime stops, so it keeps the runtime ctx values but must outlive its cancellation
@@ -33,16 +34,22 @@ orm/series/bar_enrich_gap.go 1  # WithoutCancel: the enrich-gap marker of bars a
 orm/series/kline.go 1  # WithoutCancel: the pending-insert (ins_kline) row is removed after the coverage wait even when ctx was canceled meanwhile, so no stale marker remains
 orm/series/ohlcv_series.go 2  # WithoutCancel: bounded (5s) transaction rollback/cleanup after a canceled OHLCV write
 orm/sqlitex/sqlitex.go 1  # Registry lifetime root of the write pools' space maintenance (NewRegistry has no caller ctx); cancelled by Close
+orm/sqlitex/tx.go 1  # WithoutCancel: the rollback must run after the transaction ctx ended, the connection goes back to the pool
 orm/storage/ilp.go 1  # WithoutCancel: the ILP sender is closed (flushing its buffer) even when the write ctx is canceled
 orm/storage/schema_lock.go 2  # WithoutCancel: the advisory schema lock is released with a bounded ctx even when the holder ctx is canceled, otherwise the lock would leak until the connection dies
 notify/channel/channel.go 2  # channel lifecycle root
 notify/channel/session.go 2  # session lifecycle root (Start/Close bounded cancel)
 notify/channel/telegram.go 2  # telegram lifecycle root
 rtenv/env.go 1  # the one sanctioned fallback for an Env with no bound runtime State
+runtime/advice_apply.go 1  # bounded write of what a review did, also while the run ends (WithoutCancel of the run ctx)
+runtime/advice_gate.go 1  # bounded 1s write of what the postures did, also while the run ends (WithoutCancel of the run ctx)
 runtime/order_notify.go 1  # notifier start outside a request
 runtime/shared_sources_update.go 1  # generation join during runtime swap, detached from callers
 script/signal/runner.go 1  # runner lifecycle root
-web/agent/model/model.go 1  # model construction, no I/O
+llm/advice/engine.go 1  # a decision is recorded even after the caller cancelled, under its own time limit
+llm/model.go 1  # model construction, no I/O
+web/agent/background.go 1  # WithoutCancel: a note about a skipped check is still saved while the server stops
+web/agent/runs.go 2  # WithoutCancel: a conversation run must outlive the request that started it (bounded by its own deadline and the server ctx) and saves its final events after being cancelled
 web/dev/backtest/common.go 1  # WithoutCancel: collecting the results of a finished backtest task must survive the server ctx being canceled
 web/dev/common/core.go 1  # web server lifecycle root
 web/dev/common/task_build.go 1  # WithoutCancel: the final build status row must be written after the server ctx is canceled

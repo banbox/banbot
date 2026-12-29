@@ -46,6 +46,8 @@ type StrategyEquity struct {
 	Strategies EquityDim `json:"strategies"`
 	Markets    EquityDim `json:"markets"`
 	SumRule    string    `json:"sum_rule"`
+	// HistoryShared is set by the live API when the curve of a dry-run bot with several accounts holds all of them.
+	HistoryShared bool `json:"history_shared_across_accounts,omitempty"`
 }
 
 // EquityDim is the series of one dimension (strategy or market) and the remainder to the account equity.

@@ -8,11 +8,13 @@ export const levelLabel = (level: string): string =>
 		: level === 'operate'
 			? m.ai_level_operate()
 			: m.ai_level_read();
-export const levelDesc = (level: Level): string =>
+export const levelDesc = (level: Level, live = false): string =>
 	level === 'trade'
 		? m.ai_level_trade_desc()
 		: level === 'operate'
-			? m.ai_level_operate_desc()
+			? live
+				? m.ux7_level_operate_live()
+				: m.ai_level_operate_desc()
 			: m.ai_level_read_desc();
 export const clientLabel = (id: ClientId): string =>
 	id === 'generic' ? m.ai_client_other() : CLIENT_NAMES[id];

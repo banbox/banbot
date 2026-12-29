@@ -45,6 +45,9 @@ type PriceState struct {
 	lastLoadMS int64
 	parity     atomic.Pointer[map[string]struct{}]
 	bound      atomic.Pointer[decisionBound]
+	// a venue rate limit on the ticker read: no further request before pausedUntilMS
+	pausedUntilMS int64
+	limitErr      *errs.Error
 }
 
 type decisionBound struct {
@@ -168,7 +171,8 @@ func (p *PriceState) IsParityCurrency(code string) bool {
 	return ok
 }
 
-// RefreshLatestPriceAt loads the tickers of exchange from the venue (at most every 3 seconds) and checks that ins has a valid
+// RefreshLatestPriceAt loads the tickers of exchange from the venue (at most every 3 seconds, and not before the
+// Retry-After of a rate limit has passed) and checks that ins has a valid
 // price. A ticker symbol is mapped to its instrument through the exchange's venue in the catalog.
 func (p *PriceState) RefreshLatestPriceAt(nowMS int64, exchange banexg.Venue, symbols *catalog.Catalog, ins *orm.Instrument) *errs.Error {
 	if p == nil || exchange == nil {
@@ -179,11 +183,15 @@ func (p *PriceState) RefreshLatestPriceAt(nowMS int64, exchange banexg.Venue, sy
 	}
 	p.loadMu.Lock()
 	defer p.loadMu.Unlock()
-	if p.lastLoadMS == 0 || nowMS-p.lastLoadMS >= refreshEveryMS {
+	paused := nowMS < p.pausedUntilMS
+	if !paused && (p.lastLoadMS == 0 || nowMS-p.lastLoadMS >= refreshEveryMS) {
 		// the prices are stamped with nowMS below, so a cached answer would pass as fresh
 		tickers, err := exgvenue.FetchTickers(exchange, nil, refreshEveryMS*time.Millisecond, map[string]interface{}{banexg.ParamQuoteOnly: true})
 		p.lastLoadMS = nowMS
 		if err != nil {
+			if pause := exgvenue.RateLimitPause(err); pause > 0 {
+				p.pausedUntilMS, p.limitErr = nowMS+pause.Milliseconds(), err
+			}
 			return err
 		}
 		for _, ticker := range tickers {
@@ -198,6 +206,9 @@ func (p *PriceState) RefreshLatestPriceAt(nowMS int64, exchange banexg.Venue, sy
 		}
 	}
 	if p.GetPriceSafeExpAt(nowMS, ins.ID, "", PriceExpireMS) <= 0 {
+		if paused {
+			return p.limitErr
+		}
 		return errs.NewMsg(errs.CodeRunTime, "no valid price for %s", ins.Symbol)
 	}
 	return nil

@@ -155,10 +155,25 @@ func pgBarAggExpr(field *orm.BarField, core bool) (string, error) {
 	return "", fmt.Errorf("bar column %s has no SQL aggregate for rule %q", field.Name, field.Agg)
 }
 
+// pgTradedAggExpr restricts a price aggregate to the source bars that traded, as venues build their bars: a bar
+// without a trade only repeats the previous close. A bucket without any trade aggregates all its source bars
+// (same rule as the Go aggregation, orm.mergeOHLCVCore).
+func pgTradedAggExpr(expr string, field *orm.BarField) string {
+	traded := fmt.Sprintf(" FILTER (WHERE %s > 0)", storage.QuoteIdent(orm.KlineVolume))
+	col := storage.QuoteIdent(field.Name)
+	switch field.AggRuleOf {
+	case orm.BarAggFirst:
+		return fmt.Sprintf("COALESCE((array_agg(%s ORDER BY time)%s)[1], %s)", col, traded, expr)
+	case orm.BarAggLast:
+		return fmt.Sprintf("COALESCE((array_agg(%s ORDER BY time DESC)%s)[1], %s)", col, traded, expr)
+	}
+	return fmt.Sprintf("COALESCE(%s%s, %s)", expr, traded, expr)
+}
+
 // buildRefreshAggPgSQL is the in-database aggregation of one family table into a larger timeframe of the same
 // family on the fixed epoch grid: every family column is aggregated by its rule. Parameters: $1 sid, $2 start,
 // $3 end, $4 delist time.
-func buildRefreshAggPgSQL(fam *orm.BarFamily, fromTF, toTF string, tfMSecs, fromTfMSecs int64) (string, error) {
+func buildRefreshAggPgSQL(fam *orm.BarFamily, fromTF, toTF string, tfMSecs int64) (string, error) {
 	groupExpr := buildAggGroupExpr(tfMSecs, 0)
 	aggs := make([]string, 0, len(fam.Fields))
 	cols := make([]string, 0, len(fam.Fields))
@@ -168,6 +183,9 @@ func buildRefreshAggPgSQL(fam *orm.BarFamily, fromTF, toTF string, tfMSecs, from
 		expr, err := pgBarAggExpr(field, i < len(orm.OhlcvBarFields))
 		if err != nil {
 			return "", err
+		}
+		if i < len(orm.OhlcvBarFields) && field.AggRuleOf != orm.BarAggSum {
+			expr = pgTradedAggExpr(expr, field)
 		}
 		col := storage.QuoteIdent(field.Name)
 		aggs = append(aggs, fmt.Sprintf("       %s AS %s", expr, col))
@@ -183,7 +201,6 @@ SELECT $1::integer AS sid,
 FROM %s
 WHERE sid = $1 AND time >= $2 AND time < $3
 GROUP BY bar_time
-HAVING COUNT(*) = %d OR ($4::bigint > %s AND $4::bigint < %s + %d)
 ), deleted AS (
   DELETE FROM %s target
   WHERE target.sid = $1 AND target.time >= $2 AND target.time < $3
@@ -195,12 +212,81 @@ SELECT sid, bar_time, %s
 FROM complete
 ON CONFLICT (sid, time) DO UPDATE SET
   %s`,
-		groupExpr, strings.Join(aggs, ",\n"), fromTbl, tfMSecs/fromTfMSecs, groupExpr, groupExpr, tfMSecs,
+		groupExpr, strings.Join(aggs, ",\n"), fromTbl,
 		toTbl, toTbl, colList, colList, strings.Join(sets, ", ")), nil
 }
 
-// refreshAggPg uses an in-DB INSERT … SELECT … GROUP BY for efficient aggregation in TimescaleDB.
-func (q Store) refreshAggPg(ctx context.Context, fam *orm.BarFamily, item *orm.KlineAgg, sid int32, aggStart, endMS int64, aggFrom string, delistMS int64) (int64, int64, *errs.Error) {
+// aggSourceRunsPg returns the [start, end) runs of consecutive job.item buckets inside [job.aggStart,
+// job.endMS) that hold at least one job.aggFrom row, and the labels (ascending) of those holding fewer rows
+// than their length takes.
+func (q Store) aggSourceRunsPg(ctx context.Context, job *aggJob) (runs [][2]int64, incomplete []int64, outErr *errs.Error) {
+	tfMSecs := job.item.MSecs
+	start, end := calendar.FullDay.Bind(tfMSecs).Align(job.aggStart), calendar.FullDay.Bind(tfMSecs).Align(job.endMS)
+	if start >= end || job.aggFrom == "" {
+		return nil, nil, nil
+	}
+	fromTfMSecs := int64(utils2.TFToSecs(job.aggFrom) * 1000)
+	// one row per run of complete buckets, and one per incomplete bucket
+	sqlText := fmt.Sprintf(`SELECT min(bar_time), max(bar_time), full_bucket FROM (
+SELECT bar_time, full_bucket, CASE WHEN full_bucket THEN bar_time - row_number() OVER (PARTITION BY full_bucket ORDER BY bar_time) * %d ELSE bar_time END AS run FROM (
+SELECT %s AS bar_time, COUNT(*) >= %d AS full_bucket FROM %s WHERE sid = $1 AND time >= $2 AND time < $3 GROUP BY 1) buckets) numbered
+GROUP BY full_bucket, run ORDER BY 1`, tfMSecs, buildAggGroupExpr(tfMSecs, 0), tfMSecs/max(fromTfMSecs, 1),
+		storage.QuoteIdent(job.exs.BarFamily().Table(job.aggFrom)))
+	rows, err := q.DB.Query(ctx, sqlText, job.sid, start, end)
+	if err != nil {
+		return nil, nil, storage.NewDbErr(core.ErrDbReadFail, err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var first, last int64
+		var full bool
+		if err = rows.Scan(&first, &last, &full); err != nil {
+			return nil, nil, storage.NewDbErr(core.ErrDbReadFail, err)
+		}
+		if !full {
+			incomplete = append(incomplete, first)
+		}
+		if n := len(runs); n > 0 && runs[n-1][1] == first {
+			runs[n-1][1] = last + tfMSecs
+		} else {
+			runs = append(runs, [2]int64{first, last + tfMSecs})
+		}
+	}
+	if err = rows.Err(); err != nil {
+		return nil, nil, storage.NewDbErr(core.ErrDbReadFail, err)
+	}
+	return runs, incomplete, nil
+}
+
+// splitAggRuns cuts the unknown buckets (a subset of the ascending labels) out of the ascending runs.
+func splitAggRuns(runs [][2]int64, labels []int64, unknown map[int64]bool, tfMSecs int64) [][2]int64 {
+	if len(unknown) == 0 {
+		return runs
+	}
+	out := make([][2]int64, 0, len(runs)+len(unknown))
+	i := 0
+	for _, run := range runs {
+		start := run[0]
+		for ; i < len(labels) && labels[i] < run[1]; i++ {
+			if !unknown[labels[i]] {
+				continue
+			}
+			if labels[i] > start {
+				out = append(out, [2]int64{start, labels[i]})
+			}
+			start = labels[i] + tfMSecs
+		}
+		if start < run[1] {
+			out = append(out, [2]int64{start, run[1]})
+		}
+	}
+	return out
+}
+
+// refreshAggPg uses an in-DB INSERT … SELECT … GROUP BY for efficient aggregation in TimescaleDB. It builds a bar
+// for every bucket of [aggStart, endMS) holding source rows, also one with minutes missing: the caller leaves out
+// the buckets whose missing part was never fetched (unknownAggBuckets).
+func (q Store) refreshAggPg(ctx context.Context, fam *orm.BarFamily, item *orm.KlineAgg, sid int32, aggStart, endMS int64, aggFrom string) (int64, int64, *errs.Error) {
 	if aggFrom == "" {
 		aggFrom = item.AggFrom
 	}
@@ -219,11 +305,11 @@ func (q Store) refreshAggPg(ctx context.Context, fam *orm.BarFamily, item *orm.K
 	if alignedStart >= alignedEnd {
 		return 0, 0, nil
 	}
-	insertSQL, buildErr := buildRefreshAggPgSQL(fam, aggFrom, item.TimeFrame, tfMSecs, fromTfMSecs)
+	insertSQL, buildErr := buildRefreshAggPgSQL(fam, aggFrom, item.TimeFrame, tfMSecs)
 	if buildErr != nil {
 		return 0, 0, errs.New(core.ErrBadConfig, buildErr)
 	}
-	_, err := q.DB.Exec(ctx, insertSQL, sid, alignedStart, alignedEnd, delistMS)
+	_, err := q.DB.Exec(ctx, insertSQL, sid, alignedStart, alignedEnd)
 	if err != nil {
 		return 0, 0, storage.NewDbErr(core.ErrDbExecFail, err)
 	}

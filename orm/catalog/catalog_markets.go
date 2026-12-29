@@ -2,6 +2,7 @@ package catalog
 
 import (
 	"context"
+	"fmt"
 	"slices"
 	"strings"
 
@@ -55,7 +56,7 @@ func (s *Catalog) InMarket(ins *orm.Instrument, market *exgmarket.MarketCtx) boo
 			return false
 		}
 	}
-	return market.Accepts(ins.Asset, ins.Kind, ins.Quote, ins.Settle)
+	return market.Accepts(ins.Asset, ins.Kind, ins.Inverse, ins.Quote, ins.Settle)
 }
 
 // MarketOf returns the market an instrument belongs to: the first bound market, in label order, that lists and
@@ -202,7 +203,7 @@ func (s *Catalog) lookupMarket(market *exgmarket.MarketCtx, symbol string) *orm.
 			item = s.ResolveVenue(trade, symbol)
 		}
 	}
-	if item == nil || !market.Accepts(item.Asset, item.Kind, item.Quote, item.Settle) {
+	if item == nil || !market.Accepts(item.Asset, item.Kind, item.Inverse, item.Quote, item.Settle) {
 		return nil
 	}
 	return item
@@ -276,7 +277,7 @@ func (s *Catalog) MarketSymbol(market *exgmarket.MarketCtx, name string, prefer 
 	}
 	accepts := func(mar *banexg.Market) bool {
 		ins, err := orm.NewInstrument(venueID, info, mar)
-		return err == nil && market.Accepts(ins.Asset, ins.Kind, ins.Quote, ins.Settle)
+		return err == nil && market.Accepts(ins.Asset, ins.Kind, ins.Inverse, ins.Quote, ins.Settle)
 	}
 	// 1. the name is a symbol of the venue or of the catalog
 	if mar := table[name]; mar != nil && accepts(mar) {
@@ -517,7 +518,11 @@ func (s *Catalog) syncMarketVenue(ctx context.Context, market *exgmarket.MarketC
 	info := exchange.Info()
 	all, err := LoadMarkets(s, exchange, false, MarketLoad{Config: opts.Config, DataDir: opts.DataDir, Core: opts.Core, Ctx: ctx})
 	if err != nil {
-		return nil, errs.NewMsg(err.Code, "market %s: load markets of %s venue %s: %s", market.Label, role, venue.ID, err.Short())
+		hint := ""
+		if err.Code == errs.CodeNetFail || err.Code == errs.CodeConnectFail {
+			hint = fmt.Sprintf(" (check the network; behind a firewall or proxy set venues.%s.proxy in the config)", venue.ID)
+		}
+		return nil, errs.NewMsg(err.Code, "market %s: load markets of %s venue %s: %s%s", market.Label, role, venue.ID, err.Short(), hint)
 	}
 	if UsesStoredMaster(s, exchange, MarketLoad{Config: opts.Config, Core: opts.Core}) {
 		// the stored master is the source: nothing to refresh, add or complete from the table built from it
@@ -529,7 +534,7 @@ func (s *Catalog) syncMarketVenue(ctx context.Context, market *exgmarket.MarketC
 		if insErr != nil {
 			return nil, false
 		}
-		return ins, market.Accepts(ins.Asset, ins.Kind, ins.Quote, ins.Settle)
+		return ins, market.Accepts(ins.Asset, ins.Kind, ins.Inverse, ins.Quote, ins.Settle)
 	}
 	if s.Storage() == nil {
 		return s.syncMarketVenueMemory(venue.ID, all, accepts, authority, keepCalendar, report)
@@ -537,7 +542,9 @@ func (s *Catalog) syncMarketVenue(ctx context.Context, market *exgmarket.MarketC
 	sync, live := LiveSyncOptions(exchange, opts.Core, all)
 	plan := planVenueSync(sync, live, hasConfiguredMarketSnapshotForConfig(opts.Config, venue.ID, opts.Core),
 		func(mar *banexg.Market) bool { _, ok := accepts(mar); return ok },
-		func(ins *orm.Instrument) bool { return market.Accepts(ins.Asset, ins.Kind, ins.Quote, ins.Settle) },
+		func(ins *orm.Instrument) bool {
+			return market.Accepts(ins.Asset, ins.Kind, ins.Inverse, ins.Quote, ins.Settle)
+		},
 		authority, keepCalendar, opts.NowMS)
 	if !plan.Live {
 		if err := s.loadVenueMaster(ctx, venue.ID); err != nil {
@@ -599,7 +606,7 @@ func (s *Catalog) syncMarketVenueMemory(venueID string, all banexg.MarketMap, ac
 			cur = s.Get(want.Scope, want.Symbol)
 			report.Added++
 		} else if authority {
-			merged := mergeVenueFacts(cur, want)
+			merged := mergeVenueFacts(cur, want, nil) // no storage: no series to protect
 			if keepCalendar && cur.CalendarID != "" {
 				merged.CalendarID, merged.TZ = cur.CalendarID, cur.TZ
 			}

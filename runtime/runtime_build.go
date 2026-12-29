@@ -139,6 +139,9 @@ func (rb *runtimeBuild) build(opts Options) (*Runtime, error) {
 	if runtime.Catalog != nil {
 		runtime.Catalog.BindEnv(runtime.DataDeps())
 	}
+	if err := bindAdviceService(runtime, adviceSetup{}); err != nil {
+		return rb.abort(runtime, err)
+	}
 	var leaveDirectory func()
 	runtime.Notifications, leaveDirectory = newNotificationSession(runtime.BizDeps(), p.notifyDir)
 	runtime.OnClose(leaveDirectory)

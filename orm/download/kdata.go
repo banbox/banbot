@@ -3,6 +3,7 @@ package download
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -51,12 +52,16 @@ func FetchApiOHLCVWithOptions(ctx context.Context, exchange banexg.Venue, pair, 
 func fetchApiOHLCVWithOptions(ctx context.Context, exchange banexg.Venue, pair, timeFrame string, startMS, endMS int64,
 	out chan []*banexg.Kline, useArchive bool, options storage.KlineRuntimeOptions,
 ) *errs.Error {
-	return fetchApiOHLCVWithMarketOptions(ctx, exchange, pair, "", timeFrame, startMS, endMS, out, useArchive, options, nil)
+	return fetchApiOHLCVWithMarketOptions(ctx, exchange, pair, "", timeFrame, startMS, endMS, out, useArchive, options, nil, nil, nil)
 }
 
 func fetchApiOHLCVWithMarketOptions(ctx context.Context, exchange banexg.Venue, pair, marketType, timeFrame string, startMS, endMS int64,
-	out chan []*banexg.Kline, useArchive bool, options storage.KlineRuntimeOptions, cal *calendar.Calendar,
+	out chan []*banexg.Kline, useArchive bool, options storage.KlineRuntimeOptions, cal *calendar.Calendar, onUnfetched func(orm.MSRange),
+	onAPIFail func(reached int64),
 ) *errs.Error {
+	// onUnfetched (optional) is told the ranges of an archive gap whose API request failed. onAPIFail (optional) is
+	// told where the returned error left off when it is the failure of an API request outside an archive gap: the
+	// bars before reached were sent to out.
 	// cal is the instrument's calendar (nil: around the clock). On a session calendar the bars sent to out are
 	// labelled as calendar.Bucket labels them: vendor daily bars keyed by date are mapped onto the trading day's
 	// local midnight, and only bars labelled inside [startMS, endMS) that are closed are kept.
@@ -75,11 +80,15 @@ func fetchApiOHLCVWithMarketOptions(ctx context.Context, exchange banexg.Venue, 
 	}
 	if plan.archiveEnd > plan.curSince {
 		var err *errs.Error
-		if plan.curSince, ok, err = fetchArchiveBars(ctx, exchange, pair, timeFrame, plan, out); err != nil || !ok {
+		if plan.curSince, ok, err = fetchArchiveBars(ctx, exchange, pair, timeFrame, plan, out, cal, onUnfetched); err != nil || !ok {
 			return err
 		}
 	}
-	return fetchBarBatches(ctx, exchange, pair, marketType, timeFrame, plan, out, cal)
+	reached, err := fetchBarBatches(ctx, exchange, pair, marketType, timeFrame, plan, out, cal)
+	if err != nil && onAPIFail != nil {
+		onAPIFail(reached)
+	}
+	return err
 }
 
 // klineFetchPlan is the request grid of a venue download: the aligned window [startMS, endMS), the request size,
@@ -92,6 +101,7 @@ type klineFetchPlan struct {
 	archiveEnd     int64
 	sessionDaily   bool
 	crossMarket    bool
+	clip           bool // send only bars inside [curSince, endMS): a gap inside bars already delivered
 }
 
 // planKlineFetch derives the request grid of a download of [startMS, endMS) at runtime clock nowMS; ok=false when
@@ -138,7 +148,7 @@ func planKlineFetch(exchange banexg.Venue, marketType, timeFrame string, startMS
 // fetchArchiveBars serves the start of the window from the venue's bulk archive when it has one. It returns the
 // request start after the archive part; ok=false when the consumer stopped (ctx done) or the fetch failed.
 func fetchArchiveBars(ctx context.Context, exchange banexg.Venue, pair, timeFrame string, plan klineFetchPlan, out chan []*banexg.Kline,
-) (curSince int64, ok bool, err *errs.Error) {
+	cal *calendar.Calendar, onUnfetched func(orm.MSRange)) (curSince int64, ok bool, err *errs.Error) {
 	curSince = plan.curSince
 	archive, isArchive := exchange.(banexg.OHLCVArchiveFetcher)
 	if !isArchive {
@@ -156,20 +166,55 @@ func fetchArchiveBars(ctx context.Context, exchange banexg.Venue, pair, timeFram
 	if !sendKlineBatches(ctx, out, data, int(plan.batchSize)) {
 		return curSince, false, nil
 	}
+	// An archive file may lack bars the venue API still serves: an archive without any bar of the window leaves it
+	// all to the API, and every missing bar before, between and after the archived ones is asked there too. A quiet
+	// gap is only one the API answered: the archive alone proves nothing about a missing bar.
+	if len(data) == 0 {
+		return curSince, true, nil
+	}
+	if cal == nil || cal.Full() {
+		next := curSince
+		for i := 0; i <= len(data); i++ {
+			stop := plan.archiveEnd
+			if i < len(data) {
+				stop = data[i].Time
+			}
+			if stop-next >= plan.tfMSecs {
+				gap := plan
+				gap.curSince, gap.endMS, gap.clip = next, stop, true
+				reached, gapErr := fetchBarBatches(ctx, exchange, pair, "", timeFrame, gap, out, cal)
+				if gapErr != nil {
+					if ctx.Err() != nil {
+						return curSince, false, gapErr
+					}
+					// e.g. a delisted contract: publish the archive, the rest of the gap stays uncovered
+					log.Warn("fetch of an archive gap failed", zap.String("pair", pair), zap.String("tf", timeFrame),
+						zap.Int64("start", reached), zap.Int64("end", stop), zap.String("err", gapErr.Short()))
+					if onUnfetched != nil {
+						onUnfetched(orm.MSRange{Start: reached, Stop: stop})
+					}
+				}
+			}
+			if i < len(data) {
+				next = max(next, data[i].Time+plan.tfMSecs)
+			}
+		}
+	}
 	return plan.archiveEnd, true, nil
 }
 
-// fetchBarBatches pages through the window with the venue's OHLCV API and sends the bars to out.
+// fetchBarBatches pages through the window with the venue's OHLCV API and sends the bars to out. reached is where
+// the next request would have started: on an error, the range from there on was not fetched.
 func fetchBarBatches(ctx context.Context, exchange banexg.Venue, pair, marketType, timeFrame string, plan klineFetchPlan,
-	out chan []*banexg.Kline, cal *calendar.Calendar) *errs.Error {
+	out chan []*banexg.Kline, cal *calendar.Calendar) (reached int64, err *errs.Error) {
 	curSince, endMS, tfMSecs, batchSize := plan.curSince, plan.endMS, plan.tfMSecs, plan.batchSize
 	fetcher, fetchErr := exgvenue.Require[banexg.OHLCVFetcher](exchange)
 	if fetchErr != nil {
-		return contextualKlineOperationError("fetch", pair, timeFrame, curSince, 0, 0, fetchErr)
+		return curSince, contextualKlineOperationError("fetch", pair, timeFrame, curSince, 0, 0, fetchErr)
 	}
 	for curSince < endMS {
 		if err := ctx.Err(); err != nil {
-			return errs.New(errs.CodeRunTime, err)
+			return curSince, errs.New(errs.CodeRunTime, err)
 		}
 		leftNum := (endMS - curSince) / tfMSecs
 		if leftNum <= 0 {
@@ -184,10 +229,10 @@ func fetchBarBatches(ctx context.Context, exchange banexg.Venue, pair, marketTyp
 		}
 		data, err := fetcher.FetchOHLCV(pair, timeFrame, curSince, curSize, params)
 		if err != nil {
-			return contextualKlineOperationError("fetch", pair, timeFrame, curSince, 0, curSize, err)
+			return curSince, contextualKlineOperationError("fetch", pair, timeFrame, curSince, 0, curSize, err)
 		}
 		if err := ctx.Err(); err != nil {
-			return errs.New(errs.CodeRunTime, err)
+			return curSince, errs.New(errs.CodeRunTime, err)
 		}
 		retSize := len(data)
 		lastRawMS := int64(0)
@@ -199,8 +244,12 @@ func fetchBarBatches(ctx context.Context, exchange banexg.Venue, pair, marketTyp
 		}
 		log.Debug("fetch kline", zap.String("pair", pair), zap.String("tf", timeFrame), zap.Int("curSize", curSize), zap.Int64("since", curSince),
 			zap.Int("rawSize", retSize), zap.Int("saveSize", len(data)))
-		if !sendKlineBatches(ctx, out, data, int(batchSize)) {
-			return nil
+		send := data
+		if plan.clip {
+			send = slices.DeleteFunc(slices.Clone(data), func(k *banexg.Kline) bool { return k.Time < plan.curSince || k.Time >= endMS })
+		}
+		if !sendKlineBatches(ctx, out, send, int(batchSize)) {
+			return curSince, nil
 		}
 		if cal.Full() {
 			curSince = nextFetchSince(curSince, curSize, tfMSecs, data)
@@ -214,7 +263,7 @@ func fetchBarBatches(ctx context.Context, exchange banexg.Venue, pair, marketTyp
 			curSince = nextFetchSince(curSince, curSize, tfMSecs, nil)
 		}
 	}
-	return nil
+	return curSince, nil
 }
 
 // downloadMarketType is the venue market type a download request of an instrument names: the type of the market
@@ -295,7 +344,9 @@ func contextualKlineOperationError(operation, pair, timeFrame string, startMS, e
 	if strings.TrimSpace(opErr.Message()) == "" {
 		return errs.NewMsg(core.ErrRunTime, "%s failed with empty error code=%d", context, opErr.Code)
 	}
-	return errs.NewFull(opErr.Code, opErr, "%s", context)
+	wrapped := errs.NewFull(opErr.Code, opErr, "%s", context)
+	wrapped.Data = opErr.Data // a rate limit's Retry-After
+	return wrapped
 }
 
 func nextFetchSince(curSince int64, curSize int, tfMSecs int64, clean []*banexg.Kline) int64 {
@@ -425,6 +476,9 @@ func downOHLCV2DBRangeWithOptions(sess *storage.Queries, exchange banexg.Venue, 
 		skipProgress(pBar)
 		return 0, nil
 	}
+	if run.holes, err = run.recordedHoleRanges(); err != nil {
+		return 0, err
+	}
 	if err := taskCtx.Err(); err != nil {
 		return 0, errs.New(errs.CodeRunTime, err)
 	}
@@ -506,6 +560,33 @@ func (r *downloadRun) missingRanges() ([]orm.MSRange, *errs.Error) {
 	return orm.SubtractMSRanges(orm.MSRange{Start: r.startMS, Stop: r.endMS}, covered), nil
 }
 
+// recordedHoleRanges are the parts of the requested range already recorded as having no data.
+func (r *downloadRun) recordedHoleRanges() ([]orm.MSRange, *errs.Error) {
+	ranges, err := series.On(r.sess).ListSRanges(r.taskCtx, r.exs.ID, r.exs.BarTable(r.timeFrame), r.timeFrame, r.startMS, r.endMS)
+	if err != nil {
+		return nil, storage.NewDbErr(core.ErrDbReadFail, err)
+	}
+	var holes []orm.MSRange
+	for _, item := range ranges {
+		if !item.HasData {
+			holes = append(holes, orm.MSRange{Start: item.StartMs, Stop: item.StopMs})
+		}
+	}
+	return orm.MergeMSRanges(holes), nil
+}
+
+// isRecordedHole reports whether every closed bar expected in [start, stop) is recorded as having no data.
+func (r *downloadRun) isRecordedHole(start, stop int64) bool {
+	cal := catalog.On(r.sess).CalendarOf(r.exs)
+	tfMSecs := int64(utils2.TFToSecs(r.timeFrame) * 1000)
+	stop = cal.Bind(tfMSecs).Align(min(stop, r.options.Now()))
+	if start >= stop {
+		return true
+	}
+	rest := orm.SubtractMSRanges(orm.MSRange{Start: start, Stop: stop}, r.holes)
+	return len(orm.ExpectedHoles(cal, tfMSecs, rest)) == 0
+}
+
 // fetchAndPublish runs the fetch/store pipeline of an owned insert job, then makes what it stored visible and
 // recorded. marker decides the fate of the job's recovery marker.
 func (r *downloadRun) fetchAndPublish(plan downloadPlan, bar *cliui.PrgBarJob, enrichWarned bool, marker *insMarker) (int, *errs.Error) {
@@ -581,6 +662,7 @@ type downloadRun struct {
 	endMS      int64
 	useArchive bool
 	options    storage.KlineRuntimeOptions
+	holes      []orm.MSRange // recorded as empty before this download: a failed API request there is no error
 }
 
 // openDownloadRun acquires the session a download runs on and binds the caller's catalog, exchange and runtime
@@ -620,6 +702,13 @@ func openDownloadRun(taskCtx context.Context, sess *storage.Queries, exchange ba
 		sess = sess.WithExchange(exchange)
 	}
 	sess = sess.WithKlineRuntimeOptions(options)
+	// A session without a catalog (bulk downloads) must still resolve the downloaded instrument: its bar tables,
+	// calendar and listing time are looked up by sid when the coverage is recorded and coarser bars are built.
+	if sess != nil && sess.SymbolByID(exs.ID) == nil {
+		bound := *sess
+		bound.SymbolSrc = downloadSymbols{ins: exs, rest: sess.SymbolSrc}
+		sess = &bound
+	}
 	if sess == nil || sess.DB == nil {
 		return nil, releaseConn, errs.NewMsg(core.ErrDbConnFail, "database query is not configured")
 	}
@@ -627,6 +716,22 @@ func openDownloadRun(taskCtx context.Context, sess *storage.Queries, exchange ba
 		taskCtx: taskCtx, writeCtx: context.WithoutCancel(taskCtx), sess: sess, be: series.On(sess).SeriesBackend(),
 		exchange: exchange, exs: exs, timeFrame: timeFrame, startMS: startMS, endMS: endMS, useArchive: useArchive, options: options,
 	}, releaseConn, nil
+}
+
+// downloadSymbols resolves the downloaded instrument ahead of the session's own symbol source (nil: none).
+type downloadSymbols struct {
+	ins  *orm.Instrument
+	rest orm.SymbolSource
+}
+
+func (s downloadSymbols) BySID(sid int32) *orm.Instrument {
+	if sid == s.ins.ID {
+		return s.ins
+	}
+	if s.rest == nil {
+		return nil
+	}
+	return s.rest.BySID(sid)
 }
 
 type peerOutcome int
@@ -735,6 +840,8 @@ type pipelineResult struct {
 	saveNum        int
 	writeAttempted bool
 	succDown       []orm.MSRange // ranges fetched completely
+	runs           []orm.MSRange // runs of stored bars without a missing bar between them
+	unfetched      []orm.MSRange // archive gaps the API request failed for: holes however short
 	realStart      int64         // first and last stored bar time
 	realEnd        int64
 	outErr         *errs.Error
@@ -797,7 +904,7 @@ func (r *downloadRun) runPipeline(plan downloadPlan, bar *cliui.PrgBarJob, enric
 	}()
 	go func() {
 		defer wg.Done()
-		p.save(chanKline, bar, enrich)
+		p.save(chanKline, bar, enrich, catalog.On(r.sess).CalendarOf(exs))
 	}()
 
 	wg.Wait()
@@ -821,12 +928,21 @@ func (p *pipeline) download(chanDown <-chan *core.DownRange, chanKline chan []*b
 			if job.Reverse {
 				start, stop = job.End, job.Start
 			}
-			cal := catalog.On(r.sess).CalendarOf(r.exs)
-			err := fetchApiOHLCVWithMarketOptions(p.ctx, r.exchange, r.exs.Symbol, marketType, r.timeFrame, start, stop, chanKline, r.useArchive, r.options, cal)
+			var reached int64
+			err := fetchApiOHLCVWithMarketOptions(p.ctx, r.exchange, r.exs.Symbol, marketType, r.timeFrame, start, stop, chanKline, r.useArchive, r.options, catalog.On(r.sess).CalendarOf(r.exs),
+				func(item orm.MSRange) { p.res.unfetched = append(p.res.unfetched, item) },
+				func(at int64) { reached = at })
+			done := orm.MSRange{Start: min(start, stop), Stop: max(start, stop)}
 			if err != nil {
-				p.setOutErr(err)
-				p.cancel()
-				return
+				if p.ctx.Err() != nil || reached == 0 || !r.isRecordedHole(max(reached, done.Start), done.Stop) {
+					p.setOutErr(err)
+					p.cancel()
+					return
+				}
+				// e.g. a delisted symbol: the range already has no data, so it just stays uncovered
+				log.Warn("fetch of a recorded hole failed", zap.String("pair", r.exs.Symbol), zap.String("tf", r.timeFrame),
+					zap.Int64("start", reached), zap.Int64("end", done.Stop), zap.String("err", err.Short()))
+				done.Stop = max(done.Start, min(reached, done.Stop))
 			}
 			if p.ctx.Err() != nil {
 				return
@@ -836,8 +952,7 @@ func (p *pipeline) download(chanDown <-chan *core.DownRange, chanKline chan []*b
 			if r.options.NetDisable {
 				continue
 			}
-			done := orm.MSRange{Start: min(start, stop), Stop: max(start, stop)}
-			done.Stop = min(done.Stop, cal.Bind(int64(utils2.TFToSecs(r.timeFrame)*1000)).Align(r.options.DownloadNow()))
+			done.Stop = min(done.Stop, catalog.On(r.sess).CalendarOf(r.exs).Bind(int64(utils2.TFToSecs(r.timeFrame)*1000)).Align(r.options.DownloadNow()))
 			if done.Stop > done.Start {
 				p.res.succDown = append(p.res.succDown, done)
 			}
@@ -847,8 +962,10 @@ func (p *pipeline) download(chanDown <-chan *core.DownRange, chanKline chan []*b
 
 // save is the saver goroutine: it stores the batches of chanKline (through enrich when the family has reference
 // columns) and tracks the stored span.
-func (p *pipeline) save(chanKline <-chan []*banexg.Kline, bar *cliui.PrgBarJob, enrich func([]*banexg.Kline) ([]*orm.DataSeries, *errs.Error)) {
+func (p *pipeline) save(chanKline <-chan []*banexg.Kline, bar *cliui.PrgBarJob, enrich func([]*banexg.Kline) ([]*orm.DataSeries, *errs.Error),
+	cal *calendar.Calendar) {
 	r := p.run
+	grid := cal.Bind(int64(utils2.TFToSecs(r.timeFrame) * 1000))
 	for {
 		select {
 		case <-p.ctx.Done():
@@ -875,6 +992,7 @@ func (p *pipeline) save(chanKline <-chan []*banexg.Kline, bar *cliui.PrgBarJob, 
 				bar.Add(curNum)
 			}
 			p.res.saveNum += curNum
+			p.res.runs = appendBarRuns(p.res.runs, grid, batch)
 			if p.res.realStart == 0 || batch[0].Time < p.res.realStart {
 				p.res.realStart = batch[0].Time
 			}
@@ -883,6 +1001,47 @@ func (p *pipeline) save(chanKline <-chan []*banexg.Kline, bar *cliui.PrgBarJob, 
 			}
 		}
 	}
+}
+
+// appendBarRuns extends runs ([start, end) spans of bars with nothing missing between them) by the ascending bars.
+func appendBarRuns(runs []orm.MSRange, grid calendar.Grid, bars []*banexg.Kline) []orm.MSRange {
+	for _, k := range bars {
+		end := grid.Next(k.Time)
+		if n := len(runs); n > 0 && k.Time <= runs[n-1].Stop && k.Time >= runs[n-1].Start {
+			runs[n-1].Stop = max(runs[n-1].Stop, end)
+		} else {
+			runs = append(runs, orm.MSRange{Start: k.Time, Stop: end})
+		}
+	}
+	return runs
+}
+
+// planDownloadCoverage derives from the stored bar runs what a download records as covered: per fetched range the
+// span from its first to its last bar, so that a span never claims what another range or nothing fetched. holes
+// are the parts of a span where bars are expected but none came and that are too long for a quiet market
+// (series.MaxQuietGapMSecs): they are recorded as empty, so the next download asks for them again.
+func planDownloadCoverage(cal *calendar.Calendar, tfMSecs int64, fetched, runs []orm.MSRange) (spans, holes []orm.MSRange) {
+	runs = orm.MergeMSRanges(slices.Clone(runs))
+	for _, f := range fetched {
+		var span orm.MSRange
+		var prevStop int64
+		for _, run := range runs {
+			start, stop := max(run.Start, f.Start), min(run.Stop, f.Stop)
+			if start >= stop {
+				continue
+			}
+			if prevStop == 0 {
+				span.Start = start
+			} else if !series.IsQuietGap(cal, tfMSecs, prevStop, start) {
+				holes = append(holes, orm.ExpectedHoles(cal, tfMSecs, []orm.MSRange{{Start: prevStop, Stop: start}})...)
+			}
+			prevStop, span.Stop = stop, stop
+		}
+		if prevStop > 0 {
+			spans = append(spans, span)
+		}
+	}
+	return spans, holes
 }
 
 // storeBatch inserts one batch of fetched bars and returns the accepted row count.
@@ -928,7 +1087,9 @@ type downloadWriteOps interface {
 	AwaitKlineTimestamp(sid int32, timeFrame string, timeMS int64) *errs.Error
 	AwaitKlineCoverage(sid int32, timeFrame string, startMS, endMS int64) *errs.Error
 	UpdateKRange(exs *orm.Instrument, timeFrame string, startMS, endMS int64) *errs.Error
-	UpdateBigHyper(exs *orm.Instrument, timeFrame string, startMS, endMS int64) *errs.Error
+	MarkEmpty(exs *orm.Instrument, timeFrame string, startMS, endMS int64) *errs.Error
+	CoverQuietGap(exs *orm.Instrument, timeFrame string, from, to int64) *errs.Error
+	UpdateBigHyper(exs *orm.Instrument, timeFrame string, fetched, written orm.MSRange) *errs.Error
 }
 
 type seriesWriteOps struct {
@@ -949,8 +1110,19 @@ func (o seriesWriteOps) UpdateKRange(exs *orm.Instrument, timeFrame string, star
 	return series.On(o.sess).UpdateKRange(o.ctx, exs, timeFrame, startMS, endMS, false, true)
 }
 
-func (o seriesWriteOps) UpdateBigHyper(exs *orm.Instrument, timeFrame string, startMS, endMS int64) *errs.Error {
-	return series.On(o.sess).UpdateBigHyper(o.ctx, exs, timeFrame, startMS, endMS)
+func (o seriesWriteOps) MarkEmpty(exs *orm.Instrument, timeFrame string, startMS, endMS int64) *errs.Error {
+	if err := series.On(o.sess).UpdateSRanges(o.ctx, exs.ID, exs.BarTable(timeFrame), timeFrame, startMS, endMS, false); err != nil {
+		return storage.NewDbErr(core.ErrDbExecFail, err)
+	}
+	return nil
+}
+
+func (o seriesWriteOps) CoverQuietGap(exs *orm.Instrument, timeFrame string, from, to int64) *errs.Error {
+	return series.On(o.sess).CoverQuietGap(o.ctx, exs, timeFrame, from, to)
+}
+
+func (o seriesWriteOps) UpdateBigHyper(exs *orm.Instrument, timeFrame string, fetched, written orm.MSRange) *errs.Error {
+	return series.On(o.sess).UpdateBigHyperWritten(o.ctx, exs, timeFrame, fetched, written)
 }
 
 // publishDownloaded makes what the pipeline stored visible and records it: it waits until the last stored bar is
@@ -960,30 +1132,67 @@ func (o seriesWriteOps) UpdateBigHyper(exs *orm.Instrument, timeFrame string, st
 func (r *downloadRun) publishDownloaded(ops downloadWriteOps, marker *insMarker, res pipelineResult, cal *calendar.Calendar) *errs.Error {
 	exs, timeFrame := r.exs, r.timeFrame
 	var outErr *errs.Error
+	tfMSecs := int64(utils2.TFToSecs(timeFrame) * 1000)
+	// per fetched range, from its first to its last stored bar
+	spans, holes := planDownloadCoverage(cal, tfMSecs, res.succDown, res.runs)
 	if res.saveNum > 0 {
 		if waitErr := ops.AwaitKlineTimestamp(exs.ID, timeFrame, res.realEnd); waitErr != nil {
 			marker.retain()
 			return waitErr
 		}
-		tfMSecs := int64(utils2.TFToSecs(timeFrame) * 1000)
-		realStop := cal.Bind(tfMSecs).Next(res.realEnd)
-		if updErr := ops.UpdateKRange(exs, timeFrame, res.realStart, realStop); updErr != nil {
-			marker.retain()
-			outErr = updErr
-		}
-		if outErr == nil {
-			if waitErr := ops.AwaitKlineCoverage(exs.ID, timeFrame, res.realStart, realStop); waitErr != nil {
+		// after the quiet gaps: marking them empty overrides any tolerance
+		holes = append(holes, res.unfetched...)
+		for _, span := range spans {
+			if updErr := ops.UpdateKRange(exs, timeFrame, span.Start, span.Stop); updErr != nil {
+				marker.retain()
+				outErr = updErr
+				break
+			}
+			if waitErr := ops.AwaitKlineCoverage(exs.ID, timeFrame, span.Start, span.Stop); waitErr != nil {
 				marker.retain()
 				outErr = waitErr
+				break
 			}
 		}
 	}
+	if outErr == nil && res.saveNum > 0 {
+		// minutes without a trade at the head of a fetched range: a later bar proves the venue has passed them
+		for _, item := range res.succDown {
+			if item.Start < res.realStart && res.realStart < item.Stop {
+				if outErr = ops.CoverQuietGap(exs, timeFrame, item.Start, res.realStart); outErr != nil {
+					marker.retain()
+				}
+				break
+			}
+		}
+	}
+	if res.saveNum == 0 {
+		holes = nil
+	}
 	if outErr == nil {
 		outErr = updateDownloadedRanges(res.succDown, func(item orm.MSRange) *errs.Error {
-			return ops.UpdateBigHyper(exs, timeFrame, item.Start, item.Stop)
+			// coarser bars are rebuilt only where this download stored source bars
+			var written orm.MSRange
+			for _, span := range spans {
+				if span.Start >= item.Start && span.Stop <= item.Stop {
+					written = span
+					break
+				}
+			}
+			return ops.UpdateBigHyper(exs, timeFrame, item, written)
 		})
 		if outErr != nil {
 			marker.retain()
+		}
+	}
+	// only now: the coarser bars at the edges of a hole are built from the span as fetched. A failed step above
+	// does not skip this, or the spans already recorded would keep claiming the holes.
+	for _, hole := range holes {
+		if err := ops.MarkEmpty(exs, timeFrame, hole.Start, hole.Stop); err != nil {
+			marker.retain()
+			if outErr == nil {
+				outErr = err
+			}
 		}
 	}
 	return outErr

@@ -134,6 +134,14 @@ func (r routedOrders) EnableTrading(account string) error {
 	return o.EnableTrading(account)
 }
 
+func (r routedOrders) UnfreezeRisk(account string) error {
+	o, err := r.services(account)
+	if err != nil {
+		return err
+	}
+	return o.UnfreezeRisk(account)
+}
+
 // routedWallets reads the wallet of the account it names.
 type routedWallets struct{ d *Directory }
 

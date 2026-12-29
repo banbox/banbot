@@ -13,26 +13,30 @@ import (
 
 // IntentBridgeContext is supplied by the owning strategy/account. Quantities
 // are contracts/base units, QuantityStep has those same units, and notional is
-// quantity*ContractSize*ReferencePrice in the strategy NAV currency. Leverage
+// ledger.Instrument.Notional of the steps at ReferencePrice (quantity*ContractSize*ReferencePrice, or
+// quantity*ContractSize/ReferencePrice for an inverse Valuation) in the strategy NAV currency. Leverage
 // is retained for later risk validation; it does not multiply LegalCost.
 type IntentBridgeContext struct {
-	Account      ledger.AccountKey
-	Strategy     ledger.StrategyID
-	StrategyName string
-	Lot          ledger.VirtualLotID
-	Intent       ledger.VirtualIntentID
-	Instrument   string
-	QuantityStep dnum.Dec
-	ContractSize dnum.Dec
-	// Inverse marks a coin-margined contract: budgets are in the base coin and a contract is worth
-	// ContractSize / price of it.
-	Inverse          bool
+	Account          ledger.AccountKey
+	Strategy         ledger.StrategyID
+	StrategyName     string
+	Lot              ledger.VirtualLotID
+	Intent           ledger.VirtualIntentID
+	Instrument       string
+	Valuation        string // ledger valuation kind; "" = linear
+	QuantityStep     dnum.Dec
+	ContractSize     dnum.Dec
 	ReferencePrice   dnum.Dec
 	StrategyNAV      dnum.Dec
 	StakeNAVFraction dnum.Dec
 	MaxNotional      dnum.Dec // explicit account risk allowance, strictly positive
 	NowMS            int64
 	Bar              int64
+}
+
+// terms are the valuation units of the instrument.
+func (c IntentBridgeContext) terms() ledger.Instrument {
+	return ledger.Instrument{Valuation: c.Valuation, QuantityStep: c.QuantityStep, ContractSize: c.ContractSize}
 }
 
 type EntryIntentBridge struct {
@@ -83,11 +87,11 @@ func BridgeEntryReq(c IntentBridgeContext, req *strat.EnterReq) (*EntryIntentBri
 	if err := validateEntryReq(c, req); err != nil {
 		return nil, err
 	}
-	steps, unitNotional, err := entrySteps(c, req)
+	steps, err := entrySteps(c, req)
 	if err != nil {
 		return nil, err
 	}
-	if steps <= 0 || unitNotional.Mul(dnum.NewFromInt(steps)).GreaterThan(c.MaxNotional) {
+	if steps <= 0 || c.terms().NotionalExceeds(steps, c.sizingPrice(req), c.MaxNotional) {
 		return nil, errEntrySizeRejected
 	}
 	side := ledger.Buy
@@ -158,18 +162,11 @@ func validateTakeProfitLadder(req *strat.EnterReq) error {
 }
 
 // entrySteps sizes the entry in quantity steps from its amount, or from its cost (LegalCost, else the strategy
-// NAV share scaled by CostRate), and returns the notional of one step.
-func entrySteps(c IntentBridgeContext, req *strat.EnterReq) (int64, dnum.Dec, error) {
+// NAV share scaled by CostRate).
+func entrySteps(c IntentBridgeContext, req *strat.EnterReq) (int64, error) {
 	amount := dnum.NewFromFloat(req.Amount)
-	face := c.QuantityStep.Mul(c.ContractSize)
-	unitNotional := face.Mul(c.ReferencePrice)
-	if c.Inverse {
-		// truncated, so that the steps a budget buys never add up to more than the budget
-		unitNotional, _ = face.QuoRem(c.ReferencePrice, 18)
-	}
 	if amount.IsPositive() {
-		steps, err := ledger.QuantitySteps(amount, c.QuantityStep)
-		return steps, unitNotional, err
+		return ledger.QuantitySteps(amount, c.QuantityStep)
 	}
 	cost := dnum.NewFromFloat(req.LegalCost)
 	if cost.IsZero() {
@@ -179,13 +176,21 @@ func entrySteps(c IntentBridgeContext, req *strat.EnterReq) (int64, dnum.Dec, er
 		}
 		cost = c.StrategyNAV.Mul(c.StakeNAVFraction).Mul(rate)
 	}
-	units, _ := cost.QuoRem(unitNotional, 0)
-	if c.Inverse {
-		// floor of cost / (face / price), without the rounding of the quotient
-		units, _ = cost.Mul(c.ReferencePrice).QuoRem(face, 0)
+	return c.terms().StepsForValue(cost, c.sizingPrice(req))
+}
+
+// sizingPrice is the price an entry's cost and notional are counted at: the limit or trigger price it waits for,
+// else (market, or a limit that already crosses) the reference price; the same rule SimBroker fills at.
+func (c IntentBridgeContext) sizingPrice(req *strat.EnterReq) dnum.Dec {
+	limit := req.Limit
+	if req.OrderType == core.OrderTypeMarket {
+		limit = 0
 	}
-	steps, err := ledger.QuantitySteps(units, dnum.NewFromInt(1))
-	return steps, unitNotional, err
+	ref := c.ReferencePrice.InexactFloat64()
+	if price := EntryInitPriceWith(req.Short, req.Stop, limit, ref, false); price != ref {
+		return dnum.NewFromFloat(price)
+	}
+	return c.ReferencePrice
 }
 
 // deferredEntryProtections names the protections of the request that the entry intent does not carry.

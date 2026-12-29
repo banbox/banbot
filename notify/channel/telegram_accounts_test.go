@@ -33,6 +33,7 @@ func (a *accountOrders) CloseAllOrders(account string) (int, int, error) {
 func (a *accountOrders) GetOrderStats(string) (int, int, error)    { return 1, 0, nil }
 func (a *accountOrders) DisableTrading(string, int) (int64, error) { return 0, nil }
 func (a *accountOrders) EnableTrading(string) error                { return nil }
+func (a *accountOrders) UnfreezeRisk(string) error                 { return nil }
 
 func (a *accountOrders) seen() []string {
 	a.mu.Lock()

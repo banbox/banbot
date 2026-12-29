@@ -16,6 +16,12 @@ func (i *InOutOrder) SetExitTrigger(key string, args *ExitTrigger, price float64
 	if key != OdInfoTakeProfit && key != OdInfoStopLoss {
 		return errs.NewMsg(errs.CodeParamInvalid, "invalid key: %v", key)
 	}
+	if key == OdInfoStopLoss {
+		var keep bool
+		if args, keep = i.keepReviewStop(args); keep {
+			return nil
+		}
+	}
 	var empty *TriggerState
 	tg := utils2.GetMapVal(i.Info, key, empty)
 	if args == nil || args.Price == 0 {

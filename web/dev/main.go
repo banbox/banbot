@@ -1,6 +1,7 @@
 package dev
 
 import (
+	"context"
 	"fmt"
 	"net"
 	"os"
@@ -71,6 +72,10 @@ func runWebWithFactory(ag *CmdArgs, factory ServerFactory) error {
 			cleanup()
 		}
 	}()
+	if ag.Ctx != nil {
+		// The server context only derives from the runtime's; the setup-only server has no runtime.
+		defer context.AfterFunc(ag.Ctx, server.Cancel)()
+	}
 	server.AgentWrite = ag.MCPWrite
 	server.WebBasic = ag.Password != ""
 	if !server.SetupOnly {
@@ -86,18 +91,23 @@ func runWebWithFactory(ag *CmdArgs, factory ServerFactory) error {
 		if err := server.backtest.CollectBtResults(); err != nil {
 			return err
 		}
+		if err := server.Sched.ScrubStoredSecrets(); err != nil {
+			server.Logger().Warn("remove credentials from stored task configurations", zap.Error(err))
+		}
 		server.Sched.Start()
 	}
+	server.McpWrites.Confirms.SetBaseURL(selfURL(ag.Host, ag.Port))
 	app := base.NewGuardedApp(ag.Password)
 	if !server.SetupOnly {
 		defer devapi.MountMarket(app, server.Data, server.DataDir())()
 	}
+	regPing(app, func() string { return server.McpURL })
 	server.RegAPI(app.Group("/api/dev"))
 	if err := server.serveStatic(app); err != nil {
-		if !server.SetupOnly {
-			return err
-		}
-		server.Logger().Warn("setup API is available without Web UI assets", zap.Error(err))
+		// the API and the MCP endpoint do not need the UI, so start without it
+		server.Logger().Warn("Web UI assets are not installed; serving the API and MCP without the UI: run `bot tool install-ui`",
+			zap.Error(err))
+		ui.ServeMissing(app)
 	}
 	if ag.MCP && !server.SetupOnly {
 		stopMCP, err := server.listenMCP(ag)
@@ -115,7 +125,29 @@ func runWebWithFactory(ag *CmdArgs, factory ServerFactory) error {
 	return base.ListenWithContext(server.Ctx, app, net.JoinHostPort(strings.Trim(ag.Host, "[]"), strconv.Itoa(ag.Port)))
 }
 
+// selfURL is the address of this server's Web UI as its listen settings give it.
+func selfURL(host string, port int) string {
+	host = strings.Trim(host, "[]")
+	if ip := net.ParseIP(host); host == "" || ip.IsUnspecified() {
+		host = "127.0.0.1"
+	}
+	return "http://" + net.JoinHostPort(host, strconv.Itoa(port))
+}
+
 var openBrowser = cliui.OpenBrowser
+
+// regPing answers the address a bot also answers, so the overview page can tell the two apart without a
+// failed request. The status differs from a bot's "pong", which the deployment health check requires.
+// `mcp connect` reads "mcp" to name the right port when it is pointed at the Web UI.
+func regPing(app *fiber.App, mcpURL func() string) {
+	app.Get("/api/ping", func(c *fiber.Ctx) error {
+		out := fiber.Map{"status": "dev"}
+		if url := mcpURL(); url != "" {
+			out["mcp"] = url
+		}
+		return c.JSON(out)
+	})
+}
 
 func (server *DevServer) serveStatic(app *fiber.App) error {
 	sysLang := ""

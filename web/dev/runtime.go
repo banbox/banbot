@@ -36,6 +36,8 @@ type DevDeps struct {
 	Data        *data.RuntimeDeps
 	ConfigPaths []string
 	SetupOnly   bool
+	// SetupReason says why a setup-only server could not start fully; safe to show to a client.
+	SetupReason string
 	SetupArgs   *config.LoadOptions
 	// RequestEnv is what ${VAR} in configuration supplied by a request may read; the zero value rejects
 	// references, so request text cannot read the server environment unless the operator opted in.
@@ -46,7 +48,8 @@ type DevDeps struct {
 	InspectBacktest   func(*config.Spec) (*common.BacktestInspection, error)
 	DeploymentConfig  *config.Spec
 	InspectPaper      func(context.Context, *config.Spec, []string) []wdeploy.Check
-	// BacktestExecutor runs queued backtests inside the server process; nil keeps one child process per backtest.
+	// BacktestExecutor runs queued backtests inside the server process; nil (the default) keeps one child
+	// process per backtest.
 	BacktestExecutor sched.Executor
 	// Scripts is the script store set the process owner shares with its live and backtest hosts; nil gives the
 	// server a set of its own.
@@ -64,6 +67,7 @@ func newDevServer(deps DevDeps) *DevServer {
 	core := common.NewCore(deps.Data, deps.ConfigPaths, deps.SetupOnly, devapi.CloneSetupArgs(deps.SetupArgs), deps.BacktestExecutor)
 	core.Scripts = deps.Scripts
 	core.RequestEnv = deps.RequestEnv
+	core.SetupReason = deps.SetupReason
 	s := &DevServer{Core: core}
 	s.data = ddata.New(core, deps.Maintenance)
 	s.backtest = backtest.New(core, deps.BacktestPreflight, deps.InspectBacktest)

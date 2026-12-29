@@ -137,7 +137,11 @@ func finiteTrialMetric(value float64) *float64 {
 }
 
 func trialMetrics(result *BTResult) *TrialMetrics {
-	return &TrialMetrics{Return: finiteTrialMetric(result.TotProfitPct), Drawdown: finiteTrialMetric(result.ShowDrawDownPct),
+	ret := finiteTrialMetric(result.TotProfitPct)
+	if result.ReturnUnavailable != "" {
+		ret = nil
+	}
+	return &TrialMetrics{Return: ret, Drawdown: finiteTrialMetric(result.ShowDrawDownPct),
 		Orders: result.OrderNum, Sharpe: finiteTrialMetric(result.SharpeRatio),
 		Steady: finiteTrialPtr(result.SteadyScore),
 		Ulcer:  finiteTrialPtr(result.UlcerIndex), UPI: finiteTrialPtr(result.UlcerPerformanceIndex)}

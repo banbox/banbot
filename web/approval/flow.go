@@ -11,12 +11,14 @@ import (
 
 	ctl "github.com/banbox/banbot/biz/control"
 
+	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/internal/goroutine"
 	"github.com/banbox/banbot/web/mcp"
 )
 
-// Identity is the authenticated requester of an approval.
-type Identity struct{ User, Actor, Account string }
+// Identity is the authenticated requester of an approval. KeyID is set for a paired API key, whose User is
+// config.PairedPrincipal(KeyID).
+type Identity struct{ User, Actor, Account, KeyID string }
 
 func forbidden() *mcp.ToolError {
 	return &mcp.ToolError{Code: mcp.CodeForbidden, Stage: "authorization", Reason: "forbidden"}
@@ -39,8 +41,8 @@ func (a *Service) Request(who Identity, key string, cmd ctl.RemoteCommand) (Reco
 	if a.kill().Tripped() {
 		return Record{}, toolErr("authorization", "kill_switch", "kill switch tripped: agent writes are stopped until an admin resets it")
 	}
-	if !a.EnvOK() || a.Blocked() {
-		return Record{}, toolErr("authorization", "action", "approvals are disabled or blocked for this account")
+	if reason := a.blockedReason(); reason != "" {
+		return Record{}, toolErr("authorization", "action", "approvals are disabled or blocked for this account: "+reason)
 	}
 	now := time.Now()
 	var id [16]byte
@@ -50,6 +52,16 @@ func (a *Service) Request(who Identity, key string, cmd ctl.RemoteCommand) (Reco
 	record := Record{ID: hex.EncodeToString(id[:]), Node: a.Policy.Node, Account: who.Account,
 		Applicant: who.User, Actor: who.Actor, IdempotencyKey: key, Status: "pending",
 		Action: cmd.Action, CreatedAtMS: now.UnixMilli(), ExpiresAtMS: now.Add(TTL).UnixMilli()}
+	switch {
+	case who.KeyID != "":
+		key, ok := a.ports.PairedKey(who.KeyID, who.Account)
+		if !ok || who.User != config.PairedPrincipal(who.KeyID) {
+			return Record{}, toolErr("authorization", "principal", "this AI client key cannot file requests for the account")
+		}
+		record.Key = &key.Key
+	case strings.HasPrefix(who.User, config.PairedPrincipalPrefix):
+		return Record{}, toolErr("authorization", "principal", "this principal is reserved for paired AI client keys")
+	}
 	switch cmd.Action {
 	case ctl.RemoteActionCloseOrder:
 		record.Command = Command{OrderID: cmd.OrderID, All: cmd.All}
@@ -73,9 +85,9 @@ func (a *Service) Request(who Identity, key string, cmd ctl.RemoteCommand) (Reco
 			record.Action = "resume_entries"
 		}
 	}
-	rule := a.Rule(record)
+	rule, refusal := a.ruleFor(record)
 	if rule == nil {
-		return Record{}, toolErr("authorization", "action", "action is not allowlisted for this principal and account")
+		return Record{}, toolErr("authorization", "action", "action is not allowlisted for this principal and account: "+refusal)
 	}
 	record.Fingerprint = Fingerprint(record.Action, record.Command)
 	if record.Fingerprint == "" {
@@ -98,24 +110,26 @@ func (a *Service) Request(who Identity, key string, cmd ctl.RemoteCommand) (Reco
 	if previewErr != nil {
 		return Record{}, previewErr
 	}
-	if violation := Violation(rule, record.Action, preview, now); violation != "" {
+	if code, detail := violation(rule, record.Action, preview, now); code != "" {
 		record.Preview = preview
-		a.Notify("rule_limit", record, "refused: "+violation)
-		return Record{}, toolErr("authorization", "targets", "target is not allowlisted or exceeds the rule limits ("+violation+")")
+		a.Notify("rule_limit", record, "refused: "+code)
+		return Record{}, toolErr("authorization", "targets", "target is not allowlisted or exceeds the rule limits ("+code+"): "+
+			detail+"; the rule is the one for "+rule.Principal+" in api_server.mcp.approvals.rules")
 	}
 	record.Preview = preview
 	candidateID := record.ID
-	record, err = a.Store.Create(record, Window, rule.MaxCalls, 10)
+	record, err = a.Store.Create(record, rule.Principal, Window, rule.MaxCalls, 10)
 	switch {
 	case errors.Is(err, ErrLimit):
-		return Record{}, &mcp.ToolError{Code: mcp.CodeRateLimited, Stage: "rate_limit", Field: "action", Reason: "approval request limit reached"}
+		return Record{}, &mcp.ToolError{Code: mcp.CodeRateLimited, Stage: "rate_limit", Field: "action",
+			Reason: "approval request limit reached" + limitDetail(err, rule.Principal)}
 	case errors.Is(err, ErrConflict):
 		return Record{}, &mcp.ToolError{Code: mcp.CodeConflict, Stage: "conflict", Field: "idempotency_key", Reason: "key already used with different parameters"}
 	case err != nil:
 		return Record{}, toolErr("execution", "action", "approval journal unavailable")
 	}
 	if record.ID == candidateID {
-		a.Notify("requested", record, "waiting for an admin; expires in 2 minutes")
+		a.Notify("requested", record, "waiting for an admin; expires in 2 minutes; open the approvals page to see full details")
 	}
 	return record, nil
 }
@@ -162,7 +176,7 @@ func (a *Service) Verify(account, user, id string, admin bool, authenticate func
 }
 
 // Decide approves (and dispatches) or rejects a pending approval. Only administrators decide, never the
-// applicant; authenticate re-checks the administrator's password once the record is known to be decidable.
+// applicant (a paired key is its own applicant, so the person who created it may decide its requests); authenticate re-checks the administrator's password once the record is known to be decidable.
 func (a *Service) Decide(account, user, id string, admin, approve bool, authenticate func() error) (Record, error) {
 	if !admin {
 		return Record{}, forbidden()
@@ -231,7 +245,7 @@ func (a *Service) approveAndDispatch(record Record) (Record, error) {
 		return Record{}, ToolError(err)
 	}
 	record.Status = "dispatching"
-	limits := DispatchLimits{Window: Window, MaxCalls: rule.MaxCalls, MaxInFlight: rule.MaxInFlight,
+	limits := DispatchLimits{Scope: rule.Principal, Window: Window, MaxCalls: rule.MaxCalls, MaxInFlight: rule.MaxInFlight,
 		MaxCumulative: rule.MaxCumulative, DailyCalls: rule.DailyMaxCalls, DailyNotional: rule.DailyMaxNotional}
 	// The goroutine is registered before the claim commits: a reader that finds "dispatching" in the store must
 	// also find the dispatch running, or it reports an interrupted dispatch.

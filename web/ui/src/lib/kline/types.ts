@@ -34,6 +34,8 @@ export type KData = {
 	data: KLineData[];
 	// eslint-disable-next-line @typescript-eslint/no-explicit-any -- klinecharts overlay/indicator/event payloads are untyped at this boundary
 	lays?: any[];
+	/** why the request failed; data is then empty */
+	error?: string;
 };
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any -- klinecharts overlay/indicator/event payloads are untyped at this boundary

@@ -126,18 +126,32 @@ func replaceConfig(path string, expected, candidate []byte, mode os.FileMode) er
 
 // WriteConfigAtomic is the shared application-edit boundary. expected must be
 // the bytes originally read by the editor, so stale updates fail explicitly.
+// The advisory lock file <path>.migration.lock, which also excludes a migration
+// running in another process, is left in place: removing a locked file races.
 func WriteConfigAtomic(path string, expected, candidate []byte) *errs.Error {
+	return writeAtomic(path, expected, candidate, true)
+}
+
+// WriteSourceAtomic is WriteConfigAtomic for a file that is never migrated (strategy source and other project
+// files): the same stale-content check and atomic replacement, and no lock file next to it.
+func WriteSourceAtomic(path string, expected, candidate []byte) *errs.Error {
+	return writeAtomic(path, expected, candidate, false)
+}
+
+func writeAtomic(path string, expected, candidate []byte, fileLock bool) *errs.Error {
 	resolved, err := normalizedConfigPath(path)
 	if err != nil {
 		return errs.New(core.ErrBadConfig, err)
 	}
 	unlock := lockConfigPaths([]string{resolved})
 	defer unlock()
-	lock, err := acquireConfigFileLock(resolved)
-	if err != nil {
-		return errs.New(core.ErrBadConfig, err)
+	if fileLock {
+		lock, err := acquireConfigFileLock(resolved)
+		if err != nil {
+			return errs.New(core.ErrBadConfig, err)
+		}
+		defer releaseConfigFileLock(lock)
 	}
-	defer releaseConfigFileLock(lock)
 	info, err := os.Stat(resolved)
 	mode := os.FileMode(0600)
 	if err != nil && !(os.IsNotExist(err) && expected == nil) {

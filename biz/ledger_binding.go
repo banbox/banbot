@@ -1,6 +1,9 @@
 package biz
 
 import (
+	"encoding/json"
+
+	"github.com/banbox/banbot/core"
 	exacct "github.com/banbox/banbot/execution/account"
 
 	"context"
@@ -135,6 +138,94 @@ func (l DashboardLedger) ResetOrderHalt(ctx context.Context, by string) (bound b
 		return false, nil
 	}
 	return true, hub.ResetOrderHalt(ctx, l.Account, by)
+}
+
+// RiskFreeze reads the recorded cause of the bound account's risk freeze; nil when none is known.
+func (l DashboardLedger) RiskFreeze(ctx context.Context) *exacct.RiskFreeze {
+	if l.owner != nil {
+		rec, err := l.owner.Service().AccountStore.LoadRiskFreeze(ctx)
+		if err != nil || rec.Source == "" {
+			return nil
+		}
+		return &rec
+	}
+	if hub, ok := l.Hub.(interface {
+		DashboardStatus(context.Context, ledger.AccountKey, int64) (account.DashboardAccountStatus, error)
+	}); ok {
+		if state, err := hub.DashboardStatus(ctx, l.Account, 0); err == nil {
+			return state.RiskFreeze
+		}
+	}
+	return nil
+}
+
+// ExitAlerts reads the exit orders the venue cancelled or refused (execution/store.ExitAlert), oldest first.
+func (l DashboardLedger) ExitAlerts(ctx context.Context) []exacct.ExitAlert {
+	if l.owner != nil {
+		alerts, _ := l.owner.Service().AccountStore.LoadExitAlerts(ctx)
+		return alerts
+	}
+	if hub, ok := l.Hub.(interface {
+		DashboardStatus(context.Context, ledger.AccountKey, int64) (account.DashboardAccountStatus, error)
+	}); ok {
+		if state, err := hub.DashboardStatus(ctx, l.Account, 0); err == nil {
+			return state.ExitAlerts
+		}
+	}
+	return nil
+}
+
+// UnfreezeRisk re-verifies the bound account and lifts its risk freeze. bound is false when no execution
+// account supports it.
+func (l DashboardLedger) UnfreezeRisk(ctx context.Context, by string) (bound bool, err error) {
+	if l.owner != nil {
+		return true, l.owner.Unfreeze(ctx, by)
+	}
+	hub, ok := l.Hub.(interface {
+		UnfreezeRisk(context.Context, ledger.AccountKey, string) error
+	})
+	if !ok {
+		return false, nil
+	}
+	return true, hub.UnfreezeRisk(ctx, l.Account, by)
+}
+
+// AlignExchange previews (apply false) or applies the alignment of the bound account's ledger with the exchange.
+// bound is false when no execution account supports it.
+func (l DashboardLedger) AlignExchange(ctx context.Context, apply bool, digest, by string) (out exacct.Alignment, bound bool, err error) {
+	if l.owner != nil {
+		if apply {
+			out, err = l.owner.ApplyAlignment(ctx, digest, by)
+		} else {
+			out, err = l.owner.PreviewAlignment(ctx)
+		}
+		return out, true, err
+	}
+	hub, ok := l.Hub.(interface {
+		AlignExchange(context.Context, ledger.AccountKey, bool, string, string) (exacct.Alignment, error)
+	})
+	if !ok {
+		return out, false, nil
+	}
+	out, err = hub.AlignExchange(ctx, l.Account, apply, digest, by)
+	return out, true, err
+}
+
+// ExchangeData reads what the exchange holds about the account through its owner's venue session: the embedded
+// account directly, a Hub one through the Hub RPC. bound is false when neither can.
+func (l DashboardLedger) ExchangeData(ctx context.Context, request core.ExchangeDataRequest) (out json.RawMessage, bound bool, err error) {
+	if l.owner != nil {
+		out, err = l.owner.ReadExchangeData(ctx, request)
+		return out, true, err
+	}
+	hub, ok := l.Hub.(interface {
+		ReadExchangeData(context.Context, ledger.AccountKey, core.ExchangeDataRequest) (json.RawMessage, error)
+	})
+	if !ok {
+		return nil, false, nil
+	}
+	out, err = hub.ReadExchangeData(ctx, l.Account, request)
+	return out, true, err
 }
 
 // EntryGate reads the merged entry gate of the bound account: the embedded one directly, a Hub one through the

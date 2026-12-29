@@ -9,6 +9,8 @@ import (
 	"regexp"
 	"strings"
 
+	"github.com/banbox/banbot/web/workspace/fail"
+
 	"github.com/banbox/banbot/orm/ormu"
 )
 
@@ -21,7 +23,7 @@ const (
 )
 
 // Modes lists the task modes shown by the task center, as an SQL IN list.
-const Modes = "('data_download','data_import','build','backtest','optimize','script_run')"
+const Modes = "('data_download','data_import','data_export','build','backtest','optimize','script_run')"
 
 // LogLimit bounds the log text of a task detail.
 const LogLimit = 32 << 10
@@ -51,6 +53,7 @@ var credentialField = regexp.MustCompile(`(?i)([\w-]*(?:password|passwd|pwd|pass
 
 // SafeText masks URL credentials and secret-looking fields in text that is shown to a client.
 func SafeText(text string) string {
+	text = fail.StripStack(text)
 	text = urlCredentials.ReplaceAllString(text, "${1}[redacted]@")
 	return credentialField.ReplaceAllString(text, "${1}[redacted]")
 }

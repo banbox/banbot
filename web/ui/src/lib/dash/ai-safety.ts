@@ -129,9 +129,15 @@ export const resumeScriptTrading = (password: string) =>
 
 export type ScriptProposal = ScriptProposalLite & {
 	account?: string;
+	/** Set when an AI client proposed it with a paired key. */
+	key?: { id: string; label?: string; owner?: string };
 	reasons?: string[];
 	hints?: string[];
 	note?: string;
+	symbols?: string[];
+	timeframes?: string[];
+	cron?: string;
+	capabilities?: string[];
 	valid_hours?: number;
 	created_at_ms?: number;
 	rule?: {
@@ -141,7 +147,12 @@ export type ScriptProposal = ScriptProposalLite & {
 		daily_max_notional: number;
 		daily_max_count: number;
 		reduce_only: boolean;
+		carrier?: string;
 	};
+	version?: number;
+	/** Slot of the script under change: only signal scripts are limited by symbols. */
+	slot?: string;
+	subs?: string[];
 };
 export type ScriptProposalList = {
 	items: ScriptProposal[];

@@ -81,7 +81,7 @@ func (b *SharedAccountBorrow) ApplyPaperFunding(callerCtx context.Context, event
 							return errors.New("execution: funding instrument revision mismatch")
 						}
 						virtual = virtual.Add(dnum.NewFromInt(lot.SignedSteps))
-						amount := event.Instrument.Notional(lot.SignedSteps, event.Mark).Mul(event.Rate).Neg().Round(event.Instrument.MoneyScale)
+						amount := event.Instrument.FundingCash(lot.SignedSteps, event.Mark, event.Rate)
 						byStrategy[lot.Strategy] = byStrategy[lot.Strategy].Add(amount)
 						*delta = delta.Add(amount)
 					}

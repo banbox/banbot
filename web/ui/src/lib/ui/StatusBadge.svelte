@@ -1,7 +1,7 @@
 <script lang="ts">
 	/**
 	 * 状态标签：后端原值 -> 本地化文案 + 颜色，始终带文字（不只靠颜色）。
-	 *   <StatusBadge status={job.status} />                  running/pending/ok/error/done/idle/warn 及常见别名
+	 *   <StatusBadge status={job.status} />                  running/pending/ok/error/done/idle/warn/canceled 及常见别名
 	 *   <StatusBadge status="error" label={m.xxx()} dot />   自定义文案、前置圆点
 	 * 无法识别的原值按原文显示为中性标签。
 	 */
@@ -26,7 +26,8 @@
 		warn: () => m.ui_status_warn(),
 		error: () => m.ui_status_error(),
 		idle: () => m.ui_status_idle(),
-		done: () => m.ui_status_done()
+		done: () => m.ui_status_done(),
+		canceled: () => m.ui_status_canceled()
 	};
 	const tones: Record<StatusKey, string> = {
 		ok: 'badge-success',
@@ -35,7 +36,8 @@
 		warn: 'badge-warning',
 		error: 'badge-error',
 		idle: 'badge-ghost',
-		done: 'badge-success'
+		done: 'badge-success',
+		canceled: 'badge-ghost'
 	};
 	const text = $derived(
 		label ?? (key ? labels[key]() : status ? String(status) : m.ui_status_unknown())

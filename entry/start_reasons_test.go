@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/banbox/banbot/cli/cmdkit"
+	"github.com/banbox/banbot/entry"
 	exacct "github.com/banbox/banbot/execution/account"
 	"github.com/banbox/banbot/execution/ledger"
 	"github.com/banbox/banbot/execution/store"
@@ -32,6 +33,8 @@ func TestEveryErrorDeclaresItsStartReason(t *testing.T) {
 		"var execution/store.ErrLeaseHeld":                          store.ErrLeaseHeld,
 		"var execution/store.ErrPolicyCancellationRecoveryRequired": store.ErrPolicyCancellationRecoveryRequired,
 		"var execution/venue.ErrOldContractUnits":                   venue.ErrOldContractUnits,
+		"var execution/store.ErrContractSizeUnits":                  store.ErrContractSizeUnits,
+		"type entry.oldContractUnitsError":                          entry.NewOldContractUnitsError(),
 		"var execution/venue.ErrClockSkew":                          venue.ErrClockSkew,
 		"type execution/venue.ClockSkewError":                       &venue.ClockSkewError{},
 		"var execution/ledger.ErrUnsupported":                       ledger.ErrUnsupported,

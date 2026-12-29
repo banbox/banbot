@@ -17,7 +17,7 @@ var capabilityDocs = map[script.Capability]string{
 	script.CapTrade:    "submit trade INTENTS (ctx.enter/ctx.exit, and ctx.setStop in signal scripts); never executes directly and needs confirmation to activate",
 	script.CapUI:       "display commands (navigate, watchlist, overlays); never trades",
 	script.CapKV:       "per-script persistent key/value",
-	script.CapNet:      "allow-listed HTTP; never granted by script_run",
+	script.CapNet:      "reserved: network access is not implemented",
 }
 
 type apiRefArgs struct {

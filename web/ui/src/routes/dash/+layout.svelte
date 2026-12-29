@@ -1,6 +1,9 @@
 <script lang="ts">
 	import { page } from '$app/state';
+	import { goto } from '$app/navigation';
 	import Icon from '$lib/Icon.svelte';
+	import { fmtTime } from '$lib/dateutil';
+	import { displayTimezone } from '$lib/stores/timezone';
 	import { ctx, save, acc, loadAccounts, activeAcc } from '$lib/dash/store';
 	import type { BotAccount, BotTicket } from '$lib/dash/types';
 	import * as m from '../../lib/paraglide/messages.js';
@@ -10,8 +13,17 @@
 	import { site } from '$lib/stores/site';
 	import { localizeHref } from '$lib/paraglide/runtime';
 	import { onMount, setContext } from 'svelte';
-	import { AppShell, EmptyState, Skeleton, ThemeSwitch, type NavGroup } from '$lib/ui';
+	import {
+		AppShell,
+		closeOnEscape,
+		EmptyState,
+		Skeleton,
+		ThemeSwitch,
+		type NavGroup
+	} from '$lib/ui';
 	import { factorMenuEnabled } from '$lib/results/live-api';
+	import { feedStale } from '$lib/dash/feed';
+	import { getAccApi } from '$lib/netio';
 	import AgentPanel from '$lib/agent/AgentPanel.svelte';
 	import { agentAsk } from '$lib/agent/ask';
 	import Palette from '../../lib/palette/Palette.svelte';
@@ -124,6 +136,7 @@
 			items: [
 				{ href: localizeHref('/dash/exec'), label: m.exec_title(), icon: 'bolt' },
 				{ href: localizeHref('/dash/risk'), label: m.exec_risk_title(), icon: 'alert' },
+				{ href: localizeHref('/dash/advice'), label: m.advice_title(), icon: 'academic' },
 				{
 					href: localizeHref('/dash/approvals'),
 					label: m.approvals_title(),
@@ -169,6 +182,83 @@
 			]
 		}
 	]);
+	// pages keep their last figures when the bot stops answering, so the shell says so
+	let unreachableSince = $state(0);
+	$effect(() => {
+		unreachableSince = 0;
+		const url = $acc.url;
+		if (!apiReady || !url) return;
+		let lastOk = Date.now();
+		let failures = 0;
+		let stopped = false;
+		const check = async () => {
+			const ok = await fetch(`${url.replace(/\/$/, '')}/api/ping`, {
+				cache: 'no-store',
+				signal: AbortSignal.timeout(8000)
+			}).then(
+				(rsp) => rsp.ok,
+				() => false
+			);
+			if (stopped) return;
+			if (ok) {
+				lastOk = Date.now();
+				failures = 0;
+				unreachableSince = 0;
+			} else if (++failures >= 2) unreachableSince = lastOk;
+		};
+		void check();
+		const timer = window.setInterval(check, 10_000);
+		return () => {
+			stopped = true;
+			window.clearInterval(timer);
+		};
+	});
+
+	// the API can answer while the data feed is silent: the status carries feed ages, judged by feedStale
+	let stale = $state<ReturnType<typeof feedStale>>(null);
+	$effect(() => {
+		stale = null;
+		const account = $acc;
+		if (!apiReady || !account.url || !account.token) return;
+		let stopped = false;
+		const check = async () => {
+			const rsp = await getAccApi('/exec_status').catch(() => undefined);
+			if (!stopped && account === $acc) stale = rsp?.code === 200 ? feedStale(rsp.feed) : null;
+		};
+		void check();
+		const timer = window.setInterval(check, 30_000);
+		return () => {
+			stopped = true;
+			window.clearInterval(timer);
+		};
+	});
+
+	const pageTitle = $derived(
+		navGroups
+			.flatMap((group) => group.items)
+			.filter((item) => page.url.pathname.startsWith(item.href) && item.href.includes('/dash/'))
+			.sort((a, b) => b.href.length - a.href.length)[0]?.label
+	);
+
+	// 键盘直达暂停/平仓：任何实盘页面上 Tab 两次、回车
+	const boardHref = $derived(localizeHref('/dash/board'));
+	async function toControls(event: MouseEvent) {
+		event.preventDefault();
+		if (!document.getElementById('entry-control')) await goto(`${boardHref}#entry-control`);
+		// 概览页数据到达后面板才出现
+		for (let i = 0; i < 40; i++) {
+			const target = document.querySelector<HTMLElement>(
+				'#entry-control input, #entry-control button, #entry-control a'
+			);
+			if (target) {
+				target.scrollIntoView({ block: 'center' });
+				target.focus();
+				return;
+			}
+			await new Promise((resolve) => setTimeout(resolve, 100));
+		}
+	}
+
 	let accountMenu = $state<HTMLDetailsElement>();
 	// the native <details> dropdown stays open on outside clicks; close it on an outside pointerdown
 	$effect(() => {
@@ -225,6 +315,14 @@
 	});
 </script>
 
+<svelte:head>
+	<title
+		>{[pageTitle, $acc.account, dryRun ? m.env_dry_run() : '', 'Banbot']
+			.filter(Boolean)
+			.join(' · ')}</title
+	>
+</svelte:head>
+
 <Modal title={m.lb_connect_title()} width={460} bind:show={showAddBot} buttons={[]}>
 	<AddBot newBot={loginOk} />
 </Modal>
@@ -236,16 +334,21 @@
 		homeHref={localizeHref('/dash')}
 		storageKey="banbot-dash-rail"
 		hideTopbar={$site.isInIframe}
+		skipLinks={$acc.token
+			? [
+					{
+						href: `${boardHref}#entry-control`,
+						label: m.a11y_skip_to_controls(),
+						onfollow: toControls
+					}
+				]
+			: []}
 		bind:collapsed
 	>
 		{#snippet topStart()}
-			<details class="dropdown min-w-0" bind:this={accountMenu}>
-				<summary
-					class="bb-account"
-					aria-label={m.nav_switch_account()}
-					aria-haspopup="menu"
-					title={`${$acc.name}/${$acc.account}`}
-				>
+			<details class="dropdown min-w-0" bind:this={accountMenu} use:closeOnEscape>
+				<summary class="bb-account" title={`${$acc.name}/${$acc.account}`}>
+					<span class="sr-only">{m.nav_switch_account()}: </span>
 					<span class="bb-account-name"
 						>{$acc.name || '-'}<span class="bb-account-sep">/</span>{$acc.account || '-'}</span
 					>
@@ -332,6 +435,25 @@
 
 		<div class="flex min-w-0 flex-1 flex-col-reverse lg:flex-row lg:items-start">
 			<main class="flex-1 min-w-0 flex flex-col relative self-stretch">
+				{#if unreachableSince}
+					<div class="alert alert-error alert-soft rounded-none py-2 text-[0.8125rem]" role="alert">
+						{m.ux23_unreachable({
+							time: fmtTime(unreachableSince, $displayTimezone)
+						})}
+					</div>
+				{/if}
+				{#if stale && !unreachableSince}
+					<div
+						class="alert alert-warning alert-soft rounded-none py-2 text-[0.8125rem]"
+						role="status"
+					>
+						{(stale.noBar ? m.ux24_no_bar : m.ux24_stale_data)({
+							minutes: Math.floor(stale.ageMs / 60_000),
+							tf: +(stale.tfMs / 60_000).toFixed(2)
+						})}
+						<span class="break-all">{stale.pair}</span>
+					</div>
+				{/if}
 				{#if accountsLoaded && scopeReady && !$acc.token}
 					<div class="bb-page">
 						<EmptyState

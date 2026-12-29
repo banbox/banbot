@@ -54,7 +54,7 @@
 			description={m.ai_conn_empty_desc()}
 		/>
 	{:else}
-		<table class="table table-sm" aria-labelledby="ai-conn">
+		<table class="table table-sm bb-cards" aria-labelledby="ai-conn">
 			<thead>
 				<tr>
 					<th>{m.ai_col_name()}</th>
@@ -74,12 +74,14 @@
 									<span class="font-mono text-xs">{row.id.slice(0, 6)}</span></span
 								>{/if}
 						</td>
-						<td class="whitespace-nowrap">{levelLabel(row.level)}</td>
-						<td class="num whitespace-nowrap"
+						<td class="whitespace-nowrap" data-label={m.ai_col_level()}>{levelLabel(row.level)}</td>
+						<td class="num whitespace-nowrap" data-label={m.ai_col_last_used()}
 							>{row.lastUsed ? fmtTime(row.lastUsed, $displayTimezone) : m.ai_never_used()}</td
 						>
-						<td class="num whitespace-nowrap">{fmtTime(row.expires, $displayTimezone)}</td>
-						<td
+						<td class="num whitespace-nowrap" data-label={m.ai_col_expires()}
+							>{fmtTime(row.expires, $displayTimezone)}</td
+						>
+						<td data-label={m.ai_col_status()}
 							><span class="badge badge-soft badge-sm {badge[row.status]}"
 								>{statusLabel(row.status)}</span
 							></td
@@ -129,6 +131,11 @@
 				{/each}
 			</tbody>
 		</table>
+		{#if confirming}
+			<p class="border-t border-base-300 px-4 py-2 text-[0.8125rem] text-warning" role="status">
+				{m.ai_revoke_keeps()}
+			</p>
+		{/if}
 		<div class="border-t border-base-300 px-4 py-2 text-[0.8125rem]" role="status">
 			{#if revokeError}
 				<span class="text-error">{m.ai_revoke_failed()}</span>

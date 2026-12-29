@@ -329,6 +329,8 @@ func (p remoteParams) entryName() string {
 // the per-client report lines.
 func installRemote(out io.Writer, p remoteParams) error {
 	name := p.entryName()
+	refused := error(nil)
+	handled := 0
 	for _, client := range p.clients {
 		display := mcp.RemoteEntry{Name: name, URL: p.url, TokenEnv: p.tokenEnv, Token: p.token, Account: p.account}
 		if client == pairing.ClientGeneric {
@@ -337,10 +339,22 @@ func installRemote(out io.Writer, p remoteParams) error {
 				return err
 			}
 			fmt.Fprintf(out, "Add this to your MCP client (set BANBOT_MCP_TOKEN to your token):\n%s", snippet)
+			handled++
 			continue
 		}
-		if p.scope == "project" && p.tokenEnv == "" && p.token != "" && !p.force {
-			return fmt.Errorf("a project-level config may be committed to git; use --token-env, --scope user, or --force to accept a plaintext token")
+		if p.projectLevel(client) && p.tokenEnv == "" && p.token != "" && !p.force {
+			if p.scope == "project" {
+				return fmt.Errorf("a project-level config may be committed to git; use --token-env, --scope user, or --force to accept a plaintext token")
+			}
+			// VS Code reaches the project by default; other detected clients are still configured.
+			err := fmt.Errorf("VS Code keeps MCP servers in the project's .vscode/mcp.json, which may be committed to git; " +
+				"use --token-env VAR to write only an environment-variable reference, or --force to accept a plaintext token")
+			if len(p.clients) == 1 {
+				return err
+			}
+			fmt.Fprintf(out, "%s: skipped: %v\n", client, err)
+			refused = err
+			continue
 		}
 		if p.token == "" && p.tokenEnv == "" && !p.uninstall {
 			return fmt.Errorf("a token is required: use `bot mcp connect <code>`, --token-env or --token-file")
@@ -351,8 +365,10 @@ func installRemote(out io.Writer, p remoteParams) error {
 			if len(p.clients) == 1 {
 				return err
 			}
+			refused = err
 			continue
 		}
+		handled++
 		path := filepath.Join(target.root, target.name)
 		build := func(token string) (func([]byte) ([]byte, error), []byte, error) {
 			if p.uninstall {
@@ -393,6 +409,9 @@ func installRemote(out io.Writer, p remoteParams) error {
 			fmt.Fprintf(out, "%s: dry run: would %s %s (%s) in %s", client, verb, name, p.url, path)
 			if p.token != "" && p.tokenEnv == "" {
 				fmt.Fprint(out, " (token stored in the file, permissions 0600)")
+				if p.projectLevel(client) {
+					fmt.Fprint(out, "; it is inside the project, keep it out of version control")
+				}
 			}
 			fmt.Fprintln(out)
 			continue
@@ -407,9 +426,20 @@ func installRemote(out io.Writer, p remoteParams) error {
 		}
 		if p.token != "" && p.tokenEnv == "" && !p.uninstall {
 			fmt.Fprintf(out, "%s: note: the token is stored in plain text in %s (owner-only permissions). Revoke it in the Banbot UI if the file leaks.\n", client, path)
+			if p.projectLevel(client) {
+				fmt.Fprintf(out, "%s: note: %s is inside the project; keep it out of version control (add it to .gitignore).\n", client, path)
+			}
 		}
 	}
+	if handled == 0 {
+		return refused
+	}
 	return nil
+}
+
+// projectLevel reports whether the client's entry lands in a file of the project directory.
+func (p remoteParams) projectLevel(client string) bool {
+	return p.scope == "project" || p.scope == "" && client == pairing.ClientVSCode
 }
 
 /* --------------------------------- connect ----------------------------------- */
@@ -475,6 +505,9 @@ func redeemCode(ctx context.Context, base string, req pairing.ExchangeRequest, a
 	case res.StatusCode == http.StatusTooManyRequests:
 		return resp, fmt.Errorf("too many attempts; wait %ss and ask for a new pairing code", res.Header.Get("Retry-After"))
 	case res.StatusCode == http.StatusUnauthorized || res.StatusCode == http.StatusNotFound:
+		if !fromExchange(res, raw) {
+			return resp, notExchange(ctx, client, base, res)
+		}
 		return resp, fmt.Errorf("the pairing code is invalid, expired or already used; ask the user to generate a new one")
 	case res.StatusCode != http.StatusOK:
 		return resp, fmt.Errorf("pairing failed with HTTP %d", res.StatusCode)
@@ -488,6 +521,49 @@ func redeemCode(ctx context.Context, base string, req pairing.ExchangeRequest, a
 		return resp, fmt.Errorf("the server returned an MCP address on a different host; refusing")
 	}
 	return resp, nil
+}
+
+// fromExchange reports whether a refusal came from the pairing endpoint, which answers 401 with a JSON
+// error. Anything else is some other server, or a route that is not there.
+func fromExchange(res *http.Response, raw []byte) bool {
+	var body struct {
+		Error any `json:"error"`
+	}
+	return res.StatusCode == http.StatusUnauthorized && json.Unmarshal(raw, &body) == nil && body.Error != nil
+}
+
+// notExchange says what answers at base instead of the pairing endpoint, using the unauthenticated
+// ping that the Web UI and a bot's dashboard both serve. The code has not been spent.
+func notExchange(ctx context.Context, client *http.Client, base string, res *http.Response) error {
+	var ping struct {
+		Status string `json:"status"`
+		MCP    string `json:"mcp"`
+	}
+	webUI := strings.Contains(res.Header.Get("WWW-Authenticate"), `realm="BanBot WebUI"`)
+	if req, err := http.NewRequestWithContext(ctx, http.MethodGet, base+"/api/ping", nil); err == nil && !webUI {
+		if got, err := client.Do(req); err == nil {
+			defer got.Body.Close()
+			if got.StatusCode == http.StatusOK {
+				_ = json.NewDecoder(io.LimitReader(got.Body, 4<<10)).Decode(&ping)
+			}
+			webUI = ping.Status == "dev"
+		}
+	}
+	switch {
+	case webUI:
+		port := "http://127.0.0.1:8001 (the default MCP port of `bot web`; --mcp-port changes it)"
+		if u, err := url.Parse(ping.MCP); err == nil && u.Host != "" {
+			port = u.Scheme + "://" + u.Host
+		}
+		return fmt.Errorf("%s is the Banbot Web UI, not its MCP endpoint, so it cannot exchange pairing codes; "+
+			"the code is still unused. Re-run with --from %s", base, port)
+	case ping.Status == "pong":
+		return fmt.Errorf("%s is a Banbot bot's dashboard without a pairing endpoint: MCP is off there "+
+			"(set api_server.mcp.enable: true and restart the bot); the code is still unused", base)
+	}
+	return fmt.Errorf("%s has no pairing endpoint (HTTP %d): it is not a Banbot MCP address, probably a wrong port. "+
+		"Use --from with the MCP port of `bot web` (default http://127.0.0.1:8001) or the dashboard address of a live bot",
+		base, res.StatusCode)
 }
 
 func newMCPConnectCommand() *cobra.Command {
@@ -525,6 +601,11 @@ func newMCPConnectCommand() *cobra.Command {
 			}
 			if !ok {
 				return fmt.Errorf("--client must be one of %s, or auto", strings.Join(pairing.Clients, ", "))
+			}
+			if normalized == pairing.ClientGeneric && apply && tokenEnv == "" {
+				return fmt.Errorf("--client generic writes no client configuration, so --apply would spend the one-time code for nothing: "+
+					"name your client with --client (%s), or add --token-env BANBOT_MCP_TOKEN to save the token and print a snippet that reads it; "+
+					"the code is still unused", strings.Join(remoteClients, ", "))
 			}
 			clients := []string{normalized}
 			if normalized == "auto" {
@@ -920,7 +1001,7 @@ func runAutoStdioInstall(cmd *cobra.Command, opts mcpLaunchOptions, apply, unins
 		sub := newMCPInstallCommand()
 		sub.SetOut(cmd.OutOrStdout())
 		sub.SetErr(cmd.ErrOrStderr())
-		args := []string{"--client", c, "--project-dir", project, "--datadir", opts.data, "--binary", opts.binary}
+		args := []string{"--client", c, "--project-dir", opts.project, "--datadir", opts.data, "--binary", opts.binary}
 		for _, cfg := range opts.configs {
 			args = append(args, "--config", cfg)
 		}

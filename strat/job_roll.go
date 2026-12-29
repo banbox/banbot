@@ -120,7 +120,9 @@ func (v JobOrders) RollEntry(od *ormo.InOutOrder, qty, priceRatio float64) *errs
 	if tp := od.GetTakeProfit(); tp != nil && tp.Price > 0 && priceRatio > 0 {
 		req.TakeProfit = tp.Price * priceRatio
 	}
-	JobEngine{s}.HoldRollEntry(req)
+	if s.passRollAdvice(req) {
+		JobEngine{s}.HoldRollEntry(req)
+	}
 	return nil
 }
 

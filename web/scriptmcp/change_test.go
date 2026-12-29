@@ -2,6 +2,7 @@ package scriptmcp
 
 import (
 	"context"
+	"slices"
 	"strings"
 	"testing"
 
@@ -112,7 +113,12 @@ func TestActivateLivePolicies(t *testing.T) {
 		ap := &fakeApprover{}
 		te := newTestEnv(t, func(e *Env) { e.Kind, e.Approver, e.DryRunEnv = "live", ap, true })
 		put(t, te, "strat", strategySrc, "p")
-		out := te.ok(t, mcp.Edit, "activate_script", map[string]any{"name": "strat", "idempotency_key": "s1"})
+		out := te.ok(t, mcp.Edit, "activate_script", map[string]any{"name": "strat", "idempotency_key": "s1",
+			"symbols": []string{"BTC/USDT"}, "timeframes": []string{"1m"}})
+		if len(ap.reqs) != 1 || !slices.Equal(ap.reqs[0].Symbols, []string{"BTC/USDT"}) ||
+			!slices.Equal(ap.reqs[0].Timeframes, []string{"1m"}) || !slices.Contains(ap.reqs[0].Capabilities, script.CapTrade) {
+			t.Fatalf("the approver must see the triggers and capabilities: %+v", ap.reqs)
+		}
 		if out["status"] != "confirmation_required" || toMap(out["approval"])["approval_id"] != "abc" || len(ap.reqs) != 1 || ap.reqs[0].Fingerprint != out["fingerprint"] {
 			t.Fatalf("%v %+v", out, ap.reqs)
 		}

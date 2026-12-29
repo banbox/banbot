@@ -42,7 +42,7 @@ func (s *Scheduler) TrackMaintenance(task *ormu.Task, details *tasks.Maintenance
 // Stage records a lifecycle stage change.
 func (r *MaintenanceRun) Stage(stage string) {
 	switch stage {
-	case tasks.MaintenanceDownloading, tasks.MaintenanceImporting, tasks.MaintenanceUpdatingRanges:
+	case tasks.MaintenanceDownloading, tasks.MaintenanceImporting, tasks.MaintenanceExporting, tasks.MaintenanceUpdatingRanges:
 	default:
 		return
 	}

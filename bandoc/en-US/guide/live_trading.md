@@ -66,7 +66,7 @@ Edit market, database and strategy settings in `config.local.yml`. Defaults load
 
 The venue network proxy comes from `venues.<venue id>.proxy`: `no` disables the proxy; when empty, the environment/system proxy is detected once at startup and the result is shared by all exchanges, so a system proxy change after detection needs a restart. See [Network Proxy](./configuration.md#network-proxy).
 
-For live simulation select `env: dry_run`; for accounts that hold perpetuals `execution.funding_policy` is `venue-rate` (the default: the Hub polls the venue's real funding rates every minute and books them with the same rule as the backtest, without back-filling settlements missed while the Hub was down; a venue without a funding-rate API falls back to zero with a logged warning) or an explicit `explicit-zero` (no funding, logged). For production select `env: prod`, real credentials and `required-stream`. A time-series robot does not have to write an execution declaration: the engine derives the instrument units, capital, risk caps and the ledger and lease paths from the ordinary configuration (`pairs`, `wallet_amounts`, `leverage`), and any `execution` key you write overrides the derived value. The minimal configuration, the formulas and the account-identity rules for several robots on one Hub are in [Shared account setup](./execution.md#minimal-configuration-the-engine-derives-the-execution-declaration); `bot tool validate-config --for live --json` shows the declaration in effect as `execution[]`. `dry_run`, and prod/test by default, need the external `bot hub` running first. `leverage` (including account-level settings) is the fixed leverage of every account instrument and is set at the venue by the Hub account owner, while a per-order leverage in a strategy request is still rejected; `fatal_stop` is enforced by the account owner on equity loss. Do not simply switch an old configuration to prod. See [Configuration](./configuration.md) and [Shared account setup](./execution.md#configure-and-start).
+For live simulation select `env: dry_run`; for accounts that hold perpetuals `execution.funding_policy` is `venue-rate` (the default: the Hub polls the venue's real funding rates every minute and books them with the same rule as the backtest, without back-filling settlements missed while the Hub was down; a venue without a funding-rate API falls back to zero with a logged warning) or an explicit `explicit-zero` (no funding, logged). For production select `env: prod`, real credentials and `required-stream`. A time-series robot does not have to write an execution declaration: the engine derives the instrument units, capital, risk caps and the ledger and lease paths from the ordinary configuration (`pairs`, `wallet_amounts`, `leverage`), and any `execution` key you write overrides the derived value. The minimal configuration, the formulas and the account-identity rules for several robots on one Hub are in [Shared account setup](./execution.md#minimal-configuration-the-engine-derives-the-execution-declaration); `bot tool validate-config --for live --json` shows the declaration in effect as `execution[]`. A standalone time-series run without `execution.hub_socket` hosts the Hub in-process; factor and mixed runs, and any run with `hub_socket`, need the external `bot hub` running first. `leverage` (including account-level settings) is the fixed leverage of every account instrument and is set at the venue by the Hub account owner, while a per-order leverage in a strategy request is still rejected; `fatal_stop` is enforced by the account owner on equity loss. Do not simply switch an old configuration to prod. See [Configuration](./configuration.md) and [Shared account setup](./execution.md#configure-and-start).
 
 Several strategies/robots can share one physical account through one Hub while retaining strategy budgets and attribution. Do not run independent senders for that account. Use separate subaccounts for independent capital boundaries. Keep strategy IDs stable and distinct across robots, and check attribution and budgets after startup.
 
@@ -78,7 +78,7 @@ A standalone time-series `bot trade` without `execution.hub_socket` hosts the Hu
 
 The spider and the bot talk through a versioned binary frame protocol: upgrade both to the same version together; a mismatched peer is refused with a log message naming both versions. The live ingress concurrency is set by `ingress_workers` (default: number of CPUs).
 
-Two read-only checks can run before the start (see [CLI JSON contract](./cli_json.md)): `bot tool validate-config --for live --config live.yml --json` checks statically everything a `trade` start decides without the network (run plan, strategies, `prod` credential fields, API access and roles, notification channels), needs no time range (neither do `trade` and `hub` when they start: both load the configuration with the same options, `entry.LiveLoadOptions`) and touches neither the network nor a database; `bot tool check-account --config live.yml --json` checks the accounts against their venues with the credentials of the configured `env` (`prod`), skips `dry_run` accounts because they have no credentials, places no order, takes no account lease and can run beside a running bot (credential validity, trade permission, position/margin mode, balances; one check per market type the configuration declares for the account, `--type` names types or `all`).
+Two read-only checks can run before the start (see [CLI JSON contract](./cli_json.md)): `bot tool validate-config --for live --config live.yml --json` checks statically everything a `trade` start decides without the network (run plan, strategies, `prod`/`test` credential fields, API access and roles, notification channels), needs no time range (neither do `trade` and `hub` when they start: both load the configuration with the same options, `entry.LiveLoadOptions`) and touches neither the network nor a database; `bot tool check-account --config live.yml --json` checks the accounts against their venues with the credentials of the configured `env` (`prod` or `test`), skips `dry_run` accounts because they have no credentials, places no order, takes no account lease and can run beside a running bot (credential validity, trade permission, position/margin mode, balances; one check per market type the configuration declares for the account, `--type` names types or `all`).
 
 A `trade` start (embedded accounts; a Hub account is checked by the Hub when it registers) runs the same account check for every account, with these rules:
 
@@ -107,7 +107,7 @@ An embedded production time-series robot (custom `execution.live_provider`) runs
 
 The development WebUI can export a ready-to-run live package, so you do not have to compile and write the configuration by hand. Choose the target system (Linux or Windows) and architecture (amd64 or arm64). Optionally enter the server domain or IP, the dashboard port, the user name, the login captcha (built-in proof of work by default, no registration needed; Cloudflare Turnstile keys optional, or none), and whether the exchange credentials go into the package (off by default). The export runs in the background: it cross-compiles the current strategy project and packs the zip. Progress appears in the task center; download the zip when it finishes.
 
-The access key (starts with `bbk_`), an address hint and a connection code are shown **only once** at export time. The package and the development server keep only the bcrypt hash, so the key cannot be recovered; export again if it is lost. Only one build runs at a time, a build times out after 10 minutes and can be cancelled. Packages live in `deploy-packages/` under the data directory and are removed after 24 hours.
+The access key (starts with `bbk_`), an address hint and a connection code are shown **only once** at export time. The package and the development server keep only the bcrypt hash, so the key cannot be recovered; export again if it is lost. If the page is reloaded during the export, open the export dialog again to continue the same build; the key is still shown until you copy it or close the dialog (restarting the development server discards it). Only one build runs at a time, a build times out after 10 minutes and can be cancelled. Packages live in `deploy-packages/` under the data directory and are removed after 24 hours.
 
 The zip has a single top-level `banbot-live/` directory with:
 
@@ -140,6 +140,7 @@ Stop-Limit entries, OCO groups, multi-level take-profit and trailing stops work 
 - Stop-loss, take-profit and trailing stop follow `execution.protection_mode`: `software` lets the execution engine monitor prices (when unset it follows `execution.order_mode`: `local` → `software`, `exchange_first` → `native_preferred`), `native_preferred` prefers exchange conditional orders when the adapter supports them and otherwise falls back to engine monitoring; trailing stops are still monitored by the engine. While the program is stopped the Hub keeps handling the protections already on the account; local protection is inactive while the Hub is unavailable.
 - When one pending entry in an OCO group fills, the unfilled siblings are cancelled with exit tag `oco_cancel`; on the default Hub path, of several members executable in the same tick only the earliest-created one is kept (see [custom strategies](./strat_custom.md)).
 - Multi-level take-profit places the next level only after the previous one fills; `MoveSLToBreakeven` moves the remaining stop-loss once that level fills.
+- Live order edits (`SetStopLoss`, `SetTakeProfit`, trailing stop, entry/exit limit) are submitted asynchronously. Several edits of one order (also on one bar, or while the previous one is in flight) are merged or resubmitted on the latest state of the account: the last value set for each field wins and no edit erases another. When a change cannot be applied, the strategy receives `EvtOrderRejected` (`Enter=false`; reason `protection_not_applied` for stop-loss, take-profit or trailing stop, `order_edit_not_applied` for a limit price), an error log names the order and the values not in force, and the order object returns to what the account holds; set the protection again if it is still wanted.
 - The backtest-only `data_gap` / `delist` exit tags and the `bt_*` cost keys do not apply to live trading.
 
 ### Continuous futures and ex-date settlement
@@ -212,10 +213,15 @@ Scripts with `slot: signal` are triggered by the live signal runner after a bar 
 
 - Scripts that only use `notify` can be enabled directly. Scripts with `trade` can only be enabled on dry_run/paper accounts, must be confirmed in Web or MCP, and need a carrier strategy (`carrier`) and a per-order cap (`max_cost`). **Trade capability is always rejected on real accounts (prod/test)**, and likewise on takeover, read-only and no-trade accounts.
 - `ctx.enter/ctx.exit` only produce intents; the remote command service executes them (idempotent, audited, accounts checked again). At most 3 intents are accepted per call.
+- Every bar/cron trigger, failed ones included, is added to the script run records shown on the script page; they are kept in memory (at most 500) and cleared by a restart.
 - See [Notifications](./notifications.md) for the message type and Telegram commands. The robot startup code must call `runtime.StartScriptSignal`.
 
 ### DashBoard UI
+The Orders page lists refused entries (why the bot did not trade) since the bot started, and every page warns when the market data looks stale although the bot still answers.
+
 You can configure `api_server` in the yml file. This will start a web service simultaneously when the bot is launched. After the bot is started, you can access the bot's DashBoard using the configured username and password to view the trading overview and manage the bot.
+
+Operations that ask for the password again (approval decisions, kill switch reset, lifting a risk freeze, script pre-authorization) limit failed attempts per client IP and user name (parameters as in `api_server.login_guard`); while locked they answer 429, even with the right password. A source (IP and user name) that signed in or passed such a check on this bot within the last 30 days is limited only by its own failures, so someone holding your login token cannot lock you out by typing wrong passwords; if you are locked and the bot was restarted, sign in again from your own network. Tripping the kill switch needs no password and is never locked.
 ```yaml
 api_server:
   enable: true
@@ -233,9 +239,16 @@ In shared-account live trading, all accounts of time-series, factor and mixed ro
 
 The overview page (`/dash/board`) shows the account's ledger:
 - **Cash by currency**: total, available, frozen, unsettled (T+N sale proceeds) and receivable per currency, plus the value in the base currency. A currency without a rate shows "Rate unavailable" and the base-currency total then reads "Total unavailable" with the currencies that lack a rate; it is never counted as 0.
+- **Balances**: for a real account the total the venue reports (on derivatives it already includes unrealised profit) is the equity, cash is that total minus unrealised profit, and available is the venue's own available amount; open profit is never counted twice.
 - **Positions**: long and short on separate rows with total, sellable, today and yesterday quantity, average cost, mark, unrealised profit (in the instrument's settlement currency and in the base currency), and the instrument's asset class, contract kind and market. A Hub snapshot carries net quantities only, so sellable, today and yesterday show `-`; a real account without a ledger shows the venue balance only.
 - **Live alerts**: settlement degraded (settlement events cannot be applied, the ledger may lag), order guard halted (the order rate was exceeded and sending stopped until it is reset after investigation) and roll failed (the old contract could not be closed and the position stays on it).
 - Leverage is shown only above 1x. The back-test result page lists the typed order rejections (for example `below_lot`, `no_short`, `insufficient_funds`) with counts, and the account list marks a day's profit that lacks an exchange rate.
+
+Day-to-day checks and control:
+- **Is it running**: every dashboard page shows the bot, account and environment (Dry run / Test / Production) in the top bar and the tab title. When the bot stops answering, a banner gives the time of the last answer; the figures below it are old.
+- **Pause**: "Pause or close" on the overview jumps to the entry control. A pause stops new entries for that account only; open positions stay and can still exit, and 0 hours lifts it. To close positions, use Close on the Orders page: it lists what would be closed before anything is sent. Stopping the bot itself is done where its process runs.
+- **What it did**: the Orders page shows each order's entry and exit reason (built-in exit tags are explained, a strategy's own tags are shown as written); the order detail shows the stop-loss and take-profit triggers, or "Not set".
+- **Dry run with several accounts**: each account has its own order and equity history. Only a history recorded by an earlier version, which the accounts shared, can hold another account's rows; see [Dashboard API](./dashboard_api.md#multiple-accounts).
 
 The web service mentioned above is started with HTTP. It is recommended that you set the `bind_ip` to the local or intranet IP of the server to prevent unauthorized access.
 
@@ -379,6 +392,25 @@ Set the optional `disk_path` for a same-host filesystem on Linux or macOS. An op
 To send alerts from the scheduled process, pass `--services-config inspect-services.yml`. The file accepts the existing `rpc_channels` and `mail` settings for WeWork and email. Scope recipients with each channel's `accounts` filter and inject secrets with `${ENV_VAR}`. Alerts include the source node, account, snapshot time and a link that resolves against the browser's registered robot accounts. The optional `--summary-model` uses `llm_models` from that file. It requires `agent_share_trading_data: true` on the selected model and sends only rule codes and counts.
 
 Keep `results_dir` across restarts and use one scheduled inspector per target. A persistent finding can alert again when `repeat_after` elapses. If the inspector cannot read or write deduplication state, it still publishes snapshots and skips alerts for that target in the current sweep.
+
+## Behaviour on upgrade: paper history and performance scores {#upgrade-history-scores}
+
+This applies to a bot upgraded from a version in which `dry_run` accounts shared one order history and all runs of a data directory shared `strat_perfs.yml`.
+
+**Order history of dry-run accounts**
+
+- Each account now has its own history. The old one stays with one account: the first by name that has orders in it. Nothing is moved or deleted; every other account still sees the orders it had written there, and its new ones are separate.
+- The equity curve recorded before the upgrade stays with that one account and may mix several accounts (marked `history_shared_across_accounts`).
+- A renamed account is a new account with an empty history.
+- One bot run as separate processes, one account each: the first process takes the old history. If it has no orders of its own there (for example it was renamed), it shows the old orders until the process of the account that wrote them has started once; from then on each account sees its own.
+
+**Strategy performance scores (`strat_perf`)**
+
+- Live runs, dry runs included, write `<data dir>/strat_perfs/<bot>.<env>.<account>.yml`. Long names are shortened and end in a hash. A job without a score in that file is still sized from `strat_perfs.yml`; on `prod` and `test` the log lists those jobs once at start-up. Moving `strat_perfs.yml` away starts them at 1.0.
+- Each account of a multi-account bot now learns separately.
+- Renaming a bot or an account falls back to the scores of `strat_perfs.yml`. Moving from `test` to `prod` carries no scores over.
+- Scores of strategies with `_` in their name are now saved. After the first write and the next restart such jobs start from the saved score instead of 1.0.
+- `strat_perfs.yml` no longer changes. Backtests with `strat_perf` and scripts that copy it see the old scores; the current ones are in `strat_perfs/`.
 
 ## Factor and cross-sectional engine
 

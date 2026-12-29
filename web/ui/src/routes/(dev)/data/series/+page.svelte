@@ -133,7 +133,8 @@
 		const res = await getApi('/dev/data_series_diagnostics', { ...query, fields, limit: rowLimit });
 		loading = false;
 		if (res.code !== 200) {
-			error = m.advanced_data_read_error();
+			// the service names the rejected input (unknown sid, field, timeframe)
+			error = [m.advanced_data_read_error(), res.msg].filter(Boolean).join(' ');
 			return;
 		}
 		schema = res.schema;
@@ -264,6 +265,8 @@
 		if (query.has('source')) await inspect();
 	});
 </script>
+
+<svelte:head><title>{m.palette_series()} · Banbot</title></svelte:head>
 
 <div class="bb-page min-w-0">
 	<PageHeader title={m.palette_series()} description={m.dr_series_desc()}>

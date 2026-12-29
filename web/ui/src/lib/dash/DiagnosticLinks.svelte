@@ -18,12 +18,15 @@
 		current,
 		selection,
 		compact = false,
-		targets = diagnosticPages
+		targets = diagnosticPages,
+		name
 	}: {
 		current: DiagnosticPage;
 		selection?: DiagnosticContext;
 		compact?: boolean;
 		targets?: readonly DiagnosticPage[];
+		/** tells apart two instances that have the same scope */
+		name?: string;
 	} = $props();
 	const context = $derived({
 		...(typeof window !== 'undefined' ? readDiagnostics(page.url.searchParams) : {}),
@@ -43,23 +46,29 @@
 			Boolean
 		)
 	);
+	const label = $derived(
+		[m.diag_navigation(), name, scope.join(' ') || labels[current]()].filter(Boolean).join(': ')
+	);
 </script>
 
 {#if $acc.token}
-	<nav
-		class="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 text-xs"
-		aria-label={m.diag_navigation()}
+	<!-- per-row copies are plain groups: one landmark per row would bury the page's own -->
+	<svelte:element
+		this={compact ? 'div' : 'nav'}
+		role={compact ? 'group' : undefined}
+		class="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-2 text-xs"
+		aria-label={label}
 	>
 		{#if !compact}<span class="bb-subtle">{m.diag_navigation()}</span>{/if}
 		{#each targets as target (target)}
 			{#if target !== current}
 				<a
-					class="link link-primary whitespace-nowrap"
+					class="link link-primary -my-1 inline-flex min-h-[24px] min-w-[24px] items-center justify-center whitespace-nowrap"
 					href={localizeHref(diagnosticHref(target, $acc, context))}>{labels[target]()}</a
 				>
 			{/if}
 		{/each}
-	</nav>
+	</svelte:element>
 	{#if !compact && (context.pair || context.order_id || context.start_ms || context.end_ms)}
 		<p class="mt-1 flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-1 text-xs bb-muted">
 			{#each scope as item, i (i)}

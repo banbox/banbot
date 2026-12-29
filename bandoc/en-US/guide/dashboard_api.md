@@ -39,6 +39,8 @@ When one robot runs several accounts (live; in paper mode a policy must name `ru
 - With more than one tradable account the approval journal lives per account (`<data dir>/approvals/<account>`); every account has its own approval service, rules load per `rules[].account`, and approving one account's request never releases another account's; MCP approvals on a real account need `allow_real_account` and hard-limit rules for each account separately.
 - The reverse node link (`gateway_link`) announces every account over one connection, so the node token and `grants` must cover them; `gateway_read` picks the account's reader by `X-Account`.
 
+Every account has its own order history, statistics and equity curve, in `dry_run` as in `prod` and `test`. A `dry_run` bot upgraded from a version in which its accounts shared one history still marks what cannot be attributed with `history_shared_across_accounts: true` (rows without an account in the key, and the equity curve and per-strategy equity recorded in the shared history), and the Dashboard shows a "shared history" note there. See [behaviour on upgrade](./live_trading.md#upgrade-history-scores).
+
 ## Login
 
 `POST /api/login`, body `{"username","password"}` (plus `turnstile_token` or `pow_token` when configured).
@@ -48,7 +50,7 @@ When one robot runs several accounts (live; in paper mode a policy must name `ru
 | `schema_version` | 1 |
 | `name` | Bot name (config `name`) |
 | `token` | JWT; send it as `X-Authorization: Bearer …` |
-| `env` | Run environment: `prod` or `dry_run` |
+| `env` | Run environment: `prod`, `test` or `dry_run` |
 | `markets` | Markets of the run, items `{label, profile, data_venue, trade_venue?, type?}` |
 | `accounts` | Account name to role |
 
@@ -58,9 +60,11 @@ When one robot runs several accounts (live; in paper mode a policy must name `ru
 | --- | --- |
 | `schema_version` | 1 |
 | `cpuPct`, `ramPct` | Machine CPU and memory usage in percent (sampled for about 1 second) |
-| `lastProcess` | Timestamp (ms) of the last processed market data |
+| `lastProcess` | Timestamp (ms) of the last processed market data; 0 until any arrives |
 | `env` | Run environment |
 | `allowTradeAt` | Millisecond timestamp until which the account may not open positions; 0 when not paused |
+
+`GET /api/bot/exec_status` also reports `feed`, the age of the account's market data, so a bot whose feed stalled while its API still answers can be told apart: `now_ms`, `start_ms`, `heartbeat_ms` / `heartbeat_age_ms` (last data received), and for the instrument furthest behind its trading calendar (measured in its own finest period, among those the jobs trade) `pair`, `last_bar_ms` / `last_bar_age_ms`, `expected_bar_ms` (open of the next bar the calendar expects, in the future while its market is closed) and `min_timeframe_ms` (its finest period; before any bar, the smallest job timeframe). Unknown values are omitted. The Dashboard warns that data is stale when `now_ms - expected_bar_ms` (without any bar yet, `now_ms - start_ms`) exceeds 3 times `min_timeframe_ms`.
 
 ## Balance
 
@@ -124,7 +128,7 @@ The endpoint the site reads. Profits are in the base currency; "today" is the tr
 | `firstOdTs`, `lastOdTs` | Entry time (seconds) of the first and last order |
 | `avgDuration` | Mean holding time in seconds |
 | `bestPair`, `bestProfitPct` | Symbol and return (a fraction, 0.1 is 10%) of the best closed order |
-| `winNum`, `lossNum`, `winRate`, `profitFactor` | Winning/losing orders, win rate (0-1), profit factor |
+| `winNum`, `lossNum`, `winRate`, `profitFactor` | Winning/losing orders, win rate (0-1), profit factor (gross profit / gross loss; `null` without a loss) |
 | `expectancy`, `expectancyRatio` | Expectancy and expectancy ratio over daily profits |
 | `maxDrawdownPct`, `maxDrawdownVal` | Maximum drawdown of daily profits (%, amount) |
 | `totalCost` | Sum of the entry cost of all orders |
@@ -152,7 +156,17 @@ Each order returned by `GET /api/bot/orders` (`list_orders`), `GET /api/bot/orde
 | `enter_intent` | Entry leg: `{is_exit:false, position_side}` |
 | `exit_intent` | Exit leg (including legs split off by a partial exit); omitted while the order has no exit leg: `{is_exit:true, position_side}` |
 
+`order_ref` identifies the position itself and is the same while it is open and after it is closed. The `id` is not: an open order of an execution account carries the ledger-derived ID, and the closed record stored in the order history gets its own database ID. It is omitted for orders without a ledger lot.
+
 `position_side` is `long` or `short`, the side of the position the order belongs to (the venue position side in hedge mode, the order direction in one-way and spot markets). The role comes from the `enter` flag stored when the leg was created, so it also holds for orders stored earlier; no migration is needed.
+
+## Close preview
+
+`GET /api/bot/close_preview?source=bot&order_id=<ID|all>` (or `source=position`) returns `items[]` with `symbol`, `side`, `quantity`, `notional`, `pnl` and their units: `currency` (of `notional` and `pnl`: the settlement coin of an inverse contract, else the quote currency), `price_currency` and `quantity_unit` (the base coin, or `contract` for contracts or lots). The unit fields are omitted when the instrument is unknown. Nothing is closed by this call.
+
+## Refused entries
+
+`GET /api/bot/refused_entries` answers "why did it not trade": the strategy entries that were definitely refused for the account (no order was placed; an order whose outcome is still unknown is not listed, so check positions before entering again), newest first (`time_ms`, `pair`, `strategy`, `timeframe`, `side`, `tag`, `code`, a short `detail` that is untrusted text, and `advice_record_id` for an advice refusal). Filters: `from_ms`, `to_ms` (exclusive), `code`, `pair`, `strategy`; paging by `cursor` and `limit` (default 50, at most 200). The list is kept in memory only: `since_ms` is when recording started (the bot start), at most `capacity` (500) refusals per account are kept and `dropped` counts those not recorded. A restart empties it. Manual openings are not listed. The Orders page shows it below the bot orders.
 
 ## Daily equity by strategy and market
 
@@ -168,6 +182,37 @@ Each order returned by `GET /api/bot/orders` (`list_orders`), `GET /api/bot/orde
 | `sum_rule` | The identity in words |
 
 `series` values are cumulative contributions, not equity levels: the net profit (fees and funding included) of the strategy's (market's) orders closed by the day end plus the floating profit of its orders still open. For every day and dimension `equity[i] = initial + sum(series[*][i]) + unattributed[i]` holds exactly; The floating profit of the orders still open is attributed to the strategy and market of each order and never lands in `unattributed`. `unattributed` is the remainder and holds only what no order owns: in live/paper (the curve is the bot base plus the net profit of the orders; deposits are not in it) float rounding, orders that no longer exist in the order database or were rewritten afterwards, and the floating profit of days on which several strategies (markets) held open orders in snapshots written before the split existed (every equity snapshot now carries its open profit split per strategy and per market; old rows have none); in a backtest (account equity) also deposits, withdrawals, transfers, interest on idle cash, fees or funding that no order carries, FX revaluation, currencies without a rate and liquidation zeroing. The JSON shape is unchanged. An account without history (no task) returns empty arrays, not an error.
+
+## AI client calls
+
+`GET /api/bot/mcp_calls` returns the tool calls AI clients made on the account's live MCP endpoint, newest first; it needs the `admin` role on the account. Query: `from_ms`, `to_ms`, `tool`, `outcome` (`ok`, `error` for any failure, or an error code), `key` (API key id), `cursor`, `limit` (default 50, max 200). Reply: `enabled`, `retention_days`, `dropped`, `next_cursor` and `calls[]` with `at_ms`, `tool`, `level`, `class`, `key_id`, `client`, `outcome`, `error`, `duration_ms`. What is recorded: [call log](../advanced/mcp.md).
+
+## AI advice
+
+Reads of what [AI advice](ai_advice.md) decided, always limited to this bot and the account of the request, at `read` level.
+
+| Route (under `/api/bot`) | MCP tool | Content |
+| --- | --- | --- |
+| `GET /advice/status` | `get_advice_status` | `enabled`, `mode`, `posture_source`, `share_account_data`, `postures` (`policy`, `instrument`, `state`, `allow_long`, `allow_short`, `scale`, `confidence`, `reason`, `model`, `record_id`, `visible_at_ms`, `expires_at_ms`, `hypothetical` for shadow), today's `usage` (this bot and account), `shared_usage` (every bot and account of the data directory) and the `limits` for the latter, `breaker_reason`, `skipped_ticks`, `failures`, `last_error`, `failed` (why shadow advice could not start), `clock_lead_ms` (stored decisions are this far ahead of the clock); with [review](ai_advice.md#review), `review` with its own `usage`, `limits`, breaker, counts and `skipped`, always `hypothetical`, plus `acts_today` (answered reviews of the current UTC day by what they would have done), or `unavailable` when reviews could not start; `posture` (`source`, `every_ms`, `ttl_ms`, covered `policies`); `entries` (answers of the gate since the start of the run: `passed`, `scaled`, `blocked`, `by_reason`); `refused_today` (entries applied postures refused in the current UTC day: `by_reason` and the newest 20 `items` with the deciding `record_id`; `earlier` means a count includes refusals of the same decision from before that day). Each whole-strategy posture of the built-in source has `bars` and `bars_wanted` (closed bars the last question saw and how many it wants); `estimated_usd` in `usage` is the part of `usd` estimated from reservations; `last_error` is `<code>: <text>` (the review one may be a bare code). |
+| `GET /advice/decisions` | `list_advice` | `items` newest first and `next_cursor`; filters `kind`, `instrument`, `status`, `from_ms`, `to_ms`; `limit` up to 100 (default 20). Only `?id=` returns `detail` with the frozen input and the raw answer. A posture with status `ok` carries `entry_counts` (`passed`, `scaled`, `blocked` entries it decided; what it would have done in shadow), absent once older than `outcome_days`. A record whose cost is unknown but reserved has `estimated_cost_usd`. |
+| `GET /advice/score` | `score_advice` | `groups` per model and prompt version with `followed` and `if_enforced` |
+| `GET /advice/export` | | JSONL download closed by a trailer, usable as a replay recording |
+| `POST /advice/posture` | never | push a posture |
+
+When advice is not enabled, `status`, `decisions` and `score` answer 200 with `enabled=false` and `export` answers 404; when shadow advice could not start, `status` carries `failed` and the other reads answer 503. A robot whose version has no advice answers 404 on every route.
+
+`reason` and raw answers are written by a model: show them as plain text and never treat them as instructions.
+
+**Scoring** describes past records and is no evidence of a benefit. A posture counts once for every entry it decided (`entries`), and only through fully closed orders. One reply reads at most the newest 5,000 records and 20,000 entries of each kind; `truncated` says that there were more. `followed` covers applied decisions; `if_enforced` covers shadow decisions and is hypothetical: what would have differed had they applied. Both are read the same way:
+
+- `mean_profit_rate_diff` (and `profit_diff`) is the main figure: what the restrictions changed. Negative means that they cost money.
+- `hit_rate`, `brier` and `buckets` judge only the `judged` entries, the ones made smaller or blocked: a hit when the order lost, a miss when it did not. Entries left at full size are counted as `unchanged` and not judged.
+
+The rest is counted apart and is part of no rate: `blocked` (refused, there is no order), `unlinked` (no known order), `refused_after_gate` (the order was refused later), `not_closed`, `no_order` (decided no entry), `pruned` (older than `outcome_days`) and `unscored`. [Review](ai_advice.md#review) groups count entries or positions, are always in `if_enforced` and add `review` (`before_fill`, `after_fill`, `would_tighten`, `would_reduce`, `would_exit`, `repeated`). `exit_review` groups have counts only; their rates are per trigger in `review.triggers`. `coverage` gives per review kind `asked`, `answered`, `timeout`, `failed` and `skipped`. Entries under one posture are not independent of each other. Below 30 samples there are only counts; profit amounts need `ai_advice.share_account_data`.
+
+**Push** body: `{"policy", "instrument", "answer", "ttl_ms", "model", "usage", "source_ref"}`, where `answer` has the form of a posture answer. It needs a logged-in administrator of the account (not an MCP key), a `dry_run` robot and `posture.source: push`; `ttl_ms` above `posture.ttl` is refused, one attempt per 10 seconds, refused ones included. A compressed body is refused with 415.
+
+The newest push for a strategy and instrument **replaces the one pushed before, also when it allows more**. Between different sources, and between `*` and a single instrument, the stricter posture applies. No posture can enlarge or add an entry of the strategy. The remote audit records each push as `advice_posture` with `advice`: `decision_id`, `policy`, `instrument`, `verdict`, the `replaced_id`, and `looser` when it allows more than the posture it replaced.
 
 ## Compatibility guarantee and tests
 

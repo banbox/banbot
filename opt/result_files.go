@@ -37,6 +37,7 @@ func (r *BTResult) printBtResult(reset bool) *errs.Error {
 	}
 	r.logDistortions()
 	r.logger().Info("Saved", zap.String("at", r.OutDir))
+	r.logger().Info("To view reports and charts in the browser: bot web --datadir <your data directory>, then Backtest")
 	// Intermediate snapshots exclude open-position margin from available cash.
 	// Reconcile the final balance only after the backtest has closed positions.
 	if reset && r.CalcDiff > 0.01 {
@@ -111,7 +112,7 @@ func (r *BTResult) dumpConfig() error {
 		r.logger().Error("runtime config is unavailable while dumping backtest config")
 		return errors.New("runtime config is unavailable")
 	}
-	data, err := cfg.Desensitize().DumpYaml()
+	data, err := cfg.SnapshotYAML()
 	if err != nil {
 		r.logger().Error("marshal config as yaml fail", zap.Error(err))
 		return err

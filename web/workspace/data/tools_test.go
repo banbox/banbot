@@ -1,6 +1,7 @@
 package data
 
 import (
+	"github.com/banbox/banbot/pkg/cliui"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -11,18 +12,22 @@ func TestCheckTool(t *testing.T) {
 		action, folder string
 		periods        []string
 		start          int64
+		end            int64
 		want           string
 	}{
-		{"export", "", nil, 0, "folder is required"},
-		{"import", "backup", nil, 0, ""},
-		{"download", "", []string{"1m"}, 0, "startTime is required"},
-		{"download", "", nil, 5, "periods is required"},
-		{"download", "", []string{"bogus"}, 5, "invalid download timeframe"},
-		{"download", "", []string{"1m"}, 5, ""},
-		{"correct", "", nil, 0, ""},
-		{"purge", "", nil, 0, "startTime is required"},
+		{"export", "", nil, 0, 0, "folder is required"},
+		{"import", "backup", nil, 0, 0, ""},
+		{"download", "", []string{"1m"}, 0, 0, "startTime is required"},
+		{"download", "", nil, 5, 0, "periods is required"},
+		{"download", "", []string{"bogus"}, 5, 0, "invalid download timeframe"},
+		{"download", "", []string{"1m"}, 5, 0, ""},
+		{"correct", "", nil, 0, 0, ""},
+		{"download", "", []string{"1m"}, 10, 5, "endTime must be after startTime"},
+		{"purge", "", []string{"1m"}, 10, 20, "purge removes all stored data of the selected periods and takes no time range"},
+		{"purge", "", nil, 0, 0, "periods is required"},
+		{"purge", "", []string{"1m"}, 0, 0, ""},
 	} {
-		if got := CheckTool(tc.action, tc.folder, tc.periods, tc.start); got != tc.want {
+		if got := CheckTool(tc.action, tc.folder, tc.periods, tc.start, tc.end); got != tc.want {
 			t.Errorf("%s: got %q want %q", tc.action, got, tc.want)
 		}
 	}
@@ -33,10 +38,13 @@ func TestCheckTool(t *testing.T) {
 
 func TestToolPlan(t *testing.T) {
 	plan := ToolPlan("download", "crypto", "binance", "", 2, []string{"1m"}, 0, 60_000*1000, 0)
-	for _, want := range []string{"Market: crypto", "Venue: binance", "Pairs: 2", "Cost Time:"} {
+	for _, want := range []string{"Market: crypto", "Venue: binance", "Pairs: 2", "Start: -", "End: 1970-01-01", "Cost Time:"} {
 		if !strings.Contains(plan, want) {
 			t.Errorf("plan lacks %q: %s", want, plan)
 		}
+	}
+	if purge := ToolPlan("purge", "crypto", "binance", "", 1, []string{"15m"}, 0, 0, 0); !strings.Contains(purge, "all stored data") || strings.Contains(purge, "Start:") {
+		t.Errorf("purge plan = %q", purge)
 	}
 	if folder := ToolPlan("export", "", "", "/data/out", 0, nil, 0, 0, 1); folder != "\nFolder: /data/out" {
 		t.Errorf("export plan = %q", folder)
@@ -48,6 +56,20 @@ func TestToolProgressStages(t *testing.T) {
 		names, weights := ToolProgress(action)
 		if len(names) == 0 || len(names) != len(weights) {
 			t.Errorf("%s: %v %v", action, names, weights)
+		}
+	}
+}
+
+// Every stage a maintenance action reports must be registered, StagedPrg panics on an unknown one.
+func TestToolProgressRegistersReportedStages(t *testing.T) {
+	reported := map[string][]string{
+		"download": {"downKline"}, "export": {"holes", "kline"}, "import": {"kline", "range"},
+		"correct": {"fixKInfoZeros", "syncTfRanges"},
+	}
+	for action, stages := range reported {
+		bar := cliui.NewStagedPrg(ToolProgress(action))
+		for _, stage := range stages {
+			bar.SetProgress(stage, 1)
 		}
 	}
 }

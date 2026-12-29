@@ -348,6 +348,8 @@
 	}
 </script>
 
+<svelte:head><title>{m.bt_compare()} · Banbot</title></svelte:head>
+
 <div class="bb-page">
 	<PageHeader
 		title={m.bt_compare()}
@@ -453,6 +455,12 @@
 
 	{#if tasks.length}
 		{@const benchmarkBounds = timeWindow(tasks[0])}
+		{@const idle = tasks.filter((task) => task.status === 3 && task.metrics.orderNum === 0)}
+		{#if idle.length}
+			<Notice tone="warn" compact>
+				{m.ux19_compare_no_orders({ ids: idle.map((task) => `#${task.id}`).join(', ') })}
+			</Notice>
+		{/if}
 		<section class="bb-panel" aria-labelledby="backtest-returns">
 			<div class="bb-panel-head">
 				<h2 id="backtest-returns" class="bb-panel-title">{m.research_return()}</h2>
@@ -566,6 +574,9 @@
 			{/if}
 		</section>
 
+		{#if tasks.some((task) => task.no_data)}
+			<p class="text-warning text-[0.8125rem]" role="status">{m.ux20_compare_no_data()}</p>
+		{/if}
 		<section class="bb-panel" aria-labelledby="backtest-inputs">
 			<div class="bb-panel-head">
 				<h2 id="backtest-inputs" class="bb-panel-title">
@@ -673,7 +684,7 @@
 				<FramePanel
 					title={m.compare_assets()}
 					class="overflow-hidden rounded-b-md"
-					path={`/dev/compare_assets?ids=${assetIDs.join(',')}`}
+					path={`/dev/compare_assets?ids=${assetIDs.join(',')}&timezone=${encodeURIComponent($displayTimezone)}`}
 				/>
 			{:else}
 				<p class="bb-muted px-4 py-6 text-center text-[0.8125rem]">{m.bt_assets_unavailable()}</p>

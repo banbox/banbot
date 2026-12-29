@@ -2,7 +2,7 @@
 title: "Options and Bonds"
 ---
 
-banbot can simulate listed options and cash bonds in **back-tests**: premium and short margin, expiry settlement, accrued interest and coupons are handled by the account ledger from the instrument's rules. **Live trading and real-time dry-run (`env: prod`, `env: dry_run`) support single-leg options and bonds** with the same accounting; multi-leg orders, portfolio margin and inverse options are not supported. This page states what works, what is refused, and how to configure it. See [Trading Rules](./trading_rules.md) for instrument rules in general and [Multi-Market Configuration](./multi_market.md) for how markets are written.
+banbot can simulate listed options and cash bonds in **back-tests**: premium and short margin, expiry settlement, accrued interest and coupons are handled by the account ledger from the instrument's rules. **Live trading and real-time dry-run (`env: prod`, `env: test`, `env: dry_run`) support single-leg options and bonds** with the same accounting; multi-leg orders, portfolio margin and inverse options are not supported. This page states what works, what is refused, and how to configure it. See [Trading Rules](./trading_rules.md) for instrument rules in general and [Multi-Market Configuration](./multi_market.md) for how markets are written.
 
 ## Support Matrix
 
@@ -54,6 +54,8 @@ Option rules live in the `kind: option` entry of a profile. The built-in profile
 | Physical delivery at expiry `settlement.exercise_policy` | `auto_close` | Not set (same as `auto_close`) |
 
 The contract multiplier, tick size, exercise style (European / American), delivery, strike, expiry and underlying come from the venue's instrument data, not from the profile.
+
+Crypto option quantities, positions and prices are per unit of the underlying (the quantity of a BTC option is a number of BTC), with a contract multiplier of 1. Balance queries of a Binance options account are not supported yet, so it cannot be traded live or health-checked. Binance DOGE and XRP option klines downloaded by earlier versions use other units; delete and download them again.
 
 :::caution[These numbers are approximations]
 The 20% / 10% of `margin.option` come from the uncovered margin formula of US equity options and approximate what a broker really requires; for crypto options they are only a conservative placeholder, since exchanges margin options by portfolio or by their own schedules. The `us_stock` option commission is one broker's default rate and the `crypto` option commission is marked UNVERIFIED in the profile; neither is an exchange rule. Margin amounts and fee rates the venue itself reports win over these defaults. Back-test results obtained with these numbers must not be read as real margin usage and cost.

@@ -4,7 +4,10 @@ import { acc } from './store';
 import type { BotAccount } from './types';
 import { dashboardReceiver, type DashboardTopic } from './events-protocol';
 import type { FactorState } from '$lib/results/live-api';
-import type { LiveFrame } from '$lib/ws.gen';
+import type { LiveEventsMessage, LiveFrame } from '$lib/ws.gen';
+import { alerts } from '$lib/stores/alerts';
+import * as m from '$lib/paraglide/messages';
+import { rejectLabel } from './reject-label';
 
 export type { DashboardTopic } from './events-protocol';
 export type DashboardSignal = {
@@ -81,6 +84,14 @@ export interface RiskSummary {
 	margin_used: number | null;
 	daily_drawdown: number | null;
 	account_drawdown: number | null;
+	exit_alerts?: {
+		instrument: string;
+		strategy: string;
+		order_id: string;
+		code: string;
+		retried?: boolean;
+		at_ms: number;
+	}[];
 	entry_enabled: boolean | null;
 	entry_until_ms: number;
 }
@@ -103,6 +114,22 @@ function protocolAccount(account: string) {
 		.replaceAll('+', '-')
 		.replaceAll('/', '_')
 		.replace(/=+$/, '');
+}
+
+// several watchers of one page receive the same notice
+const noticed = new Set<number | string>();
+
+/** A manual entry refused after it was submitted has no request left to answer: tell the operator here. */
+function noticeRejected(data: LiveEventsMessage) {
+	const change = data.change;
+	const rejected = change?.rejected;
+	if (!change?.order_id || !rejected || noticed.has(change.order_id)) return;
+	noticed.add(change.order_id);
+	const reason = rejectLabel(rejected.code);
+	alerts.error(
+		m.dash_manual_entry_rejected({ symbol: rejected.symbol, strategy: rejected.strategy, reason }),
+		15
+	);
 }
 
 // A socket notification invalidates the corresponding HTTP query. Requests
@@ -181,6 +208,7 @@ export function watchDashboard(
 				if (frame.topic !== 'events') return;
 				const changed = receive(frame.data);
 				if (!changed) return;
+				noticeRejected(frame.data as LiveEventsMessage);
 				lastMessage = Date.now();
 				invalidate(changed);
 			} catch {

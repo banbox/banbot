@@ -696,7 +696,21 @@ func (rp *sharedReplay) finalize(results []runner.Result) ([]runner.Result, erro
 		}
 		results = append(results, result)
 	}
+	noteAdviceNotApplied(results, rp.snapshot.View())
 	return results, nil
+}
+
+// noteAdviceNotApplied says in every result that the shadow and paper modes of ai_advice do nothing in a backtest.
+func noteAdviceNotApplied(results []runner.Result, cfg *config.Config) {
+	mode := cfg.AdviceMode()
+	if mode == config.AdviceOff {
+		return
+	}
+	issue := research.Issue{Severity: research.IssueWarning, Code: "ADVICE_NOT_APPLIED", Path: "ai_advice.mode",
+		Message: fmt.Sprintf("ai_advice mode %s does not act in a backtest: no AI took part in this result", mode)}
+	for i := range results {
+		results[i].Issues = append(results[i].Issues, issue)
+	}
 }
 
 func (rp *sharedReplay) tsAccountResult(owner replayAccount, account string) (runner.Result, error) {

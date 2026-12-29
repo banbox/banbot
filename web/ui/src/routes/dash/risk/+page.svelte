@@ -6,10 +6,21 @@
 	import { fmtTime } from '$lib/dateutil';
 	import { fmtAmount, toFinite } from '$lib/common';
 	import { getRiskSummary, watchDashboard, type RiskSummary } from '$lib/dash/events';
+	import { getAccApi } from '$lib/netio';
+	import type { LiveGetRiskFreezeOutput } from '$lib/api.gen';
+	import RiskFreeze from '$lib/dash/RiskFreeze.svelte';
 	import { PageHeader, Panel, EmptyState, Kpi, SideTag, Skeleton } from '$lib/ui';
 
 	let risk = $state<RiskSummary | null>(null);
 	let loaded = $state(false);
+	let freeze = $state<LiveGetRiskFreezeOutput | null>(null);
+	// 404: no execution account is bound, so there is nothing to freeze
+	const readFreeze = async () => {
+		const r = await getAccApi('/risk_freeze');
+		if (r.code === 200) return r as unknown as LiveGetRiskFreezeOutput;
+		// a repair running elsewhere holds the account: keep what is shown until it can be read again
+		return r.code === 503 ? freeze : null;
+	};
 	const percent = (value: number | null) =>
 		value === null ? '-' : `${fmtAmount(value * 100, 2)}%`;
 	// 名义金额未知的持仓排在前面，其余按名义金额倒序
@@ -33,8 +44,9 @@
 	onMount(() =>
 		watchDashboard(['balance'], async (_, isCurrent) => {
 			if (!isCurrent()) return;
-			const next = await getRiskSummary();
+			const [next, frozen] = await Promise.all([getRiskSummary(), readFreeze()]);
 			if (isCurrent()) {
+				freeze = frozen;
 				risk = next;
 				loaded = true;
 			}
@@ -69,6 +81,24 @@
 			<a class="btn btn-sm btn-ghost" href={localizeHref('/dash/audit')}>{m.live_audit()}</a>
 		{/snippet}
 	</PageHeader>
+
+	{#if risk?.exit_alerts?.length}
+		<div class="alert alert-soft alert-error flex-col items-start gap-1" role="alert">
+			<strong class="text-sm">{m.mm_alert_exit_lost()}</strong>
+			{#each risk.exit_alerts.toReversed() as exit (exit.order_id + exit.at_ms)}
+				<span class="text-[0.8125rem] wrap-anywhere"
+					>{m.mm_alert_exit_lost_hint({
+						detail: `${exit.instrument} (${exit.strategy}) · ${exit.code}`
+					})}
+					<span class="bb-subtle">{fmtTime(exit.at_ms, $displayTimezone, true)}</span></span
+				>
+			{/each}
+		</div>
+	{/if}
+
+	{#if freeze}
+		<RiskFreeze {freeze} onchange={async () => (freeze = await readFreeze())} />
+	{/if}
 
 	{#if risk}
 		<div class="bb-kpis">

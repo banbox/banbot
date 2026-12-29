@@ -38,11 +38,11 @@ type DownloadArgs struct {
 // DownloadAvailable reports whether the runtime can download source history.
 func DownloadAvailable(deps *bdata.RuntimeDeps, source string) bool {
 	if source == "" || source == orm.SeriesSourceDerived || deps == nil || deps.Storage == nil ||
-		deps.Symbols == nil || deps.Exchange == nil || deps.Catalog == nil {
+		deps.Symbols == nil || deps.Venue() == nil || deps.Catalog == nil {
 		return false
 	}
 	_, market, err := deps.ResolveIdentity()
-	if err != nil || deps.Exchange.GetNetDisable() {
+	if err != nil || deps.Venue().GetNetDisable() {
 		return false
 	}
 	options := deps.KlineOptions()
@@ -50,7 +50,7 @@ func DownloadAvailable(deps *bdata.RuntimeDeps, source string) bool {
 		return false
 	}
 	if source == orm.SeriesSourceKline {
-		return options.ClockValid && deps.Exchange.HasApi(banexg.ApiFetchOHLCV, market)
+		return options.ClockValid && deps.Venue().HasApi(banexg.ApiFetchOHLCV, market)
 	}
 	src := deps.Catalog.GetDataSource(source)
 	if src == nil {
@@ -66,7 +66,7 @@ func DownloadAvailable(deps *bdata.RuntimeDeps, source string) bool {
 	switch source {
 	case orm.SeriesSourceFundingRate, orm.SeriesSourceOpenInterest, orm.SeriesSourceMarkKline,
 		orm.SeriesSourceIndexKline, orm.SeriesSourcePremiumKline:
-		return builtinDownloadAvailable(deps.Exchange, market, source)
+		return builtinDownloadAvailable(deps.Venue(), market, source)
 	default:
 		return true
 	}
@@ -159,13 +159,13 @@ func PlanDownload(deps *bdata.RuntimeDeps, args DownloadArgs, now int64) (*Downl
 	}
 	plan := &DownloadPlan{Deps: scoped, Symbol: symbol, Market: market.Label}
 	if args.Source == orm.SeriesSourceKline {
-		canonical, err := scoped.Symbols.ResolveExchange(scoped.Exchange, symbol.Symbol)
+		canonical, err := scoped.Symbols.ResolveExchange(scoped.Venue(), symbol.Symbol)
 		if err != nil || canonical == nil || canonical.ID != symbol.ID {
 			return nil, fail.Invalid("sid", "sid cannot be resolved for K-line download")
 		}
 		return plan, nil
 	}
-	if !DownloadSupportsSymbol(scoped.Exchange, args.Source, symbol) {
+	if !DownloadSupportsSymbol(scoped.Venue(), args.Source, symbol) {
 		return nil, fail.Invalid("sid", "download is unavailable for this symbol")
 	}
 	plan.Sub = &orm.Subscription{Source: args.Source, TimeFrame: args.TimeFrame, Ins: symbol, Projection: orm.ProjectionAll}

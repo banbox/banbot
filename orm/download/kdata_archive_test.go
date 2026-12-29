@@ -2,14 +2,17 @@ package download
 
 import (
 	"context"
+	"reflect"
 	"strings"
 	"testing"
 
 	"github.com/banbox/banbot/btime"
 	"github.com/banbox/banbot/core"
+	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/ormtest"
 	"github.com/banbox/banbot/orm/storage"
 	"github.com/banbox/banexg"
+	"github.com/banbox/banexg/errs"
 )
 
 func TestMaintenanceDownloadCancellationStopsFurtherAPIRequests(t *testing.T) {
@@ -49,8 +52,9 @@ func TestFetchApiOHLCVUsesVisionBeforeTwoDayCutover(t *testing.T) {
 	if archiveCall.StartMS != startMS || archiveCall.EndMS <= startMS || archiveCall.EndMS >= endMS {
 		t.Fatalf("archive range = %#v, want [%d,%d) split before recent range", archiveCall, startMS, endMS)
 	}
-	if len(exchange.ApiCalls) == 0 || exchange.ApiCalls[0].StartMS < archiveCall.EndMS {
-		t.Fatalf("api calls = %#v, want API to start at archive end", exchange.ApiCalls)
+	// the archive's missing bars are asked first (it holds one bar only), then the recent range past its end
+	if n := len(exchange.ApiCalls); n < 2 || exchange.ApiCalls[n-1].StartMS < archiveCall.EndMS {
+		t.Fatalf("api calls = %#v, want the last past the archive end", exchange.ApiCalls)
 	}
 	if len(out) < 2 {
 		t.Fatalf("received %d batches, want archive and API batches", len(out))
@@ -122,5 +126,117 @@ func TestSendKlineBatchesSplitsArchiveResults(t *testing.T) {
 		if kline != data[i] {
 			t.Fatalf("kline %d = %#v, want %#v", i, kline, data[i])
 		}
+	}
+}
+
+type gappyArchive struct {
+	ormtest.ArchiveTestExchange
+	bars []*banexg.Kline
+}
+
+func (e *gappyArchive) FetchOHLCVArchive(context.Context, string, string, int64, int64) ([]*banexg.Kline, bool, *errs.Error) {
+	return e.bars, true, nil
+}
+
+// Long gaps of the archive, and a window it has no bar of, are asked from the venue API.
+func TestFetchArchiveGapsFallBackToAPI(t *testing.T) {
+	const hour = int64(3600_000)
+	start := int64(1_700_000_000_000) / hour * hour
+	options := storage.KlineRuntimeOptions{ClockValid: true, NowMS: start + 24*30*hour}
+	end := start + 10*hour
+	for _, c := range []struct {
+		name string
+		bars []*banexg.Kline
+		want int64
+	}{
+		{"interior gap", []*banexg.Kline{{Time: start}, {Time: start + 60_000}, {Time: start + 5*hour}}, start + 120_000},
+		{"no bar at all", nil, start},
+	} {
+		exchange := &gappyArchive{ArchiveTestExchange: ormtest.ArchiveTestExchange{InfoX: &banexg.ExgInfo{ID: "test"}}, bars: c.bars}
+		out := make(chan []*banexg.Kline, 100)
+		if err := FetchApiOHLCVWithOptions(context.Background(), exchange, "TEST/USDT", "1m", start, end, out, options); err != nil {
+			t.Fatal(err)
+		}
+		if len(exchange.ApiCalls) == 0 || exchange.ApiCalls[0].StartMS != c.want {
+			t.Fatalf("%s: api calls = %#v, want the first at %d", c.name, exchange.ApiCalls, c.want)
+		}
+	}
+}
+
+// failingGapAPI serves an archive but no API bar, like a delisted contract.
+type failingGapAPI struct{ gappyArchive }
+
+func (e *failingGapAPI) FetchOHLCV(string, string, int64, int, map[string]interface{}) ([]*banexg.Kline, *errs.Error) {
+	return nil, errs.NewMsg(core.ErrRunTime, "symbol delisted")
+}
+
+// A failed request for an archive gap does not fail the download: the archived bars are delivered.
+func TestFetchArchiveGapApiFailureKeepsArchive(t *testing.T) {
+	const hour = int64(3600_000)
+	start := int64(1_700_000_000_000) / hour * hour
+	options := storage.KlineRuntimeOptions{ClockValid: true, NowMS: start + 24*30*hour}
+	exchange := &failingGapAPI{gappyArchive{ArchiveTestExchange: ormtest.ArchiveTestExchange{InfoX: &banexg.ExgInfo{ID: "test"}},
+		bars: []*banexg.Kline{{Time: start}, {Time: start + 5*hour}}}}
+	out := make(chan []*banexg.Kline, 100)
+	if err := FetchApiOHLCVWithOptions(context.Background(), exchange, "TEST/USDT", "1m", start, start+10*hour, out, options); err != nil {
+		t.Fatal(err)
+	}
+	close(out)
+	num := 0
+	for batch := range out {
+		num += len(batch)
+	}
+	if num != 2 {
+		t.Fatalf("delivered %d bars, want the archive's 2", num)
+	}
+}
+
+// shortGapAPI fails after delivering the first page of a gap.
+type shortGapAPI struct {
+	gappyArchive
+	calls int
+}
+
+func (e *shortGapAPI) FetchOHLCV(_, _ string, since int64, _ int, _ map[string]interface{}) ([]*banexg.Kline, *errs.Error) {
+	e.calls++
+	if e.calls > 1 {
+		return nil, errs.NewMsg(core.ErrRunTime, "page failed")
+	}
+	// one bar of the gap after one before it, which the archive already delivered
+	return []*banexg.Kline{{Time: since - 60_000}, {Time: since}}, nil
+}
+
+// Every missing bar of the archive is asked from the API, however short the gap; what a failed request leaves out
+// is reported as unfetched, and bars outside the gap are not sent twice.
+func TestFetchArchiveShortGapsAskedAndFailuresReported(t *testing.T) {
+	const m = int64(60_000)
+	start := int64(1_700_000_000_000) / 3_600_000 * 3_600_000
+	options := storage.KlineRuntimeOptions{ClockValid: true, NowMS: start + 24*30*3_600_000}
+	// minute 1 to 3 are missing between the archived bars, the rest of the archive is complete
+	var bars []*banexg.Kline
+	for _, i := range []int64{0, 3, 4, 5} {
+		bars = append(bars, &banexg.Kline{Time: start + i*m})
+	}
+	exchange := &shortGapAPI{gappyArchive: gappyArchive{ArchiveTestExchange: ormtest.ArchiveTestExchange{
+		InfoX: &banexg.ExgInfo{ID: "test"}}, bars: bars}}
+	out := make(chan []*banexg.Kline, 100)
+	var unfetched []orm.MSRange
+	err := fetchApiOHLCVWithMarketOptions(context.Background(), exchange, "TEST/USDT", "", "1m", start, start+6*m, out, true,
+		options, nil, func(r orm.MSRange) { unfetched = append(unfetched, r) }, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	close(out)
+	seen := map[int64]int{}
+	for batch := range out {
+		for _, k := range batch {
+			seen[(k.Time-start)/m]++
+		}
+	}
+	if want := map[int64]int{0: 1, 1: 1, 3: 1, 4: 1, 5: 1}; !reflect.DeepEqual(seen, want) {
+		t.Fatalf("delivered = %v", seen)
+	}
+	if want := []orm.MSRange{{Start: start + 2*m, Stop: start + 3*m}}; !reflect.DeepEqual(unfetched, want) {
+		t.Fatalf("unfetched = %v, want %v", unfetched, want)
 	}
 }

@@ -6,6 +6,7 @@ import (
 	"github.com/banbox/banbot/biz/control"
 
 	"github.com/banbox/banbot/web/live/access"
+	"github.com/banbox/banbot/web/live/scriptreg"
 	"github.com/banbox/banbot/web/mcp"
 	"github.com/banbox/banbot/web/scriptmcp"
 )
@@ -36,16 +37,17 @@ func (h *Safeguard) ScriptEnv() *scriptmcp.Env {
 	h.LazyMu.Lock()
 	defer h.LazyMu.Unlock()
 	if env := h.ScriptEnvCache; env != nil && env.Store == template.Store {
-		if reg, ok := env.Registry.(liveScriptRegistry); ok && reg.Registry == template.Registry {
+		if reg, ok := env.Registry.(scriptreg.Registry); ok && reg.Registry == template.Registry {
 			return env
 		}
 	}
 	env := template.Derive()
 	env.Kind = "live"
-	env.Registry = liveScriptRegistry{Registry: template.Registry, h: h}
+	env.Registry = scriptreg.Registry{Registry: template.Registry, Remote: h.Remote, DefaultAccount: h.Deps.DefaultAccount, Kill: h.Deps.Kill}
 	dry := h.ApprovalDryRun()
 	env.DryRunEnv, env.LiveAccount = dry, func(context.Context) bool { return !h.ApprovalDryRun() }
 	env.Approver = liveScriptApprover{h}
+	env.Gate = h.gateScriptChange
 	env.Account = func(ctx context.Context) string {
 		if identity, err := access.McpIdentity(ctx); err == nil {
 			return identity.Account

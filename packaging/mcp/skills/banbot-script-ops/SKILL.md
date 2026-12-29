@@ -2,7 +2,7 @@
 name: banbot-script-ops
 description: "Activate, roll back, disable and monitor Banbot scripts, following confirmation, approval and blocked-operation responses."
 metadata:
-  version: "0.2.0"
+  version: "0.3.0"
 ---
 
 <!-- Generated from kb/skills. Regenerate with go run ./packaging/mcp. -->

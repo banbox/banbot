@@ -177,6 +177,7 @@ pairs: [BTC/USDT, AAPL.US, 600519.SH]
 | `price_off_tick` | 限价不是最小变动价位的整数倍 |
 | `no_margin_model`、`underlying_unavailable` | 期权卖出开仓：没有任何来源声明保证金，或保证金所需的标的价格未知 |
 | `roll_close_failed`、`roll_close_deferred` | 换月：实盘旧合约平不掉（持仓留在旧合约），或回测旧合约在重试上限内平不掉，按其最后已知价格平仓 |
+| `protection_not_applied`、`order_edit_not_applied` | 实盘改单最终未生效：止损/止盈/追踪止损，或入场/出场限价；订单保持账户实际持有的值 |
 
 策略在运行时通过 `OnEvent` 的 `EvtOrderRejected` 收到同样的原因码，见[自定义策略](./strat_custom.md#multi_market)。各市场的规则来源见[交易规则](./trading_rules.md)。
 
@@ -204,11 +205,15 @@ pairs: [BTC/USDT, AAPL.US, 600519.SH]
 | --- | --- |
 | `detail.json` | 全部指标、分组、权益曲线 `plots`、`dailyEquity`，以及本页的 `annualDays`、`annualDaysSource`、`dailyReturns`、`feeBreakdown`、`fxUnavailable`、`rejectCounts`、`tfScoreMisses`（任务载入时 K 线评分低于 `min_tf_score` 的品种，每项含 `policy`、`symbol`、`minTfScore`、各周期的 `scores`（没有已存 K 线时为空对象）和 `action`：`dropped` 表示所有候选周期都低于阈值、该品种没有分到作业，`kept_fixed_pool` 表示它是只有一个周期的策略显式写出的固定品种，仍然运行；没有时省略） |
 | `card.json` | 权益曲线预览（任务列表用），见 [card.json](#card_schema) |
-| `orders.csv` | 逐单明细，列为 `sid, symbol, timeframe, direction, leverage, entAt, entTag, entPrice, entAmount, entCost, entFee, exitAt, exitTag, exitPrice, exitAmount, exitGot, exitFee, maxPftRate, maxDrawDown, profitRate, profit, strategy, funding`，金额为订单结算货币 |
+| `orders.csv` | 逐单明细，列为 `sid, symbol, timeframe, direction, leverage, entAt, entTag, entPrice, entAmount, entCost, entFee, exitAt, exitTag, exitPrice, exitAmount, exitGot, exitFee, maxPftRate, maxDrawDown, profitRate, profit, strategy, funding`，金额为订单结算货币。内容按原值写出供程序读取，不做公式转义：用电子表格打开时需留意（以 `=`、`+`、`-`、`@` 开头的标签或名称可能被当作公式），或改用 Web 界面的导出（会转义） |
 | `orders.gob` | 订单的二进制转储 |
+| `run_card.json` | 本次运行用了什么、假设了什么、结果有多敏感，见[运行卡](#run_card) |
+| `advice.json` | 仅 `ai_advice.mode: replay`：录制的来源与覆盖、放行/缩小/拒绝计数，见 [AI 建议](./ai_advice.md#replay_report) |
 | `assets.html`、`enters.html` | 资产曲线与入场分布图；语言随 `show_lang_code`（`zh*` 为中文，其余英文），`report_tag_names` 指定图例中入场标签的显示名 |
-| `config.yml` | 本次回测使用的脱敏配置 |
+| `config.yml` | 本次回测的配置，已删除凭据字段与 `llm_models` 的 `base_url` |
 | `out.log` | 运行日志与文本报告 |
+
+时区：`assets.html` 与 `detail.json` 的 `plots.labels` 是 UTC；`orders.csv`、按日期的分组和 `enters.html` 使用本次运行的 `display_timezone`（未配置时为服务器时区）。Web 回测详情与对比页把图表时间换算到浏览器时区偏好（不改动文件），日期分组仍按运行时区，两者不同时页面会注明。
 
 文本报告的指标表在以下情况多出对应行：
 
@@ -232,12 +237,40 @@ pairs: [BTC/USDT, AAPL.US, 600519.SH]
 
 因子与混合回测使用它们自己的 NAV 与账本产物，见[因子指南](./factor.md)。
 
+## 运行卡 {#run_card}
+
+时序回测在写完结果文件后生成 `run_card.json`（`schema_version` 为 1）。回测详情页展示它，报告详情接口和 MCP 工具 `get_backtest_summary` 以 `run_card` 返回。其中不含时钟时间、路径和耗时，两次运行的运行卡可以逐字节比较；K 线发生变化或策略本身不确定时会不同。生成运行卡只读取运行结果，订单和指标不受影响。因子与混合回测、以及没有该文件的报告，没有运行卡。
+
+| 字段 | 内容 |
+| --- | --- |
+| `engine` | banbot 版本与回测能力级别 |
+| `strategy_source` | 随报告保存的策略源码副本（`strat_*`）中 `.go` 文件的 SHA-256；快照缺失（如未配置 `BanStratDir`）或不完整时给出 `reason` |
+| `config_hash` | 脱敏 `config.yml` 的 SHA-256 |
+| `data` | 运行区间，以及运行结束时分配给策略或有订单的品种集合哈希。**不对 K 线数值做哈希** |
+| `assumptions` | 杠杆、已记手续费及其占成交额比例、滑点、退市惩罚、下单延迟、资金费（记账方式、APR、净支出）、K 线内规则、`bt_compat` |
+| `determinism` | `ordered`（固定处理顺序）或 `strict`（`bt_strict` 回放覆盖）；`data_pinned` 恒为 `false`，因为两次运行之间已存 K 线可能变化 |
+| `warnings` | 疑似失真警告代码 |
+| `metrics` | `detail.json` 的主要指标 |
+| `no_data` | 仅当没有处理任何 K 线时出现：处理条数 0、区间、配置的品种与周期、说明与下一步；此时 `metrics` 不代表结果 |
+| `robustness` | 见下 |
+
+金额为基础货币。稳健性中给不出的项目会省略并附 `reason`，而不是写成 0。
+
+| 项目 | 定义 | 省略条件 |
+| --- | --- | --- |
+| `sharpe_interval` | `dailyReturns` 年化夏普（均值 / 总体标准差 × √`annualDays`，无风险利率 0）的 90% 百分位区间：循环区块自助法，重采样 1000 次，固定种子，块长为天数的立方根取整。`samples` 为天数。`sharpe` 是观测样本上的同一统计量，可能与按权益曲线抽样的 `sharpeRatio` 不同。区间只说明该样本的波动，不代表策略今后有效 | 日收益少于 60 个（`too_few_observations`）、收益从不变化（`zero_variance`）、没有 `annualDays` |
+| `zero_cost`（估算） | 全部订单已实现利润加已记手续费加资金费净支出。不重跑：成交、仓位与交易选择不变，滑点仍含在成交价中 | `liquidated`、`fx_incomplete`、`no_orders` |
+| `without_top`（估算） | 已实现利润减去盈利最多的 1 个、3 个品种的利润，以及盈利最大的 5 笔订单的利润。只剔除盈利项（`removed` 可能小于 `k`）。不重跑 | 同上，另有 `too_few_symbols` / `too_few_trades`（数量不超过 `k`）、`no_profitable_contributor` |
+
+`profit_pct` 相对总投入计算，没有投入时省略。
+
 ## 实盘统计 {#live}
 
 实盘面板的两个接口遵循同样的规则：
 
 - `today_num`：`dayDoneNum`、`dayDonePft` 是在品种当前交易日出场的订单数与基础货币利润；`dayOpenNum`、`dayOpenPft` 是未平仓订单数与按当前汇率折算的浮动利润；有货币缺汇率时出现 `fxUnavailable`。
 - `statistics`：利润合计（`doneProfitSum`、`allProfitSum` 等）为基础货币金额，缺汇率的订单不计入并列在 `fxUnavailable`；`markets` 给出运行中的市场（`label`、`profile`、`data_venue`、`trade_venue`、`type`）。
+- 订单页的回撤金额以基础货币计，按各订单平仓时刻折算；缺汇率时不显示回撤金额并列出缺失币种，持仓时长仍可查看。
 
 ## 限制
 

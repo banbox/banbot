@@ -17,3 +17,21 @@ export function canVerifyApproval(
 		!reconciliation.verified_at_ms
 	);
 }
+
+/**
+ * An administrator may still reject a pending request while approvals are blocked (kill switch or marker file),
+ * when approving is refused. `can_verify` is the server's flag for "administrator of this account".
+ */
+export function canRejectApproval(
+	list: { can_approve?: boolean; can_verify?: boolean } | undefined,
+	status: string | undefined,
+	user: string | undefined,
+	applicant: string | undefined
+) {
+	return (
+		(list?.can_approve === true || list?.can_verify === true) &&
+		status === 'pending' &&
+		!!user &&
+		user !== applicant
+	);
+}

@@ -124,15 +124,15 @@ func writeNewProjectFile(root *os.Root, name, contents string) error {
 func (p *Project) NewStrategy(folder, name string, agentScaffold bool) error {
 	// 验证策略名称格式
 	if !reStratName.MatchString(name) || !token.IsIdentifier(name) || name == "init" {
-		return fmt.Errorf("invalid strategy name format")
+		return &Error{Status: 400, Message: "invalid strategy name format"}
 	}
 	if !filepath.IsLocal(folder) || strings.Contains(folder, `\`) || slices.Contains(strings.Split(folder, "/"), "..") {
-		return fmt.Errorf("invalid strategy folder: %s", folder)
+		return &Error{Status: 400, Message: "invalid strategy folder: " + folder}
 	}
 	folder = filepath.Clean(folder)
 	pkgName := filepath.Base(folder)
 	if !token.IsIdentifier(pkgName) || pkgName == "_" {
-		return fmt.Errorf("invalid strategy package name: %s", pkgName)
+		return &Error{Status: 400, Message: "invalid strategy package name: " + pkgName}
 	}
 
 	p.mu.Lock()
@@ -159,7 +159,7 @@ func (p *Project) NewStrategy(folder, name string, agentScaffold bool) error {
 
 	filename := name + ".go"
 	if _, err := stratDir.Lstat(filename); err == nil {
-		return fmt.Errorf("strategy file already exists: %s", name)
+		return &Error{Status: 409, Message: "strategy file already exists: " + name}
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return err
 	}

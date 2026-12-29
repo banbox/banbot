@@ -99,7 +99,7 @@ OnData: strat.RouteData(strat.DataHandlers{
 bot series down --tables funding_rate,open_interest --pairs BTC --timerange 20240101-20250101
 ```
 
-`series down` 对每个源只下载其默认周期（`funding_rate` 8h、`open_interest` 5m、价格 K 线 1m、参考序列 1d）；省略 `--tables` 会处理所有已注册源，包括全部内置源。其他周期在策略订阅时回填。
+`series down` 默认只下载每个源的默认周期（`funding_rate` 8h、`open_interest` 5m、价格 K 线 1m、参考序列 1d），其他周期用 `--timeframes 15m,1h,1d` 指定；省略 `--tables` 会处理所有已注册源，包括全部内置源。其他周期在策略订阅时回填。
 
 ### 回测资金费结算
 
@@ -242,7 +242,7 @@ bot series list
 bot series down --tables funding_rate,open_interest --pairs BTC --timerange 20240101-20250101
 ```
 
-先确认 `list` 的 JSON 中包含 source 定义；它只列出编译进可执行文件的源，不扫描数据库。`down --tables` 按 source 名（逗号分隔）筛选，不是 `funding_rate_8h` 物理表名；省略时处理所有已注册源，包括内置的 `funding_rate`、`open_interest`、`mark_kline`、`index_kline`、`premium_kline`、`yield_curve`、`swap_rate`、`fx_rate`，需要限定范围时请指定 `--tables`。每个源只下载其默认周期。当前 CLI 仅支持规则周期，会将结束时间裁到不晚于当前时间的已闭合边界；`event` 需使用具备相应能力的数据源/运行时接口。
+先确认 `list` 的 JSON 中包含 source 定义；它只列出编译进可执行文件的源，不扫描数据库。`down --tables` 按 source 名（逗号分隔）筛选，不是 `funding_rate_8h` 物理表名；省略时处理所有已注册源，包括内置的 `funding_rate`、`open_interest`、`mark_kline`、`index_kline`、`premium_kline`、`yield_curve`、`swap_rate`、`fx_rate`，需要限定范围时请指定 `--tables`。未用 `--timeframes` 指定时每个源只下载其默认周期。当前 CLI 仅支持规则周期，会将结束时间裁到不晚于当前时间的已闭合边界；`event` 需使用具备相应能力的数据源/运行时接口。
 
 ## 查看数据
 

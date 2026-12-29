@@ -51,7 +51,8 @@ export default class MyDatafeed implements Datafeed {
 			close: data[4],
 			volume: data[5]
 		}));
-		return await { data: kline_data, lays: rsp.overlays ?? [] };
+		const error = rsp.code === 200 ? undefined : (rsp.msg as string) || `HTTP ${rsp.code}`;
+		return await { data: kline_data, lays: rsp.overlays ?? [], error };
 	}
 
 	async getSymbols(): Promise<SymbolInfo[]> {

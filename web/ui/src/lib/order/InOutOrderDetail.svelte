@@ -4,7 +4,7 @@
 	import { displayTimezone } from '$lib/stores/timezone';
 	import { fmtTime } from '$lib/dateutil';
 	import { fmtAmount } from '$lib/common';
-	import { fmtPct } from '$lib/format';
+	import { fmtOrderDrawdown, fmtPct } from '$lib/format';
 	import * as m from '$lib/paraglide/messages';
 	import type { ExOrder, InOutOrder } from '$lib/order/types';
 	import { Kpi, SideTag } from '$lib/ui';
@@ -13,6 +13,7 @@
 	import OrderLifecycle from './OrderLifecycle.svelte';
 	import OrderExcursion from './OrderExcursion.svelte';
 	import type { OrderEvent } from './lifecycle';
+	import { exitTagText } from './exit-tag';
 
 	let {
 		show = $bindable(false),
@@ -98,6 +99,8 @@
 	};
 	const orderTypeText = (type: string | undefined) =>
 		type ? (orderTypes[type.toLowerCase()]?.() ?? type) : '-';
+	// a price of zero means none was set
+	const fmtPrice = (price: number | undefined) => (price ? fmtAmount(price) : '-');
 </script>
 
 {#snippet exOrder(title: string, od: ExOrder, tag: string, at: number, isEnter: boolean)}
@@ -110,7 +113,7 @@
 		<div class="bb-dl-cols">
 			<dl class="bb-dl">
 				<dt>{isEnter ? m.enter_tag() : m.exit_tag()}</dt>
-				<dd>{tag || '-'}</dd>
+				<dd>{(isEnter ? tag : exitTagText(tag)) || '-'}</dd>
 				<dt>{m.order_type()}</dt>
 				<dd>{orderTypeText(od.order_type)}</dd>
 				<dt>{m.side()}</dt>
@@ -119,10 +122,14 @@
 				</dd>
 				{#if isEnter}
 					<dt>{m.trigger_price()}</dt>
-					<dd>{fmtAmount(currentOrder?.stop)}</dd>
+					<dd>{fmtPrice(currentOrder?.stop)}</dd>
 				{/if}
 				<dt>{isEnter ? m.enter_price() : m.exit_price()}</dt>
-				<dd>{fmtAmount(od.price)}</dd>
+				<dd>
+					{od.order_type?.toLowerCase() === 'market' && !od.price
+						? m.market_order()
+						: fmtPrice(od.price)}
+				</dd>
 				<dt>{m.amount()}</dt>
 				<dd>{fmtAmount(od.amount)}</dd>
 				{#if isEnter}
@@ -183,7 +190,11 @@
 					trend={currentOrder.profit_rate}
 				/>
 				<Kpi compact label={m.max_pft_rate()} value={fmtPct(currentOrder.max_pft_rate)} />
-				<Kpi compact label={m.max_draw_down()} value={fmtPct(currentOrder.max_draw_down)} />
+				<Kpi
+					compact
+					label={m.max_draw_down()}
+					value={fmtOrderDrawdown(currentOrder.max_draw_down)}
+				/>
 			</div>
 		</section>
 
@@ -193,6 +204,10 @@
 				<dl class="bb-dl">
 					<dt>{m.col_id()}</dt>
 					<dd><Copyable value={currentOrder.id} /></dd>
+					{#if currentOrder.order_ref}
+						<dt>{m.ux24_order_ref()}</dt>
+						<dd class="break-all"><Copyable value={currentOrder.order_ref} /></dd>
+					{/if}
 					<dt>{m.task_id()}</dt>
 					<dd>{currentOrder.task_id ?? '-'}</dd>
 					<dt>{m.strategy()}</dt>
@@ -203,18 +218,19 @@
 				<dl class="bb-dl">
 					<dt>{m.enter_price()}</dt>
 					<dd>
-						{fmtAmount(currentOrder.enter?.price)}
+						{fmtAmount(currentOrder.enter?.average || currentOrder.enter?.price)}
 						<span class="bb-subtle"
 							>{currentOrder.enter_at ? fmtTime(currentOrder.enter_at, $displayTimezone) : ''}</span
 						>
 					</dd>
 					<dt>{m.exit_price()}</dt>
 					<dd>
-						{fmtAmount(currentOrder.exit?.price)}
+						{fmtAmount(currentOrder.exit?.average || currentOrder.exit?.price)}
 						<span class="bb-subtle"
 							>{currentOrder.exit_at ? fmtTime(currentOrder.exit_at, $displayTimezone) : ''}</span
 						>
 					</dd>
+					{@render protection(currentOrder)}
 					{#if currentOrder.status < 4 && currentOrder.curPrice}
 						<dt>{m.cur_price()}</dt>
 						<dd class="font-medium">{fmtAmount(currentOrder.curPrice)}</dd>
@@ -272,6 +288,32 @@
 		{/if}
 	{/if}
 </DetailDrawer>
+
+<!-- an open order always says whether it has a stop; a finished one only shows what it had -->
+{#snippet protection(od: InOutOrder)}
+	{@const open = od.status < 4}
+	{@const ladder = (od.info?.TakeProfits?.rungs ?? []).filter(
+		(rung: { price?: number }) => rung.price
+	)}
+	{#if open || od.info?.StopLoss?.price}
+		<dt>{m.ux23_stop_loss_trigger()}</dt>
+		<dd>{od.info?.StopLoss?.price ? fmtAmount(od.info.StopLoss.price) : m.ux23_not_set()}</dd>
+	{/if}
+	{#if od.info?.CallbackPct}
+		<dt>{m.ux23_trailing_stop()}</dt>
+		<dd>{fmtAmount(od.info.CallbackPct)}%</dd>
+	{/if}
+	{#if open || od.info?.TakeProfit?.price || ladder.length}
+		<dt>{m.ux23_take_profit_trigger()}</dt>
+		<dd>
+			{ladder.length
+				? ladder.map((rung: { price: number }) => fmtAmount(rung.price)).join(' / ')
+				: od.info?.TakeProfit?.price
+					? fmtAmount(od.info.TakeProfit.price)
+					: m.ux23_not_set()}
+		</dd>
+	{/if}
+{/snippet}
 
 {#snippet drawerActions()}
 	{#if currentOrder}{@render actions?.(currentOrder)}{/if}

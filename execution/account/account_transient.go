@@ -6,6 +6,8 @@ import (
 	"time"
 
 	"github.com/banbox/banbot/execution/ledger"
+	"github.com/banbox/banbot/execution/store"
+	exgvenue "github.com/banbox/banbot/exg/venue"
 	"github.com/banbox/banbot/internal/lifecycle"
 	"github.com/banbox/banexg/errs"
 	"github.com/banbox/banexg/log"
@@ -50,6 +52,13 @@ type ExecutionTiming struct {
 	Clock Clock
 }
 
+// LedgerDiffersFromVenue reports a reconciliation refused because positions, cash or ownership differ from the
+// venue: an operator decision (restore the venue, or align the ledger), not a broken session.
+func LedgerDiffersFromVenue(err error) bool {
+	return errors.Is(err, store.ErrReconciliationPositionMismatch) || errors.Is(err, store.ErrReconciliationCashMismatch) ||
+		errors.Is(err, store.ErrReconciliationUnassigned)
+}
+
 func (t ExecutionTiming) WithDefaults() ExecutionTiming {
 	if t.ReportTick <= 0 {
 		t.ReportTick = 5 * time.Second
@@ -86,14 +95,22 @@ const transientOutageAlarm = time.Minute
 // stays unready (new entries are refused with RejectAccountNotReady) until a
 // later reconciliation succeeds. Any other error keeps the fail-closed freeze.
 func TransientAccountReadError(err error) bool {
-	if err == nil || errors.Is(err, context.Canceled) {
+	if err == nil {
 		return false
 	}
-	if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, ErrAccountQuoteNotVisible) {
+	// An unusable quote says nothing about the ledger, so it is checked first: a tick joins it with the
+	// cancellation of the market feed when the process stops before the report worker does.
+	if errors.Is(err, ErrAccountQuoteNotVisible) {
 		return true
 	}
 	var expired *ledger.QuoteExpiredError
 	if errors.As(err, &expired) { // a quote that expired while the tick was preparing: the next tick reads a fresh one
+		return true
+	}
+	if errors.Is(err, context.Canceled) {
+		return false
+	}
+	if errors.Is(err, context.DeadlineExceeded) {
 		return true
 	}
 	var e *errs.Error
@@ -123,18 +140,8 @@ type TransientOutage struct {
 	PauseUntilMS int64 `json:"-"`
 }
 
-// rateLimitPause is the back-off a rate-limit error asks for: the venue's
-// Retry-After when banexg carries it, else rateLimitDefaultPause.
-func RateLimitPause(err error) time.Duration {
-	var e *errs.Error
-	if !errors.As(err, &e) || e == nil || e.Code != errs.CodeRateLimit && e.Code != errs.CodeTemporarilyBanned {
-		return 0
-	}
-	if seconds, ok := e.Data.(int64); ok && seconds > 0 {
-		return time.Duration(seconds) * time.Second
-	}
-	return RateLimitDefaultPause
-}
+// RateLimitPause is the back-off a rate-limit error asks for (exg/venue.RateLimitPause).
+func RateLimitPause(err error) time.Duration { return exgvenue.RateLimitPause(err) }
 
 // noteRateLimit extends the polling pause when err is a venue rate limit.
 func (o *TransientOutage) NoteRateLimit(stage string, err error) {

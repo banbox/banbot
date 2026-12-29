@@ -318,9 +318,7 @@ func (b *Book) applyFunding(ev *BookEvent, bi *BookInst, p *Position, res *Event
 			return errors.New("execution: funding needs a rate with a mark price, or an amount")
 		}
 		// longs pay a positive rate, shorts receive it
-		long := bi.Notional(p.Long.Total(), ev.Price).Mul(ev.Rate).Round(bi.MoneyScale)
-		short := bi.Notional(p.Short.Total(), ev.Price).Mul(ev.Rate).Round(bi.MoneyScale)
-		amount = short.Sub(long)
+		amount = bi.FundingCash(p.Long.Total(), ev.Price, ev.Rate).Add(bi.FundingCash(-p.Short.Total(), ev.Price, ev.Rate))
 	}
 	p.Funding = p.Funding.Add(amount)
 	b.Emit(BookEntry{Instrument: bi.ID, Price: ev.Price, Currency: bi.SettlementCurrency, Cash: amount})

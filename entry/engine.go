@@ -114,6 +114,8 @@ type LiveEnv struct {
 	state        map[string]any
 	// lease is the placement lease of the run; nil is botlease.Process() (tests set it).
 	lease *botlease.Guard
+	// historyAccounts are the accounts whose robots keep a history in the order database.
+	historyAccounts []string
 }
 
 // SetState stores the engine's private per-run state.
@@ -198,6 +200,9 @@ func engineForSpec(spec *config.Spec) (Engine, error) {
 func runBacktestEngines(ctx context.Context, env *BacktestEnv) error {
 	if err := ctx.Err(); err != nil {
 		return errs.New(core.ErrRunTime, err)
+	}
+	if err := env.Spec.View().ValidateAdviceEngines(); err != nil {
+		return errs.New(core.ErrBadConfig, err)
 	}
 	engine, err := engineForSpec(env.Spec)
 	if err != nil {

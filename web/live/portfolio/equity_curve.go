@@ -50,6 +50,15 @@ type EquityCurveResp struct {
 	Available  equityAvailable `json:"available"`
 	Base       *float64        `json:"base,omitempty"`
 	Points     any             `json:"points"`
+	// HistoryShared says the curve holds points of other accounts, from before they got their own history.
+	HistoryShared bool `json:"history_shared_across_accounts,omitempty"`
+}
+
+func (h *Portfolio) sharedSince(account string) int64 {
+	if h.Deps.Orders == nil {
+		return 0
+	}
+	return h.Deps.Orders.GetTask(account).Owner().SharedSince
 }
 
 func (h *Portfolio) EnvReal() bool {
@@ -57,7 +66,8 @@ func (h *Portfolio) EnvReal() bool {
 }
 
 func (h *Portfolio) ReadEquityCurve(ctx context.Context, account string, args EquityCurveArgs) (*EquityCurveResp, error) {
-	resp := &EquityCurveResp{Kind: args.Kind, IntervalMS: trader.EquityIntervalMS}
+	// snapshots are stored per task: those of a task that several accounts shared are not split by account
+	resp := &EquityCurveResp{Kind: args.Kind, IntervalMS: trader.EquityIntervalMS, HistoryShared: h.TaskShared(account)}
 	in, err := trader.CollectEquityInputs(ctx, h.Deps, account, true)
 	if err != nil {
 		// The stored history is still readable without a live reading.
@@ -84,7 +94,7 @@ func (h *Portfolio) ReadEquityCurve(ctx context.Context, account string, args Eq
 	rows, cerr = ormo.ListEquitySnapshots(ctx, conn, in.TaskID, args.Start, args.Stop)
 	if cerr == nil {
 		var cur string
-		baseCap, cur, haveBase, cerr = ormo.LoadEquityBase(ctx, conn, in.TaskID)
+		baseCap, cur, haveBase, cerr = ormo.LoadEquityBaseSince(ctx, conn, in.TaskID, h.sharedSince(account))
 		if resp.Currency == "" {
 			resp.Currency = cur
 		}

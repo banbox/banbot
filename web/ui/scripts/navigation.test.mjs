@@ -36,6 +36,7 @@ test('both shells register grouped navigation with unique routes on the shared A
 		'/dash/factor',
 		'/dash/exec',
 		'/dash/risk',
+		'/dash/advice',
 		'/dash/approvals',
 		'/dash/tool',
 		'/dash/rebate',

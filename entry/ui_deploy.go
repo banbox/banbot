@@ -2,6 +2,7 @@ package entry
 
 import (
 	"context"
+	"maps"
 	"os"
 	"slices"
 	"sort"
@@ -91,6 +92,11 @@ func inspectManagedAccount(ctx context.Context, deps *data.RuntimeDeps, spec *co
 	check("data", "deploy_market_symbols", marketsOK)
 	if !marketsOK {
 		check("account", "deploy_paper_hub", false)
+		return
+	}
+	// Without a written hub_socket the managed robot hosts its own Hub in-process and registers the
+	// account itself: there is no running Hub to probe.
+	if !hubSocketConfigured(spec, slices.Sorted(maps.Keys(u.Accounts))) {
 		return
 	}
 	socket, err := robotHubSocket(spec, account, deps.Config.DataDir())

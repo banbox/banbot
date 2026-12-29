@@ -379,7 +379,9 @@ func (s *Store) authorize(c Creator, spec *Spec) (time.Duration, error) {
 	if spec.Audience == AudienceResearch && spec.Level > LevelOperate {
 		return 0, errors.New("pairing: research tokens are limited to the operate level")
 	}
-	spec.Label = strings.TrimSpace(spec.Label)
+	// Callers may pass strings of a pooled request buffer; the store keeps copies.
+	spec.Label = strings.Clone(strings.TrimSpace(spec.Label))
+	spec.Scope = cloneAll(spec.Scope)
 	if len(spec.Label) > maxLabel || strings.ContainsFunc(spec.Label, func(r rune) bool { return r < 0x20 || r == 0x7f }) {
 		return 0, errors.New("pairing: invalid label")
 	}
@@ -394,6 +396,17 @@ func (s *Store) authorize(c Creator, spec *Spec) (time.Duration, error) {
 	return s.policy.TTL(spec.Level, spec.TTL)
 }
 
+func cloneAll(in []string) []string {
+	if in == nil {
+		return nil
+	}
+	out := make([]string, len(in))
+	for i, v := range in {
+		out[i] = strings.Clone(v)
+	}
+	return out
+}
+
 // CreateToken mints a token directly (used by the local CLI where the human is
 // at the keyboard). The returned secret is the only time it is visible.
 func (s *Store) CreateToken(c Creator, spec Spec) (string, Token, error) {
@@ -403,7 +416,7 @@ func (s *Store) CreateToken(c Creator, spec Spec) (string, Token, error) {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.mint(c.Name, spec, ttl)
+	return s.mint(strings.Clone(c.Name), spec, ttl)
 }
 
 func (s *Store) mint(owner string, spec Spec, ttl time.Duration) (string, Token, error) {
@@ -464,6 +477,29 @@ func (s *Store) Verify(secret string) (Token, error) {
 	out := *found
 	out.Scope = slices.Clone(found.Scope)
 	return out, nil
+}
+
+// Lookup returns the token with id while it is usable: ErrNotFound, ErrRevokedToken or ErrExpiredToken otherwise.
+func (s *Store) Lookup(id string) (Token, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := s.reload(false); err != nil {
+		return Token{}, err
+	}
+	for _, t := range s.tokens {
+		if t.ID != id {
+			continue
+		}
+		if t.RevokedAt != nil {
+			return Token{}, ErrRevokedToken
+		}
+		if !s.now().Before(t.Expires) {
+			return Token{}, ErrExpiredToken
+		}
+		t.Scope = slices.Clone(t.Scope)
+		return t, nil
+	}
+	return Token{}, ErrNotFound
 }
 
 // List returns redacted views, newest first.
@@ -558,7 +594,10 @@ func (s *Store) NewCode(c Creator, spec Spec, conn Connection) (Code, error) {
 	if len(s.codes) >= maxOpenCodes {
 		return Code{}, errors.New("pairing: too many pending pairing codes; wait for them to expire")
 	}
-	rec := codeRecord{spec: spec, conn: conn, owner: c.Name, expires: now.Add(CodeTTL)}
+	for _, v := range []*string{&conn.ServerName, &conn.URL, &conn.Node, &conn.Account} {
+		*v = strings.Clone(*v)
+	}
+	rec := codeRecord{spec: spec, conn: conn, owner: strings.Clone(c.Name), expires: now.Add(CodeTTL)}
 	s.codes[digestOf(plain)] = rec
 	return Code{Value: plain[0:4] + "-" + plain[4:8] + "-" + plain[8:12] + "-" + plain[12:16], ExpiresAt: rec.expires.UTC()}, nil
 }
@@ -663,7 +702,7 @@ func (s *Store) fail(source string, now time.Time) {
 	f := s.failures[source]
 	if f == nil || now.Sub(f.first) > failWindow {
 		f = &failure{first: now}
-		s.failures[source] = f
+		s.failures[strings.Clone(source)] = f
 	}
 	f.count++
 	if f.count >= failLimit {

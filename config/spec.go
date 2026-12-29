@@ -329,6 +329,13 @@ func (s *Spec) EffectiveYAML(redact bool) ([]byte, error) {
 				}
 			}
 		}
+		if models, ok := fields["llm_models"].(map[string]any); ok {
+			for _, raw := range models {
+				if model, ok := raw.(map[string]any); ok && model["base_url"] != nil {
+					model["base_url"] = redactedValue
+				}
+			}
+		}
 		delete(fields, "mail")
 		redactAccountCredentials(fields["accounts"])
 		redactConfigFields(fields)
@@ -427,14 +434,20 @@ func redactConfigFields(value any) {
 	case map[string]any:
 		for key, child := range item {
 			lower := strings.ToLower(key)
-			if strings.Contains(lower, "secret") || strings.Contains(lower, "password") || strings.Contains(lower, "token") || lower == "pwd" || lower == "pwd_hash" || lower == "apikey" || lower == "api_key" || lower == "private_key" {
+			if SecretKey(key) || strings.Contains(lower, "secret") || strings.Contains(lower, "password") || strings.Contains(lower, "token") || lower == "pwd" || lower == "pwd_hash" || lower == "apikey" || lower == "api_key" || lower == "private_key" {
+				item[key] = redactedValue
+			} else if text, ok := child.(string); ok && embedsCredential(text) {
 				item[key] = redactedValue
 			} else {
 				redactConfigFields(child)
 			}
 		}
 	case []any:
-		for _, child := range item {
+		for i, child := range item {
+			if text, ok := child.(string); ok && embedsCredential(text) {
+				item[i] = redactedValue
+				continue
+			}
 			redactConfigFields(child)
 		}
 	}
@@ -624,7 +637,7 @@ func LoadRuntimeSpec(args *LoadOptions) (*Spec, *errs.Error) {
 	input.Configs = nil
 	input.DataDir = dataDir
 	if !input.NoDefault {
-		for _, name := range []string{"config.yml", "config.local.yml"} {
+		for _, name := range DefaultFileNames {
 			path := filepath.Join(dataDir, name)
 			if _, err := os.Stat(path); err == nil {
 				input.Configs = append(input.Configs, path)

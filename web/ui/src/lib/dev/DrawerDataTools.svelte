@@ -1,4 +1,6 @@
 <script lang="ts">
+	import { trapFocus } from '$lib/ui/a11y';
+	import { tabKeys } from '$lib/ui/a11y';
 	import { DateTimeInput } from '$lib/ui';
 	import { untrack } from 'svelte';
 	import { getApi, postApi } from '$lib/netio';
@@ -120,11 +122,15 @@
 	});
 
 	// pages through the symbol list (at most 5000 per page) until every symbol is read
+	let symbolsSeq = 0;
 	async function loadAllSymbols(market: string) {
+		// a slow list of the previously chosen market must not replace the newer one
+		const seq = ++symbolsSeq;
 		const res: string[] = [];
 		let cursor = '';
 		for (;;) {
 			const rsp = await getApi(`/dev/symbols`, { market, limit: 5000, cursor });
+			if (seq !== symbolsSeq) return;
 			if (Array.isArray(rsp.markets)) {
 				marketOptions = rsp.markets;
 				// a runtime with one market needs no choice
@@ -151,7 +157,8 @@
 			alerts.error(m.heavy_task_busy());
 			return;
 		}
-		const usesTimeRange = activeTab === 'download' || activeTab === 'purge';
+		// a purge removes every stored bar of the timeframes, so only downloads take a range
+		const usesTimeRange = activeTab === 'download';
 		const startMs = usesTimeRange ? parseInputTime(form.startTime) : 0;
 		const endMs = usesTimeRange ? parseInputTime(form.endTime) : 0;
 		if (Number.isNaN(startMs) || Number.isNaN(endMs)) {
@@ -173,6 +180,8 @@
 		};
 
 		if (activeTab === 'export') {
+			// the editor reports changes debounced; take what is on screen now
+			editor?.flushChanges();
 			params.config = form.yamlConfig;
 		}
 
@@ -211,10 +220,23 @@
 {/snippet}
 
 <div class="drawer drawer-end">
-	<input id="tool-drawer" type="checkbox" class="drawer-toggle" bind:checked={show} />
+	<input
+		id="tool-drawer"
+		type="checkbox"
+		class="drawer-toggle"
+		tabindex="-1"
+		aria-hidden="true"
+		bind:checked={show}
+	/>
 	<div class="drawer-side z-[100]">
-		<label for="tool-drawer" aria-label={m.close()} class="drawer-overlay"></label>
-		<div class="flex min-h-full w-[min(40rem,100vw)] flex-col border-l border-base-300 bg-base-100">
+		<label for="tool-drawer" aria-hidden="true" class="drawer-overlay"></label>
+		<div
+			class="flex min-h-full w-[min(40rem,100vw)] flex-col border-l border-base-300 bg-base-100"
+			role="dialog"
+			aria-modal="true"
+			aria-label={m.data_tools()}
+			use:trapFocus={{ active: show, onEscape: () => (show = false) }}
+		>
 			<div class="bb-panel-head shrink-0">
 				<h2 class="bb-panel-title">{m.data_tools()}</h2>
 				<button
@@ -241,7 +263,11 @@
 				</div>
 			{/if}
 
-			<div role="tablist" class="tabs tabs-border shrink-0 border-b border-base-300 px-2">
+			<div
+				role="tablist"
+				use:tabKeys
+				class="tabs tabs-border shrink-0 border-b border-base-300 px-2"
+			>
 				{@render tab('download', m.download())}
 				{@render tab('export', m.export_())}
 				{@render tab('import', m.import_())}
@@ -360,9 +386,20 @@
 								</label>
 							{/each}
 						</div>
-						<p class="text-xs bb-subtle">{m.timeframe_save_desc()}</p>
+						{#if activeTab === 'download'}
+							<p class="text-xs bb-subtle">{m.timeframe_save_desc()}</p>
+						{/if}
 					</fieldset>
+				{/if}
 
+				{#if activeTab === 'purge'}
+					<p class="flex items-start gap-2 text-[0.8125rem] text-error">
+						<Icon name="info" class="mt-0.5 size-4 shrink-0" />
+						<span>{m.purge_all_desc()}</span>
+					</p>
+				{/if}
+
+				{#if activeTab === 'download'}
 					<fieldset class="flex flex-col gap-1 text-sm">
 						<legend class="bb-muted mb-1">{m.time_range()} ({$displayTimezone})</legend>
 						<div class="grid gap-2 sm:grid-cols-2">

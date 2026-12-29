@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { tabKeys } from '$lib/ui/a11y';
 	import { onMount } from 'svelte';
 	import { get } from 'svelte/store';
 	import * as m from '$lib/paraglide/messages';
@@ -129,7 +130,7 @@
 
 <div class="bb-page bb-page-narrow">
 	<PageHeader title={m.config()}>
-		<div class="tabs tabs-border" role="tablist" aria-label={m.config()}>
+		<div class="tabs tabs-border" role="tablist" use:tabKeys aria-label={m.config()}>
 			{#each tabs as item, index (item.id)}
 				<button
 					type="button"
@@ -216,7 +217,7 @@
 								{/if}
 								<button
 									type="submit"
-									class="btn btn-sm {paused ? '' : 'btn-warning'}"
+									class="btn btn-sm bb-tap {paused ? '' : 'btn-warning'}"
 									disabled={busy || hoursInvalid}
 								>
 									{#if busy}<span class="loading loading-spinner loading-xs" aria-hidden="true"

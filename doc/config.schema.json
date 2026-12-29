@@ -263,6 +263,362 @@
         "additionalProperties": false
       }
     },
+    "ai_advice": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "properties": {
+        "budget": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "properties": {
+            "calls_per_day": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "description": "Model calls per day, for all policies, accounts and bots of the data directory; mode paper refuses to start when they leave no room for failed questions.",
+              "default": 200,
+              "minimum": 0
+            },
+            "tokens_per_day": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "description": "Input and output tokens per day.",
+              "default": 300000,
+              "minimum": 0
+            },
+            "usd_per_day": {
+              "type": [
+                "number",
+                "null"
+              ],
+              "description": "Cost per day in USD, 0 = no limit; needs price_in and price_out of the model entry.",
+              "minimum": 0
+            }
+          },
+          "description": "Limits of one UTC day; nothing is asked once one is reached.",
+          "additionalProperties": false
+        },
+        "mode": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "off; shadow records decisions without applying them; paper applies them to a dry_run account; replay applies a recording in a backtest. Only off is accepted with env prod or test.",
+          "default": "off",
+          "enum": [
+            "off",
+            "shadow",
+            "paper",
+            "replay"
+          ]
+        },
+        "model": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Entry name of llm_models that answers; not used by replay or by pushed postures."
+        },
+        "outcome_days": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Days for which it is kept what the postures did to each entry, which their score is taken from; 0 = 180. The decisions themselves are never deleted.",
+          "default": 180,
+          "minimum": 0
+        },
+        "policies": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "description": "run_policy names it applies to (name, name_2 ... when a name repeats); empty = all."
+        },
+        "posture": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "properties": {
+            "every": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "description": "Interval of the builtin posture, at least 5m.",
+              "default": "1h"
+            },
+            "source": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "description": "builtin asks the model on a timer; push accepts postures computed outside; off has none.",
+              "default": "builtin",
+              "enum": [
+                "off",
+                "builtin",
+                "push"
+              ]
+            },
+            "ttl": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "description": "Validity of a posture, from every up to 24h; without a valid one nothing new is opened.",
+              "default": "2h"
+            }
+          },
+          "description": "Market posture: which sides may be opened and at what fraction of the size.",
+          "additionalProperties": false
+        },
+        "propose": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "properties": {
+            "budget": {
+              "type": [
+                "object",
+                "null"
+              ],
+              "properties": {
+                "calls_per_day": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ],
+                  "description": "Proposal calls per day, for all accounts and bots of the data directory.",
+                  "default": 100,
+                  "minimum": 0
+                },
+                "tokens_per_day": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ],
+                  "description": "Input and output tokens of proposals per day.",
+                  "default": 200000,
+                  "minimum": 0
+                },
+                "usd_per_day": {
+                  "type": [
+                    "number",
+                    "null"
+                  ],
+                  "description": "Cost of proposals per day in USD; omitted = 2 when the model entry has price_in and price_out (without them there is no USD limit), 0 = no limit.",
+                  "minimum": 0
+                }
+              },
+              "description": "Limits of one UTC day for entry proposals; they never count against ai_advice.budget or review.budget.",
+              "additionalProperties": false
+            },
+            "calls_per_run": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "description": "Most questions one paper run asks the model, 0 = no limit besides budget.",
+              "minimum": 0
+            },
+            "deadline": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "description": "Longest wait for a proposal, 5s to 60s, never past the next close of its bar.",
+              "default": "20s"
+            },
+            "enabled": {
+              "type": [
+                "boolean",
+                "null"
+              ],
+              "description": "true answers StratJob.Propose: in paper trading with mode paper (shadow records proposals and enters none) and in a backtest with mode replay. Refused with env prod or test whatever mode says."
+            },
+            "model": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "description": "llm_models entry that proposes; empty uses ai_advice.model."
+            },
+            "usd_per_run": {
+              "type": [
+                "number",
+                "null"
+              ],
+              "description": "Most one paper run spends in USD, 0 = no limit besides budget; a question is only asked while its largest possible cost still fits. Needs price_in and price_out.",
+              "minimum": 0
+            }
+          },
+          "description": "AI-proposed entries, which a strategy asks for with StratJob.Propose. Off by default; only backtest replay and paper trading, refused with env prod or test.",
+          "additionalProperties": false
+        },
+        "replay": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "properties": {
+            "file": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "description": "Exported recording (JSONL); $ or @ stands for the data directory."
+            },
+            "on_miss": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "description": "An entry at a time the recording does not cover: error fails the backtest, block skips the entry and flags the report.",
+              "default": "error",
+              "enum": [
+                "error",
+                "block"
+              ]
+            }
+          },
+          "description": "Recording applied by mode replay.",
+          "additionalProperties": false
+        },
+        "review": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "properties": {
+            "apply": {
+              "type": [
+                "boolean",
+                "null"
+              ],
+              "description": "Let review answers change paper orders, only towards less risk: veto or shrink an entry, tighten its stop, reduce or close a position. Needs mode paper (shadow records what would be done, and a backtest replay applies a recording); refused with env prod or test. run_policy no_review_apply opts a policy out."
+            },
+            "budget": {
+              "type": [
+                "object",
+                "null"
+              ],
+              "properties": {
+                "calls_per_day": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ],
+                  "description": "Review calls per day, for all accounts and bots of the data directory.",
+                  "default": 150,
+                  "minimum": 0
+                },
+                "tokens_per_day": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ],
+                  "description": "Input and output tokens of reviews per day.",
+                  "default": 400000,
+                  "minimum": 0
+                },
+                "usd_per_day": {
+                  "type": [
+                    "number",
+                    "null"
+                  ],
+                  "description": "Cost of reviews per day in USD; omitted = 4 when the model entry has price_in and price_out (without them cost is unknown and there is no USD limit), 0 = no limit.",
+                  "minimum": 0
+                }
+              },
+              "description": "Limits of one UTC day for reviews; ai_advice.budget, propose.budget and these never count against each other.",
+              "additionalProperties": false
+            },
+            "deadline": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "description": "Longest wait for an answer, 5s to 60s; for an entry never past the next close of its bar.",
+              "default": "20s"
+            },
+            "entries": {
+              "type": [
+                "boolean",
+                "null"
+              ],
+              "description": "true asks what it would do with every eligible new entry, after it became an order."
+            },
+            "exits_every": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "description": "Interval of asking about each open position, 15m to 24h, e.g. 4h; empty asks about none. A position that moves half way to its stop is asked about once more."
+            },
+            "max_actions_per_day": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "description": "With apply: most actions reviews take per policy in a UTC day, counted since the bot started; 0 = 20.",
+              "default": 20,
+              "minimum": 0
+            },
+            "max_actions_per_position": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "description": "With apply: most actions reviews take on one order; 0 = 3.",
+              "default": 3,
+              "minimum": 0
+            },
+            "model": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "description": "llm_models entry that answers reviews; empty uses ai_advice.model. A separate entry with a key of its own keeps reviews out of the rate limit and quota of the postures."
+            },
+            "veto_cooldown": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "description": "With apply: after a review closed or vetoed an order, new entries of the same policy, instrument and side are refused for this long (advice_cooldown); 0s turns it off, at most 24h.",
+              "default": "15m"
+            }
+          },
+          "description": "Review of single orders of a dry_run: recorded and scored as hypothetical. With review.apply, answers that lower risk also act on paper.",
+          "additionalProperties": false
+        },
+        "share_account_data": {
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "description": "true sends account amounts to the model; false (default) only ratios."
+        }
+      },
+      "description": "Experimental: a model may pass, shrink or block new entries of a paper account, and a recording of its decisions can be replayed in a backtest. Missing = off.",
+      "additionalProperties": false
+    },
     "api_server": {
       "type": [
         "object",
@@ -431,7 +787,7 @@
                             "null"
                           ]
                         },
-                        "description": "Allowed actions: pause_entries, resume_entries, close_order, close_all_orders, force_enter, set_job_params, enable_job, disable_job."
+                        "description": "Allowed actions: pause_entries, resume_entries, close_order, close_all_orders, force_enter, set_job_params, enable_job, disable_job; script_preauth and script_change let a paired key file script pre-authorization proposals and script changes that need confirmation."
                       },
                       "allow_params": {
                         "type": [
@@ -554,7 +910,7 @@
                           "string",
                           "null"
                         ],
-                        "description": "API login user name of the requester the rule applies to."
+                        "description": "Requester the rule applies to: an API login user name, agent:* for every paired API key, or agent:\u003ckey id\u003e for one (it wins over agent:*)."
                       },
                       "reduce_only": {
                         "type": [
@@ -606,6 +962,37 @@
               "description": "Write-operation approval settings (rules, kill switch, slippage buffer).",
               "additionalProperties": false
             },
+            "call_log": {
+              "type": [
+                "object",
+                "null"
+              ],
+              "properties": {
+                "disable": {
+                  "type": [
+                    "boolean",
+                    "null"
+                  ],
+                  "description": "Stop recording tool calls of the live MCP endpoint; recording is on by default."
+                },
+                "max_rows": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ],
+                  "description": "Cap on records per account, oldest dropped first, 1-200000; 0 = 20000."
+                },
+                "retention_days": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ],
+                  "description": "Days a tool call record is kept, 1-365; 0 = 30."
+                }
+              },
+              "description": "Record of tool calls on the live MCP endpoint, shown to account administrators.",
+              "additionalProperties": false
+            },
             "enable": {
               "type": [
                 "boolean",
@@ -624,7 +1011,7 @@
                     "string",
                     "null"
                   ],
-                  "description": "Public dashboard origin used in approval links: bare https:// origin (http:// only for loopback), at most 256 characters."
+                  "description": "Public dashboard origin used in approval links and notifications (read even with the link off): bare https:// origin (http:// only for loopback), at most 256 characters."
                 },
                 "enable": {
                   "type": [
@@ -1263,14 +1650,14 @@
             "boolean",
             "null"
           ],
-          "description": "Create the database/schema when missing."
+          "description": "Create the schema and tables when missing; the database itself must already exist."
         },
         "db_type": {
           "type": [
             "string",
             "null"
           ],
-          "description": "questdb or timescale; when empty it is taken from the port (8812 questdb, 5432 timescale, otherwise QuestDB is assumed). Always set it: tool validate-config warns when it is unset. Neither value makes banbot install anything.",
+          "description": "questdb or timescale; when empty it is taken from the port (8812 questdb, 5432 timescale, otherwise QuestDB is assumed). Set it when the port is not one of these two: tool validate-config warns then. Neither value makes banbot install anything.",
           "enum": [
             "questdb",
             "timescale"
@@ -1420,7 +1807,7 @@
                         "string",
                         "number"
                       ],
-                      "description": "Underlying units per contract (positive decimal; 1 for spot), the multiplier in notional and profit calculation. Nonnegative decimal; a string keeps full precision."
+                      "description": "Value of one ledger quantity unit (positive decimal), the multiplier in notional and profit calculation. Crypto spot and linear contracts count base units, so it is 1 (not the venue's contract size, also on OKX, Gate and the like); inverse contracts take the quote-currency face value per contract; lot-quoted futures and CFDs the underlying units per lot. Nonnegative decimal; a string keeps full precision."
                     },
                     "expiry_ms": {
                       "type": "integer",
@@ -1610,7 +1997,7 @@
                   "string",
                   "number"
                 ],
-                "description": "Underlying units per contract (positive decimal; 1 for spot), the multiplier in notional and profit calculation. Nonnegative decimal; a string keeps full precision."
+                "description": "Value of one ledger quantity unit (positive decimal), the multiplier in notional and profit calculation. Crypto spot and linear contracts count base units, so it is 1 (not the venue's contract size, also on OKX, Gate and the like); inverse contracts take the quote-currency face value per contract; lot-quoted futures and CFDs the underlying units per lot. Nonnegative decimal; a string keeps full precision."
               },
               "expiry_ms": {
                 "type": "integer",
@@ -1988,6 +2375,13 @@
           "null"
         ],
         "properties": {
+          "agent_share_strategy_source": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "true lets the browser assistant send strategy source code read by its tools to the model; default false keeps it local. Independent of agent_share_trading_data and not inherited via extend."
+          },
           "agent_share_trading_data": {
             "type": [
               "boolean",
@@ -2007,7 +2401,7 @@
               "string",
               "null"
             ],
-            "description": "openai (default, any OpenAI-compatible endpoint) or glm-plan (GLM coding plan client)."
+            "description": "openai (default, any OpenAI-compatible endpoint), glm-plan (GLM coding plan client) or anthropic (native Claude Messages API; structured calls only, not the Web assistant)."
           },
           "base_url": {
             "type": [
@@ -2026,6 +2420,13 @@
           "extend": {
             "description": "Entry name or list of entry names to inherit from; non-zero fields of this entry override the parents, payload maps are merged."
           },
+          "knowledge_cutoff": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Training data cutoff of the model, YYYY-MM-DD."
+          },
           "name": {
             "type": [
               "string",
@@ -2040,6 +2441,27 @@
             ],
             "description": "Extra fields merged into every request body (OpenAI extra fields, or the GLM payload)."
           },
+          "price_cache_read": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "description": "USD per million cached input tokens; unset = price_in."
+          },
+          "price_in": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "description": "USD per million input tokens; used to estimate call cost. Cost is unknown unless price_in and price_out are both set."
+          },
+          "price_out": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "description": "USD per million output tokens."
+          },
           "temperature": {
             "type": [
               "number",
@@ -2052,7 +2474,7 @@
               "integer",
               "null"
             ],
-            "description": "Web assistant request timeout in seconds; it can only shorten the built-in 90 s, 0 keeps 90 s."
+            "description": "Request timeout in seconds. The Web assistant can only shorten its built-in 90 s; structured calls use the value as is, 0 = 90 s."
           }
         },
         "additionalProperties": false
@@ -2525,7 +2947,7 @@
         "string",
         "null"
       ],
-      "description": "Robot name, used to tell robots apart in notifications."
+      "description": "Robot name, used to tell robots apart in notifications and in the ai_advice records; required by ai_advice mode paper."
     },
     "ntp_lang_code": {
       "type": [
@@ -3895,6 +4317,13 @@
               "null"
             ],
             "description": "Strategy name, required: a registered strategy, or the factor definition name; several policies may share a name and are then told apart as name, name_2, name_3 in order."
+          },
+          "no_review_apply": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Opt this policy out of ai_advice.review.apply: its orders are still reviewed and recorded, but no review changes them."
           },
           "option_expiry_source": {
             "type": "string",

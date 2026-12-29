@@ -30,7 +30,7 @@ title: "策略 API 迁移（v0.9.6 及以后）"
 | `s.BarHistory()`、`s.Local(key, mk)`、`s.JobKey()`、`s.LastBarEndMS()`、`s.OrderCounts()` | `strat.Bars(s)`、`strat.Local(s, key, mk)`（供 `strat/kit` 等 SDK 扩展包使用）；`engine.Of(s).JobKey()/LastBarEndMS()/OrderCounts()` |
 | `onCheckExit := func(...) *strat.ExitReq {...}` 之类未直接声明在 `OnCheckExit` 函数体里的局部函数变量，或结果还在别处使用的包级函数 | manual: 需手工移植（返回用新选项构造的请求，或在回调里调用 `s.Exit(...)`）。直接声明在 `OnCheckExit` 函数体里的闭包，以及处理函数只 `return` 其结果的包级函数，会随处理函数一起转换（见上一行） |
 | `strat.OdChgNew` | manual: 引擎从不派发该事件，等待它的回调永远不会运行；改用 `OdChgEnter`（入场单已创建）、`OdChgEnterFill` 或 `OdChgExit` |
-| `StopLoss`/`StopLossVal`/`TakeProfit`/`TakeProfitVal` 取自参数或负数字面量 | info: 负阈值现按绝对值生效并报 `NEG_STOP_PARAM`（0 仍表示关闭）；迁移器在这些位置给出复核提示（规则 `stop-from-param`） |
+| `StopLoss`/`StopLossVal`/`TakeProfit`/`TakeProfitVal` 取自参数或负数字面量 | info: 负阈值现按绝对值生效并报 `NEG_STOP_PARAM`（0 仍表示关闭）；迁移器只对可能为负的取值给出复核提示：`StopLossVal`/`TakeProfitVal` 与策略级比率中的取负表达式或运行参数（含经局部变量、乘除传递的）；入场请求的 `StopLoss`/`TakeProfit` 是触发价，只提示取负值或直接把参数当价格的写法。计算出的止损价与 `math.Abs(...)` 不提示（规则 `stop-from-param`） |
 | `strat.ScriptHost`、`strat.NewScriptRegistrySource`、`state.SetScriptSource` | manual: `stratjs.Host`、`stratjs.NewRegistrySource`、`stratjs.SetSource(state, src)`（`github.com/banbox/banbot/script/stratjs`，先调用 `stratjs.Register()`） |
 | `strat.ListStrats` / `NewListStratsCommand` | manual: 命令行 `tool list-strats` 在 `cli/tool`；程序内用 `strat.SnapshotStrategyFactories()` |
 
@@ -207,6 +207,8 @@ SDK 拆分过程中搬走或消失的包级标识符。`tool migrate-strategy` �
 | `map[string]*strat.JobEnv`（`OnBatchInfos` 的 `jobs`） | 函数体只遍历值或取长度时改为 `map[int32]*strat.JobEnv`（给出复核提示）；读取了键时为 manual: 键是 sid，通过 `JobEnv` 取得品种 |
 | 行情环境（`*ta.BarEnv`）上的 `env.Data[k]`（`v, ok := env.Data[k]`、`env.Data[k] = v`、`delete(env.Data, k)`、单值读取） | `env.Data.Load(k)` / `env.Data.Store(k, v)` / `env.Data.Delete(k)`（`Data` 现为 `sync.Map`；单值读取变为 `func() any { v, _ := env.Data.Load(k); return v }()`） |
 
+可选新增：AI 提议开仓（`StratJob.Propose`、`Handlers.OnProposal`、`StratJob.EnterProposal`），默认关闭，不写这些代码的策略无需改动，见 [AI 建议](./ai_advice.md#propose)。
+
 ## 从 v0.9.6 到现在（端到端）
 
 按第 1 到第 3 步依次应用。常见 v0.9.6 写法及最终形式：
@@ -240,3 +242,7 @@ SDK 拆分过程中搬走或消失的包级标识符。`tool migrate-strategy` �
 完整可运行的模式示例见 `strat/examples`：`ma_cross`、`multi_tf`、`session_breakout`、`rank_pick`、`ws_flow`、`derived_spread`、`quality_stock`，JS 版见 `script/stratjs/examples/ma_cross.js`。
 
 `strat` 与 `orm` 的 SDK 面新增的只读方法（没有移除或改名）：`TradeStrat.CandidateTimeFrames`（策略可运行的周期，来自策略/`run_timeframes`）、`TradeStrat.SoleTimeFrame`（只有一个候选周期且没有 `PickTimeFrame` 时返回它）、`Instrument.MissingFacts`（只有身份的品种缺哪些事实）、`Instrument.CalendarUnresolved`（日历 ID 为空或未装载）。
+
+依赖升级到 banexg v1.0.3 后，SDK 面的 banexg 类型新增 `Asset.UsedFromTotal`（按 `Total − Free` 设置 `Used`），没有移除或改名。
+
+为复核改动模拟盘订单（`ai_advice.review.apply`）新增：`InOutOrder.HoldReviewStop`、`ReleaseReviewStop`、`HeldReviewStop`（复核设定的止损，放宽请求不会替换它）与 `strat.RejectAdviceCooldown`。没有删除或改名，策略无需调用它们。

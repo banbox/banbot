@@ -16,6 +16,10 @@ type StrategyEquityArgs struct {
 	// StartMS / StopMS bound the day grid (ms, <= 0 = unbounded). The orders are always read in full: a closed
 	// order contributes from its exit on, whatever the range.
 	StartMS, StopMS int64
+	// BaseSince > 0 anchors the curve on snapshots from then on (ormo.TaskOwner.SharedSince).
+	BaseSince int64
+	// Account keeps only this account's orders of a shared task (ormo.GetOrdersArgs.Account); "" keeps all.
+	Account string
 	// MarketOf names the market of a symbol (nil or "": the series "unknown").
 	MarketOf func(symbol string) string
 	// OpenValue values an order that was open at a past day end (nil: unknown); it is consulted only for snapshots
@@ -27,6 +31,9 @@ type StrategyEquityArgs struct {
 	// open orders count with their current Profit, exactly like the bot curve does.
 	NowMS     int64
 	NowBotPnL float64
+	// NowOpen is the live split of the open profit (CollectEquityInputs.OpenAttr). Execution accounts keep open
+	// orders only in memory, so the stored orders cannot value the live point. nil = value it from the orders.
+	NowOpen *ormo.OpenAttr
 }
 
 // ReadStrategyEquity returns the daily per-strategy and per-market contribution to the bot equity curve of one
@@ -38,14 +45,18 @@ func ReadStrategyEquity(ctx context.Context, conn ormo.DBTX, taskID int64, args 
 	if err != nil {
 		return nil, err
 	}
-	base, currency, haveBase, err := ormo.LoadEquityBase(ctx, conn, taskID)
+	base, currency, haveBase, err := ormo.LoadEquityBaseSince(ctx, conn, taskID, args.BaseSince)
 	if err != nil {
 		return nil, err
 	}
 	if !haveBase && len(rows) > 0 {
-		base = rows[0].BotEquity - rows[0].BotPnL
+		last := rows[len(rows)-1]
+		base = last.BotEquity - last.BotPnL
+		if args.BaseSince <= 0 {
+			base = rows[0].BotEquity - rows[0].BotPnL
+		}
 	}
-	orders, err := ormo.New(conn).GetOrders(ctx, ormo.GetOrdersArgs{TaskID: taskID})
+	orders, err := ormo.New(conn).GetOrders(ctx, ormo.GetOrdersArgs{TaskID: taskID, Account: args.Account})
 	if err != nil {
 		return nil, err
 	}
@@ -111,7 +122,11 @@ func BuildStrategyEquity(rows []*ormo.EquitySnapshot, base float64, currency str
 	}
 	live := false
 	if args.NowMS > 0 && (len(marks) == 0 || args.NowMS > marks[len(marks)-1].EndMS) {
-		marks = append(marks, metrics.DayMark{EndMS: args.NowMS, Equity: base + args.NowBotPnL})
+		m := metrics.DayMark{EndMS: args.NowMS, Equity: base + args.NowBotPnL}
+		if args.NowOpen != nil {
+			m.OpenKnown, m.OpenByStrategy, m.OpenByMarket = true, args.NowOpen.Strategies, args.NowOpen.Markets
+		}
+		marks = append(marks, m)
 		live = true
 	}
 	return metrics.AttributeOrders(attr, marks, base, currency, args.OpenValue, true, live)

@@ -13,9 +13,12 @@ Second, you only need to register this strategy in the current go package's `ini
 
 Let's see how to implement our custom logic in the strategy function.
 
-:::tip
-We strongly recommend that you use our online AI assistant to aid in development: [Link](https://www.banbot.site/en-US/backtest/new){target="_self"}.  
-While the AI assistant is very convenient, it can still make mistakes. You must check and understand the strategy code output by the AI to ensure it aligns with your logic; otherwise, the subsequent backtesting and live trading will be meaningless.
+:::tip[Develop with your AI client]
+Claude Code, Codex, Cursor and other AI clients can write and test strategies against your own project. In the strategy project, run `./bot mcp install --client claude-code --datadir /path/to/research-data --skills --apply` (`--client codex` for Codex): it connects the client to banbot's research tools over MCP and installs the workflow skills that ship with banbot. The `get_strategy_research_guide` tool gives the client the research steps. See [MCP server](../advanced/mcp.md).
+
+Alternatively, use our [online AI assistant](https://www.banbot.site/en-US/backtest/new){target="_self"}.
+
+AI can still make mistakes. Check and understand the strategy code it writes; otherwise the backtests and live trading that follow are meaningless.
 :::
 
 :::tip[Statistical arbitrage and cross-sectional strategies]
@@ -223,7 +226,7 @@ type Handlers struct {
 ```
 
 :::tip[Concurrency contract]
-All callbacks of one `StratJob` run serially on one goroutine; jobs of different symbols may run in parallel (`ParallelOnBar`). `TradeStrat` and its closures are shared by every job and are read-only; keep per-symbol state in `StratJob.More`. The K-line `*DataEvent` passed to `OnData` belongs to the job and is reused: valid only during the callback. Live websocket pushes (trades, order books, live K-lines) are delivered on the feed goroutines, concurrently with the job's bar callbacks: state touched by both must be locked by the strategy (see `examples/ws_flow.go`).
+All callbacks of one `StratJob` run serially on one goroutine; jobs of different symbols may run in parallel (`ParallelOnBar`). `TradeStrat` and its closures are shared by every job and are read-only; keep per-symbol state in `StratJob.More`. The K-line `*DataEvent` passed to `OnData` belongs to the job and is reused: valid only during the callback. Live websocket pushes (trades, order books, live K-lines) are delivered on the feed goroutines, concurrently with the job's bar callbacks: state touched by both must be locked by the strategy (see `examples/ws_flow.go`). Recover inside any goroutine a strategy starts itself: the engine cannot catch a panic there and the whole process exits. The developer web UI runs backtests inside the server process by default; set `BANBOT_BACKTEST_EXECUTOR=subprocess` before starting it to have such an error fail only that backtest (a few hundred milliseconds more per run).
 :::
 
 :::tip[tip]

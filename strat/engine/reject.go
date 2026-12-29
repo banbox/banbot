@@ -3,6 +3,9 @@ package engine
 import (
 	"sync"
 
+	"github.com/banbox/banbot/strat/refusal"
+
+	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/strat"
 
 	"github.com/banbox/banbot/orm"
@@ -110,6 +113,13 @@ func (s *State) NotifyOrderRejected(account string, od *ormo.InOutOrder, code st
 	}
 	s.rejects.add(od.Symbol, code)
 	s.observeReject(account, od, code, enter)
+	// only a definite refusal of an entry that filled nothing is listed as refused; order info is writable by the
+	// strategy and is not quoted
+	if enter && s.RecordsRefusals() && od.EnterTag != core.EnterTagUserOpen && code != refusal.UnknownOutcome &&
+		od.ExitTag != refusal.OCOExitTag && (od.Enter == nil || od.Enter.Filled == 0) {
+		s.NoteRefusal(refusal.Refusal{TimeMS: s.nowMS(), Account: account, Pair: od.Symbol, Strategy: od.Strategy,
+			TimeFrame: od.Timeframe, Short: od.Short, Tag: od.EnterTag, Code: code})
+	}
 	job := s.jobFor(jobIndexKey{account: account, strategy: od.Strategy, tf: od.Timeframe, sid: od.SignalSid()})
 	if job == nil || !Of(job).Eng().WantsEvents() {
 		return
@@ -128,6 +138,10 @@ func (s *State) NotifyRequestRejected(account string, ins *orm.Instrument, strat
 		return
 	}
 	s.rejects.add(ins.Symbol, code)
+	if s.RecordsRefusals() && req.Tag != core.EnterTagUserOpen {
+		s.NoteRefusal(refusal.Refusal{TimeMS: s.nowMS(), Account: account, Pair: ins.Symbol, Strategy: strategy, TimeFrame: tf,
+			Short: req.Short, Tag: req.Tag, Code: code, Msg: msg})
+	}
 	sid := ins.ID
 	if req.SignalSid > 0 {
 		sid = req.SignalSid

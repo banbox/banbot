@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { tabKeys } from '$lib/ui/a11y';
 	import { onDestroy, onMount, untrack } from 'svelte';
 	import { page } from '$app/state';
 	import { TreeView, type Tree, type Node, buildTree } from '$lib/treeview';
@@ -15,6 +16,7 @@
 	import { site } from '$lib/stores/site';
 	import { localizeHref } from '$lib/paraglide/runtime';
 	import { safeStrategyPath } from '../../../lib/palette/results';
+	import { findFolder } from '../../../lib/dev/strategy_tree';
 
 	interface FileOp {
 		op: string;
@@ -206,25 +208,45 @@
 			}
 		}
 
+		// Rename, move and delete retire the old path: finish pending saves first, then close its tabs.
+		const retired = ['rename', 'cut', 'delete'].includes(data.op) ? data.path : '';
+		if (retired) {
+			editor?.flushChanges();
+			await Promise.all($tabs.map((tab) => tab.saveQueue));
+		}
+
 		let rsp = await postApi('/dev/file_op', data);
 		if (rsp.code != 200) {
 			alerts.error(rsp.msg || 'operation failed');
 			return;
 		} else {
+			if (retired) closeTabsUnder(retired);
 			await refreshTree();
+		}
+	}
+
+	function closeTabsUnder(path: string) {
+		const gone = (p: string) => (path.endsWith('/') ? p.startsWith(path) : p === path);
+		if (!$tabs.some((tab) => gone(tab.path))) return;
+		const active = $tabs[$activeTab]?.path;
+		const newTabs = $tabs.filter((tab) => !gone(tab.path));
+		const kept = newTabs.findIndex((tab) => tab.path === active);
+		$activeTab = kept >= 0 ? kept : Math.max(0, newTabs.length - 1);
+		tabs.set(newTabs);
+		if (kept < 0 && newTabs[$activeTab]) void openFile(newTabs[$activeTab].path);
+	}
+
+	// 添加 Ctrl+S 保存事件监听
+	function onSaveKey(e: KeyboardEvent) {
+		if ((e.ctrlKey || e.metaKey) && e.key === 's') {
+			e.preventDefault();
+			alerts.success(m.already_saved());
 		}
 	}
 
 	onMount(async () => {
 		await refreshTree();
 		treeLoaded = true;
-		// 添加 Ctrl+S 保存事件监听
-		window.addEventListener('keydown', async (e) => {
-			if ((e.ctrlKey || e.metaKey) && e.key === 's') {
-				e.preventDefault();
-				alerts.success(m.already_saved());
-			}
-		});
 	});
 
 	$effect(() => {
@@ -378,13 +400,7 @@
 			}
 
 			// 在树据中查找目标文件夹
-			const target = Object.keys($treeData).find((key) => key.endsWith(`${folderName}/`));
-
-			if (!target) {
-				alerts.error(m.folder_not_exist({ folder: folderName }));
-				return;
-			}
-			targetFolder = target;
+			targetFolder = findFolder(Object.keys($treeData), folderName) ?? '';
 			strategyName = strategy;
 		}
 
@@ -395,6 +411,16 @@
 
 		creatingStrategy = true;
 		try {
+			// a new project has no folder yet: create the one the input names
+			if (!targetFolder) {
+				const folder = parts[0];
+				const made = await postApi('/dev/file_op', { op: 'newFolder', path: '', target: folder });
+				if (made.code !== 200) {
+					alerts.error(made.msg || m.create_strat_failed());
+					return;
+				}
+				targetFolder = folder + '/';
+			}
 			const rsp = await postApi('/dev/new_strat', {
 				folder: targetFolder,
 				name: strategyName,
@@ -451,19 +477,13 @@
 	function closeTab(idx: number, event: MouseEvent) {
 		event.stopPropagation();
 		editor?.flushChanges();
-		tabs.update((tabs) => {
-			const newTabs = [...tabs];
-			newTabs.splice(idx, 1);
-			if ($activeTab === idx) {
-				$activeTab = Math.min($activeTab, newTabs.length - 1);
-				if (newTabs[$activeTab]) {
-					openFile(newTabs[$activeTab].path);
-				}
-			} else if ($activeTab > idx) {
-				$activeTab--;
-			}
-			return newTabs;
-		});
+		const newTabs = $tabs.toSpliced(idx, 1);
+		const reopen = $activeTab === idx;
+		if (reopen) $activeTab = Math.max(0, Math.min($activeTab, newTabs.length - 1));
+		else if ($activeTab > idx) $activeTab--;
+		tabs.set(newTabs);
+		// openFile reads $tabs, so the list must be updated first
+		if (reopen && newTabs[$activeTab]) void openFile(newTabs[$activeTab].path);
 	}
 
 	// 添加关闭所有标签页的函数
@@ -473,6 +493,8 @@
 		$activeTab = 0;
 	}
 </script>
+
+<svelte:window onkeydown={onSaveKey} />
 
 <svelte:head><title>{m.strategy()} · Banbot</title></svelte:head>
 
@@ -538,6 +560,7 @@
 	</div>
 
 	<div class="relative flex min-h-0 flex-1">
+		<h1 class="sr-only">{m.strategy()}</h1>
 		<!-- 文件树 -->
 		<aside
 			id="strategy-tree"
@@ -655,7 +678,7 @@
 			<!-- 编辑器始终渲染，但通过CSS控制显示/隐藏 -->
 			<div class="flex min-h-0 flex-1 flex-col" class:hidden={$tabs.length === 0}>
 				<div class="flex h-8 shrink-0 items-stretch border-b border-base-300 bg-base-200">
-					<div class="flex min-w-0 flex-1 items-stretch overflow-x-auto" role="tablist">
+					<div class="flex min-w-0 flex-1 items-stretch overflow-x-auto" role="tablist" use:tabKeys>
 						{#each $tabs as tab, i (tab.path)}
 							<div class="editor-tab group" class:active={i === $activeTab}>
 								<button

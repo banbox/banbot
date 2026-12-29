@@ -157,4 +157,4 @@ run_policy:
 | 因子/混合历史 events 模拟 | `bot trade --dry-run`，不是实时模拟盘 |
 | 真实交易 | `bot trade`；配置账户、数据与执行依赖，按引擎完成启动校验 |
 
-默认实时入口通过 Hub 执行，只接受 `prod`/`dry_run` 账户；现货、股票、线性与反向合约按品种注册，期权与实物交割合约被拒绝。详细约束和恢复步骤见[共享账户与 Hub](./execution.md)。参见[命令行](./bot_usage.md)、[回测](./backtest.md)和[实时交易](./live_trading.md)。
+默认实时入口通过 Hub 执行，接受 `prod`、`test`（场所的测试环境）与 `dry_run` 账户；现货、股票、线性与反向合约按品种注册；单腿期权与债券受支持（见[期权与债券](./options_bonds.md)）；多腿期权、反向期权与实物交割期货被拒绝。详细约束和恢复步骤见[共享账户与 Hub](./execution.md)。参见[命令行](./bot_usage.md)、[回测](./backtest.md)和[实时交易](./live_trading.md)。

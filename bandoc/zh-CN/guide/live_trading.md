@@ -66,7 +66,7 @@ export BanDataDir=/ban/data
 
 场所网络代理读取 `venues.<场所 id>.proxy`：写 `no` 表示不使用代理；留空时启动阶段自动探测一次环境变量/系统代理，之后各交易所共用该结果，探测后修改系统代理需重启才生效。详见[网络代理](./configuration.md#网络代理)。
 
-实时模拟选 `env: dry_run`；持有永续时 `execution.funding_policy` 取 `venue-rate`（缺省，Hub 每分钟读取场所的真实资金费率并按与回测相同的规则记账，不补记 Hub 停机期间错过的结算；场所没有资金费率接口时回退为零并在日志给出告警）或显式的 `explicit-zero`（不计资金费，日志提示）；生产选 `env: prod`、真实账户凭据与 `required-stream`。纯时序机器人不必手写执行声明：引擎从普通配置（`pairs`、`wallet_amounts`、`leverage`）推导执行单位、资本、风险上限、账本与租约路径，写了的 `execution` 键覆盖推导值；最小配置、推导公式、多机器人共用 Hub 的账户身份规则见[共享账户配置步骤](./execution.md#最小配置-由引擎推导执行声明)，`bot tool validate-config --for live --json` 的 `execution[]` 显示实际生效的声明。`dry_run` 与缺省的 prod/test 都需要先运行外部 `bot hub`。`leverage`（含账户级）作为账户全部品种的固定杠杆由 Hub 账户 owner 设置到交易所，策略请求里的逐单杠杆仍被拒绝；`fatal_stop` 由账户 owner 按权益回落执行。不要把旧配置直接改成 prod。详见[配置文件](./configuration.md)及[共享账户配置步骤](./execution.md#配置与启动)。
+实时模拟选 `env: dry_run`；持有永续时 `execution.funding_policy` 取 `venue-rate`（缺省，Hub 每分钟读取场所的真实资金费率并按与回测相同的规则记账，不补记 Hub 停机期间错过的结算；场所没有资金费率接口时回退为零并在日志给出告警）或显式的 `explicit-zero`（不计资金费，日志提示）；生产选 `env: prod`、真实账户凭据与 `required-stream`。纯时序机器人不必手写执行声明：引擎从普通配置（`pairs`、`wallet_amounts`、`leverage`）推导执行单位、资本、风险上限、账本与租约路径，写了的 `execution` 键覆盖推导值；最小配置、推导公式、多机器人共用 Hub 的账户身份规则见[共享账户配置步骤](./execution.md#最小配置-由引擎推导执行声明)，`bot tool validate-config --for live --json` 的 `execution[]` 显示实际生效的声明。未配置 `execution.hub_socket` 的纯时序运行在进程内托管 Hub；因子与混合策略、以及配置了 `hub_socket` 的运行，需要先运行外部 `bot hub`。`leverage`（含账户级）作为账户全部品种的固定杠杆由 Hub 账户 owner 设置到交易所，策略请求里的逐单杠杆仍被拒绝；`fatal_stop` 由账户 owner 按权益回落执行。不要把旧配置直接改成 prod。详见[配置文件](./configuration.md)及[共享账户配置步骤](./execution.md#配置与启动)。
 
 同一物理账户可由多个策略/机器人共享一个 Hub，保留各策略预算与持仓归属；不要让独立发送进程争用同一账户。独立资金边界使用不同子账户。多个机器人使用稳定、互不冲突的策略 ID，启动后核实归属和预算。
 
@@ -78,7 +78,7 @@ export BanDataDir=/ban/data
 
 行情服务（spider）与机器人之间使用带版本号的二进制帧协议，两端必须同时升级到同一版本；版本不符时连接会被拒绝并在日志中说明。实盘接入的并发度由配置 `ingress_workers` 控制（默认 CPU 核数）。
 
-启动前可先做两步只读预检（详见[CLI JSON 契约](./cli_json.md)）：`bot tool validate-config --for live --config live.yml --json` 静态检查 `trade` 启动前不需联网的全部规则（运行计划、策略、`prod` 凭据字段、API 访问与角色、通知渠道），不要求时间范围（`trade` 与 `hub` 启动时同样不要求，二者与该预检用同一组加载选项 `entry.LiveLoadOptions`），不连网络和数据库；`bot tool check-account --config live.yml --json` 按配置 `env` 对应的凭据（`prod`）联网体检账户（凭据有效性、交易权限、持仓/保证金模式、余额；按配置为账户声明的市场类型逐个检查，`--type` 可指定类型或 `all`），`dry_run` 账户没有凭据而被跳过，不下单、不取账户租约，可与运行中的机器人并行执行。
+启动前可先做两步只读预检（详见[CLI JSON 契约](./cli_json.md)）：`bot tool validate-config --for live --config live.yml --json` 静态检查 `trade` 启动前不需联网的全部规则（运行计划、策略、`prod`/`test` 凭据字段、API 访问与角色、通知渠道），不要求时间范围（`trade` 与 `hub` 启动时同样不要求，二者与该预检用同一组加载选项 `entry.LiveLoadOptions`），不连网络和数据库；`bot tool check-account --config live.yml --json` 按配置 `env` 对应的凭据（`prod` 或 `test`）联网体检账户（凭据有效性、交易权限、持仓/保证金模式、余额；按配置为账户声明的市场类型逐个检查，`--type` 可指定类型或 `all`），`dry_run` 账户没有凭据而被跳过，不下单、不取账户租约，可与运行中的机器人并行执行。
 
 `trade` 启动时（内嵌账户；Hub 账户在注册时由 Hub 检查）对每个账户运行同一套账户检查，规则如下：
 
@@ -107,7 +107,7 @@ nohup /ban/bot trade --datadir /ban/data --config /ban/live.yml > /ban/data/trad
 
 开发端 WebUI 可以一键导出可直接部署的实盘包，无需手工编译和编写配置。选择目标系统（Linux 或 Windows）与架构（amd64 或 arm64），可选填服务器域名或 IP、Dashboard 端口、用户名、登录验证码（默认内置工作量证明，无需注册任何服务；可选 Cloudflare Turnstile 密钥，或不启用），以及是否把交易所密钥写入包内（默认不写）。导出任务在后台交叉编译当前策略工程并打包，进度可在任务中心查看，完成后下载 zip。
 
-导出时界面**只显示一次**访问密钥（`bbk_` 开头）、访问地址提示和连接码；包内与开发端只保存它的 bcrypt 哈希，无法找回，丢失需重新导出。同一时刻只允许一个构建，超过 10 分钟会超时，可手动取消。包保存在数据目录的 `deploy-packages/`，24 小时后自动清理。
+导出时界面**只显示一次**访问密钥（`bbk_` 开头）、访问地址提示和连接码；包内与开发端只保存它的 bcrypt 哈希，无法找回，丢失需重新导出。导出过程中刷新页面后，再次打开导出对话框即可接续同一次构建；在复制密钥或关闭对话框之前仍可看到密钥（重启开发端后丢弃）。同一时刻只允许一个构建，超过 10 分钟会超时，可手动取消。包保存在数据目录的 `deploy-packages/`，24 小时后自动清理。
 
 zip 顶层为 `banbot-live/`，包含：
 
@@ -140,6 +140,7 @@ Stop-Limit 入场、OCO 组、多级止盈和追踪止损在回测与实盘（�
 - 止损、止盈和追踪止损由 `execution.protection_mode` 决定：`software` 由 execution 引擎按价格监控触发（未设置时随 `execution.order_mode`：`local` → `software`，`exchange_first` → `native_preferred`），`native_preferred` 在适配器支持时优先挂交易所条件单，不支持时回退为引擎监控；追踪止损目前仍由引擎监控。程序停止期间 Hub 继续处理账户已有保护，Hub 不可用时本地保护不生效。
 - OCO 组内某挂单入场成交后，同组其余未成交挂单被撤销，出场标签 `oco_cancel`；默认 Hub 路径上，同一 tick 内同时可执行的成员只保留创建最早的一个（详见[自定义策略](./strat_custom.md)）。
 - 多级止盈在某级成交后才挂下一级；`MoveSLToBreakeven` 在该级成交后移动剩余仓位止损。
+- 实盘改单（`SetStopLoss`、`SetTakeProfit`、追踪止损、入场/出场限价）异步提交。同一订单的多次修改（含同一根 K 线内、上一次仍在途时）会合并或按账户最新状态重新提交，各字段以最后一次设置为准，互不覆盖。最终无法生效时，策略收到 `EvtOrderRejected`（`Enter=false`，原因 `protection_not_applied`：止损/止盈/追踪未生效；`order_edit_not_applied`：限价修改未生效），ERROR 日志写明订单与未生效的值，订单对象恢复为账户实际持有的值；收到后如仍需要该保护，应重新设置。
 - 回测专用的 `data_gap` / `delist` 强平标签与 `bt_*` 成本键在实盘不生效。
 
 ### 连续合约与除权结算
@@ -212,9 +213,12 @@ Telegram 自建模式配置 `token` 与 `chat_id`；未配置 token 的仪表盘
 
 - 只含 `notify` 的脚本可直接启用；含 `trade` 的脚本只能在 dry_run/paper 账户启用，必须在 Web 或 MCP 确认，且需指定承载策略（`carrier`）与单笔上限（`max_cost`）。**真实账户（prod/test）上交易能力一律被拒绝**，接管、只读和禁止交易的账户同样如此。
 - `ctx.enter/ctx.exit` 只产生意图，由远程命令服务执行（幂等、审计、再次检查账户）；每次调用最多接受 3 个意图。
+- 每次 bar/cron 触发（含失败）都记入脚本的运行记录，在脚本页查看；记录保存在内存里（最多 500 条），重启后清空。
 - 通知类型与 Telegram 命令见[消息通知](./notifications.md)。入口需由机器人启动流程调用 `runtime.StartScriptSignal`。
 
 ### DashBoard UI
+订单页列出机器人启动以来被拒绝的开仓（为什么没有交易）；接口仍可访问但行情停滞时，各页面都会给出提示。
+
 您可在yml中配置`api_server`，这将会在启动机器人时同时启动一个web服务，然后您可在机器人启动后通过配置的账号密码访问机器人的DashBoard，查看交易概况并管理机器人。
 ```yaml
 api_server:
@@ -229,13 +233,22 @@ api_server:
       acc_roles: 
         user1: admin  # user1对应accounts中的用户key
 ```
+需要重新输入密码的操作（审批决定、熔断复位、解除风控冻结、脚本预授权）按客户端 IP 与用户名限制失败次数（参数同 `api_server.login_guard`），锁定期间返回 429，密码正确也不放行。近 30 天内在本机器人上用密码登录或复核成功过的来源（同一 IP 与用户名）只受自己的失败次数限制，别人拿着你的登录令牌故意输错锁不住你；若已被锁且机器人重启过，从自己的网络重新登录一次即可。触发熔断不需要密码，任何时候都不会被锁。
+
 共享账户实盘中，时序、因子、混合机器人的所有账户共用一个 `api_server`（一个端口，按 `X-Account` 分发，见 [Dashboard API](./dashboard_api.md#多账户)）；请求须带 `X-Authorization: Bearer <token>` 和 `X-Account`，详见[共享账户与 Hub](./execution.md#运行与排障)。`/api/bot` 使用 JWT，账户操作还需角色授权；`/api/kline`、`/api/ws` 默认同样要求登录，`/api/kline/csv/upload` 还要求某个账户上有 operate、trade 或 admin 角色；只有 `api_server.allow_unauthenticated_chart_api: true` 才让 `/api/kline` 与 `/api/ws` 免登录（上传仍需登录和写角色）。该开关默认关闭，公网部署应保持关闭并在反向代理处限制这些路径的来源。
 
 概览页（`/dash/board`）按账户账本显示：
 - **分币种资金**：每个币种的总额、可用、冻结、未结算（T+N 卖出回款）、待收，以及折合基准币的金额；没有汇率的币种显示“汇率不可用”，基准币合计随之显示“合计不可用”并列出缺汇率的币种，不会按 0 计入。
+- **余额口径**：真实账户按交易所返回的总额（衍生品账户已含未实现盈亏）作为权益，现金 = 总额 − 未实现盈亏，可用取交易所给出的可用额；浮动盈亏不会重复计算。
 - **持仓**：多空分行，列出总持仓、可卖、今仓、昨仓、均价、现价、浮动盈亏（品种结算币与折合基准币）以及品种的资产类别、合约形态与所属市场；Hub 快照只含净数量，此时可卖、今仓、昨仓显示 `-`，真实账户没有账本时只显示场所余额。
 - **运行告警**：结算降级（结算事件无法应用，账本可能落后）、下单保护已触发（发单速率超限被停止，须排查后重置）、移仓失败（旧合约平仓失败，持仓留在旧合约）。
 - 杠杆只在大于 1 倍时显示；回测结果页新增“委托拒绝统计”，按类型化原因（如 `below_lot`、`no_short`、`insufficient_funds`）计数；账户列表在当日盈亏缺少汇率时标出“汇率不可用”。
+
+日常查看与控制：
+- **是否在运行**：仪表盘每一页的顶栏和浏览器标签标题都显示机器人、账户和环境（模拟盘 / 测试网 / 正式）。机器人停止响应时，页面顶部出现横幅并给出最后一次响应时间，此时下方数字是旧的。
+- **暂停**：概览页的“暂停 / 平仓”跳到开单控制。暂停只停止该账户开新仓，已有持仓保留并可照常出场，填 0 小时解除。平仓请到订单页使用“平仓”，发送前会先列出将平掉的订单。停止机器人本身需在运行它的机器上操作。
+- **做了什么**：订单页显示每笔订单的入场与出场原因（框架内置的出场标签带说明，策略自定义标签原样显示）；订单详情显示止损、止盈触发价，未设置时显示“未设置”。
+- **多账户模拟盘**：各账户有各自的订单与权益历史。只有旧版本记录的、各账户共用的历史可能含其他账户的数据，见 [Dashboard API](./dashboard_api.md#多账户)。
 
 上面的web服务是以http启动的，建议您将`bind_ip`设为服务器本地或内网ip，以避免未授权的访问。
 
@@ -379,6 +392,25 @@ nodes:
 需要发送告警时，为常驻模式传入 `--services-config inspect-services.yml`。该文件使用现有的 `rpc_channels` 和 `mail` 格式，支持企业微信和邮件。可用渠道的 `accounts` 限定收件范围，凭据可用 `${ENV_VAR}` 注入。告警携带来源节点、账户、快照时间和回跳链接。回跳时浏览器须已登记相同 origin 和账户。可选的 `--summary-model` 使用该文件的 `llm_models`，要求选中模型显式设置 `agent_share_trading_data: true`，只发送规则代码和计数。
 
 重启巡检时保留 `results_dir`，同一目标由一个常驻巡检进程写入。持续异常在 `repeat_after` 到期后可以再次告警。去重状态无法读写时，巡检继续发布快照，该目标暂停本轮告警。
+
+## 升级后的行为变化：模拟盘历史与绩效评分 {#upgrade-history-scores}
+
+适用于从“`dry_run` 各账户共用一份订单历史、同一数据目录的所有运行共用 `strat_perfs.yml`”的版本升级的机器人。
+
+**模拟账户的订单历史**
+
+- 现在每个账户有自己的历史。旧历史留给其中一个账户：按名称排序、在其中有订单的第一个账户。记录不移动、不删除；其他账户仍能看到自己写在其中的订单，新订单各自保存。
+- 升级前记录的权益曲线留在该账户名下，可能混有多个账户（带 `history_shared_across_accounts` 标记）。
+- 改名后的账户视为新账户，历史从空开始。
+- 同一机器人按账户分进程运行时：最先启动的进程接手旧历史。如果它在其中没有自己的订单（例如改过名），在写下这些订单的账户进程启动过一次之前，它仍显示旧订单；之后各账户只看自己的。
+
+**策略绩效评分（`strat_perf`）**
+
+- 实盘（含 dry_run）写 `<数据目录>/strat_perfs/<bot>.<env>.<account>.yml`，过长的名称会截短并以哈希结尾。该文件中没有评分的任务仍按 `strat_perfs.yml` 计算仓位；`prod` 与 `test` 启动时会在日志里列出一次这些任务。移走 `strat_perfs.yml` 后它们从 1.0 开始。
+- 多账户机器人的每个账户现在各自学习。
+- 机器人或账户改名后回退到 `strat_perfs.yml` 的评分；从 `test` 切到 `prod` 不带走任何评分。
+- 名称含 `_` 的策略，其评分现在会保存。首次写入并再次重启后，这些任务从保存的评分开始，而不是 1.0。
+- `strat_perfs.yml` 不再变化。启用 `strat_perf` 的回测和复制该文件的脚本看到的是旧评分；最新评分在 `strat_perfs/` 里。
 
 ## 多因子与截面引擎
 

@@ -1,0 +1,1865 @@
+[
+ {
+  "name": "zh_summary_basic",
+  "answer": "## 回测结果\n\n- 总收益率：**45.67%**\n- 胜率：58.3%\n- 最大回撤：12.4%\n- 夏普比率：1.58\n- 订单数：342 笔",
+  "sources": [
+   {
+    "id": "s1",
+    "data": {
+     "totProfitPct": 45.6712,
+     "winRatePct": 58.33,
+     "maxDrawDownPct": 12.38,
+     "sharpeRatio": 1.8512,
+     "orderNum": 342
+    }
+   }
+  ],
+  "exempt": [],
+  "expect": [
+   {
+    "text": "45.67%",
+    "found": true
+   },
+   {
+    "text": "58.3%",
+    "found": true
+   },
+   {
+    "text": "12.4%",
+    "found": true
+   },
+   {
+    "text": "1.58",
+    "found": false
+   },
+   {
+    "text": "342",
+    "found": true
+   }
+  ]
+ },
+ {
+  "name": "en_summary_wrong_rounding",
+  "answer": "The run returned **23.46%** total profit with a Sharpe of 1.43 and a win rate of 51.2%. Max drawdown reached 8.76%.",
+  "sources": [
+   {
+    "id": "s1",
+    "data": {
+     "totProfitPct": 23.4567,
+     "sharpeRatio": 1.4249,
+     "winRatePct": 51.2,
+     "maxDrawDownPct": 8.7449
+    }
+   }
+  ],
+  "exempt": [],
+  "expect": [
+   {
+    "text": "23.46%",
+    "found": true
+   },
+   {
+    "text": "1.43",
+    "found": false
+   },
+   {
+    "text": "51.2%",
+    "found": true
+   },
+   {
+    "text": "8.76%",
+    "found": false
+   }
+  ]
+ },
+ {
+  "name": "transposed_digits",
+  "answer": "期末余额为 13,482.50 USDT，手续费共 218.74 USDT，共 156 单。",
+  "sources": [
+   {
+    "id": "s1",
+    "data": {
+     "finBalance": 13842.5,
+     "totFee": 218.7391,
+     "orderNum": 156
+    }
+   }
+  ],
+  "exempt": [],
+  "expect": [
+   {
+    "text": "13,482.50",
+    "found": false
+   },
+   {
+    "text": "218.74",
+    "found": true
+   },
+   {
+    "text": "156",
+    "found": true
+   }
+  ]
+ },
+ {
+  "name": "scale_suffix_k",
+  "answer": "Final balance grew to 12.5k from an initial 10k, paying 1.3k in fees across 1,024 orders.",
+  "sources": [
+   {
+    "id": "s1",
+    "data": {
+     "finBalance": 12503.8,
+     "initBalance": 10000,
+     "totFee": 1187.2,
+     "orderNum": 1024
+    }
+   }
+  ],
+  "exempt": [],
+  "expect": [
+   {
+    "text": "12.5k",
+    "found": true
+   },
+   {
+    "text": "10k",
+    "found": true
+   },
+   {
+    "text": "1.3k",
+    "found": false
+   },
+   {
+    "text": "1,024",
+    "found": true
+   }
+  ]
+ },
+ {
+  "name": "wan_yi",
+  "answer": "账户最终权益约 125.3万，累计成交额 2.4亿，手续费 9.8万。",
+  "sources": [
+   {
+    "id": "s1",
+    "data": {
+     "finBalance": 1253000.4,
+     "turnover": 240310000,
+     "totFee": 89000
+    }
+   }
+  ],
+  "exempt": [],
+  "expect": [
+   {
+    "text": "125.3万",
+    "found": true
+   },
+   {
+    "text": "2.4亿",
+    "found": true
+   },
+   {
+    "text": "9.8万",
+    "found": false
+   }
+  ]
+ },
+ {
+  "name": "loss_sign_wording",
+  "answer": "本次回测亏损 35.2 USDT，收益率为 -3.52%，胜率仅 38%。",
+  "sources": [
+   {
+    "id": "s1",
+    "data": {
+     "totProfit": -35.2,
+     "totProfitPct": -3.52,
+     "winRatePct": 38.0
+    }
+   }
+  ],
+  "exempt": [],
+  "expect": [
+   {
+    "text": "35.2",
+    "found": true
+   },
+   {
+    "text": "-3.52%",
+    "found": true
+   },
+   {
+    "text": "38%",
+    "found": true
+   }
+  ]
+ },
+ {
+  "name": "fraction_to_percent",
+  "answer": "Win rate was 61.54% and drawdown 7.3%; the profit factor came in at 1.91.",
+  "sources": [
+   {
+    "id": "s1",
+    "data": {
+     "winRate": 0.615385,
+     "maxDrawDown": 0.0731,
+     "profitFactor": 1.9187
+    }
+   }
+  ],
+  "exempt": [],
+  "expect": [
+   {
+    "text": "61.54%",
+    "found": true
+   },
+   {
+    "text": "7.3%",
+    "found": true
+   },
+   {
+    "text": "1.91",
+    "found": false
+   }
+  ]
+ },
+ {
+  "name": "explicit_calc",
+  "answer": "净利润 = 1,250 − 1,000 = 250 USDT，即收益率 25%。",
+  "sources": [
+   {
+    "id": "s1",
+    "data": {
+     "finBalance": 1250,
+     "initBalance": 1000,
+     "totProfitPct": 25
+    }
+   }
+  ],
+  "exempt": [],
+  "expect": [
+   {
+    "text": "1,250",
+    "found": true
+   },
+   {
+    "text": "1,000",
+    "found": true
+   },
+   {
+    "text": "250",
+    "found": true
+   },
+   {
+    "text": "25%",
+    "found": true
+   }
+  ]
+ },
+ {
+  "name": "silent_diff",
+  "answer": "Balance went from 10,000 to 11,830, a gain of 1,830 USDT.",
+  "sources": [
+   {
+    "id": "s1",
+    "data": {
+     "initBalance": 10000,
+     "finBalance": 11830
+    }
+   }
+  ],
+  "exempt": [],
+  "expect": [
+   {
+    "text": "10,000",
+    "found": true
+   },
+   {
+    "text": "11,830",
+    "found": true
+   },
+   {
+    "text": "1,830",
+    "found": false
+   }
+  ]
+ },
+ {
+  "name": "table_compare",
+  "answer": "| 参数组 | 收益 | 回撤 | 夏普 |\n|---|---|---|---|\n| A | 18.2% | 6.0% | 1.32 |\n| B | 27.9% | 11.4% | 1.58 |\n\nB 的收益更高，但回撤也更大。",
+  "sources": [
+   {
+    "id": "s1",
+    "data": {
+     "runs": [
+      {
+       "name": "A",
+       "totProfitPct": 18.24,
+       "maxDrawDownPct": 6.08,
+       "sharpeRatio": 1.318
+      },
+      {
+       "name": "B",
+       "totProfitPct": 27.91,
+       "maxDrawDownPct": 14.1,
+       "sharpeRatio": 1.577
+      }
+     ]
+    }
+   }
+  ],
+  "exempt": [],
+  "expect": [
+   {
+    "text": "18.2%",
+    "found": true
+   },
+   {
+    "text": "6.0%",
+    "found": false
+   },
+   {
+    "text": "1.32",
+    "found": true
+   },
+   {
+    "text": "27.9%",
+    "found": true
+   },
+   {
+    "text": "11.4%",
+    "found": false
+   },
+   {
+    "text": "1.58",
+    "found": true
+   }
+  ]
+ },
+ {
+  "name": "silent_average",
+  "answer": "The two runs returned 12.0% and 18.0%, averaging 15.0%.",
+  "sources": [
+   {
+    "id": "s1",
+    "data": {
+     "a": {
+      "totProfitPct": 12.0
+     },
+     "b": {
+      "totProfitPct": 18.0
+     }
+    }
+   }
+  ],
+  "exempt": [],
+  "expect": [
+   {
+    "text": "12.0%",
+    "found": true
+   },
+   {
+    "text": "18.0%",
+    "found": true
+   },
+   {
+    "text": "15.0%",
+    "found": false
+   }
+  ]
+ },
+ {
+  "name": "order_list_prices",
+  "answer": "1. 订单 `10231`：BTC/USDT 做多，入场 64,250.5，出场 65,100，盈利 13.22\n2. 订单 `10232`：ETH/USDT 做空，入场 3,412.8，出场 3,389.1，盈利 6.49",
+  "sources": [
+   {
+    "id": "s1",
+    "data": {
+     "orders": [
+      {
+       "id": 10231,
+       "pair": "BTC/USDT",
+       "enter": 64250.5,
+       "exit": 65100.0,
+       "profit": 13.22
+      },
+      {
+       "id": 10232,
+       "pair": "ETH/USDT",
+       "enter": 3412.8,
+       "exit": 3389.6,
+       "profit": 6.94
+      }
+     ]
+    }
+   }
+  ],
+  "exempt": [],
+  "expect": [
+   {
+    "text": "64,250.5",
+    "found": true
+   },
+   {
+    "text": "65,100",
+    "found": true
+   },
+   {
+    "text": "13.22",
+    "found": true
+   },
+   {
+    "text": "3,412.8",
+    "found": true
+   },
+   {
+    "text": "3,389.1",
+    "found": false
+   },
+   {
+    "text": "6.49",
+    "found": false
+   }
+  ]
+ },
+ {
+  "name": "timeframes_dates_not_claims",
+  "answer": "On 2025-03-14 at 09:30 the 15m strategy (EMA200, last 200 bars of 1h data) opened at 0.5821 on XRP/USDT.",
+  "sources": [
+   {
+    "id": "s1",
+    "data": {
+     "order": {
+      "enterPrice": 0.5821,
+      "ts": "2025-03-14T09:30:00Z"
+     }
+    }
+   }
+  ],
+  "exempt": [],
+  "expect": [
+   {
+    "text": "0.5821",
+    "found": true
+   }
+  ]
+ },
+ {
+  "name": "user_numbers_exempt",
+  "answer": "你要求回撤低于 15%、本金 5000。本次回撤为 13.7%，满足要求；期末余额 6,204。",
+  "sources": [
+   {
+    "id": "s1",
+    "data": {
+     "maxDrawDownPct": 13.68,
+     "finBalance": 6204.17
+    }
+   }
+  ],
+  "exempt": [
+   "回撤要低于 15%，本金 5000 USDT"
+  ],
+  "expect": [
+   {
+    "text": "13.7%",
+    "found": true
+   },
+   {
+    "text": "6,204",
+    "found": true
+   }
+  ]
+ },
+ {
+  "name": "code_spans_urls",
+  "answer": "Set `stake_amount: 100` and `stop_loss: 0.05`, then see https://example.com/report/12345.6 (v2.3.1). Result: 4.8% profit over 118 trades.",
+  "sources": [
+   {
+    "id": "s1",
+    "data": {
+     "totProfitPct": 4.79,
+     "orderNum": 118
+    }
+   }
+  ],
+  "exempt": [],
+  "expect": [
+   {
+    "text": "4.8%",
+    "found": true
+   },
+   {
+    "text": "118",
+    "found": true
+   }
+  ]
+ },
+ {
+  "name": "code_block",
+  "answer": "配置如下：\n\n```yaml\nleverage: 3\nstake: 250.5\nfee: 0.0004\n```\n\n回测得到夏普 0.94，索提诺 1.52。",
+  "sources": [
+   {
+    "id": "s1",
+    "data": {
+     "sharpeRatio": 0.9381,
+     "sortinoRatio": 1.25
+    }
+   }
+  ],
+  "exempt": [],
+  "expect": [
+   {
+    "text": "0.94",
+    "found": true
+   },
+   {
+    "text": "1.52",
+    "found": false
+   }
+  ]
+ },
+ {
+  "name": "small_ints_ignored",
+  "answer": "There were 12 winning and 7 losing trades across 3 pairs, for a win rate of 63.2% and net profit of 412 USDT.",
+  "sources": [
+   {
+    "id": "s1",
+    "data": {
+     "wins": 12,
+     "losses": 7,
+     "pairs": 3,
+     "winRatePct": 63.16,
+     "totProfit": 411.6
+    }
+   }
+  ],
+  "exempt": [],
+  "expect": [
+   {
+    "text": "63.2%",
+    "found": true
+   },
+   {
+    "text": "412",
+    "found": true
+   }
+  ]
+ },
+ {
+  "name": "invented_metric",
+  "answer": "总收益 31.5%，卡玛比率 2.67，年化波动率 18.4%。",
+  "sources": [
+   {
+    "id": "s1",
+    "data": {
+     "totProfitPct": 31.52,
+     "maxDrawDownPct": 9.9,
+     "sharpeRatio": 1.7
+    }
+   }
+  ],
+  "exempt": [],
+  "expect": [
+   {
+    "text": "31.5%",
+    "found": true
+   },
+   {
+    "text": "2.67",
+    "found": false
+   },
+   {
+    "text": "18.4%",
+    "found": false
+   }
+  ]
+ },
+ {
+  "name": "negative_values",
+  "answer": "Sharpe is -0.42 and total return -8.15%; average trade lost 0.37 USDT.",
+  "sources": [
+   {
+    "id": "s1",
+    "data": {
+     "sharpeRatio": -0.4217,
+     "totProfitPct": -8.149,
+     "avgProfit": -0.3712
+    }
+   }
+  ],
+  "exempt": [],
+  "expect": [
+   {
+    "text": "-0.42",
+    "found": true
+   },
+   {
+    "text": "-8.15%",
+    "found": true
+   },
+   {
+    "text": "0.37",
+    "found": true
+   }
+  ]
+ },
+ {
+  "name": "sign_flipped",
+  "answer": "The strategy gained +8.15% over the period with drawdown of 16.2%.",
+  "sources": [
+   {
+    "id": "s1",
+    "data": {
+     "totProfitPct": -8.15,
+     "maxDrawDownPct": 16.2
+    }
+   }
+  ],
+  "exempt": [],
+  "expect": [
+   {
+    "text": "+8.15%",
+    "found": false
+   },
+   {
+    "text": "16.2%",
+    "found": true
+   }
+  ]
+ },
+ {
+  "name": "plus_sign",
+  "answer": "- BTC: +5.21%\n- ETH: -2.08%\n- SOL: +9.73%",
+  "sources": [
+   {
+    "id": "s1",
+    "data": {
+     "pairs": [
+      {
+       "pair": "BTC/USDT",
+       "profitPct": 5.214
+      },
+      {
+       "pair": "ETH/USDT",
+       "profitPct": -2.081
+      },
+      {
+       "pair": "SOL/USDT",
+       "profitPct": 9.37
+      }
+     ]
+    }
+   }
+  ],
+  "exempt": [],
+  "expect": [
+   {
+    "text": "+5.21%",
+    "found": true
+   },
+   {
+    "text": "-2.08%",
+    "found": true
+   },
+   {
+    "text": "+9.73%",
+    "found": false
+   }
+  ]
+ },
+ {
+  "name": "param_opt",
+  "answer": "最优参数：`atr_mult`=2.5。对应收益 52.8%、胜率 47.9%，止损倍数 2.5，止盈倍数 4.5。",
+  "sources": [
+   {
+    "id": "s1",
+    "data": {
+     "best": {
+      "params": {
+       "atr_mult": 2.5,
+       "tp_mult": 4.0
+      },
+      "totProfitPct": 52.81,
+      "winRatePct": 47.85123
+     }
+    }
+   }
+  ],
+  "exempt": [],
+  "expect": [
+   {
+    "text": "2.5",
+    "found": true
+   },
+   {
+    "text": "52.8%",
+    "found": true
+   },
+   {
+    "text": "47.9%",
+    "found": true
+   },
+   {
+    "text": "2.5",
+    "found": true
+   },
+   {
+    "text": "4.5",
+    "found": false
+   }
+  ]
+ },
+ {
+  "name": "half_up_edge",
+  "answer": "Fees were 45.68 USDT and turnover 114,200; the fee ratio is 0.04%.",
+  "sources": [
+   {
+    "id": "s1",
+    "data": {
+     "totFee": 45.6789,
+     "turnover": 114200.0,
+     "feeRate": 0.0004
+    }
+   }
+  ],
+  "exempt": [],
+  "expect": [
+   {
+    "text": "45.68",
+    "found": true
+   },
+   {
+    "text": "114,200",
+    "found": true
+   },
+   {
+    "text": "0.04%",
+    "found": true
+   }
+  ]
+ },
+ {
+  "name": "large_M",
+  "answer": "Volume traded: 3.2M USDT; open interest 1.45B; market cap 850M.",
+  "sources": [
+   {
+    "id": "s1",
+    "data": {
+     "volume": 3214500,
+     "openInterest": 1452000000,
+     "marketCap": 580000000
+    }
+   }
+  ],
+  "exempt": [],
+  "expect": [
+   {
+    "text": "3.2M",
+    "found": true
+   },
+   {
+    "text": "1.45B",
+    "found": true
+   },
+   {
+    "text": "850M",
+    "found": false
+   }
+  ]
+ },
+ {
+  "name": "mixed_lang",
+  "answer": "回测 summary：totProfit 2,315.6 USDT（23.16%），max drawdown 9.20%，profit factor 2.11。",
+  "sources": [
+   {
+    "id": "s1",
+    "data": {
+     "totProfit": 2315.6,
+     "totProfitPct": 23.156,
+     "maxDrawDownPct": 9.021,
+     "profitFactor": 2.014
+    }
+   }
+  ],
+  "exempt": [],
+  "expect": [
+   {
+    "text": "2,315.6",
+    "found": true
+   },
+   {
+    "text": "23.16%",
+    "found": true
+   },
+   {
+    "text": "9.20%",
+    "found": false
+   },
+   {
+    "text": "2.11",
+    "found": false
+   }
+  ]
+ },
+ {
+  "name": "heading_numbers",
+  "answer": "### 1. 收益\n总收益 14.3%。\n\n### 2. 风险\n最大回撤 5.5%。\n\n### 3. 交易\n共 207 笔，平均持仓 6.4 小时。",
+  "sources": [
+   {
+    "id": "s1",
+    "data": {
+     "totProfitPct": 14.29,
+     "maxDrawDownPct": 5.47,
+     "orderNum": 207,
+     "avgHoldHours": 4.6
+    }
+   }
+  ],
+  "exempt": [],
+  "expect": [
+   {
+    "text": "14.3%",
+    "found": true
+   },
+   {
+    "text": "5.5%",
+    "found": true
+   },
+   {
+    "text": "207",
+    "found": true
+   },
+   {
+    "text": "6.4",
+    "found": false
+   }
+  ]
+ },
+ {
+  "name": "integer_wrong",
+  "answer": "The backtest executed 485 orders and ended with 10,934 USDT.",
+  "sources": [
+   {
+    "id": "s1",
+    "data": {
+     "orderNum": 458,
+     "finBalance": 10934.22
+    }
+   }
+  ],
+  "exempt": [],
+  "expect": [
+   {
+    "text": "485",
+    "found": false
+   },
+   {
+    "text": "10,934",
+    "found": true
+   }
+  ]
+ },
+ {
+  "name": "string_numbers",
+  "answer": "Entry price was 0.00002315 and quantity 4,320,000 PEPE, for a cost of 100.01 USDT.",
+  "sources": [
+   {
+    "id": "s1",
+    "data": {
+     "order": {
+      "price": "0.00002315",
+      "amount": "4320000",
+      "cost": "100.008"
+     }
+    }
+   }
+  ],
+  "exempt": [],
+  "expect": [
+   {
+    "text": "0.00002315",
+    "found": true
+   },
+   {
+    "text": "4,320,000",
+    "found": true
+   },
+   {
+    "text": "100.01",
+    "found": true
+   }
+  ]
+ },
+ {
+  "name": "multi_source",
+  "answer": "现价 97,321.4，24h 涨幅 2.35%；持仓成本 95,800，浮盈 1.95%。",
+  "sources": [
+   {
+    "id": "s1",
+    "data": {
+     "ticker": {
+      "last": 97321.4,
+      "change24hPct": 2.3512
+     }
+    }
+   },
+   {
+    "id": "s2",
+    "data": {
+     "position": {
+      "entry": 95800,
+      "unrealizedPct": 1.59
+     }
+    }
+   }
+  ],
+  "exempt": [],
+  "expect": [
+   {
+    "text": "97,321.4",
+    "found": true
+   },
+   {
+    "text": "2.35%",
+    "found": true
+   },
+   {
+    "text": "95,800",
+    "found": true
+   },
+   {
+    "text": "1.95%",
+    "found": false
+   }
+  ]
+ },
+ {
+  "name": "calc_percent_explicit",
+  "answer": "费用占比为 32.5 / 650 = 5%。",
+  "sources": [
+   {
+    "id": "s1",
+    "data": {
+     "totFee": 32.5,
+     "grossProfit": 650
+    }
+   }
+  ],
+  "exempt": [],
+  "expect": [
+   {
+    "text": "32.5",
+    "found": true
+   },
+   {
+    "text": "650",
+    "found": true
+   },
+   {
+    "text": "5%",
+    "found": true
+   }
+  ]
+ },
+ {
+  "name": "calc_wrong_result",
+  "answer": "Net = 820.5 − 120.5 = 710 USDT after fees.",
+  "sources": [
+   {
+    "id": "s1",
+    "data": {
+     "gross": 820.5,
+     "fee": 120.5
+    }
+   }
+  ],
+  "exempt": [],
+  "expect": [
+   {
+    "text": "820.5",
+    "found": true
+   },
+   {
+    "text": "120.5",
+    "found": true
+   },
+   {
+    "text": "710",
+    "found": false
+   }
+  ]
+ },
+ {
+  "name": "approx_words",
+  "answer": "大约 1.3万 根数据上，胜率接近 55%，盈亏比约 1.6。",
+  "sources": [
+   {
+    "id": "s1",
+    "data": {
+     "sampleRows": 13042,
+     "winRatePct": 54.7,
+     "payoff": 1.63
+    }
+   }
+  ],
+  "exempt": [],
+  "expect": [
+   {
+    "text": "1.3万",
+    "found": true
+   },
+   {
+    "text": "55%",
+    "found": true
+   },
+   {
+    "text": "1.6",
+    "found": true
+   }
+  ]
+ },
+ {
+  "name": "overrounded_false",
+  "answer": "Drawdown was about 13% and Sharpe roughly 2.1.",
+  "sources": [
+   {
+    "id": "s1",
+    "data": {
+     "maxDrawDownPct": 12.31,
+     "sharpeRatio": 2.0961
+    }
+   }
+  ],
+  "exempt": [],
+  "expect": [
+   {
+    "text": "13%",
+    "found": false
+   },
+   {
+    "text": "2.1",
+    "found": true
+   }
+  ]
+ },
+ {
+  "name": "ids_versions",
+  "answer": "Task #88231 (banbot v1.0.2) finished. Order id 7781234567 filled at 142.37 for 3.5 SOL on 2026-01-05.",
+  "sources": [
+   {
+    "id": "s1",
+    "data": {
+     "taskId": 88231,
+     "orderId": "7781234567",
+     "fill": {
+      "price": 142.37,
+      "qty": 3.5
+     }
+    }
+   }
+  ],
+  "exempt": [],
+  "expect": [
+   {
+    "text": "142.37",
+    "found": true
+   },
+   {
+    "text": "3.5",
+    "found": true
+   }
+  ]
+ },
+ {
+  "name": "monthly_table",
+  "answer": "| Month | Profit | Orders |\n|---|---|---|\n| 2025-01 | 320.45 | 41 |\n| 2025-02 | -121.30 | 38 |\n| 2025-03 | 508.90 | 105 |",
+  "sources": [
+   {
+    "id": "s1",
+    "data": {
+     "months": [
+      {
+       "m": "2025-01",
+       "profit": 320.45,
+       "n": 41
+      },
+      {
+       "m": "2025-02",
+       "profit": -112.3,
+       "n": 38
+      },
+      {
+       "m": "2025-03",
+       "profit": 580.9,
+       "n": 105
+      }
+     ]
+    }
+   }
+  ],
+  "exempt": [],
+  "expect": [
+   {
+    "text": "320.45",
+    "found": true
+   },
+   {
+    "text": "-121.30",
+    "found": false
+   },
+   {
+    "text": "508.90",
+    "found": false
+   },
+   {
+    "text": "105",
+    "found": true
+   }
+  ]
+ },
+ {
+  "name": "silent_sum",
+  "answer": "三个品种分别盈利 120.5、88.2 和 45.1，合计 253.8 USDT。",
+  "sources": [
+   {
+    "id": "s1",
+    "data": {
+     "pairs": [
+      {
+       "p": "BTC",
+       "profit": 120.5
+      },
+      {
+       "p": "ETH",
+       "profit": 88.2
+      },
+      {
+       "p": "SOL",
+       "profit": 45.1
+      }
+     ]
+    }
+   }
+  ],
+  "exempt": [],
+  "expect": [
+   {
+    "text": "120.5",
+    "found": true
+   },
+   {
+    "text": "88.2",
+    "found": true
+   },
+   {
+    "text": "45.1",
+    "found": true
+   },
+   {
+    "text": "253.8",
+    "found": false
+   }
+  ]
+ },
+ {
+  "name": "zh_loss_amount",
+  "answer": "最大单笔亏损为 86.4 USDT，最大单笔盈利 231.7 USDT，平均亏损 22.9 USDT。",
+  "sources": [
+   {
+    "id": "s1",
+    "data": {
+     "maxLoss": -86.42,
+     "maxWin": 231.68,
+     "avgLoss": -29.2
+    }
+   }
+  ],
+  "exempt": [],
+  "expect": [
+   {
+    "text": "86.4",
+    "found": true
+   },
+   {
+    "text": "231.7",
+    "found": true
+   },
+   {
+    "text": "22.9",
+    "found": false
+   }
+  ]
+ },
+ {
+  "name": "percent_already",
+  "answer": "Annualized return: 112.5%. Exposure: 64%. Turnover ratio: 8.3.",
+  "sources": [
+   {
+    "id": "s1",
+    "data": {
+     "annualPct": 112.47,
+     "exposure": 0.6412,
+     "turnoverRatio": 8.27
+    }
+   }
+  ],
+  "exempt": [],
+  "expect": [
+   {
+    "text": "112.5%",
+    "found": true
+   },
+   {
+    "text": "64%",
+    "found": true
+   },
+   {
+    "text": "8.3",
+    "found": true
+   }
+  ]
+ },
+ {
+  "name": "leverage_params",
+  "answer": "在 3x 杠杆、RSI(14) 周期下，强平价约为 2,145.6，当前价 3,180，保证金率 35.2%。",
+  "sources": [
+   {
+    "id": "s1",
+    "data": {
+     "liqPrice": 2145.63,
+     "price": 3180.0,
+     "marginRatio": 0.3252
+    }
+   }
+  ],
+  "exempt": [],
+  "expect": [
+   {
+    "text": "2,145.6",
+    "found": true
+   },
+   {
+    "text": "3,180",
+    "found": true
+   },
+   {
+    "text": "35.2%",
+    "found": false
+   }
+  ]
+ },
+ {
+  "name": "funding_small",
+  "answer": "资金费率 0.01%，预计下次费率 -0.0035%，基差 12.5。",
+  "sources": [
+   {
+    "id": "s1",
+    "data": {
+     "fundingRate": 0.0001,
+     "nextFundingRate": -3.5e-05,
+     "basis": 12.48
+    }
+   }
+  ],
+  "exempt": [],
+  "expect": [
+   {
+    "text": "0.01%",
+    "found": true
+   },
+   {
+    "text": "-0.0035%",
+    "found": true
+   },
+   {
+    "text": "12.5",
+    "found": true
+   }
+  ]
+ },
+ {
+  "name": "bp_and_ratio",
+  "answer": "The information ratio is 0.73, beta 0.21 and alpha 0.18.",
+  "sources": [
+   {
+    "id": "s1",
+    "data": {
+     "ir": 0.7342,
+     "beta": 0.2051,
+     "alpha": 0.081
+    }
+   }
+  ],
+  "exempt": [],
+  "expect": [
+   {
+    "text": "0.73",
+    "found": true
+   },
+   {
+    "text": "0.21",
+    "found": true
+   },
+   {
+    "text": "0.18",
+    "found": false
+   }
+  ]
+ },
+ {
+  "name": "dates_times_only_plus_one",
+  "answer": "回测区间 2024-01-01 至 2024-12-31，周期 4h，运行时间 14:05:33。期末余额 15,672.8。",
+  "sources": [
+   {
+    "id": "s1",
+    "data": {
+     "start": "2024-01-01",
+     "end": "2024-12-31",
+     "finBalance": 15672.81
+    }
+   }
+  ],
+  "exempt": [],
+  "expect": [
+   {
+    "text": "15,672.8",
+    "found": true
+   }
+  ]
+ },
+ {
+  "name": "comparison_change",
+  "answer": "夏普从 1.12 提升到 1.47，提升了 0.35；回撤从 14.8% 降到 10.2%。",
+  "sources": [
+   {
+    "id": "s1",
+    "data": {
+     "before": {
+      "sharpe": 1.12,
+      "dd": 14.8
+     },
+     "after": {
+      "sharpe": 1.47,
+      "dd": 10.2
+     }
+    }
+   }
+  ],
+  "exempt": [],
+  "expect": [
+   {
+    "text": "1.12",
+    "found": true
+   },
+   {
+    "text": "1.47",
+    "found": true
+   },
+   {
+    "text": "0.35",
+    "found": false
+   },
+   {
+    "text": "14.8%",
+    "found": true
+   },
+   {
+    "text": "10.2%",
+    "found": true
+   }
+  ]
+ },
+ {
+  "name": "trailing_zeros",
+  "answer": "Profit factor 1.50, win rate 50.00%, final balance 10,050.00.",
+  "sources": [
+   {
+    "id": "s1",
+    "data": {
+     "profitFactor": 1.5,
+     "winRatePct": 50,
+     "finBalance": 10500
+    }
+   }
+  ],
+  "exempt": [],
+  "expect": [
+   {
+    "text": "1.50",
+    "found": true
+   },
+   {
+    "text": "50.00%",
+    "found": true
+   },
+   {
+    "text": "10,050.00",
+    "found": false
+   }
+  ]
+ },
+ {
+  "name": "near_miss_price",
+  "answer": "BNB 的支撑位 612.4，阻力位 658.0，最新价 634.25。",
+  "sources": [
+   {
+    "id": "s1",
+    "data": {
+     "support": 612.4,
+     "resistance": 685.0,
+     "last": 634.52
+    }
+   }
+  ],
+  "exempt": [],
+  "expect": [
+   {
+    "text": "612.4",
+    "found": true
+   },
+   {
+    "text": "658.0",
+    "found": false
+   },
+   {
+    "text": "634.25",
+    "found": false
+   }
+  ]
+ },
+ {
+  "name": "empty_data",
+  "answer": "抱歉，查询结果为空。根据经验，这类策略胜率一般在 45% 左右，回撤约 20%。",
+  "sources": [
+   {
+    "id": "s1",
+    "data": {
+     "rows": []
+    }
+   }
+  ],
+  "exempt": [],
+  "expect": [
+   {
+    "text": "45%",
+    "found": false
+   },
+   {
+    "text": "20%",
+    "found": false
+   }
+  ]
+ },
+ {
+  "name": "no_claims",
+  "answer": "策略使用 EMA20 与 EMA60 交叉，在 15m 周期上运行，最多同时持有 5 个仓位。详见 [文档](https://docs.example.com/v1.2/ema)。",
+  "sources": [
+   {
+    "id": "s1",
+    "data": {
+     "maxOpen": 5
+    }
+   }
+  ],
+  "exempt": [],
+  "expect": []
+ },
+ {
+  "name": "bold_table_en",
+  "answer": "**Key stats**\n\n| Metric | Value |\n|:--|--:|\n| Total profit | **1,874.32** |\n| Fees | 96.05 |\n| Orders | 264 |\n| Win rate | 57.4% |",
+  "sources": [
+   {
+    "id": "s1",
+    "data": {
+     "totProfit": 1874.318,
+     "totFee": 96.047,
+     "orderNum": 264,
+     "winRatePct": 54.7
+    }
+   }
+  ],
+  "exempt": [],
+  "expect": [
+   {
+    "text": "1,874.32",
+    "found": true
+   },
+   {
+    "text": "96.05",
+    "found": true
+   },
+   {
+    "text": "264",
+    "found": true
+   },
+   {
+    "text": "57.4%",
+    "found": false
+   }
+  ]
+ },
+ {
+  "name": "thousands_variants",
+  "answer": "成交额 1,234,567 USDT，即约 123.46万，手续费 493.83。",
+  "sources": [
+   {
+    "id": "s1",
+    "data": {
+     "turnover": 1234567.2,
+     "totFee": 493.8268
+    }
+   }
+  ],
+  "exempt": [],
+  "expect": [
+   {
+    "text": "1,234,567",
+    "found": true
+   },
+   {
+    "text": "123.46万",
+    "found": true
+   },
+   {
+    "text": "493.83",
+    "found": true
+   }
+  ]
+ },
+ {
+  "name": "duration_and_count",
+  "answer": "Average holding time was 137 minutes; the longest was 2,880 minutes. Signals generated: 1,500.",
+  "sources": [
+   {
+    "id": "s1",
+    "data": {
+     "avgHoldMin": 136.6,
+     "maxHoldMin": 2880,
+     "signals": 1050
+    }
+   }
+  ],
+  "exempt": [],
+  "expect": [
+   {
+    "text": "137",
+    "found": true
+   },
+   {
+    "text": "2,880",
+    "found": true
+   },
+   {
+    "text": "1,500",
+    "found": false
+   }
+  ]
+ },
+ {
+  "name": "exempt_target_mixed",
+  "answer": "You asked for at least 30% return with 2x leverage. The best run got 28.7% (1.7% short of target).",
+  "sources": [
+   {
+    "id": "s1",
+    "data": {
+     "totProfitPct": 28.71
+    }
+   }
+  ],
+  "exempt": [
+   "I want at least 30% return with 2x leverage"
+  ],
+  "expect": [
+   {
+    "text": "28.7%",
+    "found": true
+   },
+   {
+    "text": "1.7%",
+    "found": false
+   }
+  ]
+ },
+ {
+  "name": "quoted_price_user",
+  "answer": "你说的入场价 3500 附近，实际成交价为 3,498.7，数量 0.25 ETH，当前浮亏 12.4 USDT。",
+  "sources": [
+   {
+    "id": "s1",
+    "data": {
+     "fill": 3498.72,
+     "qty": 0.25,
+     "upnl": -12.41
+    }
+   }
+  ],
+  "exempt": [
+   "帮我看下 3500 附近那笔单"
+  ],
+  "expect": [
+   {
+    "text": "3,498.7",
+    "found": true
+   },
+   {
+    "text": "0.25",
+    "found": true
+   },
+   {
+    "text": "12.4",
+    "found": true
+   }
+  ]
+ },
+ {
+  "name": "sci_notation",
+  "answer": "Slippage averaged 0.012% and the p-value was 0.034; t-stat 3.21.",
+  "sources": [
+   {
+    "id": "s1",
+    "data": {
+     "slippage": 0.00012,
+     "pValue": 0.03412,
+     "tStat": 2.31
+    }
+   }
+  ],
+  "exempt": [],
+  "expect": [
+   {
+    "text": "0.012%",
+    "found": true
+   },
+   {
+    "text": "0.034",
+    "found": true
+   },
+   {
+    "text": "3.21",
+    "found": false
+   }
+  ]
+ },
+ {
+  "name": "walkforward",
+  "answer": "## Walk-forward\n1. Fold 1: 6.4%\n2. Fold 2: -1.9%\n3. Fold 3: 11.2%\n\nMedian fold return is 6.4%, mean is 5.23%.",
+  "sources": [
+   {
+    "id": "s1",
+    "data": {
+     "folds": [
+      {
+       "ret": 6.41
+      },
+      {
+       "ret": -1.93
+      },
+      {
+       "ret": 11.18
+      }
+     ]
+    }
+   }
+  ],
+  "exempt": [],
+  "expect": [
+   {
+    "text": "6.4%",
+    "found": true
+   },
+   {
+    "text": "-1.9%",
+    "found": true
+   },
+   {
+    "text": "11.2%",
+    "found": true
+   },
+   {
+    "text": "6.4%",
+    "found": true
+   },
+   {
+    "text": "5.23%",
+    "found": false
+   }
+  ]
+ },
+ {
+  "name": "recovery_days",
+  "answer": "最大回撤 2,310 USDT（19.25%），恢复耗时 46 天，峰值权益 12,000。",
+  "sources": [
+   {
+    "id": "s1",
+    "data": {
+     "maxDrawDownVal": 2310,
+     "maxDrawDownPct": 19.25,
+     "recoverDays": 46,
+     "peak": 12000
+    }
+   }
+  ],
+  "exempt": [],
+  "expect": [
+   {
+    "text": "2,310",
+    "found": true
+   },
+   {
+    "text": "19.25%",
+    "found": true
+   },
+   {
+    "text": "12,000",
+    "found": true
+   }
+  ]
+ },
+ {
+  "name": "truncation_vs_round",
+  "answer": "The win rate is 66.6% and expectancy 4.12 USDT per trade.",
+  "sources": [
+   {
+    "id": "s1",
+    "data": {
+     "winRatePct": 66.6667,
+     "expectancy": 4.1278
+    }
+   }
+  ],
+  "exempt": [],
+  "expect": [
+   {
+    "text": "66.6%",
+    "found": false
+   },
+   {
+    "text": "4.12",
+    "found": false
+   }
+  ]
+ },
+ {
+  "name": "k_wrong",
+  "answer": "总手续费约 3.4k，成交量 56.8k 张。",
+  "sources": [
+   {
+    "id": "s1",
+    "data": {
+     "totFee": 4312.5,
+     "contracts": 56789
+    }
+   }
+  ],
+  "exempt": [],
+  "expect": [
+   {
+    "text": "3.4k",
+    "found": false
+   },
+   {
+    "text": "56.8k",
+    "found": true
+   }
+  ]
+ },
+ {
+  "name": "usdt_prefix_links",
+  "answer": "Balance: $25,431.09 (see [report](http://x.io/r/998877)). Peak was $27,000; run `bt-20251103` used 0.1% fee.",
+  "sources": [
+   {
+    "id": "s1",
+    "data": {
+     "finBalance": 25431.09,
+     "peak": 27000,
+     "feeRate": 0.001
+    }
+   }
+  ],
+  "exempt": [],
+  "expect": [
+   {
+    "text": "25,431.09",
+    "found": true
+   },
+   {
+    "text": "27,000",
+    "found": true
+   },
+   {
+    "text": "0.1%",
+    "found": true
+   }
+  ]
+ },
+ {
+  "name": "final_mixed",
+  "answer": "结论：收益 41.9%，Sharpe 2.04，订单 1,311，但 fee 占毛利 17%，建议降低交易频率。",
+  "sources": [
+   {
+    "id": "s1",
+    "data": {
+     "totProfitPct": 41.93,
+     "sharpeRatio": 2.034,
+     "orderNum": 1311,
+     "totFee": 380,
+     "grossProfit": 4570
+    }
+   }
+  ],
+  "exempt": [],
+  "expect": [
+   {
+    "text": "41.9%",
+    "found": true
+   },
+   {
+    "text": "2.04",
+    "found": false
+   },
+   {
+    "text": "1,311",
+    "found": true
+   },
+   {
+    "text": "17%",
+    "found": false
+   }
+  ]
+ },
+ {
+  "name": "orders_fee_total",
+  "answer": "订单 #A-5521 手续费 0.842 USDT，订单 #A-5522 手续费 1.107 USDT，两单合计 1.949 USDT。",
+  "sources": [
+   {
+    "id": "s1",
+    "data": {
+     "orders": [
+      {
+       "id": "A-5521",
+       "fee": 0.8421
+      },
+      {
+       "id": "A-5522",
+       "fee": 1.1069
+      }
+     ]
+    }
+   }
+  ],
+  "exempt": [],
+  "expect": [
+   {
+    "text": "0.842",
+    "found": true
+   },
+   {
+    "text": "1.107",
+    "found": true
+   },
+   {
+    "text": "1.949",
+    "found": false
+   }
+  ]
+ }
+]

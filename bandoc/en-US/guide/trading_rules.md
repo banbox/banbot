@@ -82,6 +82,8 @@ The rule set of an instrument is merged in this order, later layers overriding e
 3. product rules: matched by `product` (the product root in the exchange's spelling, e.g. `IF`, `rb`);
 4. the instrument facts the venue reports (lot, tick, T+N, short selling, price limit, close mode, settlement cycle, fees, margin, multiplier);
 5. instrument rules: matched by `symbol`;
+
+**Old option data is not detected at start, check it yourself**: before banexg v1.0.3, on venues that count option quantities in contracts (OKX among them), the account ledger recorded quantity, step and amounts per contract while the stored contract size was 1, so old and new records cannot be told apart reliably. If you traded options with a real account on such a venue with an older version (the account store holds option orders or positions of that venue, closed ones of a still-listed contract included), follow steps 1-3 above (cancel orders, close at the venue, remove the account store) before the first start of the new version. Symptoms: the ledger's quantity of an option is a whole multiple (e.g. 100x) of what the venue shows, or the account is frozen for a cash difference. Backtests, simulated accounts and accounts that never traded options need nothing.
 6. the market's class patch (`markets.<label>.rules.class`);
 7. the instrument's own rule patch (`rule_overrides` of the instrument master);
 8. the market's patch for the symbol (`markets.<label>.rules.symbols.<symbol>`).
@@ -110,6 +112,16 @@ Merge details:
 | `Multiplier`, `Inverse`, `Fractional` | Contract multiplier, inverse contract, fractional quantities |
 | `AdjustableLeverage`, `MaxLeverage` | Whether leverage is the caller's choice; the maximum leverage (0 = unknown) |
 | `PriceLimit`, `LimitUpPct`, `LimitDownPct` | Whether a daily limit locks the price; the regular band (0 = unknown) |
+
+Amounts of crypto spot and linear contracts (also on venues trading whole contracts such as OKX, Gate or MEXC) are base-asset units with `Multiplier` 1 (the `contract_size` of an explicitly declared instrument); inverse contracts count contracts and lot-quoted futures count lots.
+
+If you traded linear contracts live before this release on a venue whose contract size is not 1 (OKX, Gate, MEXC, HTX, KuCoin and others): older versions applied the contract size twice, so the quantity sent was 1/contract size times the intended one (tens to thousands of times too large for BTC and ETH, too small where the size is above 1), and the books were recorded the same way. The new version refuses such an account store (also one holding only unfilled targets or pending entries):
+
+1. stop the robots and the Hub;
+2. at the venue, cancel all open orders (including conditional ones), close positions by the quantity the venue shows, and check profit and fees against the venue statement;
+3. remove the account store: for a Hub account the whole directory `<data dir>/execution/<the directory named by the error>/`, for an embedded account the file named by the error. Strategy capital attribution goes with it: declare capital again from the actual balance;
+4. if the configuration declares `execution.instruments`, set `contract_size` of linear contracts to `1`;
+5. upgrade the Hub and all robots together, then start and check the quantity at the venue with a small amount first.
 
 Order amounts are base-currency amounts that the framework converts to a quantity through the FX rate, the multiplier, the margin and the lot; the minimum order is whatever the rule set says, and there is no global minimum amount. The sellable quantity is read from `s.Facts().Exposure()`: `Long.Sellable` already excludes the T+N lock and the quantity reserved by working orders. See [Strategies that run on every market](./strat_custom.md#multi_market).
 

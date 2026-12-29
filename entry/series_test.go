@@ -2,6 +2,7 @@ package entry
 
 import (
 	"context"
+	"slices"
 	"strings"
 	"testing"
 
@@ -73,7 +74,7 @@ func TestEnsureSeriesRangesClampsToLastClosedIntervalForEveryPair(t *testing.T) 
 	repo := &entrySeriesRepo{}
 	targets := []*orm.Instrument{{ID: 1, Symbol: "BTC/USDT", Base: "BTC", Quote: "USDT"}, {ID: 2, Symbol: "ETH/USDT", Base: "ETH", Quote: "USDT"}}
 
-	if err := ensureSeriesRanges(context.Background(), datasource.NewDataSourceCatalog(), repo, []datasource.DataSource{source}, targets, startMS, nowMS+hour, nowMS); err != nil {
+	if err := ensureSeriesRanges(context.Background(), datasource.NewDataSourceCatalog(), repo, []datasource.DataSource{source}, targets, nil, false, startMS, nowMS+hour, nowMS); err != nil {
 		t.Fatal(err)
 	}
 	if len(source.fetches) != 2 || len(repo.coverage) != 2 {
@@ -92,3 +93,35 @@ func TestLastClosedSeriesEndRejectsInvalidTimeframe(t *testing.T) {
 		t.Fatalf("expected invalid timeframe error, got %v", err)
 	}
 }
+
+func TestSeriesDownJobs(t *testing.T) {
+	oi := datasource.NewOpenInterestDataSource(nil)
+	other := datasource.NewOpenInterestDataSource(nil) // a second source that has only some of the periods
+	single := &singleFrameSource{DataSource: other}
+	sources := []datasource.DataSource{oi, single}
+	periods := func(jobs []seriesDownJob) []string {
+		var out []string
+		for _, job := range jobs {
+			out = append(out, job.info.TimeFrame)
+		}
+		return out
+	}
+	jobs, err := seriesDownJobs(sources, nil, true)
+	if err != nil || !slices.Equal(periods(jobs), []string{oi.Info().TimeFrame, oi.Info().TimeFrame}) {
+		t.Fatalf("default periods = %v %v", periods(jobs), err)
+	}
+	// unnamed sources skip what they do not have
+	jobs, err = seriesDownJobs(sources, []string{"15m", "1h"}, false)
+	if err != nil || !slices.Equal(periods(jobs), []string{"15m", "1h"}) {
+		t.Fatalf("expanded periods = %v %v", periods(jobs), err)
+	}
+	if _, err = seriesDownJobs(sources, []string{"15m"}, true); err == nil {
+		t.Fatal("a named source without the period must fail")
+	}
+	if _, err = seriesDownJobs([]datasource.DataSource{single}, []string{"15m"}, false); err == nil {
+		t.Fatal("no job at all must fail")
+	}
+}
+
+// singleFrameSource hides the timeframe expansion of the source it wraps.
+type singleFrameSource struct{ datasource.DataSource }

@@ -463,7 +463,7 @@ func (s *simulation) order(change string, at int64) {
 func (s *simulation) call(j job) {
 	res := s.res
 	start := time.Now()
-	err := s.runner.run(s.entry, s.spec, j)
+	_, err := s.runner.run(s.entry, s.spec, j)
 	res.MaxDurationMS = max(res.MaxDurationMS, time.Since(start).Milliseconds())
 	var se *script.ScriptError
 	if err != nil && errors.As(err, &se) && se.Kind == "data_missing" {

@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"path/filepath"
 	"regexp"
-	"sort"
 	"strings"
 
 	"github.com/banbox/banbot/pkg/textx"
@@ -161,42 +160,18 @@ func secretPath(path string) bool {
 }
 
 // SecretValues lists the credential strings the configuration carries (database url, account keys, venue
-// options, notification secrets) so a free-form error message can be scrubbed of them.
+// credentials, notification secrets) so a free-form error message can be scrubbed of them.
 func (s *Spec) SecretValues() []string {
 	if s == nil {
 		return nil
 	}
 	seen := make(map[string]bool)
-	var walk func(path string, v any)
-	walk = func(path string, v any) {
-		switch x := v.(type) {
-		case map[string]any:
-			for k, child := range x {
-				walk(joinField(path, k), child)
-			}
-		case []any:
-			for i, child := range x {
-				walk(fmt.Sprintf("%s[%d]", path, i), child)
-			}
-		case string:
-			if len(x) >= 3 && secretPath(path) {
-				seen[x] = true
-			}
-		}
-	}
-	walk("", s.effective)
 	for _, v := range s.scrub.values { // whatever ${VAR} expansion put into any field
 		if len(v) >= envShortValue {
 			seen[v] = true
 		}
 	}
-	out := make([]string, 0, len(seen))
-	for v := range seen {
-		out = append(out, v)
-	}
-	// longest first so a secret that contains another one is masked whole
-	sort.Slice(out, func(i, j int) bool { return len(out[i]) > len(out[j]) || len(out[i]) == len(out[j]) && out[i] < out[j] })
-	return out
+	return collectSecrets(s.effective, 3, seen)
 }
 
 func joinField(path, key string) string {

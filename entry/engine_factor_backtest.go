@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"github.com/banbox/banbot/internal/fsroot"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -42,6 +43,11 @@ func factorBacktestMode(spec *config.Spec) (runner.Mode, error) {
 // ValidateBacktestRunSpec checks replay inputs and strategy registration before
 // Web or MCP queues the backtest.
 func ValidateBacktestRunSpec(spec *config.Spec) error {
+	return validateBacktestRunSpec(spec, nil)
+}
+
+// validateBacktestRunSpec is ValidateBacktestRunSpec accepting also the strategy names known reports.
+func validateBacktestRunSpec(spec *config.Spec, known func(string) bool) error {
 	if spec == nil {
 		return errors.New("backtest RunSpec is required")
 	}
@@ -52,17 +58,44 @@ func ValidateBacktestRunSpec(spec *config.Spec) error {
 	if _, err := engine.Plan(spec, CommandBacktest); err != nil {
 		return err
 	}
-	return validateBacktestStrategyNames(spec)
+	if err := validateAdviceRecording(spec); err != nil {
+		return err
+	}
+	return validateBacktestStrategyNames(spec, known)
 }
 
-func validateBacktestStrategyNames(spec *config.Spec) error {
+// validateAdviceRecording refuses a backtest that replays a recording which is not there.
+func validateAdviceRecording(spec *config.Spec) error {
+	cfg := spec.View()
+	if cfg.AdviceMode() != config.AdviceReplay || cfg.AIAdvice.Replay.File == "" {
+		return nil
+	}
+	path := spec.ParsePath(cfg.AIAdvice.Replay.File)
+	info, err := os.Stat(path)
+	if err == nil && !info.IsDir() {
+		return nil
+	}
+	if abs, absErr := filepath.Abs(path); absErr == nil {
+		path = abs
+	}
+	reason := "is a directory"
+	if errors.Is(err, fs.ErrNotExist) {
+		reason = "does not exist"
+	} else if err != nil {
+		reason = "cannot be read"
+	}
+	return errs.New(core.ErrBadConfig, config.NewIssue(config.CodeInvalidValue, "ai_advice.replay.file",
+		"ai_advice.replay.file: the advice recording %s %s; mode replay applies an exported recording (JSONL)", path, reason))
+}
+
+func validateBacktestStrategyNames(spec *config.Spec, known func(string) bool) error {
 	// Script strategies resolve against the active workspace store at runtime.
 	var issues []config.Issue
 	for i, policy := range spec.View().Policies {
 		if policy == nil || !policy.IsEngine(config.EngineTimeSeries) || strings.HasPrefix(policy.Name, stratjs.Prefix) {
 			continue
 		}
-		if _, ok := strat.GetStrategyFactory(policy.Name); !ok {
+		if _, ok := strat.GetStrategyFactory(policy.Name); !ok && (known == nil || !known(policy.Name)) {
 			issues = append(issues, *config.NewIssue(CodeStrategyNotFound, fmt.Sprintf("run_policy[%d].name", i),
 				"strategy not found: %s (build and run the strategy project that registers it)", policy.Name))
 		}

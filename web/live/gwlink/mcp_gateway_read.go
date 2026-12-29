@@ -215,7 +215,7 @@ func (g *gatewayReader) authenticate(c *fiber.Ctx) (subject string, ok bool, err
 	if len(auth) != 1 || !matchesGatewayCredential(auth[0], g.expected) {
 		return "", false, gatewayReadError(c, fiber.StatusUnauthorized, "authorization", "unauthorized")
 	}
-	subject = c.Get(gateway.SubjectHeader)
+	subject = strings.Clone(c.Get(gateway.SubjectHeader))
 	if len(headers.PeekAll(gateway.SubjectHeader)) != 1 || len(headers.PeekAll(gateway.AccountHeader)) != 1 ||
 		!g.subjects[subject] || c.Get(gateway.AccountHeader) != g.boundAccount {
 		return "", false, gatewayReadError(c, fiber.StatusForbidden, "authorization", "account unavailable")

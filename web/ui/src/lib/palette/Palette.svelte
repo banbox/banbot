@@ -159,7 +159,6 @@
 <button
 	type="button"
 	class="palette-trigger"
-	aria-label={m.palette_title()}
 	title={m.palette_title()}
 	aria-haspopup="dialog"
 	aria-keyshortcuts="Meta+K Control+K"
@@ -331,6 +330,9 @@
 		font-size: 0.875rem;
 		outline: none;
 	}
+	.palette-search:focus-within {
+		box-shadow: inset 0 0 0 2px var(--color-primary);
+	}
 	.palette-input::placeholder {
 		color: var(--bb-subtle);
 	}
@@ -402,7 +404,7 @@
 		white-space: nowrap;
 		text-align: right;
 		font-size: 0.75rem;
-		color: var(--bb-subtle);
+		color: var(--bb-muted);
 	}
 	.palette-hints {
 		display: flex;

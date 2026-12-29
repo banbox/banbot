@@ -1,9 +1,13 @@
 package mcp
 
-// WithAllowedTools returns a registry restricted to the requested tools.
+import "slices"
+
+// WithAllowedTools returns a registry restricted to the requested tools. It keeps the server name,
+// instructions, resources and prompts; the instructions note that the tool set is restricted.
 // Each retained tool still requires its original permission level.
 func (r *Registry) WithAllowedTools(allow func(string) bool) *Registry {
-	filtered := &Registry{defaults: r.defaults, tools: make(map[string]registeredTool)}
+	filtered := &Registry{defaults: r.defaults, tools: make(map[string]registeredTool), content: slices.Clone(r.content),
+		serverName: r.serverName, instructions: r.instructions, restricted: true}
 	for name, tool := range r.tools {
 		if allow(name) {
 			filtered.tools[name] = tool

@@ -3,6 +3,7 @@ package sched
 import (
 	"context"
 	"errors"
+	"fmt"
 
 	"os"
 	"os/exec"
@@ -35,18 +36,28 @@ func (s *Scheduler) execute(task *ormu.Task) {
 		s.deps.Wg.Done()
 	}()
 
-	lease, err := s.Acquire(task.ID)
-	if err != nil {
-		if !errors.Is(err, ErrExecuting) {
-			s.logger().Error("lock backtest execution", zap.Int64("task_id", task.ID), zap.Error(err))
+	lease := s.takeHeld(task.ID)
+	if lease == nil {
+		var err error
+		if lease, err = s.Acquire(task.ID); err != nil {
+			if !errors.Is(err, ErrExecuting) {
+				s.logger().Error("lock backtest execution", zap.Int64("task_id", task.ID), zap.Error(err))
+			}
+			return
 		}
-		return
 	}
 	defer lease.Close()
 
+	run, cleanup, err := s.runTask(task)
+	if err != nil {
+		s.logger().Error("prepare backtest config", zap.Int64("task_id", task.ID), zap.Error(err))
+		s.Finish(task, err)
+		return
+	}
+	defer cleanup()
 	if s.deps.Executor != nil {
 		started := time.Now()
-		handled, runErr := s.runInProcess(task)
+		handled, runErr := s.runInProcess(run)
 		if handled {
 			s.Finish(task, runErr, time.Since(started))
 			s.deps.Progress(task.ID, 1)
@@ -59,20 +70,26 @@ func (s *Scheduler) execute(task *ormu.Task) {
 		s.Finish(task, err)
 		return
 	}
-	cmd := exec.CommandContext(s.deps.Ctx, exePath, append([]string{"backtest"}, strings.Split(task.Args, " ")...)...)
-	cleanup, err := childenv.Isolate(cmd, s.strategyEnv(cmd.Args))
+	cmd := exec.CommandContext(s.deps.Ctx, exePath, workerArgs(run.Args)...)
+	done, err := childenv.Isolate(cmd, s.strategyEnv(cmd.Args))
 	if err != nil {
 		s.logger().Error("prepare backtest process failed", zap.Error(err))
 		s.Finish(task, err)
 		return
 	}
-	defer cleanup()
+	defer done()
 	lease.Attach(cmd)
 
 	started := time.Now()
 	err = s.Run(cmd, task)
 	s.Finish(task, err, time.Since(started))
 	s.deps.Progress(task.ID, 1)
+}
+
+// workerArgs is the command line of the child that runs the stored task arguments. The server keeps working on
+// the stored instrument master when the exchange is unreachable, so the child is told to do the same.
+func workerArgs(taskArgs string) []string {
+	return append([]string{"backtest", "--offline-fallback"}, strings.Split(taskArgs, " ")...)
 }
 
 // start moves the row to running and starts the process under the lock, so a concurrent
@@ -173,10 +190,18 @@ func (s *Scheduler) Run(cmd *exec.Cmd, task *ormu.Task) error {
 		tasks.RecordFailureLog(s.deps.DataDir(), task, b.String())
 		s.logger().Error("run backtest failed", zap.Int64("task", task.ID), zap.String("args", task.Args),
 			zap.String("path", task.Path), zap.String("output", b.String()), zap.Error(err))
-		return err
+		return withReason(err, b.String())
 	}
 	s.logger().Info("done backtest", zap.Int64("id", task.ID), zap.String("args", task.Args))
 	return nil
+}
+
+// withReason adds the error the worker printed to its exit status.
+func withReason(err error, output string) error {
+	if reason := tasks.FailureReason(output); reason != "" {
+		return fmt.Errorf("%w: %s", err, reason)
+	}
+	return err
 }
 
 func (s *Scheduler) handleProgress(text string, taskID int64) error {
@@ -231,7 +256,7 @@ func (s *Scheduler) Finish(task *ormu.Task, runErr error, elapsed ...time.Durati
 	}
 	fail := func(cause error) {
 		if err := qu.UpdateTask(ctx, ormu.UpdateTaskParams{Status: int64(ormu.BtStatusFail), Progress: 1,
-			Info: s.deps.Annotate(current, cause.Error()), ID: task.ID}); err != nil {
+			Info: s.deps.Annotate(current, tasks.SafeText(cause.Error())), ID: task.ID}); err != nil {
 			s.logger().Error("update failed backtest task status fail", zap.Error(err))
 		}
 	}

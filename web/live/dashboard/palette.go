@@ -26,7 +26,7 @@ func (h *Dashboard) searchPalette(ctx context.Context, _ *Dashboard, query strin
 		return base.PaletteOut{}, &mcp.ToolError{Code: mcp.CodeForbidden, Stage: "authorization", Reason: "no account is granted to this login"}
 	}
 	account := p.Account
-	privatePages := h.RunEnv() != core.RunEnvDryRun && !h.HubCredentialsRequired()
+	privatePages := h.RunEnv() != core.RunEnvDryRun && !h.PrivateDataUnavailable(ctx)
 	if privatePages && !h.DashboardLedgerBinding(false).HasOwner() {
 		privatePages = !h.UnboundAccount(account)
 	}

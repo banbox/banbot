@@ -10,6 +10,7 @@ import (
 	"github.com/banbox/banbot/web/mcp"
 	"github.com/banbox/banbot/web/op"
 	"github.com/banbox/banbot/web/workspace/artifact"
+	"github.com/banbox/banbot/web/workspace/confirm"
 	"github.com/banbox/banbot/web/workspace/devapi"
 	"github.com/banbox/banbot/web/workspace/fail"
 	"github.com/banbox/banbot/web/workspace/report"
@@ -108,7 +109,7 @@ func (h Host) MCPOps() []op.Op {
 			func(ctx context.Context, in artifact.BatchLookupArgs) (artifact.Receipt, error) {
 				return store.ReadBatch(ctx, in.BatchID)
 			}),
-		bindArtifact(run("rerun_backtest", "Queue a new backtest from a saved configuration snapshot"),
+		bindArtifact(run("rerun_backtest", "Queue a new backtest from a saved configuration snapshot; the database settings come from the workspace"),
 			func(ctx context.Context, in artifact.RerunArgs) (map[string]any, error) {
 				task, err := store.Rerun(ctx, in.Key, in.TaskID)
 				if err != nil {
@@ -121,7 +122,7 @@ func (h Host) MCPOps() []op.Op {
 			func(ctx context.Context, in report.PersistentTask) (artifact.ConfigView, error) {
 				return h.ConfigSnapshot(ctx, in.TaskID, op.SourceFrom(ctx))
 			}),
-		bindArtifact(read("get_backtest_report_snapshot", "Read the sanitized metrics of one backtest report"),
+		bindArtifact(read("get_backtest_report_snapshot", "Read one backtest report in a few KB: headline metrics, distortion warnings and the run card (robustness figures). Start here"),
 			func(ctx context.Context, in artifact.ResultArgs) (artifact.ReportView, error) {
 				return h.ReportSnapshot(ctx, in.TaskID, in.Result, op.SourceFrom(ctx))
 			}),
@@ -168,8 +169,8 @@ func (h Host) MCPOps() []op.Op {
 				}
 				return page, err
 			}),
-		devapi.Pure(devapi.McpMeta("get_backtest_summary", "Read the report summary and metrics for a backtest task", op.Read),
-			func(ctx context.Context, in devapi.McpTaskArgs) (map[string]any, error) {
+		devapi.Pure(devapi.McpMeta("get_backtest_summary", "Read the report of a backtest task: metrics, distortion warnings and run card, about 10 KB by default. include adds large sections: equity (equity and return series, can exceed 300 KB), groups (breakdown tables, about 30 KB), symbols, all (can exceed 500 KB). Orders are paged by get_backtest_orders", op.Read),
+			func(ctx context.Context, in summaryIn) (map[string]any, error) {
 				task, err := h.Task(ctx, in.TaskID, op.SourceFrom(ctx))
 				if err == nil {
 					err = ArtifactErr(artifact.SummaryReady(task))
@@ -183,7 +184,7 @@ func (h Host) MCPOps() []op.Op {
 				}
 				out["task"] = devapi.McpTaskView(task)
 				delete(out, "path")
-				return out, nil
+				return out, compactSummary(out, in.Include)
 			}),
 		devapi.Pure(WithPaging(devapi.McpMeta("search_backtest_logs", "Search a bounded page of backtest log lines with a literal substring; limit is the byte window scanned per page", op.Read), 32768, 8192),
 			func(ctx context.Context, in mcpSearchIn) (op.Page[string], error) {
@@ -196,6 +197,9 @@ func (h Host) MCPOps() []op.Op {
 					return op.Page[string]{}, err
 				}
 				lines, next, err := h.Service().SearchLog(task, in.Query, before, int64(in.Limit))
+				for i, line := range lines {
+					lines[i] = h.scrubLog(line)
+				}
 				return op.Page[string]{Items: lines, NextCursor: CursorPage(next)}, err
 			}),
 		devapi.Pure(devapi.McpMeta("update_bt_note", "Set the free-text note of a backtest task. Use it to record why a run matters; it changes only the note", op.Edit),
@@ -207,7 +211,7 @@ func (h Host) MCPOps() []op.Op {
 					return op.Ack{OK: true}, devapi.FiberToolError(h.SetNote(ctx, in.TaskID, in.Note))
 				})
 			}),
-		devapi.Pure(devapi.McpMeta("delete_bt_reports", "Delete finished backtest tasks and their report files. Irreversible: call without confirm to list the targets, then repeat with confirm=true once the user approved", op.Edit), h.deleteReports),
+		devapi.Pure(devapi.McpMeta("delete_bt_reports", "Delete finished backtest tasks and their report files. Irreversible: the first call returns a confirmation the user approves in the Web UI (confirm_url); then repeat the identical call with confirm_id", op.Edit), h.deleteReports),
 	}
 }
 
@@ -219,36 +223,50 @@ func bindArtifact[In, Out any](meta op.Meta, handle func(ctx context.Context, in
 	})
 }
 
-// NeedConfirm is the shared confirm gate: it returns the prompt to show while confirm is false.
-func NeedConfirm(confirm bool, action string) (report.ConfirmOut, bool) {
-	summary, ask := devapi.McpNeedConfirm(confirm, map[string]any{})
-	if !ask {
-		return report.ConfirmOut{}, false
-	}
-	next, _ := summary.(map[string]any)["next"].(string)
-	return report.ConfirmOut{ConfirmationRequired: true, Next: next, Action: action}, true
+// Prompt is the reply part of a destructive tool call that did not run.
+func Prompt(p *confirm.Prompt, action string) report.ConfirmOut {
+	return report.ConfirmOut{ConfirmationRequired: true, Next: p.Next, Action: action,
+		ConfirmID: p.ID, ConfirmURL: p.URL, ExpiresAtMS: p.ExpiresAtMS, Preview: p.Preview}
 }
 
 func (h Host) deleteReports(ctx context.Context, in report.MCPDeleteArgs) (report.DeleteReportsOut, error) {
-	targets := make([]report.DeleteTarget, 0, len(in.TaskIDs))
-	for _, id := range in.TaskIDs {
-		task, err := h.Task(ctx, id, &mcp.Source{})
-		if err != nil {
-			return report.DeleteReportsOut{}, err
+	var targets []report.DeleteTarget
+	describe := func() (map[string]any, any, error) {
+		targets = make([]report.DeleteTarget, 0, len(in.TaskIDs))
+		shown := make([]map[string]any, 0, len(in.TaskIDs))
+		state := make([]any, 0, len(in.TaskIDs))
+		for _, id := range in.TaskIDs {
+			task, err := h.Task(ctx, id, &mcp.Source{})
+			if err != nil {
+				return nil, nil, err
+			}
+			stage, terminal := tasks.Lifecycle(task.Status)
+			if !terminal {
+				return nil, nil, &mcp.ToolError{Code: mcp.CodeConflict, Stage: "validation", Field: "task_ids",
+					Reason: "task " + strconv.FormatInt(id, 10) + " is " + stage + "; cancel it first"}
+			}
+			target := report.DeleteTarget{TaskID: id, Stage: stage, Note: fail.Bounded(task.Note)}
+			targets = append(targets, target)
+			shown = append(shown, map[string]any{"task_id": id, "status": stage, "strategies": fail.Bounded(task.Strats),
+				"periods": fail.Bounded(task.Periods), "pairs": fail.Bounded(task.Pairs), "note": target.Note})
+			state = append(state, []any{id, stage, task.CreateAt, task.Path})
 		}
-		stage, terminal := tasks.Lifecycle(task.Status)
-		if !terminal {
-			return report.DeleteReportsOut{}, &mcp.ToolError{Code: mcp.CodeConflict, Stage: "validation", Field: "task_ids",
-				Reason: "task " + strconv.FormatInt(id, 10) + " is " + stage + "; cancel it first"}
-		}
-		targets = append(targets, report.DeleteTarget{TaskID: id, Stage: stage, Note: fail.Bounded(task.Note)})
-	}
-	if prompt, ask := NeedConfirm(in.Confirm, "delete_bt_reports"); ask {
-		return report.DeleteReportsOut{ConfirmOut: prompt, Targets: targets}, nil
+		return map[string]any{"data_dir": h.DataDir(), "reports": shown}, state, nil
 	}
 	keyed := in
-	keyed.Confirm = false
+	keyed.Confirm, keyed.ConfirmID = false, ""
+	call := confirm.Call{Tool: "delete_bt_reports", Args: keyed, Confirm: in.Confirm, ID: in.ConfirmID, Describe: describe}
+	prompt, err := h.Confirms.Ask(ctx, call)
+	if err != nil {
+		return report.DeleteReportsOut{}, err
+	}
+	if prompt != nil {
+		return report.DeleteReportsOut{ConfirmOut: Prompt(prompt, "delete_bt_reports"), Targets: targets}, nil
+	}
 	return Idempotent(h, "delete_bt_reports", in.Key, keyed, func() (report.DeleteReportsOut, error) {
+		if err := h.Confirms.Run(ctx, call); err != nil {
+			return report.DeleteReportsOut{}, err
+		}
 		out, err := h.DeleteReports(ctx, in.TaskIDs, nil)
 		if err != nil {
 			return report.DeleteReportsOut{}, devapi.FiberToolError(err)

@@ -1,7 +1,15 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
-import { fmtHold, fmtWinRate, perfDurations, perfTotals } from './perf.ts';
+import {
+	canCheckPair,
+	fmtHold,
+	fmtProfitFactor,
+	fmtWinRate,
+	pairFilter,
+	perfDurations,
+	perfTotals
+} from './perf.ts';
 
 test('totals are the backend total, zero without one', () => {
 	assert.deepEqual(perfTotals({ profitSum: 12.5, winNum: 3, closeNum: 5, winRate: 0.6 }), {
@@ -41,4 +49,22 @@ test('the performance page does not recompute statistics', () => {
 	assert.doesNotMatch(page, /winNum\s*\/\s*\w+\.?closeNum/);
 	assert.doesNotMatch(page, /totals\.wins|totals\.closed/);
 	assert.match(page, /rsp\.total/);
+});
+
+test('a partial pair selection is limited, selecting all is not', () => {
+	assert.equal(pairFilter(150, 150), 'all');
+	assert.equal(pairFilter(0, 150), 'none');
+	assert.equal(pairFilter(100, 150), 'some');
+	assert.equal(pairFilter(149, 150), 'too_many');
+	assert.equal(pairFilter(0, 0), 'all');
+	assert.equal(canCheckPair(99, 150), true);
+	assert.equal(canCheckPair(100, 150), false);
+	assert.equal(canCheckPair(149, 150), true);
+});
+
+test('a profit factor without any loss is infinite, not a huge number', () => {
+	assert.equal(fmtProfitFactor(null, 2), '∞');
+	assert.equal(fmtProfitFactor(null, 0), '-');
+	assert.equal(fmtProfitFactor(1.8, 9), '1.80');
+	assert.equal(fmtProfitFactor(0, 0), '0.00');
 });

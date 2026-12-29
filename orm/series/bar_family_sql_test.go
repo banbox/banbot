@@ -10,16 +10,19 @@ import (
 // The in-database aggregation of every family aggregates each column by its declared rule.
 func TestBuildRefreshAggPgSQLPerFamily(t *testing.T) {
 	for _, fam := range orm.BarFamilies() {
-		sql, err := buildRefreshAggPgSQL(fam, "1m", "5m", 300_000, 60_000)
+		sql, err := buildRefreshAggPgSQL(fam, "1m", "5m", 300_000)
 		if err != nil {
 			t.Fatalf("%s: %v", fam.Name, err)
 		}
 		for _, want := range []string{
 			`FROM "` + fam.Table("1m") + `"`, `DELETE FROM "` + fam.Table("5m") + `" target`,
 			`INSERT INTO "` + fam.Table("5m") + `" (sid, time, ` + strings.Join(QuoteSeriesFields(fam.FieldNames()), ", ") + `)`,
-			`(array_agg("open" ORDER BY time))[1] AS "open"`, `MAX("high") AS "high"`, `MIN("low") AS "low"`,
-			`(array_agg("close" ORDER BY time DESC))[1] AS "close"`, `SUM("volume") AS "volume"`,
-			"HAVING COUNT(*) = 5 OR",
+			// prices come from the source bars that traded, all of them when none did
+			`COALESCE((array_agg("open" ORDER BY time) FILTER (WHERE "volume" > 0))[1], (array_agg("open" ORDER BY time))[1]) AS "open"`,
+			`COALESCE(MAX("high") FILTER (WHERE "volume" > 0), MAX("high")) AS "high"`,
+			`COALESCE(MIN("low") FILTER (WHERE "volume" > 0), MIN("low")) AS "low"`,
+			`COALESCE((array_agg("close" ORDER BY time DESC) FILTER (WHERE "volume" > 0))[1], (array_agg("close" ORDER BY time DESC))[1]) AS "close"`,
+			`SUM("volume") AS "volume"`,
 		} {
 			if !strings.Contains(sql, want) {
 				t.Fatalf("%s: aggregation SQL lacks %q:\n%s", fam.Name, want, sql)

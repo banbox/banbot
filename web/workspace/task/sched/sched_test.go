@@ -165,3 +165,28 @@ func TestOptimizeCommandPreservesPathsWithSpaces(t *testing.T) {
 		t.Fatal("accepted a command that is not an optimization")
 	}
 }
+
+// "backup" of a config whose task is still queued or running must leave that row on the directory
+// its process writes to.
+func TestBackupLeavesUnfinishedTaskInPlace(t *testing.T) {
+	dir := t.TempDir()
+	s := testScheduler(t, dir)
+	root := filepath.Join(dir, "backtest")
+	base := filepath.Join(root, "h1")
+	if err := os.MkdirAll(base, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	task := addTask(t, s, ormu.AddTaskParams{Mode: tasks.ModeBacktest, Path: "h1", Status: ormu.BtStatusRunning})
+	qu, conn, err := s.deps.Conn()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	abs, owned, backupErr := backupReport(context.Background(), qu, root, base, "h1")
+	if backupErr != nil || abs != "" || owned {
+		t.Fatalf("abs=%q owned=%v err=%v", abs, owned, backupErr)
+	}
+	if row := getTask(t, s, task.ID); row.Path != "h1" {
+		t.Fatalf("running task repointed to %q", row.Path)
+	}
+}

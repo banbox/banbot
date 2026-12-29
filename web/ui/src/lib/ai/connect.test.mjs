@@ -17,7 +17,8 @@ import {
 	realAccountOf,
 	remainingSeconds,
 	statusOf,
-	tokenStatus
+	tokenStatus,
+	liveMcpOff
 } from './connect.ts';
 
 test('paths differ per side: research under /dev, live relative to /api/bot', () => {
@@ -174,4 +175,12 @@ test('a string code in the body is the pairing code, not an HTTP status', () => 
 	assert.equal(statusOf({ code: 200 }), 200);
 	assert.equal(statusOf({ code: 409 }), 409);
 	assert.equal(statusOf({}), 200);
+});
+
+test('a live robot reports AI connections off with enabled: false (older ones with 404)', () => {
+	assert.equal(liveMcpOff(true, { code: 200, enabled: false }), true);
+	assert.equal(liveMcpOff(true, { code: 404 }), true);
+	assert.equal(liveMcpOff(true, { code: 200, enabled: true }), false);
+	assert.equal(liveMcpOff(true, { code: 500 }), false);
+	assert.equal(liveMcpOff(false, { code: 404 }), false);
 });

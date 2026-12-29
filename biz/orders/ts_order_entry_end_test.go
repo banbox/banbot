@@ -3,7 +3,12 @@ package orders
 import (
 	exacct "github.com/banbox/banbot/execution/account"
 
+	"context"
+	"fmt"
+	"strings"
 	"testing"
+
+	"github.com/banbox/banbot/notify"
 
 	"github.com/banbox/banbot/execution/ledger"
 
@@ -101,5 +106,26 @@ func TestHubDropOrderCarriesRequestIdentity(t *testing.T) {
 	}
 	if hubDropTag(hubDropSize) != core.ExitTagFatalErr || hubDropTag("venue_minimum") != core.ExitTagFatalErr || hubDropTag("limit_off_tick") != core.ExitTagForceExit {
 		t.Fatal("drop tag mapping")
+	}
+}
+
+// A refused manual entry is pushed to the notification channels, also when it comes after the command was answered;
+// a strategy's own entry only raises its event.
+func TestHubManualEntryRejectionIsNotified(t *testing.T) {
+	m := hubProjectionTestManager(t)
+	var sent []notify.Message
+	m.Deps.Notifications = notify.Func(func(_ context.Context, msg notify.Message) error {
+		sent = append(sent, msg)
+		return nil
+	})
+	drop := func(id, tag string) {
+		req := &strat.EnterReq{Tag: tag, Amount: 2}
+		m.queueDropLocked(id, m.dropOrderLocked("ts", "BTC", "1m", 3, req, 55, 1000, 100, "risk_limit", "msg"))
+	}
+	drop("drop/a", "sig")
+	drop("drop/b", core.EnterTagUserOpen)
+	drop("drop/b", core.EnterTagUserOpen) // a replayed drop is not sent twice
+	if len(sent) != 1 || sent[0].Type != notify.MsgTypeException || !strings.Contains(fmt.Sprint(sent[0].Fields["text"]), "risk_limit") {
+		t.Fatalf("notifications: %+v", sent)
 	}
 }

@@ -2,6 +2,7 @@ package common
 
 import (
 	"context"
+	"strings"
 	"time"
 
 	acct "github.com/banbox/banbot/biz/account"
@@ -123,18 +124,9 @@ func (h *Core) NowMS() int64 {
 	return 0
 }
 
-// price is the latest price of a pair name (`label@symbol`, or a symbol one market lists); 0 when unknown or the
-// symbol is ambiguous across markets.
+// price is the latest price of a pair name (biz.RuntimeDeps.PairPrice).
 func (h *Core) Price(pair string) float64 {
-	if h.Deps.Market == nil || h.Deps.Market.Prices == nil || h.Deps.Symbols == nil {
-		return 0
-	}
-	label, symbol := h.Deps.Symbols.SplitPairName(pair)
-	ins, err := h.Deps.Symbols.Lookup(symbol, label)
-	if err != nil || ins == nil {
-		return 0
-	}
-	return h.PriceSid(ins.ID)
+	return h.Deps.PairPrice(pair)
 }
 
 // priceSid is the latest price of an instrument.
@@ -206,7 +198,8 @@ type DelegatedAccessKey struct{}
 type FnAccCB = func(acc string) error
 
 func WrapAccount(c *fiber.Ctx, cb FnAccCB) error {
-	account := c.Get("X-Account")
+	// callbacks keep the account
+	account := strings.Clone(c.Get("X-Account"))
 	if account == "" {
 		return fiber.NewError(fiber.StatusBadRequest, "header `X-Account` missing")
 	}

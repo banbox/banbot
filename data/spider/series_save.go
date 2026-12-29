@@ -145,7 +145,7 @@ func trySaveSeries(deps *data.RuntimeDeps, job *SaveSeries, tfSecs int,
 	} else {
 		// 1m级别，可直接入库
 		expEndMS := addRows[0].TimeMS
-		var nextMS int64
+		var nextMS, quietFrom int64
 		mntAlign, prevMS := mntSta.alignAndLast(deps.Context(), sess, sid, "1m", expEndMS, cal)
 		if mntAlign > prevMS {
 			// 有缺口，需要先下载缺失部分
@@ -168,6 +168,14 @@ func trySaveSeries(deps *data.RuntimeDeps, job *SaveSeries, tfSecs int,
 			addRows = addRows[cutIdx:]
 		}
 		if err == nil && len(addRows) > 0 {
+			// Minutes the venue published nothing for, proven by the successful fetch above and this later bar.
+			if first := addRows[0].TimeMS; nextMS > 0 && nextMS < first {
+				if gapErr := ormSeries.On(sess).CoverQuietGap(deps.Context(), exs, job.TimeFrame, nextMS, first); gapErr != nil {
+					log.Warn("record quiet minutes fail", zap.Int32("sid", sid), zap.Error(gapErr))
+				} else {
+					quietFrom = nextMS
+				}
+			}
 			_, err = ormSeries.On(sess).Insert(deps.Context(), ormSeries.InsertRequest{TimeFrame: job.TimeFrame, Ins: exs, Rows: addRows, AggBig: true})
 			if err == nil {
 				savedNewBars = true
@@ -179,6 +187,10 @@ func trySaveSeries(deps *data.RuntimeDeps, job *SaveSeries, tfSecs int,
 					storedEnd = cal.Bind(max(last.EndMS-last.TimeMS, 60000)).Next(last.TimeMS)
 				}
 				mntSta.reset(sid, storedEnd)
+				if quietFrom > 0 {
+					// the buckets before the new bars were waiting for these minutes
+					err = ormSeries.On(sess).UpdateBigHyper(deps.Context(), exs, job.TimeFrame, quietFrom, addRows[len(addRows)-1].EndMS)
+				}
 			}
 		}
 	}

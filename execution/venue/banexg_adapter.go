@@ -110,6 +110,8 @@ type BanexgAdapter struct {
 	// feeMu guards the list of orders awaiting a fee (banexg_fees.go) and its retry times.
 	feeMu      sync.Mutex
 	feeRetries map[string]feeRetry
+	// rates caches the minute prices that value fees charged in another asset (banexg_fee.go).
+	rates sync.Map
 }
 
 func missingBanexgBinding(value any) bool {
@@ -271,7 +273,8 @@ func (a *BanexgAdapter) ApplyLeverage(ctx context.Context) error {
 	}
 	ids := make([]string, 0, len(a.byID))
 	for id, entry := range a.byID {
-		if entry.Leverage > 0 || entry.MarginMode != "" {
+		// options have no venue leverage or margin mode to set (banexg refuses them)
+		if (entry.Leverage > 0 || entry.MarginMode != "") && !entry.Instrument.IsOption() {
 			ids = append(ids, id)
 		}
 	}
@@ -377,26 +380,18 @@ func floatBoundary(value dnum.Dec) (float64, error) {
 	return n, nil
 }
 
-// venueNotional turns banexg's Order.Cost (Filled x Average, no contract multiplier) into the settlement notional
-// the ledger books: Notional(filled, average). Without it a lot-quoted contract (ContractSize 10) is booked at a
-// tenth of its value and at a tenth of its price; a linear crypto contract has ContractSize 1 here, its banexg
-// amounts being base units already (rulemap.UnitMultiplier). An inverse contract's Cost is its face value in the
-// quote currency, so its coin notional is computed from the filled contracts and the average price.
-func venueNotional(cost dnum.Dec, instrument ledger.Instrument, filled int64, average float64) (dnum.Dec, error) {
+// venueNotional turns banexg's Order.Cost into the settlement notional the ledger books: Notional(filled,
+// average). A linear Cost is Filled x Average without the contract multiplier (a lot-quoted contract, ContractSize
+// 10, would be booked at a tenth of its value and price); an inverse Cost is the quote face value of the fills,
+// not an amount in the settlement currency, so the notional is computed from the average fill price.
+func venueNotional(cost, average dnum.Dec, filled int64, instrument ledger.Instrument) dnum.Dec {
 	if instrument.IsInverse() {
-		if filled == 0 {
-			return cost, nil
-		}
-		price, err := ledger.DecimalBoundary(average)
-		if err != nil || !price.IsPositive() {
-			return dnum.Zero, errors.New("execution: inverse fill without an average price")
-		}
-		return instrument.Notional(filled, price), nil
+		return instrument.Notional(filled, average)
 	}
 	if !instrument.ContractSize.IsPositive() {
-		return cost, nil
+		return cost
 	}
-	return cost.Mul(instrument.ContractSize), nil
+	return cost.Mul(instrument.ContractSize)
 }
 
 func quantitySteps(value float64, instrument ledger.Instrument) (int64, error) {
@@ -637,22 +632,34 @@ func (a *BanexgAdapter) Query(ctx context.Context, clientID, exchangeID string) 
 	if !ok {
 		return ledger.QueryResult{}, errors.New("execution: unmapped banexg query instrument")
 	}
-	params := a.params(ctx)
-	params[banexg.ParamCompleteOrder] = true
-	params[banexg.ParamClientOrderId] = clientID
 	var raw *banexg.Order
-	err = a.invoke(ctx, func() error {
-		fetcher, e := exgvenue.Require[banexg.OrderFetcher](a.exchange)
-		if e != nil {
-			return e
+	fetch := func(complete bool) error {
+		params := a.params(ctx)
+		params[banexg.ParamClientOrderId] = clientID
+		if complete {
+			params[banexg.ParamCompleteOrder] = true
 		}
-		result, e := fetcher.FetchOrder(entry.Symbol, exchangeID, params)
-		raw = result
-		if e != nil {
-			return e
+		return a.invoke(ctx, func() error {
+			fetcher, e := exgvenue.Require[banexg.OrderFetcher](a.exchange)
+			if e != nil {
+				return e
+			}
+			result, e := fetcher.FetchOrder(entry.Symbol, exchangeID, params)
+			raw = result
+			if e != nil {
+				return e
+			}
+			return nil
+		})
+	}
+	err = fetch(true)
+	if err != nil && ctx.Err() == nil && (a.config.Absence == nil || !a.config.Absence(err)) && exgvenue.Supports[banexg.MyTradesFetcher](a.exchange) {
+		// Completing the fee reads the fills. Where a venue states fees late that read may fail while the order
+		// itself is readable: take the order without its fee and complete it later (banexg_fees.go).
+		if _, late := lateFeeRates[a.exchange.Info().ID]; late {
+			err = fetch(false)
 		}
-		return nil
-	})
+	}
 	if err != nil {
 		if a.proof.AuthoritativeNotFound && ctx.Err() == nil && a.config.Absence(err) {
 			return ledger.QueryResult{Authoritative: true, Complete: true}, nil
@@ -662,7 +669,7 @@ func (a *BanexgAdapter) Query(ctx context.Context, clientID, exchangeID string) 
 	if raw == nil {
 		return ledger.QueryResult{}, errors.New("execution: nil banexg query is inconclusive")
 	}
-	result, err := a.orderSnapshot(raw, order)
+	result, err := a.orderSnapshot(ctx, raw, order)
 	if err == nil && raw.Fee == nil && len(result.Receipt.Fills) > 0 {
 		// listed before the fill is booked, so that a crash cannot lose the obligation
 		err = a.deferFee(ctx, raw, order)
@@ -670,7 +677,7 @@ func (a *BanexgAdapter) Query(ctx context.Context, clientID, exchangeID string) 
 	return result, err
 }
 
-func (a *BanexgAdapter) orderSnapshot(raw *banexg.Order, order ledger.StoredOrder) (ledger.QueryResult, error) {
+func (a *BanexgAdapter) orderSnapshot(ctx context.Context, raw *banexg.Order, order ledger.StoredOrder) (ledger.QueryResult, error) {
 	instrument := order.Intent.Instrument
 	if raw.ID == "" || raw.ClientOrderID != order.ClientID || raw.Symbol != a.byID[instrument.ID].Symbol || raw.Side != string(order.Intent.Side) || order.ExchangeID != "" && raw.ID != order.ExchangeID {
 		return ledger.QueryResult{}, errors.New("execution: banexg order snapshot identity mismatch")
@@ -687,16 +694,16 @@ func (a *BanexgAdapter) orderSnapshot(raw *banexg.Order, order ledger.StoredOrde
 	if err != nil || cost.IsNegative() || filled > 0 && !cost.IsPositive() {
 		return ledger.QueryResult{}, errors.New("execution: banexg cumulative cost incomplete")
 	}
-	cost, err = venueNotional(cost, instrument, filled, raw.Average)
-	if err != nil {
-		return ledger.QueryResult{}, err
-	}
-	fee := dnum.Zero
-	if raw.Fee != nil {
-		if raw.Fee.Currency != instrument.SettlementCurrency {
-			return ledger.QueryResult{}, errors.New("execution: banexg fee lacks settlement currency normalization")
+	average := dnum.Zero
+	if instrument.IsInverse() && filled > 0 {
+		if average, err = ledger.DecimalBoundary(raw.Average); err != nil || !average.IsPositive() {
+			return ledger.QueryResult{}, errors.New("execution: banexg inverse fill lacks its average price")
 		}
-		fee, err = ledger.DecimalBoundary(raw.Fee.Cost)
+	}
+	cost = venueNotional(cost, average, filled, instrument)
+	var charged settledFee
+	if raw.Fee != nil {
+		charged, err = a.orderFee(ctx, raw, instrument)
 		if err != nil {
 			return ledger.QueryResult{}, err
 		}
@@ -706,7 +713,7 @@ func (a *BanexgAdapter) orderSnapshot(raw *banexg.Order, order ledger.StoredOrde
 		if a.exchange == nil || !exgvenue.Supports[banexg.MyTradesFetcher](a.exchange) {
 			return ledger.QueryResult{}, errors.New("execution: banexg cumulative fee incomplete")
 		}
-		fee = order.ReportedFee
+		charged.total = order.ReportedFee
 	}
 	switch raw.Status {
 	case banexg.OdStatusOpen, banexg.OdStatusPartFilled, banexg.OdStatusFilled, banexg.OdStatusCanceled, banexg.OdStatusExpired, banexg.OdStatusRejected:
@@ -718,11 +725,7 @@ func (a *BanexgAdapter) orderSnapshot(raw *banexg.Order, order ledger.StoredOrde
 	}
 	price := order.Intent.Observation.Price
 	if filled > 0 {
-		if instrument.IsInverse() {
-			price = dnum.NewFromFloat(raw.Average)
-		} else {
-			price = cost.Div(instrument.Notional(filled, dnum.NewFromInt(1)))
-		}
+		price = instrument.AveragePrice(filled, cost)
 	}
 	if !price.IsPositive() {
 		price = dnum.NewFromInt(1)
@@ -735,8 +738,13 @@ func (a *BanexgAdapter) orderSnapshot(raw *banexg.Order, order ledger.StoredOrde
 		return ledger.QueryResult{}, errors.New("execution: invalid banexg update time")
 	}
 	// The dedup key of an SDK cumulative report is an unframed hash of its numeric tail (no '/' parts).
-	eventID := "snapshot-" + storepkg.SnapshotHashID(raw.ID, "/", filled, "/", cost, "/", fee, "/", atMS)
-	fill := ledger.FillReport{EventID: eventID, OrderID: order.Intent.ID, Steps: filled, Price: price, Cost: cost, Fee: fee, Cumulative: true, AuthoritativeSnapshot: true, AtMS: atMS}
+	fee := charged.total
+	tail := []any{raw.ID, "/", filled, "/", cost, "/", fee, "/", atMS}
+	if !charged.offCash.IsZero() {
+		tail = append(tail, "/", charged.offCash)
+	}
+	eventID := "snapshot-" + storepkg.SnapshotHashID(tail...)
+	fill := ledger.FillReport{EventID: eventID, OrderID: order.Intent.ID, Steps: filled, Price: price, Cost: cost, Fee: fee, FeeOffCash: ledger.OffCashFee(charged.offCash), Cumulative: true, AuthoritativeSnapshot: true, AtMS: atMS}
 	// The venue's own open/close flag is kept when it differs from the order's (a close the exchange booked
 	// against today's or yesterday's quantity). banexg reports one fee amount per order, so the fee reaches the
 	// ledger as a total: a rule-bound instrument's breakdown is the ledger's own computation, not the venue's.
@@ -987,6 +995,11 @@ func (a *BanexgAdapter) Snapshot(ctx context.Context) (ledger.VenueSnapshot, err
 		query, err := a.Query(ctx, stored.ClientID, raw.ID)
 		if err != nil {
 			return ledger.VenueSnapshot{}, err
+		}
+		// Cancelled or expired since the listing: it is no open order, and reconciliation reads it as absent,
+		// which makes the account refresh its working orders and look again instead of freezing.
+		if query.Canceled {
+			continue
 		}
 		result.OpenOrders = append(result.OpenOrders, query)
 	}

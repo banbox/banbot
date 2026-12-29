@@ -373,3 +373,14 @@ func TestSumOpenProfitSplitsPerStrategyAndMarket(t *testing.T) {
 		t.Fatalf("a flat account still carries a (known, empty) split: %+v", flat)
 	}
 }
+
+// An execution account stores no open orders: the live point takes the open split collected from memory.
+func TestBuildStrategyEquityLiveOpenSplitWithoutStoredOpenOrders(t *testing.T) {
+	now := int64(1_700_000_000_000)
+	se := BuildStrategyEquity(nil, 1000, "USDT", nil, StrategyEquityArgs{NowMS: now, NowBotPnL: -3,
+		NowOpen: &ormo.OpenAttr{Strategies: map[string]float64{"hold": -3}, Markets: map[string]float64{"crypto": -3}}})
+	got := se.Strategies.Series["hold"]
+	if len(got) != 1 || got[0] != -3 || se.Strategies.Unattributed[0] != 0 || se.Markets.Series["crypto"][0] != -3 {
+		t.Fatalf("live point = %+v / %+v", se.Strategies, se.Markets)
+	}
+}

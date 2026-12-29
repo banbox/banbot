@@ -1,5 +1,6 @@
 <script lang="ts" module>
 	import type { Node, Tree, MenuItem, MenuClickEvent } from './types';
+	import { menuKeys } from '$lib/ui/a11y';
 	import Icon from '../Icon.svelte';
 
 	function traverseNodes(tree: Tree, nodes: string[], parentNodeId?: string) {
@@ -49,7 +50,8 @@
 	let menuY = $state(0);
 	let menuItems: MenuItem[] = $state([]);
 
-	traverseNodes(tree, tree.children);
+	// every tree passed in needs its parent links, not only the first
+	$effect.pre(() => traverseNodes(tree, tree.children));
 
 	function handleNodeClick(event: { node: Node; collapsed: boolean }) {
 		const { node, collapsed } = event;
@@ -114,7 +116,13 @@
 </div>
 
 {#if showMenu}
-	<div class="context-menu" role="menu" style="left: {menuX}px; top: {menuY}px">
+	<div
+		class="context-menu"
+		role="menu"
+		tabindex="-1"
+		style="left: {menuX}px; top: {menuY}px"
+		use:menuKeys={() => (showMenu = false)}
+	>
 		{#each menuItems as item, _i (_i)}
 			<div
 				class="menu-item"

@@ -16,9 +16,11 @@ import (
 	exgvenue "github.com/banbox/banbot/exg/venue"
 	"github.com/banbox/banbot/internal/botlease"
 	"github.com/banbox/banbot/marketstate"
+	"github.com/banbox/banbot/orm/ormo"
 	"github.com/banbox/banbot/pkg/textx"
 	"github.com/banbox/banbot/web/live/common"
 	"github.com/banbox/banbot/web/live/portfolio"
+	"github.com/banbox/banbot/web/mcp"
 	"github.com/banbox/banbot/web/op"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
@@ -34,6 +36,9 @@ func (h *Orders) AccountWriteOps() []op.Op {
 		common.AccountWriteOp(h.Core, "operate", op.Meta{Name: "refresh_wallet", Path: "/refresh_wallet", Method: "POST", Level: op.Operate,
 			Summary: "Re-read the account wallet balances from the exchange and return them. Use it when get_balance looks stale; it does not trade"},
 			func(ctx context.Context, account string, _ struct{}) (*portfolio.BalancePayload, error) {
+				if err := h.limitKey(ctx, "refresh_wallet"); err != nil {
+					return nil, err
+				}
 				return h.refreshWalletCore(ctx, account)
 			}),
 		common.AccountWriteOp(h.Core, "operate", op.Meta{Name: "start_trade_download", Path: "/start_trade_download", Method: "POST", Level: op.Operate,
@@ -42,6 +47,13 @@ func (h *Orders) AccountWriteOps() []op.Op {
 		common.AccountOp(h.Core, op.Meta{Name: "get_trade_download", Path: "/trade_download", Level: op.Read, Idempotent: true,
 			Summary: "Read the state of a statement requested with start_trade_download, including its download link when ready"},
 			func(ctx context.Context, account string, in tradeDownloadIn) (json.RawMessage, error) {
+				// the reply carries the statement's download link
+				if err := h.limitKey(ctx, "get_trade_download"); err != nil {
+					return nil, err
+				}
+				if err := h.ownDownload(ctx, in.Source, in.ID); err != nil {
+					return nil, err
+				}
 				return h.downTradeCore(ctx, account, downloadReadArgs{ID: in.ID, Source: in.Source})
 			}),
 	}
@@ -52,8 +64,9 @@ func (h *Orders) DashboardOnlyOps() []op.Op {
 	return append(h.PositionModeOps(), []op.Op{
 		common.AccountWriteOp(h.Core, "trade", op.Meta{Name: "calc_profits", Path: "/calc_profits", Method: "POST", Level: op.Trade,
 			Summary: "Reprice the open bot orders at the latest exchange prices"},
-			func(ctx context.Context, account string, _ struct{}) (op.Ack, error) {
-				return op.Ack{OK: true}, h.calcProfits(account)
+			func(ctx context.Context, account string, _ struct{}) (calcProfitsOut, error) {
+				num, err := h.calcProfits(account)
+				return calcProfitsOut{OK: true, Num: num}, err
 			}),
 		common.AccountWriteOp(h.Core, "trade", op.Meta{Name: "exit_order", Path: "/exit_order", Method: "POST", Level: op.Trade,
 			Summary: "Close one bot order, or all of them, at the market"}, h.exitOrder),
@@ -64,13 +77,13 @@ func (h *Orders) DashboardOnlyOps() []op.Op {
 	}...)
 }
 
-func (h *Orders) calcProfits(acc string) error {
+func (h *Orders) calcProfits(acc string) (int, error) {
 	openOds, lock := h.OpenOrders(acc)
 	if lock == nil {
-		return errs.NewMsg(core.ErrBadConfig, "runtime orders are required")
+		return 0, errs.NewMsg(core.ErrBadConfig, "runtime orders are required")
 	}
 	if len(openOds) == 0 {
-		return nil
+		return 0, nil
 	}
 	lock.Lock()
 	defer lock.Unlock()
@@ -88,7 +101,7 @@ func (h *Orders) calcProfits(acc string) error {
 			banexg.ParamAccount: acc,
 		}))
 		if err != nil {
-			return err
+			return 0, err
 		}
 		for _, it := range items {
 			// the symbols of one venue belong to that venue's market
@@ -99,16 +112,22 @@ func (h *Orders) calcProfits(acc string) error {
 		}
 	}
 	if h.Deps.Market == nil || h.Deps.Market.Prices == nil {
-		return errs.NewMsg(core.ErrBadConfig, "runtime prices are required")
+		return 0, errs.NewMsg(core.ErrBadConfig, "runtime prices are required")
 	}
 	h.Deps.Market.Prices.SetPricesAt(h.NowMS(), points, "")
+	updated := 0
 	fails := make(map[string]bool)
 	for _, od := range openOds {
+		// the live table also keeps closed lots for a while, and a closed order is final
+		if od.Status >= ormo.InOutStatusFullExit {
+			continue
+		}
 		if price, ok := prices[int32(od.Sid)]; ok {
 			od.UpdateProfits(price)
 			if err := od.UpdateTrailing(price); err != nil {
-				return err
+				return updated, err
 			}
+			updated++
 		} else {
 			fails[od.Symbol] = true
 		}
@@ -116,7 +135,13 @@ func (h *Orders) calcProfits(acc string) error {
 	if len(fails) > 0 {
 		log.Warn("fetch latest prices fail", zap.String("for", textx.MapToStr(fails, false, 0)))
 	}
-	return nil
+	return updated, nil
+}
+
+// calcProfitsOut reports how many open orders were repriced.
+type calcProfitsOut struct {
+	OK  bool `json:"ok"`
+	Num int  `json:"num"`
 }
 
 type exitOrderIn struct {
@@ -158,12 +183,21 @@ func (h *Orders) exitOrder(ctx context.Context, acc string, in exitOrderIn) (clo
 	})
 	out := closeOutcome{}
 	if err != nil {
-		out.ErrMsg = err.Short()
+		out.ErrMsg = userReason(err)
 	}
 	if res != nil {
 		out.CloseNum, out.FailNum, out.Idempotent = res.CloseNum, res.FailNum, res.Idempotent
 	}
 	return out, nil
+}
+
+// userReason is the text of a failure the dashboard may show (web/mcp's classification): the message of a
+// refusal, nothing of an internal failure.
+func userReason(err *errs.Error) string {
+	if mcp.CodeOfErrs(err) == mcp.CodeInternal {
+		return "operation failed"
+	}
+	return err.Message()
 }
 
 type closePositionIn struct {
@@ -278,14 +312,14 @@ func (h *Orders) delayEntry(ctx context.Context, acc string, in delayEntryIn) (d
 	p, _ := op.PrincipalFrom(ctx)
 	res, err := h.Remote.Run(control.RemoteCommand{
 		Source:      control.RemoteSourceWeb,
-		Actor:       strings.Clone(p.IP),
+		Actor:       remoteActor(p),
 		Account:     strings.Clone(acc),
 		Action:      control.RemoteActionTradingSwitch,
 		Idempotency: common.IdempotencyKey(ctx, in.IdempotencyKey),
 		UntilMS:     h.NowMS() + int64(in.Secs*1000),
 	})
 	if err != nil {
-		return delayEntryOut{}, err
+		return delayEntryOut{}, remoteError(err)
 	}
 	return delayEntryOut{AllowTradeAt: res.UntilMS, Idempotent: res.Idempotent}, nil
 }
@@ -306,8 +340,16 @@ func (in *startTradeDownloadIn) Validate() error {
 }
 
 func (h *Orders) startTradeDownload(ctx context.Context, acc string, in startTradeDownloadIn) (json.RawMessage, error) {
+	if err := h.limitKey(ctx, "start_trade_download"); err != nil {
+		return nil, err
+	}
 	run := func() (any, error) {
-		return h.startDownTradeCore(ctx, acc, downloadStartArgs{Source: in.Source, StartTime: in.StartTime, EndTime: in.EndTime, Timezone: in.Timezone})
+		out, err := h.startDownTradeCore(ctx, acc, downloadStartArgs{Source: in.Source, StartTime: in.StartTime, EndTime: in.EndTime, Timezone: in.Timezone})
+		if err == nil {
+			// a replayed request does not run, so it never changes who started the download
+			h.noteDownload(ctx, in.Source, out)
+		}
+		return out, err
 	}
 	if !op.IsMCP(ctx) && common.IdempotencyKey(ctx, in.IdempotencyKey) == "" {
 		out, err := run()

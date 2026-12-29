@@ -81,14 +81,18 @@ func (s *Scheduler) SubmitSnapshot(ctx context.Context, task *ormu.Task, snapsho
 	}
 	defer os.RemoveAll(tempDir)
 	path := filepath.Join(tempDir, "config.yml")
-	if err := os.WriteFile(path, []byte(snapshot), 0600); err != nil {
+	full, err := s.WithSecrets([]byte(snapshot))
+	if err != nil {
+		return nil, badRequest(FieldConfigs, err.Error())
+	}
+	if err := os.WriteFile(path, full, 0600); err != nil {
 		return nil, err
 	}
 	spec, cfg, _, err := s.deps.LoadSpec([]string{path})
 	if err != nil {
 		return nil, badRequest(FieldConfigs, err.Error())
 	}
-	added, err := s.SubmitReruns(ctx, []Rerun{{Spec: spec, Cfg: cfg, Raw: []byte(snapshot), Separate: report.Separate(task), Original: task.Args}})
+	added, err := s.SubmitReruns(ctx, []Rerun{{Spec: spec, Cfg: cfg, Raw: full, Separate: report.Separate(task), Original: task.Args}})
 	if err != nil {
 		return nil, err
 	}

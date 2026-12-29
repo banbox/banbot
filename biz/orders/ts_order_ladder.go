@@ -373,6 +373,7 @@ func (m *TSOrderMgr) finishFollowupLocked(k string, plan *HubLotPlan, f *HubFoll
 func (m *TSOrderMgr) SendFollowupLocked(k string, plan *HubLotPlan, f *HubFollowup, now time.Time) error {
 	_, err := m.Config.Client.ApplyPendingCommand(m.Ctx, m.Config.Account, *f.Pending)
 	if err == nil {
+		m.noteAcceptedLocked(&HubFrozenCommand{Pending: f.Pending})
 		return m.finishFollowupLocked(k, plan, f)
 	}
 	if m.Ctx.Err() != nil {
@@ -455,7 +456,7 @@ func (m *TSOrderMgr) PruneLocked() error {
 func hubRejectLadderPlan(m *TSOrderMgr, name, symbol, tag string, err error) error {
 	m.Deps.Logger().Warn("entry rejected: take-profit ladder / OCO group cannot be expressed on the Hub path",
 		zap.String("strategy", name), zap.String("symbol", symbol), zap.String("tag", tag), zap.Error(err))
-	return fmt.Errorf("%w: %v", errTSEntryRejected, err)
+	return fmt.Errorf("%w: %v", tsRefused(hubDropLadder), err)
 }
 
 // ladderSpecsFromBase replaces the take-profit of a creation spec set by the first rung.

@@ -1,10 +1,12 @@
 package sched
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"io"
 	"io/fs"
 	"os"
 	"os/exec"
@@ -12,13 +14,14 @@ import (
 	"strings"
 	"time"
 
+	"go.uber.org/zap"
+
 	"github.com/banbox/banbot/btime"
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/opt"
 	"github.com/banbox/banbot/orm/ormu"
 	"github.com/banbox/banbot/pkg/childenv"
 	tasks "github.com/banbox/banbot/web/workspace/task"
-	"go.uber.org/zap"
 )
 
 // ResultsDir is the directory of an optimization task that holds the trial and window files.
@@ -119,7 +122,11 @@ func (s *Scheduler) EnqueueOptimize(ctx context.Context, job OptimizeJob) (int64
 			_ = os.RemoveAll(outputDir)
 		}
 	}()
-	if ioErr = os.WriteFile(filepath.Join(outputDir, "config.yml"), job.Raw, 0600); ioErr != nil {
+	stored, _, ioErr := config.SnapshotText(job.Raw)
+	if ioErr != nil {
+		return 0, ioErr
+	}
+	if ioErr = os.WriteFile(filepath.Join(outputDir, "config.yml"), stored, 0600); ioErr != nil {
 		return 0, ioErr
 	}
 	if ioErr = os.Mkdir(filepath.Join(outputDir, ResultsDir), 0700); ioErr != nil {
@@ -137,6 +144,10 @@ func (s *Scheduler) EnqueueOptimize(ctx context.Context, job OptimizeJob) (int64
 		return 0, taskErr
 	}
 	accepted = true
+	// the lock the caller holds also guards the map
+	if !bytes.Equal(stored, job.Raw) {
+		s.secrets[task.ID] = job.Raw
+	}
 	return task.ID, nil
 }
 
@@ -229,11 +240,19 @@ func (s *Scheduler) runOptimize(task *ormu.Task, lease *Lease) error {
 	if err != nil {
 		return err
 	}
-	cleanup, err := childenv.Isolate(cmd, cmd.Env)
+	done, err := childenv.Isolate(cmd, cmd.Env)
+	if err != nil {
+		return err
+	}
+	defer done()
+	configPath, cleanup, err := s.runConfig(task.ID, filepath.Join(dir, "config.yml"))
 	if err != nil {
 		return err
 	}
 	defer cleanup()
+	if configPath != "" {
+		replaceConfigArg(cmd.Args, configPath)
+	}
 	log, err := os.OpenFile(filepath.Join(dir, "command.log"), os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
 	if err != nil {
 		return err
@@ -244,7 +263,29 @@ func (s *Scheduler) runOptimize(task *ormu.Task, lease *Lease) error {
 	if err := s.startOptimizeCommand(task.ID, cmd); err != nil {
 		return err
 	}
-	return cmd.Wait()
+	if err := cmd.Wait(); err != nil {
+		if out, readErr := tailFile(log.Name(), tasks.LogLimit); readErr == nil {
+			return withReason(err, out)
+		}
+		return err
+	}
+	return nil
+}
+
+// tailFile returns up to limit bytes from the end of a file.
+func tailFile(path string, limit int64) (string, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return "", err
+	}
+	defer f.Close()
+	if info, err := f.Stat(); err == nil && info.Size() > limit {
+		if _, err := f.Seek(-limit, io.SeekEnd); err != nil {
+			return "", err
+		}
+	}
+	data, err := io.ReadAll(io.LimitReader(f, limit))
+	return string(data), err
 }
 
 // WorkbenchSpecFile is the file of an optimization task directory that holds its workbench settings.
@@ -313,7 +354,7 @@ func (s *Scheduler) finishOptimize(id int64, runErr error) {
 	defer conn.Close()
 	status, message := ormu.BtStatusDone, ""
 	if runErr != nil {
-		status, message = ormu.BtStatusFail, runErr.Error()
+		status, message = ormu.BtStatusFail, tasks.SafeText(runErr.Error())
 	}
 	_, err := conn.Exec(`UPDATE task SET status=?, progress=1, info=? WHERE id=? AND mode=? AND status=?`,
 		status, message, id, tasks.ModeOptimize, ormu.BtStatusRunning)

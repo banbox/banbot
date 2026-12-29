@@ -24,6 +24,7 @@ import (
 	"github.com/banbox/banbot/orm/ormo"
 	ormSeries "github.com/banbox/banbot/orm/series"
 	"github.com/banbox/banbot/strat"
+	"github.com/banbox/banbot/strat/engine"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
 	"github.com/banbox/banexg/utils"
@@ -64,6 +65,8 @@ type SimBroker struct {
 	paths           pathTracker // fills against their bars: path assumptions and participation (PathStats)
 	decisionStamps  atomic.Int64
 	liqMarks        map[*accountpkg.LedgerInst]float64
+	adviceMu        sync.Mutex
+	adviceCaps      map[*ormo.InOutOrder]adviceCap // unfinished orders the advice gate decided on
 	seenSeriesMu    sync.RWMutex
 	seenSeriesEndMS map[observedSeriesKey]int64
 	signalLog       *BacktestSignalLog
@@ -1378,6 +1381,7 @@ func (o *SimBroker) fillProtection(od *ormo.InOutOrder, sc *triggerScan, fill *s
 		// 部分退出
 		clearSplitPartProtections(part)
 		if sl != nil && sl.Hit {
+			od.ReleaseReviewStop() // a stop of a review that closed its part is used up
 			_ = od.SetStopLoss(nil)
 		} else {
 			_ = od.SetTakeProfit(nil)
@@ -1399,6 +1403,7 @@ func clearSplitPartProtections(part *ormo.InOutOrder) {
 		return
 	}
 	part.SetInfo(ormo.OdInfoStopLoss, nil)
+	part.ReleaseReviewStop()
 	part.SetInfo(ormo.OdInfoTakeProfit, nil)
 	part.SetInfo(ormo.OdInfoTakeProfits, nil)
 	part.SetInfo(ormo.OdInfoCallbackPct, nil)
@@ -1738,4 +1743,50 @@ func clampToBar(price float64, bar *orm.SeriesOHLCV) float64 {
 		return price
 	}
 	return min(max(price, bar.Low), bar.High)
+}
+
+// What ai_advice.review.apply asks the order manager in a replay (engine.ReviewBook): the broker holds the orders
+// themselves, so only the smallest lot needs the market.
+
+var _ engine.ReviewBook = (*SimBroker)(nil)
+
+// ExitPending reports whether an exit of the order has not filled yet.
+func (o *SimBroker) ExitPending(od *ormo.InOutOrder) bool {
+	return od.Exit != nil && od.Exit.Amount-od.Exit.Filled > core.AmtDust
+}
+
+// MinLot is the smallest amount the market takes an order of.
+func (o *SimBroker) MinLot(od *ormo.InOutOrder, price float64) float64 {
+	ins := o.instrument(od)
+	if ins == nil {
+		return 0
+	}
+	venue := o.ExchangeFor(ins)
+	if venue == nil {
+		return 0
+	}
+	market, err := venue.GetMarket(ins.Symbol)
+	if err != nil || market == nil {
+		return 0
+	}
+	least := market.Limits.Amount.Min
+	size := market.ContractSize
+	if size <= 0 {
+		size = 1
+	}
+	if !ins.Inverse && price > 0 {
+		least = max(least, market.Limits.Cost.Min/(price*size))
+	}
+	return least
+}
+
+// LatestPrice is unknown in a replay: a review applies at the close of the bar.
+func (o *SimBroker) LatestPrice(*ormo.InOutOrder) float64 { return 0 }
+
+// SetReviewStop sets the stop, which the broker holds as soon as it is set.
+func (o *SimBroker) SetReviewStop(od *ormo.InOutOrder, stop *ormo.ExitTrigger, price float64) error {
+	if err := od.SetExitTrigger(ormo.OdInfoStopLoss, stop, price); err != nil {
+		return err
+	}
+	return nil
 }

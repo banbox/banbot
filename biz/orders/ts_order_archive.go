@@ -1,9 +1,14 @@
 package orders
 
 import (
+	"context"
+	"fmt"
+	"path/filepath"
+
 	"github.com/banbox/banbot/biz"
 	"github.com/banbox/banbot/execution/ledger"
 	"github.com/banbox/banbot/orm/ormo"
+	"github.com/banbox/banexg/errs"
 	"go.uber.org/zap"
 )
 
@@ -16,13 +21,34 @@ func EnsureTimeSeriesOrderTask(deps *biz.RuntimeDeps) {
 	if deps.Orders.GetTaskID(deps.DefaultAccount) >= 0 {
 		return
 	}
-	name := "banbot"
-	if deps.Config != nil && deps.Config.View() != nil && deps.Config.View().Name != "" {
+	name := ""
+	if deps.Config != nil && deps.Config.View() != nil {
 		name = deps.Config.View().Name
 	}
+	name = orderTaskName(name)
 	if err := ormo.InitLiveTasksWithState(deps.Context(), deps.Orders, []string{deps.DefaultAccount}, name, deps.Core.IsReal()); err != nil {
 		deps.Logger().Warn("order history disabled: trades database task unavailable", zap.String("account", deps.DefaultAccount), zap.Error(err))
 	}
+}
+
+func orderTaskName(botName string) string {
+	if botName == "" {
+		return "banbot"
+	}
+	return botName
+}
+
+// PrepareTimeSeriesOrderTasks creates the history tasks of all accounts of a live run in one step, before their
+// robots start: which account keeps a history that dry-run accounts shared depends on the whole set
+// (ormo.InitLiveTasksWithState). botName is the configured name, which also names the database file.
+func PrepareTimeSeriesOrderTasks(ctx context.Context, dataDir, botName string, accounts []string, real bool) *errs.Error {
+	if dataDir == "" || len(accounts) == 0 {
+		return nil
+	}
+	state := ormo.NewOrderState()
+	defer func() { _ = state.SQLite().Close() }()
+	state.BindTradesPath(filepath.Join(dataDir, fmt.Sprintf("orders_%s.db", botName)))
+	return ormo.InitLiveTasksWithState(ctx, state, accounts, orderTaskName(botName), real)
 }
 
 func timeSeriesArchiveKey(account ledger.AccountKey, strategy ledger.StrategyID, lot ledger.VirtualLotID) string {
@@ -67,7 +93,8 @@ func (a *orderArchiver) archive(deps *biz.RuntimeDeps, od *ormo.InOutOrder, key 
 	view := od.Clone()
 	view.TaskID, view.ExitAt = taskID, exitAt
 	// The projection carries realized profit but not its rate.
-	if notional := view.Enter.Average * view.Enter.Filled; notional > 0 && view.ProfitRate == 0 {
+	notional := view.Notional(view.Enter.Average, view.Enter.Filled)
+	if notional > 0 && view.ProfitRate == 0 {
 		view.ProfitRate = view.Profit / notional
 	}
 	if _, err := deps.Orders.ArchiveOrder(deps.Context(), view, key); err != nil {

@@ -31,7 +31,7 @@ func Connect(ctx context.Context, deps *data.RuntimeDeps) (*ormStorage.Queries, 
 	if err != nil {
 		return nil, nil, err
 	}
-	return ormCatalog.On(sess).WithSeriesCatalog(deps.Symbols).WithExchange(deps.Exchange), conn, nil
+	return ormCatalog.On(sess).WithSeriesCatalog(deps.Symbols).WithExchange(deps.Venue()).WithKlineRuntimeOptions(deps.KlineOptions()), conn, nil
 }
 
 // Detail is one symbol with its stored data ranges and, for a combined symbol, its adjustment factors.

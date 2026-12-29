@@ -29,7 +29,7 @@ func Rules() []RuleInfo {
 		{RuleBatchWeights, "weight/signal maps of RebalanceBatchWeights/InverseVolWeights keyed by sid"},
 		{RuleEnvData, "env.Data[k] on a bar environment -> sync.Map Load/Store/Delete"},
 		{RuleWsHandlers, "OnWsTrades/OnWsDepth/OnWsKline -> OnData roles (Trades/Depth/Live)"},
-		{RuleNegStopParam, "a stop-loss / take-profit taken from a parameter that may be negative (absolute value + NEG_STOP_PARAM)"},
+		{RuleNegStopParam, "a stop-loss / take-profit that is negated or taken from a parameter and may be negative (distances and ratios: absolute value + NEG_STOP_PARAM)"},
 		{RuleCheckExit, "OnCheckExit returns []strat.Opt"},
 		{RulePackageMoves, "btime session helpers -> calendar, biz.ProcessJobOrders -> orders, entry.RunCmd -> cli.RunCmd, dissolved utils symbols, StratMake -> RegisterStrategy, core.LiveMode -> job.IsLive(), core.ApiClient -> strat.ApiCaller"},
 		{RuleFactorMoves, "factor engine API: factor.* -> factor/core, statistics.* -> factor/stat, runner pairs/baskets builders -> factor/strategies/statarb with runner.Default()"},

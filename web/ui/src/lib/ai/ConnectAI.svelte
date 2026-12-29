@@ -7,6 +7,7 @@
 	import { Disclosure, Notice, PageHeader, Panel, Tip } from '$lib/ui';
 	import { aiApi } from './api';
 	import {
+		liveMcpOff,
 		connectErrorKind,
 		killSwitchOn,
 		statusOf,
@@ -52,11 +53,13 @@
 	let revokeError = $state(false);
 	let advOpen = $state(false);
 	let realOff = $state<boolean>();
+	let approvalsOff = $state(false);
 	let killOn = $state(false);
 
 	const admin = $derived(!live || $acc.role === 'admin');
 	// 研究端没有开启 AI 连接时，服务端会拒绝（409）；提前说明并停用按钮
-	const modeOff = $derived(!live && mcpURL === '');
+	let liveOff = $state(false);
+	const modeOff = $derived(live ? liveOff : mcpURL === '');
 	const needAck = $derived(level === 'trade' && !ack);
 	const canGenerate = $derived(
 		admin && !modeOff && !busy && !needAck && (!live || password.length > 0)
@@ -78,12 +81,14 @@
 	async function loadTokens(quiet = false) {
 		if (!quiet) loading = true;
 		const res = await api.tokens();
+		liveOff = liveMcpOff(live, res);
 		if (res.code === 200) {
 			rows = parseTokens(res);
 			if (!live) mcpURL = typeof res.mcp_url === 'string' ? res.mcp_url : undefined;
 			failed = false;
 		} else if (!quiet) {
-			failed = true;
+			// an empty list, not a load failure, when the robot serves no AI connections at all
+			failed = !liveOff;
 		}
 		loading = false;
 	}
@@ -92,6 +97,7 @@
 		const [approvals, kill] = await Promise.all([api.approvals(), api.killSwitch()]);
 		if (approvals.code === 200 && realAccountOf(approvals) === true && approvals.enabled === false)
 			realOff = true;
+		if (approvals.code === 200) approvalsOff = approvals.enabled === false;
 		if (kill.code === 200) killOn = killSwitchOn(kill);
 	}
 
@@ -204,15 +210,40 @@
 								/>
 								<span class="min-w-0">
 									<span class="font-medium">{levelLabel(l)}</span>
-									<span class="ml-2 bb-muted">{levelDesc(l)}</span>
+									<span class="ml-2 bb-muted">{levelDesc(l, live)}</span>
 								</span>
 							</label>
 						{/each}
 					</div>
 				</fieldset>
+				{#if live}
+					<div class="-mt-2 max-w-[72ch] space-y-1 text-xs bb-muted">
+						<p>{m.ux7_ai_never()}</p>
+						<p>{m.ux7_ai_level_cap()}</p>
+					</div>
+				{/if}
 			</div>
 
 			<div class="flex min-w-0 flex-col gap-5">
+				{#if !live}
+					<Notice tone="warn" compact>
+						<p>{m.ai_key_not_sandbox()}</p>
+						<code class="mt-1 block w-fit max-w-full text-xs wrap-anywhere"
+							>bot web --password &lt;password&gt;</code
+						>
+					</Notice>
+				{/if}
+
+				{#if live && level !== 'read'}
+					<Notice tone="warn" compact>
+						<p>{m.ux7_ai_applicant_note()}</p>
+						{#if approvalsOff}<p>{m.ux7_ai_approvals_off()}</p>{/if}
+						<a class="link" href={`${mcpDocs}#dry-run-approvals`} target="_blank" rel="noreferrer"
+							>{m.ux7_ai_applicant_link()}</a
+						>
+					</Notice>
+				{/if}
+
 				{#if level === 'trade'}
 					<Notice tone="warn" compact>
 						<p>{m.ai_trade_note()}</p>
@@ -251,7 +282,7 @@
 					<p class="text-[0.8125rem] font-medium" role="status">{m.ai_admin_required()}</p>
 				{:else if modeOff}
 					<p class="max-w-[72ch] text-[0.8125rem] font-medium" role="status">
-						{m.ai_err_off_dev()}
+						{live ? m.ai_err_off_live() : m.ai_err_off_dev()}
 					</p>
 				{/if}
 
@@ -263,7 +294,9 @@
 					</button>
 					<div aria-live="polite">
 						{#if error}<p class="text-[0.8125rem] text-error" role="alert">
-								{errorText(error, live)}
+								{error === 'forbidden' && live
+									? m.ux7_ai_err_forbidden_live()
+									: errorText(error, live)}
 							</p>{/if}
 					</div>
 				</div>
@@ -372,7 +405,7 @@
 					<p class="max-w-[72ch] text-[0.8125rem] bb-muted">{m.ai_adv_enable()}</p>
 					<code
 						class="block w-fit max-w-full rounded bg-base-200 px-2.5 py-1.5 text-xs wrap-anywhere"
-						>banbot web --mcp</code
+						>bot web --mcp</code
 					>
 				</div>
 			{/if}
@@ -416,8 +449,5 @@
 	fieldset:disabled .level {
 		opacity: 0.5;
 		cursor: not-allowed;
-	}
-	summary::-webkit-details-marker {
-		display: none;
 	}
 </style>

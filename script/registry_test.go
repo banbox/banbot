@@ -2,8 +2,12 @@ package script
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -82,8 +86,10 @@ func TestRegistryAutoRollback(t *testing.T) {
 	_, _, _ = s.Put("reg", src(1, "return {};"), "", "")
 	_, _, _ = s.Put("reg", src(2, "throw new Error('x');"), "", "")
 	_, _, _ = s.Put("reg", src(3, "throw new Error('y');"), "", "")
-	if _, err := r.Activate("reg", 3); err != nil {
-		t.Fatal(err)
+	for _, version := range []int{1, 2, 3} {
+		if _, err := r.Activate("reg", version); err != nil {
+			t.Fatal(err)
+		}
 	}
 	var notified []*Program
 	r.Subscribe(func(n string, o, nw *Program) { notified = append(notified, nw) })
@@ -177,4 +183,64 @@ func TestRegistryConcurrentHotSwap(t *testing.T) {
 	}
 	close(stop)
 	wg.Wait()
+}
+
+// A version that was stored but never activated is no rollback target, however it ranks.
+func TestRegistryRollsBackOnlyToActivatedVersions(t *testing.T) {
+	r, s := newReg(t, RegistryOptions{MaxFailures: 1})
+	for n := 1; n <= 4; n++ {
+		_, _, _ = s.Put("reg", src(n, "return {};"), "", "")
+	}
+	for _, version := range []int{3, 1, 4} {
+		if _, err := r.Activate("reg", version); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// the automatic rollback takes the version activated most recently, a requested one the nearest lower
+	if !r.ReportFailure("reg") || r.Version("reg") != 1 {
+		t.Fatalf("automatic rollback to %d", r.Version("reg"))
+	}
+	if _, err := r.Rollback("reg"); !errors.Is(err, ErrNoPrevious) {
+		t.Fatalf("v2 was never active: %v", err)
+	}
+	if !r.ReportFailure("reg") || r.Version("reg") != 3 {
+		t.Fatalf("automatic rollback to %d", r.Version("reg"))
+	}
+	if !r.ReportFailure("reg") || r.Get("reg") != nil {
+		t.Fatalf("v2 must not go live: %d", r.Version("reg"))
+	}
+}
+
+// An index written before activations were recorded knows only the active version.
+func TestStoreActivationsOfAnOldIndex(t *testing.T) {
+	dir := t.TempDir()
+	s := NewFileStore(dir)
+	_, _, _ = s.Put("reg", src(1, "return {};"), "", "")
+	_, _, _ = s.Put("reg", src(2, "return {};"), "", "")
+	if err := s.SetActive("reg", 2); err != nil {
+		t.Fatal(err)
+	}
+	index := filepath.Join(dir, "reg", "index.json")
+	raw, err := os.ReadFile(index)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var old map[string]any
+	if err := json.Unmarshal(raw, &old); err != nil {
+		t.Fatal(err)
+	}
+	delete(old, "activated")
+	raw, _ = json.Marshal(old)
+	if err := os.WriteFile(index, raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := s.Activated("reg"); err != nil || !slices.Equal(got, []int{2}) {
+		t.Fatalf("%v %v", got, err)
+	}
+	if err := s.SetActive("reg", 1); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := s.Activated("reg"); !slices.Equal(got, []int{2, 1}) {
+		t.Fatalf("%v", got)
+	}
 }

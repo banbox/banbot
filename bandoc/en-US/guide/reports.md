@@ -177,6 +177,7 @@ The keys of `rejectCounts` are part of the version 1 contract of `detail.json` a
 | `price_off_tick` | The limit price is not a multiple of the tick |
 | `no_margin_model`, `underlying_unavailable` | Opening a short option: no source declares its margin, or the underlying price the margin needs is unknown |
 | `roll_close_failed`, `roll_close_deferred` | Contract roll: the old leg could not be closed live (the position stays on the old contract), or in a back-test within the retry bound, so it was closed at its last known price |
+| `protection_not_applied`, `order_edit_not_applied` | A live order change that could not be applied: stop-loss, take-profit or trailing stop, or an entry/exit limit price; the order keeps what the account holds |
 
 A strategy receives the same codes at run time through `EvtOrderRejected` in `OnEvent`, see [custom strategies](./strat_custom.md#multi_market). Where each market's rules come from is described in [trading rules](./trading_rules.md).
 
@@ -204,11 +205,15 @@ The result directory of a time-series backtest contains:
 | --- | --- |
 | `detail.json` | All metrics, groups, the equity curve `plots`, `dailyEquity`, and the `annualDays`, `annualDaysSource`, `dailyReturns`, `fxUnavailable`, `rejectCounts`, `feeBreakdown` and `tfScoreMisses` of this page (pairs whose K-line score was below `min_tf_score` at the job load; each entry has `policy`, `symbol`, `minTfScore`, `scores` per timeframe (an empty object when no bars are stored) and `action`: `dropped` means every candidate timeframe is below the threshold and the pair got no job, `kept_fixed_pool` means it is a named pair of a single-timeframe policy that runs anyway; omitted when none) |
 | `card.json` | Equity curve preview for task lists, see [card.json](#card_schema) |
-| `orders.csv` | One row per order with the columns `sid, symbol, timeframe, direction, leverage, entAt, entTag, entPrice, entAmount, entCost, entFee, exitAt, exitTag, exitPrice, exitAmount, exitGot, exitFee, maxPftRate, maxDrawDown, profitRate, profit, strategy, funding`; amounts are in the order's settlement currency |
+| `orders.csv` | One row per order with the columns `sid, symbol, timeframe, direction, leverage, entAt, entTag, entPrice, entAmount, entCost, entFee, exitAt, exitTag, exitPrice, exitAmount, exitGot, exitFee, maxPftRate, maxDrawDown, profitRate, profit, strategy, funding`; amounts are in the order's settlement currency. Values are written verbatim for programs to read, with no formula escaping: open the file in spreadsheet software with care (a tag or name starting with `=`, `+`, `-` or `@` may be read as a formula), or use the export of the web UI, which escapes |
 | `orders.gob` | Binary dump of the orders |
+| `run_card.json` | What the run used, what it assumed and how sensitive the result is, see [run card](#run_card) |
+| `advice.json` | Only with `ai_advice.mode: replay`: source and coverage of the recording, entries passed, shrunk and refused, see [AI advice](./ai_advice.md#replay_report) |
 | `assets.html`, `enters.html` | Asset curve and entry distribution charts, in the language of `show_lang_code` (Chinese for `zh*`, else English); `report_tag_names` names the entry tags in the legend |
-| `config.yml` | Desensitized configuration of the run |
+| `config.yml` | Configuration of the run, with credential fields and the `base_url` of `llm_models` removed |
 | `out.log` | Run log and text report |
+
+Timezones: `assets.html` and `plots.labels` of `detail.json` are UTC; `orders.csv`, date groups and `enters.html` use the run's `display_timezone` (the server timezone when unset). The backtest detail and comparison pages convert chart times to your browser timezone preference without changing the files; date groups stay in the run timezone, which the page names when the two differ.
 
 The metric table of the text report gains these rows when they apply:
 
@@ -232,12 +237,40 @@ Each curve has at most 160 points (evenly sampled, first and last kept, non-fini
 
 Factor and mixed backtests use their own NAV and ledger artifacts, see the [factor guide](./factor.md).
 
+## Run card {#run_card}
+
+A time-series backtest writes `run_card.json` (`schema_version` 1) after its result files. The backtest detail page shows it, and the report detail API and the MCP tool `get_backtest_summary` return it as `run_card`. It contains no clock time, path or duration, so the cards of two runs can be compared byte for byte; changed bars or a non-deterministic strategy make them differ. It only reads the run: orders and metrics are the same with or without it. Factor and mixed backtests, and reports without the file, have none.
+
+| Field | Content |
+| --- | --- |
+| `engine` | banbot version and backtest capability level |
+| `strategy_source` | SHA-256 over the `.go` files of the strategy source copies (`strat_*`) saved with the report, or `reason` when the snapshot is missing (for example `BanStratDir` unset) or incomplete |
+| `config_hash` | SHA-256 of the desensitized `config.yml` |
+| `data` | Run window and a hash of the symbols assigned to strategies at the end of the run or having orders. **Bar values are not hashed** |
+| `assumptions` | Leverage, booked fees and their rate on traded value, slippage, delist penalty, order latency, funding (how it was booked, APR, net paid), intrabar rule, `bt_compat` |
+| `determinism` | `ordered` (fixed processing order) or `strict` (`bt_strict` replay coverage); `data_pinned` is always `false`, since stored bars may change between runs |
+| `warnings` | Codes of the suspected-distortion warnings |
+| `metrics` | Headline figures of `detail.json` |
+| `no_data` | Present only when no candle was processed: the count (0), the period, the configured pairs and timeframes, an explanation and the next step; `metrics` are then not a result |
+| `robustness` | Below |
+
+Amounts are in the base currency. A robustness figure that cannot be given is left out and carries a `reason` instead of a 0.
+
+| Figure | Definition | Omitted when |
+| --- | --- | --- |
+| `sharpe_interval` | 90% percentile interval of the annualized Sharpe ratio of `dailyReturns` (mean / population standard deviation × √`annualDays`, zero risk-free rate) under a circular block bootstrap: 1000 resamples, fixed seed, block length = cube root of the number of days, rounded. `samples` is the number of days. `sharpe` is the same statistic on the observed days and can differ from `sharpeRatio`, which samples the equity curve. The interval says how much this sample varies; it is not evidence that the strategy will work | fewer than 60 daily returns (`too_few_observations`), returns that never vary (`zero_variance`), no `annualDays` |
+| `zero_cost` (estimate) | Realized profit of all orders plus booked fees plus net funding paid. No re-run: fills, sizes and trade selection stay as they were, and slippage stays inside the fill prices | `liquidated`, `fx_incomplete`, `no_orders` |
+| `without_top` (estimates) | Realized profit minus that of the 1 and the 3 most profitable symbols, and of the 5 most profitable orders. Only profitable ones are removed (`removed` may be less than `k`). No re-run | as above, `too_few_symbols` / `too_few_trades` (not more than `k`), `no_profitable_contributor` |
+
+`profit_pct` is relative to the total investment and is omitted when there is none.
+
 ## Live statistics {#live}
 
 Two endpoints of the live dashboard follow the same rules:
 
 - `today_num`: `dayDoneNum` and `dayDonePft` are the number and base currency profit of orders that exited on the current trading day of their instrument; `dayOpenNum` and `dayOpenPft` are the number of open orders and their floating profit converted at the current rate; `fxUnavailable` appears when a currency has no rate.
 - `statistics`: profit totals (`doneProfitSum`, `allProfitSum` and so on) are base currency amounts, orders without a rate are left out and listed in `fxUnavailable`; `markets` lists the markets of the runtime (`label`, `profile`, `data_venue`, `trade_venue`, `type`).
+- Drawdown amounts on the order page are in the base currency, converted at each order's exit time; when a rate is missing the amount is withheld and the currencies are listed, while holding time stays available.
 
 ## Limits
 

@@ -102,6 +102,8 @@ func (h *Portfolio) readAccountSnapshot(ctx context.Context, account string) (*A
 		if metrics := h.DashboardMetrics(account, ledger.Snapshot); metrics.Valid {
 			equity := metrics.Equity
 			payload.Equity = &equity
+			// the margin the account's available funds leave out, so the panel shows the same "available" as the balance
+			impliedBaseMargin(&payload.AccountView, metrics.Available)
 		}
 	default:
 		if h.UnboundAccount(account) {
@@ -141,6 +143,9 @@ func (h *Portfolio) walletCashView(wallet *acct.VenueBalances) ledger.AccountVie
 	for coin, item := range wallet.Items {
 		total := item.Total(false)
 		row := ledger.CashView{Currency: coin, Total: total, Free: item.Available, Frozen: item.Used()}
+		if upol := item.Total(true) - total; upol != 0 {
+			row.Unrealized = &upol
+		}
 		if rate, ok := wallet.RateToBase(coin); ok {
 			totalBase, freeBase := total*rate, item.Available*rate
 			row.Rate, row.TotalBase, row.FreeBase = &rate, &totalBase, &freeBase

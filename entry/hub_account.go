@@ -13,6 +13,9 @@ import (
 	"sync"
 	"time"
 
+	"github.com/banbox/banexg/log"
+	"go.uber.org/zap"
+
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/execution/account"
@@ -230,7 +233,7 @@ func newHubAccountFactoryWith(root, leaseDir string, netDisabled, noLifecycle bo
 		}
 		ruleBound, err := verifyHubInstruments(ctx, exchange, request, &checked, scales)
 		if err != nil {
-			return binding, err
+			return binding, explainContractUnits(err, plan, hubAccountDirectory(root, request.Account))
 		}
 		adapter, err := s.openHubAccount(ctx, root, leaseDir, request, c, exchange, ruleBound)
 		if err != nil {
@@ -347,10 +350,40 @@ func (s *hubSession) shutdown() error {
 	return s.closeErr
 }
 
+// oldContractUnitsError is a declared instrument carrying the venue contract size on top of base-unit quantities.
+type oldContractUnitsError struct {
+	instrument string
+	declared   dnum.Dec
+}
+
+func (e *oldContractUnitsError) Error() string {
+	return fmt.Sprintf("hub: instrument %s declares contract size %s: %v", e.instrument, e.declared, store.ErrContractSizeUnits)
+}
+
+func (e *oldContractUnitsError) Unwrap() error { return store.ErrContractSizeUnits }
+
+// explainContractUnits says what to change for an old-unit declaration. Only an account whose declaration file
+// was written with that size has a store to remove; otherwise (a new account, or a registered one with the right
+// size) the size comes from the configuration.
+func explainContractUnits(err error, plan hubPlan, directory string) error {
+	var old *oldContractUnitsError
+	if !errors.As(err, &old) {
+		return err
+	}
+	if plan.File != nil {
+		for _, unit := range plan.File.Instruments {
+			if unit.Instrument.ID == old.instrument && unit.Instrument.ContractSize.Equal(old.declared) {
+				return fmt.Errorf("%w (account directory %s)", err, directory)
+			}
+		}
+	}
+	return fmt.Errorf("hub: instrument %s declares contract_size %s, but crypto linear quantities are base-asset units (not the venue's contracts): set its contract_size to 1 in the configuration, or remove the explicit instrument declaration so the venue metadata is used; no account data has to be removed", old.instrument, old.declared)
+}
+
 // verifyHubInstruments loads the markets and checks every declared instrument against the broker's metadata,
 // re-binding rule-derived descriptors in c; it returns the re-bound ones.
 func verifyHubInstruments(ctx context.Context, exchange banexg.Venue, request hub.HubAccountRegistration, c *HubAccountConfig, scales store.MoneyScales) ([]ledger.Instrument, error) {
-	if _, err := exchange.LoadMarkets(false, map[string]any{banexg.ParamContext: ctx}); err != nil {
+	if err := loadMarketsAtStart(ctx, exchange); err != nil {
 		return nil, err
 	}
 	var ruleBound []ledger.Instrument
@@ -374,6 +407,10 @@ func verifyHubInstruments(ctx context.Context, exchange banexg.Venue, request hu
 				return nil, err
 			}
 			return nil, fmt.Errorf("hub: declared instrument %s disagrees with normalized exchange metadata: %w", unit.Instrument.ID, err)
+		}
+		if store.OldContractUnits(expected, unit.Instrument) {
+			// registered (or declared by a robot not upgraded with the Hub) before amounts were valued as base units
+			return nil, &oldContractUnitsError{instrument: unit.Instrument.ID, declared: unit.Instrument.ContractSize}
 		}
 		if diff := hubInstrumentDiff(unit.Instrument, expected); diff != "" {
 			return nil, fmt.Errorf("hub: declared instrument %s disagrees with normalized exchange metadata: %s", unit.Instrument.ID, diff)
@@ -450,18 +487,24 @@ func (s *hubSession) openHubAccount(ctx context.Context, root, leaseDir string, 
 // is amended after the recovery has brought the ledger to the venue's state (the rules decide against it) and before
 // the venue leverage is applied and the ledger is reconciled.
 func (s *hubSession) startupHubAccount(ctx context.Context, borrow *account.SharedAccountBorrow, adapter ledger.ExecutionAdapter, root string, request hub.HubAccountRegistration, plan hubPlan) error {
-	registered, revision, err := registerHubAccount(ctx, borrow, root, request, plan)
+	retry := func(stage string, op func() error) error { return account.StartupRetry.Do(ctx, stage, op) }
+	var registered *HubAccountConfig
+	var revision int64
+	err := retry("account registration", func() (err error) {
+		registered, revision, err = registerHubAccount(ctx, borrow, root, request, plan)
+		return err
+	})
 	if err != nil {
 		return err
 	}
 	// RegisterAccountQuotes is installed by the market stream below. Startup
 	// inventory recovery does not synthesize prices or adopt raw positions.
-	if err := borrow.RecoverStartupOrders(ctx, s.journal); err != nil {
+	if err := retry("order recovery", func() error { return borrow.RecoverStartupOrders(ctx, s.journal) }); err != nil {
 		return err
 	}
 	live, isLive := adapter.(*venue.BanexgAdapter)
 	if isLive {
-		if err := live.RecoverCash(ctx, borrow); err != nil {
+		if err := retry("cash recovery", func() error { return live.RecoverCash(ctx, borrow) }); err != nil {
 			return err
 		}
 	}
@@ -474,11 +517,21 @@ func (s *hubSession) startupHubAccount(ctx context.Context, borrow *account.Shar
 		return err
 	}
 	if isLive {
-		if err := live.ApplyLeverage(ctx); err != nil {
+		if err := retry("account leverage", func() error { return live.ApplyLeverage(ctx) }); err != nil {
 			return err
 		}
 	}
-	return borrow.ReconcileStartup("hub-startup", time.Now().UnixMilli(), s.journal)
+	now := time.Now().UnixMilli()
+	err = retry("account reconciliation", func() error {
+		return borrow.ReconcileStartup("hub-startup", now, s.journal)
+	})
+	if err != nil && isLive && account.LedgerDiffersFromVenue(err) {
+		// Exiting would leave no dashboard to repair the difference with: start frozen, so that nothing trades,
+		// and let the operator align the ledger with the exchange or restore it there.
+		log.Error("hub: the ledger does not match the exchange; the account starts frozen (see the risk page)", zap.Error(err))
+		return borrow.FreezeFailureWithCause("hub-startup-reconcile", err, now)
+	}
+	return err
 }
 
 // runHubAccount starts the market stream, the additional registration and the settlement host.

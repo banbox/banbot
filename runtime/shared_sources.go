@@ -242,7 +242,7 @@ func (s *factorsLiveSourceSink) WarmupSeries(sub *series.DataSub, rows []*orm.Da
 		return errors.New("runtime: invalid shared warmup subscription")
 	}
 	if !s.runtime.EnterCallback() {
-		return errors.New("runtime: shared source intake stopped")
+		return datalive.ErrIntakeStopped
 	}
 	defer s.runtime.LeaveCallback()
 	received := s.runtime.Clock.TimeMS()
@@ -300,7 +300,7 @@ func (s *factorsLiveSourceSink) EmitSeries(sub *series.DataSub, rows []*orm.Data
 		return errors.New("runtime: invalid shared live source subscription")
 	}
 	if !s.runtime.EnterCallback() {
-		return errors.New("runtime: shared source intake stopped")
+		return datalive.ErrIntakeStopped
 	}
 	defer s.runtime.LeaveCallback()
 	for _, raw := range rows {

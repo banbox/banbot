@@ -83,6 +83,20 @@ func TestBanexgDeclaredLeverageIsAppliedBeforeOrders(t *testing.T) {
 			t.Fatalf("unexpected venue calls %v", session.calls)
 		}
 	})
+	t.Run("an option has no venue leverage or margin mode", func(t *testing.T) {
+		session := &leverageSession{fakeBanexgSession: base}
+		adapter, err := NewBanexgAdapter(ctx, session, config)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for id, entry := range adapter.byID {
+			entry.Instrument.Valuation, entry.MarginMode = ledger.ValuationCashOption, banexg.MarginIsolated
+			adapter.byID[id] = entry
+		}
+		if err := adapter.ApplyLeverage(ctx); err != nil || len(session.calls) != 0 {
+			t.Fatalf("option leverage reached the venue: %v %v", err, session.calls)
+		}
+	})
 	t.Run("undeclared leverage never calls the venue", func(t *testing.T) {
 		plain := config
 		plain.Instruments = []BanexgInstrument{{Symbol: "BTC/USDT:USDT", Instrument: ledgerInstrument()}}

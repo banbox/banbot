@@ -1,4 +1,5 @@
 <script lang="ts">
+	import SharedHistory from '$lib/dash/SharedHistory.svelte';
 	import { displayTimezone } from '$lib/stores/timezone';
 	import { onMount } from 'svelte';
 	import * as m from '$lib/paraglide/messages.js';
@@ -13,17 +14,21 @@
 	} from '$lib/dash/operation-receipt';
 	import { localizeHref } from '$lib/paraglide/runtime';
 	import { getExecutionStatus, watchDashboard, type ExecutionStatus } from '$lib/dash/events';
+	import { progressView } from '$lib/dash/progress-view';
 	import Lifecycle from '../../../lib/dash/Lifecycle.svelte';
 	import AccountSnapshotView from '$lib/dash/AccountSnapshot.svelte';
 	import PositionMode from '$lib/dash/PositionMode.svelte';
 	import {
 		baseTotal,
+		entryBlockReasons,
+		type EntryBlockCode,
 		liveAlerts,
 		readAccountSnapshot,
 		type AccountSnapshot
 	} from '$lib/dash/account-snapshot';
 	import { fmtTime, getUTCStamp } from '$lib/dateutil';
-	import { fmtAmount } from '$lib/common';
+	import { fmtAmount, moneyDigits } from '$lib/common';
+	import { fmtProfitFactor } from '$lib/dash/perf';
 	import Icon from '$lib/Icon.svelte';
 	import ConnectHint from '$lib/ai/ConnectHint.svelte';
 	import { EmptyState, Kpi, PageHeader, Panel, PnlCurve, Skeleton } from '$lib/ui';
@@ -72,7 +77,7 @@
 		bestProfitPct: number;
 		winNum: number;
 		lossNum: number;
-		profitFactor: number;
+		profitFactor: number | null;
 		winRate: number;
 		expectancy: number;
 		expectancyRatio: number;
@@ -136,20 +141,42 @@
 	// Per-currency snapshot with positions; null while the back end has none (legacy per-coin rows then)
 	let snapshot = $state<AccountSnapshot | null>(null);
 	let execution = $state<ExecutionStatus | null>(null);
+	let executionFailed = $state(false);
+	const progress = $derived(progressView(execution, executionFailed));
 	const alerts = $derived(liveAlerts(execution));
+	const blockLabels: Record<EntryBlockCode, () => string> = {
+		no_trade: m.entry_block_no_trade,
+		risk_frozen: m.entry_block_risk_frozen,
+		account_not_ready: m.entry_block_account_not_ready,
+		order_rate_halt: m.entry_block_order_rate_halt,
+		operator: m.entry_block_operator,
+		loss_stop: m.entry_block_loss_stop,
+		maintenance_margin: m.entry_block_maintenance_margin,
+		gate: m.entry_block_gate
+	};
+	const blockReasons = $derived(entryBlockReasons(execution));
+	const accountBlocked = $derived(blockReasons.length > 0);
 	const snapshotTotal = $derived(snapshot ? baseTotal(snapshot) : null);
+	// account money: coin-settled accounts need more than cents
+	const moneyMax = $derived(moneyDigits(execution?.currency ?? snapshot?.base));
 	const alertTitles = {
+		risk_frozen: m.risk_frozen_title,
 		settlement: m.mm_alert_settlement,
 		order_halt: m.mm_alert_order_halt,
-		roll_failed: m.mm_alert_roll_failed
+		roll_failed: m.mm_alert_roll_failed,
+		exit_lost: m.mm_alert_exit_lost
 	};
 	const alertHints = {
+		risk_frozen: () => m.risk_frozen_hint(),
 		settlement: (detail: string) => m.mm_alert_settlement_hint({ detail }),
 		order_halt: (detail: string) => m.mm_alert_order_halt_hint({ detail }),
-		roll_failed: (detail: string) => m.mm_alert_roll_failed_hint({ detail })
+		roll_failed: (detail: string) => m.mm_alert_roll_failed_hint({ detail }),
+		exit_lost: (detail: string) => m.mm_alert_exit_lost_hint({ detail })
 	};
+	// Date.now() is not reactive: tick so an expired pause stops reading as "no entries"
+	let now = $state(getUTCStamp());
 	let entryStatus = $derived(
-		data.allowTradeAt <= getUTCStamp()
+		data.allowTradeAt <= now
 			? m.allow_entry()
 			: m.no_entry_until({ date: fmtTime(data.allowTradeAt, $displayTimezone, true) })
 	);
@@ -159,6 +186,8 @@
 	const canRefreshWallet = $derived(holdsRole($acc.role, 'operate'));
 
 	async function saveAllowEntry() {
+		// a cleared field is null, which would post 0 and lift an existing pause
+		if (delayHours == null || !(delayHours >= 0)) return;
 		const secs = delayHours * 3600;
 		const isCurrent = receiptSession.capture();
 		const rsp = await postAccApi('/delay_entry', { secs });
@@ -166,6 +195,7 @@
 		timingReceipt = operationReceipt(rsp.code === 200 && !rsp.allowTradeAt ? { code: 400 } : rsp);
 		if (rsp.code === 200 && rsp.allowTradeAt) {
 			data.allowTradeAt = rsp.allowTradeAt;
+			now = getUTCStamp(); // a lifted pause must not read as paused until the next tick
 		}
 	}
 
@@ -182,6 +212,18 @@
 		await loadSnapshot();
 	}
 
+	async function loadExecution(isCurrent: () => boolean = () => true) {
+		const status = await getExecutionStatus();
+		if (!isCurrent()) return;
+		execution = status;
+		executionFailed = status === null;
+	}
+
+	function retryExecution() {
+		executionFailed = false;
+		void loadExecution(receiptSession.capture());
+	}
+
 	async function loadSnapshot(isCurrent: () => boolean = () => true) {
 		const response = await getAccApi('/account_snapshot');
 		if (!isCurrent()) return;
@@ -189,6 +231,7 @@
 	}
 
 	onMount(() => {
+		const clock = setInterval(() => (now = getUTCStamp()), 5000);
 		const unsubscribe = acc.subscribe((account) => {
 			if (receiptSession.select(account)) timingReceipt = walletReceipt = undefined;
 			selectCurveAccount(account.id);
@@ -196,6 +239,7 @@
 		return () => {
 			receiptSession.select();
 			unsubscribe();
+			clearInterval(clock);
 			clearTimeout(curveTimer);
 			curveRequest++;
 		};
@@ -229,7 +273,7 @@
 		resume_entries: m.approvals_action_resume
 	};
 
-	const entryAllowed = $derived(data.allowTradeAt <= getUTCStamp());
+	const entryAllowed = $derived(data.allowTradeAt <= now);
 	const envText = $derived(
 		data.env === 'dry_run'
 			? m.env_dry_run()
@@ -244,8 +288,8 @@
 		return markets.map((item) => `${item.trade_venue || item.data_venue}.${item.label}`).join(', ');
 	}
 
-	function signed(value: number, digits: number) {
-		return (value > 0 ? '+' : '') + fmtAmount(value, digits, digits);
+	function signed(value: number, digits: number, max: number = digits) {
+		return (value > 0 ? '+' : '') + fmtAmount(value, max, digits);
 	}
 	const signedPct = (value: number) => signed(value, 1) + '%';
 	/** CPU/RAM usage colouring: warn above 80%, error above 95% */
@@ -261,6 +305,8 @@
 	let curveCurrency = $state('');
 	let curveState = $state<CurveState>('loading');
 	let curveAccount = '';
+	let statsShared = $state(false);
+	let curveShared = $state(false);
 	let curveRequest = 0;
 	let curveLoadedAt: Partial<Record<EquityKind, number>> = {};
 	let curveTimer: ReturnType<typeof setTimeout> | undefined;
@@ -342,6 +388,7 @@
 		}
 		curveLoadedAt[kind] = Date.now();
 		curvePoints = curve.points;
+		curveShared = !!response.history_shared_across_accounts;
 		curveCurrency = curve.currency;
 		curveState = 'ready';
 	}
@@ -379,17 +426,14 @@
 				if (!isCurrent()) return;
 				const requests: Promise<void>[] = [];
 				if (changed.has('execution')) {
-					requests.push(
-						getExecutionStatus().then((status) => {
-							if (isCurrent()) execution = status;
-						})
-					);
+					requests.push(loadExecution(isCurrent));
 				}
 				if (changed.has('orders') || changed.has('balance')) {
 					requests.push(
 						getAccApi('/statistics').then((response) => {
 							if (isCurrent() && response.code === 200) {
 								Object.assign(data, response);
+								statsShared = !!response.history_shared_across_accounts;
 								statsLoaded = true;
 							}
 						})
@@ -425,16 +469,37 @@
 <div class="bb-page">
 	<PageHeader title={m.nav_overview()}>
 		{#snippet meta()}
-			<span class="badge badge-soft {entryAllowed ? 'badge-success' : 'badge-warning'}"
-				>{entryStatus}</span
+			<!-- a failed read leaves the old pause time: do not call that "entries allowed" -->
+			<span
+				class="badge badge-soft {executionFailed
+					? ''
+					: entryAllowed && !accountBlocked
+						? 'badge-success'
+						: 'badge-warning'}"
+				>{executionFailed
+					? m.live_unknown()
+					: accountBlocked
+						? m.exec_entry_paused()
+						: entryStatus}</span
 			>
+			{#if accountBlocked}<span class="text-[0.8125rem] text-warning"
+					>{blockReasons.map((code) => blockLabels[code]()).join(' · ')}</span
+				>{/if}
 			{#if data.markets?.length}<span
 					class="max-w-[28rem] truncate text-[0.8125rem] bb-muted"
 					title={marketsText(data.markets)}>{marketsText(data.markets)}</span
 				>{/if}
 		{/snippet}
+		{#snippet actions()}
+			{#if canDelayEntry}
+				<a class="btn btn-sm btn-outline btn-warning bb-tap" href="#entry-control"
+					>{m.ux23_pause_or_close()}</a
+				>
+			{/if}
+		{/snippet}
 	</PageHeader>
 	<ConnectHint live={true} />
+	<SharedHistory show={statsShared || curveShared} />
 
 	<nav class="bb-health" aria-label={m.dashm_health()}>
 		{#each checks as check (check.key)}
@@ -464,7 +529,7 @@
 
 	{#if alerts.length}
 		<div class="flex flex-col gap-2" role="alert" aria-label={m.mm_alerts_label()}>
-			{#each alerts as alert (alert.kind + alert.detail)}
+			{#each alerts as alert (alert.kind + alert.detail + (alert.sinceMS ?? ''))}
 				<div
 					class="alert alert-soft {alert.kind === 'settlement'
 						? 'alert-warning'
@@ -476,6 +541,9 @@
 					>
 					<span class="min-w-0 text-[0.8125rem] wrap-anywhere"
 						>{alertHints[alert.kind](alert.detail)}
+						{#if alert.kind === 'risk_frozen'}<a class="link" href={localizeHref('/dash/risk')}
+								>{m.exec_risk_title()}</a
+							>{/if}
 						{#if alert.sinceMS}<span class="bb-subtle"
 								>{fmtTime(alert.sinceMS, $displayTimezone, true)}</span
 							>{/if}</span
@@ -489,9 +557,9 @@
 		{#if execution?.equity != null}
 			<Kpi
 				label={m.exec_equity()}
-				value={fmtAmount(execution.equity, 2, 2)}
+				value={fmtAmount(execution.equity, moneyMax, 2)}
 				sub={execution.available != null
-					? `${m.exec_available()} ${fmtAmount(execution.available, 2, 2)} ${execution.currency ?? ''}`
+					? `${m.exec_available()} ${fmtAmount(execution.available, moneyMax, 2)} ${execution.currency ?? ''}`
 					: execution.currency}
 			/>
 		{:else}
@@ -499,10 +567,10 @@
 				label={snapshot ? m.mm_base_total({ base: snapshot.base }) : m.wallet_total()}
 				value={snapshotTotal
 					? snapshotTotal.value != null
-						? fmtAmount(snapshotTotal.value, 2, 2)
+						? fmtAmount(snapshotTotal.value, moneyMax, 2)
 						: '-'
 					: balanceState === 'ready'
-						? fmtAmount(data.balanceTotal, 2, 2)
+						? fmtAmount(data.balanceTotal, moneyMax, 2)
 						: '-'}
 				sub={snapshotTotal?.missing.length
 					? m.mm_total_unavailable({ currencies: snapshotTotal.missing.join(', ') })
@@ -515,13 +583,13 @@
 		{/if}
 		<Kpi
 			label={m.dashm_kpi_total_pnl()}
-			value={statsLoaded ? signed(data.allProfitSum, 2) : null}
+			value={statsLoaded ? signed(data.allProfitSum, 2, moneyMax) : null}
 			trend={statsLoaded ? data.allProfitSum : null}
 			sub={statsLoaded ? `${m.total_profit_rate()} ${signedPct(data.allProfitPctSum)}` : undefined}
 		/>
 		<Kpi
 			label={m.dashm_kpi_closed_pnl()}
-			value={statsLoaded ? signed(data.doneProfitSum, 2) : null}
+			value={statsLoaded ? signed(data.doneProfitSum, 2, moneyMax) : null}
 			trend={statsLoaded ? data.doneProfitSum : null}
 			sub={statsLoaded ? `${m.total_profit_rate()} ${signedPct(data.doneProfitPctSum)}` : undefined}
 		/>
@@ -530,12 +598,12 @@
 			hint={m.board_max_dd_tip()}
 			value={statsLoaded ? `${fmtAmount(data.maxDrawdownPct, 1, 1)}%` : null}
 			tone={statsLoaded && data.maxDrawdownPct > 0 ? 'danger' : 'neutral'}
-			sub={statsLoaded ? fmtAmount(data.maxDrawdownVal, 2, 2) : undefined}
+			sub={statsLoaded ? fmtAmount(data.maxDrawdownVal, moneyMax, 2) : undefined}
 		/>
 		<Kpi
 			label={m.board_kpi_expectancy()}
 			hint={m.board_expectancy_tip()}
-			value={statsLoaded ? signed(data.expectancy, 2) : null}
+			value={statsLoaded ? signed(data.expectancy, 2, moneyMax) : null}
 			trend={statsLoaded ? data.expectancy : null}
 			sub={statsLoaded
 				? m.board_expectancy_ratio({ v: fmtAmount(data.expectancyRatio, 2, 2) })
@@ -549,7 +617,9 @@
 		<Kpi
 			label={m.board_kpi_wlr()}
 			hint={m.board_wlr_tip()}
-			sub={statsLoaded ? `${m.profit_factor()} ${fmtAmount(data.profitFactor, 2, 2)}` : undefined}
+			sub={statsLoaded
+				? `${m.profit_factor()} ${fmtProfitFactor(data.profitFactor, data.winNum)}`
+				: undefined}
 		>
 			{#if statsLoaded}
 				<span class="up">{data.winNum}</span><span class="mx-1 bb-subtle font-normal">/</span><span
@@ -598,8 +668,8 @@
 			</Panel>
 		{/if}
 
-		{#if canDelayEntry || !entryAllowed || timingReceipt}
-			<Panel title={m.dashm_entry_control()}>
+		{#if $acc.role}
+			<Panel id="entry-control" class="scroll-mt-16" title={m.dashm_entry_control()}>
 				{#if !entryAllowed}
 					<p class="text-[0.8125rem] font-medium text-warning">{entryStatus}</p>
 				{/if}
@@ -623,14 +693,25 @@
 								step="0.1"
 							/>
 						</label>
-						<button type="submit" class="btn btn-sm">{m.save()}</button>
+						<button type="submit" class="btn btn-sm bb-tap"
+							>{delayHours === 0 ? m.live_resume_entry() : m.live_pause_entry()}</button
+						>
 					</form>
+					<p class="mt-2 text-xs bb-muted">{m.ux23_pause_scope({ account: $acc.account })}</p>
+				{:else}
+					<p class="text-[0.8125rem] bb-muted">{m.ux23_role_no_stop({ account: $acc.account })}</p>
+				{/if}
+				{#if holdsRole($acc.role, 'trade')}
+					<p class="mt-2 text-xs bb-muted">
+						<a class="link link-primary" href={localizeHref('/dash/order')}>{m.ux23_close_hint()}</a
+						>
+					</p>
 				{/if}
 				{#if timingReceipt}
 					<div class="mt-2">
 						<OperationReceiptView
 							receipt={timingReceipt}
-							action={m.delay_hours()}
+							action={m.dashm_entry_control()}
 							success={m.u6_receipt_entry_updated()}
 						/>
 					</div>
@@ -697,7 +778,7 @@
 				count={execution?.strategy_jobs?.length || undefined}
 				flush
 			>
-				{#if execution?.strategy_jobs?.length}
+				{#if progress === 'list' && execution?.strategy_jobs}
 					<div class="bb-scroll-x max-h-[26rem] overflow-auto">
 						<table class="table table-sm table-pin-rows">
 							<thead>
@@ -748,8 +829,12 @@
 							</tbody>
 						</table>
 					</div>
-				{:else if execution == null}
+				{:else if progress === 'loading'}
 					<div class="p-4"><Skeleton lines={3} /></div>
+				{:else if progress === 'error'}
+					<EmptyState tone="error" icon="alert" title={m.ui_load_failed()}>
+						<button type="button" class="btn btn-sm" onclick={retryExecution}>{m.refresh()}</button>
+					</EmptyState>
 				{:else}
 					<EmptyState title={m.no_data()} description={m.dashm_progress_empty()}>
 						<a class="btn btn-sm" href={localizeHref('/dash/strat_job')}>{m.strat_job()}</a>
@@ -812,7 +897,7 @@
 							<thead>
 								<tr>
 									<th>{m.asset()}</th>
-									<th class="num">{m.wallet_total()}</th>
+									<th class="num">{m.wallet_total_with_upol()}</th>
 									<th class="num">{m.wallet_free()}</th>
 									<th class="num">{m.wallet_upol()}</th>
 								</tr>
@@ -851,7 +936,7 @@
 									>{statsLoaded ? signedPct(row.pct) : '-'}</td
 								>
 								<td class="num" class:up={row.val > 0} class:down={row.val < 0}
-									>{statsLoaded ? signed(row.val, 2) : '-'}</td
+									>{statsLoaded ? signed(row.val, 2, moneyMax) : '-'}</td
 								>
 							</tr>
 						{/each}

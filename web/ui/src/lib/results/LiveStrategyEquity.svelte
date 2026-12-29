@@ -3,6 +3,7 @@
 	import { acc } from '$lib/dash/store';
 	import { site } from '$lib/stores/site';
 	import { getAccApi } from '$lib/netio';
+	import SharedHistory from '$lib/dash/SharedHistory.svelte';
 	import StrategyEquity from './StrategyEquity.svelte';
 
 	// Live / paper account: GET /api/bot/strategy_equity for the selected account; reloads when the account or the
@@ -40,4 +41,7 @@
 	}
 </script>
 
+<SharedHistory
+	show={(block as { history_shared_across_accounts?: boolean })?.history_shared_across_accounts}
+/>
 <StrategyEquity {block} {loading} {failed} />

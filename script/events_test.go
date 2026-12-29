@@ -70,8 +70,10 @@ func TestRegistryRecordsAutoRollback(t *testing.T) {
 	r := NewRegistry(s, RegistryOptions{MaxFailures: 1, OnAutoRollback: RecordAutoRollbacks(s, func(string, int, int) { called++ })})
 	_, _, _ = s.Put("reg", src(1, "return {};"), "", "")
 	_, _, _ = s.Put("reg", src(2, "return {};"), "", "")
-	if _, err := r.Activate("reg", 2); err != nil {
-		t.Fatal(err)
+	for _, version := range []int{1, 2} {
+		if _, err := r.Activate("reg", version); err != nil {
+			t.Fatal(err)
+		}
 	}
 	if !r.ReportFailure("reg") || called != 1 {
 		t.Fatal("expected auto rollback")

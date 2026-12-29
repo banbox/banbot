@@ -82,6 +82,9 @@ type Options struct {
 	CatchUp func(Spec) bool
 	// OnTick runs after every trigger check.
 	OnTick func(nowMS int64)
+	// OnRun, when set, receives the report of every executed trigger (not of jobs dropped by a full queue or
+	// cancelled with their script). It runs on the script's worker and must not block.
+	OnRun func(RunReport)
 
 	MaxConcurrent    int           // scripts running at the same time (4)
 	RunTimeout       time.Duration // budget of one script call (5s)
@@ -901,10 +904,14 @@ func (r *Runner) exec(e *entry, j job) {
 		}
 	}
 	start := time.Now()
-	err := r.run(e, spec, j)
+	res, err := r.run(e, spec, j)
 	dur := time.Since(start)
+	at := r.opt.Clock()
+	if r.opt.OnRun != nil && (err == nil || e.ctx.Err() == nil) {
+		r.opt.OnRun(RunReport{Name: spec.ID, Hash: spec.Hash, TimeMS: at, Duration: dur, Result: res, Err: err})
+	}
 	e.statMu.Lock()
-	e.lastRunMS, e.lastDur = r.opt.Clock(), dur
+	e.lastRunMS, e.lastDur = at, dur
 	e.lastOK, e.lastErr = err == nil, ""
 	if err != nil {
 		e.lastErr = err.Error()
@@ -929,7 +936,7 @@ func (r *Runner) succeeded(e *entry, spec *Spec) {
 	}
 }
 
-func (r *Runner) run(e *entry, spec *Spec, j job) (err error) {
+func (r *Runner) run(e *entry, spec *Spec, j job) (res *script.Result, err error) {
 	defer func() {
 		if p := recover(); p != nil {
 			err = &script.ScriptError{Kind: "runtime", Message: fmt.Sprintf("runner panic: %v", p)}
@@ -959,9 +966,9 @@ func (r *Runner) run(e *entry, spec *Spec, j job) (err error) {
 				// a reader/storage failure is infrastructure, not the script's fault
 				log.Warn("script signal: read closed bars fail", zap.String("script", spec.ID),
 					zap.String("pair", j.pair), zap.String("tf", j.tf), zap.Error(rerr))
-				return &script.ScriptError{Kind: "data_missing", Message: rerr.Error(), Retry: true}
+				return nil, &script.ScriptError{Kind: "data_missing", Message: rerr.Error(), Retry: true}
 			}
-			return rerr
+			return nil, rerr
 		}
 		r.bindBars(input, j, rows)
 		input["barTime"], input["barEnd"] = j.open, j.end
@@ -987,7 +994,7 @@ func (r *Runner) run(e *entry, spec *Spec, j job) (err error) {
 	select {
 	case r.sem <- struct{}{}:
 	case <-ctx.Done():
-		return ctx.Err()
+		return nil, ctx.Err()
 	}
 	defer func() { <-r.sem }()
 	h := fnv.New64a()
@@ -1005,18 +1012,18 @@ func (r *Runner) run(e *entry, spec *Spec, j job) (err error) {
 	defer cancel()
 	res, cerr := spec.Prog.Call(callCtx, in, true)
 	if cerr != nil {
-		return cerr
+		return nil, cerr
 	}
 	if ctx.Err() != nil {
-		return ctx.Err() // removed or stopped while it ran: nothing it produced happens
+		return nil, ctx.Err() // removed or stopped while it ran: nothing it produced happens
 	}
 	after := marshalState(state)
 	if r.opt.Managed && len(after) > script.MaxStateBytes {
-		return &script.ScriptError{Kind: "limit", Message: fmt.Sprintf("ctx.state too large (%d bytes, max %d)", len(after), script.MaxStateBytes)}
+		return res, &script.ScriptError{Kind: "limit", Message: fmt.Sprintf("ctx.state too large (%d bytes, max %d)", len(after), script.MaxStateBytes)}
 	}
 	// state and kv are kept only when nothing they may record as done failed
 	if !r.applyEffects(e, spec, j, res) {
-		return nil
+		return res, nil
 	}
 	if after != before {
 		if serr := r.opt.State.Save(spec.ID, stateKey, spec.Hash, spec.Meta.StateVersion, state); serr != nil {
@@ -1025,10 +1032,10 @@ func (r *Runner) run(e *entry, spec *Spec, j job) (err error) {
 	}
 	if len(res.KV) > 0 {
 		if err := r.opt.KV.Apply(spec.ID, res.KV); err != nil {
-			return err
+			return res, err
 		}
 	}
-	return nil
+	return res, nil
 }
 
 func (r *Runner) bindBars(input map[string]any, j job, rows []map[string]any) {

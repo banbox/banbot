@@ -33,6 +33,31 @@ type Analysis struct {
 	// decision grid and the stored bars disagree; empty for a clean run. A run with an error issue has no
 	// evaluations: read this before concluding the factor is empty.
 	Issues []Issue `json:"issues"`
+	// Incomplete lists the strategies with decisions that had no complete input snapshot (run-completed events);
+	// such decisions are not evaluated, so a run whose decisions are all incomplete has no evaluations.
+	Incomplete []StrategyIncomplete `json:"incomplete,omitempty"`
+}
+
+// StrategyIncomplete summarizes the rejected decisions of one strategy and the input streams behind them.
+type StrategyIncomplete struct {
+	StrategyID string             `json:"strategy_id"`
+	Decisions  int                `json:"decisions"`
+	Incomplete int                `json:"incomplete"`
+	Streams    []IncompleteStream `json:"streams"`
+}
+
+// IncompleteStream counts, for one input stream, the rejected decisions where its row was missing or unusable.
+// FoundEventMS and WantEventMS are the first unusable row's bar end and the decision time it had to equal.
+type IncompleteStream struct {
+	SID          int32  `json:"sid"`
+	Source       string `json:"source"`
+	Timeframe    string `json:"timeframe"`
+	Missing      int    `json:"missing"`
+	Invalid      int    `json:"invalid"`
+	FirstGridMS  int64  `json:"first_grid_ms"`
+	LastGridMS   int64  `json:"last_grid_ms"`
+	FoundEventMS int64  `json:"found_event_ms,omitempty"`
+	WantEventMS  int64  `json:"want_event_ms,omitempty"`
 }
 
 // StrategyAnalysis is the analysis of the evaluations one strategy wrote. StrategyID is empty for events written

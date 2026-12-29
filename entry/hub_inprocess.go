@@ -114,11 +114,14 @@ func (e *LiveEnv) startInProcessHub(ctx context.Context, onExit func(error)) (*i
 	goroutine.Go(hubCtx, "entry.inProcessHub", func() {
 		serveErr := serveHub(session, original, serve)
 		session.close()
+		// A cancelled run (SIGINT/SIGTERM) stops every process of the root, the Hub's too, possibly before the run
+		// closes it: the Hub then ends cleanly or with that bare cancellation, which is the requested stop.
+		requested := ctx.Err() != nil && (serveErr == nil || serveErr.Unwrap() == context.Canceled)
 		h.mu.Lock()
-		if serveErr != nil {
+		if serveErr != nil && !requested {
 			h.result = fmt.Errorf("%w", serveErr)
 		}
-		stopping := h.stopping
+		stopping := h.stopping || requested
 		result := h.result
 		h.mu.Unlock()
 		close(h.done)

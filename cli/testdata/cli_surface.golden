@@ -60,6 +60,7 @@ args=ok,no,no,no
   --net-off short="" type=bool default="false" hidden=false noopt="true" usage="disable network requests"
   --no-default short="" type=bool default="false" hidden=false noopt="true" usage="ignore config.yml and config.local.yml"
   --no-env-expand short="" type=bool default="false" hidden=false noopt="true" usage="reject ${VAR} references in the configuration (env_expand_disabled) instead of reading the process environment"
+  --offline-fallback short="" type=bool default="false" hidden=true noopt="true" usage="replay on the stored instrument master when the venue is unreachable"
   --order-lifecycle short="" type=bool default="false" hidden=false noopt="true" usage="write order-lifecycle.jsonl next to a time-series backtest report"
   --out short="" type=string default="" hidden=false noopt="" usage="output file or directory"
   --pairs short="" type=string default="" hidden=false noopt="" usage="comma-separated pairs"
@@ -532,7 +533,7 @@ args=ok,no,no,no
   --config short="" type=stringArray default="[]" hidden=false noopt="" usage="research YAML file path; may be repeated"
   --datadir short="" type=string default="" hidden=false noopt="" usage="research data directory (defaults to BanDataDir)"
   --name short="" type=string default="" hidden=false noopt="" usage="remote live entry robot name"
-  --project-dir short="" type=string default="" hidden=false noopt="" usage="strategy project directory (defaults to the working directory)"
+  --project-dir short="" type=string default="" hidden=false noopt="" usage="strategy project directory (default: BanStratDir, else the working directory or the folder of the executable when it is a strategy project)"
   --role short="" type=string default="research" hidden=false noopt="" usage="remote entry role: research, live or fleet"
   --token-env short="" type=string default="BANBOT_MCP_TOKEN" hidden=false noopt="" usage="environment variable the snippet references"
   --url short="" type=string default="" hidden=false noopt="" usage="print a remote HTTP entry for this MCP endpoint instead of stdio"
@@ -561,7 +562,7 @@ args=ok,no,no,no
   --config short="" type=stringArray default="[]" hidden=false noopt="" usage="research YAML file path; may be repeated"
   --datadir short="" type=string default="" hidden=false noopt="" usage="research data directory (defaults to BanDataDir)"
   --name short="" type=string default="" hidden=false noopt="" usage="check a saved connection (created by 'bot mcp connect')"
-  --project-dir short="" type=string default="" hidden=false noopt="" usage="strategy project directory (defaults to the working directory)"
+  --project-dir short="" type=string default="" hidden=false noopt="" usage="strategy project directory (default: BanStratDir, else the working directory or the folder of the executable when it is a strategy project)"
   --strategy short="" type=string default="" hidden=false noopt="" usage="also require a specific registered strategy name"
   --timeout short="" type=duration default="20s" hidden=false noopt="" usage="maximum time for MCP checks"
   --token-env short="" type=string default="" hidden=false noopt="" usage="environment variable holding the bearer token"
@@ -610,9 +611,10 @@ args=ok,no,no,no
   --dry-run short="" type=bool default="true" hidden=false noopt="true" usage="preview without modifying files"
   --force short="" type=bool default="false" hidden=false noopt="true" usage="remote HTTP entry: allow a plaintext token in a project-level config"
   --name short="" type=string default="" hidden=false noopt="" usage="remote HTTP entry: robot name for live (entry banbot-live-NAME)"
-  --project-dir short="" type=string default="" hidden=false noopt="" usage="strategy project directory (defaults to the working directory)"
+  --project-dir short="" type=string default="" hidden=false noopt="" usage="strategy project directory (default: BanStratDir, else the working directory or the folder of the executable when it is a strategy project)"
   --role short="" type=string default="" hidden=false noopt="" usage="remote HTTP entry: research, live or fleet (see also --url)"
   --scope short="" type=string default="" hidden=false noopt="" usage="remote HTTP entry: user or project"
+  --skills short="" type=bool default="false" hidden=false noopt="true" usage="also install the Banbot Agent Skills (claude-code: into the project; codex: into the user directory)"
   --token-env short="" type=string default="" hidden=false noopt="" usage="remote HTTP entry: environment variable holding the token (preferred)"
   --token-file short="" type=string default="" hidden=false noopt="" usage="remote HTTP entry: file holding the token (written into the client config)"
   --uninstall short="" type=bool default="false" hidden=false noopt="true" usage="remove the managed Banbot entry"
@@ -623,6 +625,26 @@ use="scaffold" short="add agent guidance and a read-only MCP example to a strate
 args=ok,no,no,no
   --apply short="" type=bool default="false" hidden=false noopt="true" usage="write missing scaffold files"
   --project-dir short="" type=string default="" hidden=false noopt="" usage="strategy project directory (defaults to the working directory)"
+## banbot mcp setup
+use="setup" short="write the smallest configuration that lets an AI client ask for trades" aliases=[] hidden=false runnable=true
+long="Enable the robot's MCP endpoint and approvals with one approval rule: the named pairs only, entries and\ncloses only, caps derived from the stake, no script permissions. Every request still needs a person to\napprove it. Without --apply it only prints the change. A real account needs --allow-real and\napi_server.mcp.allow_real_account in the configuration; setup never sets that itself.\n--apply is refused while an administrator of the account has a weak password." example=""
+args=ok,no,no,no
+  --account short="" type=string default="" hidden=false noopt="" usage="account the AI client may act on (default: the only one)"
+  --allow-real short="" type=bool default="false" hidden=false noopt="true" usage="accept a real-money account (needs api_server.mcp.allow_real_account)"
+  --allow-weak-password short="" type=bool default="false" hidden=false noopt="true" usage="apply despite a weak administrator password: env dry_run with a loopback bind only"
+  --apply short="" type=bool default="false" hidden=false noopt="true" usage="write the change (a backup of the original is kept)"
+  --client short="" type=string default="auto" hidden=false noopt="" usage="AI client named in the next steps: claude-code, codex, cursor, claude-desktop, vscode, gemini-cli, windsurf, generic or auto"
+  --config short="" type=stringArray default="[]" hidden=false noopt="" usage="extra config path the robot is started with; may be repeated"
+  --datadir short="" type=string default="" hidden=false noopt="" usage="data directory (defaults to BanDataDir)"
+  --dry-run short="" type=bool default="true" hidden=false noopt="true" usage="only print the change, which is the default without --apply"
+  --exit-only short="" type=bool default="false" hidden=false noopt="true" usage="allow closing orders only (level operate)"
+  --key short="" type=string default="" hidden=false noopt="" usage="name one paired key (tk_...) instead of every key"
+  --max-order short="" type=float64 default="0" hidden=false noopt="" usage="entry amount cap per order (default: the configured stake)"
+  --no-env-expand short="" type=bool default="false" hidden=false noopt="true" usage="reject ${VAR} references in the configuration (env_expand_disabled) instead of reading the process environment"
+  --pairs short="" type=stringSlice default="[]" hidden=false noopt="" usage="exact pairs the AI client may act on, comma separated (required)"
+  --replace-rule short="" type=bool default="false" hidden=false noopt="true" usage="replace an existing rule of the same account and principal"
+  --strategies short="" type=stringSlice default="[]" hidden=false noopt="" usage="strategies it may act on (default: those run on the account)"
+  --user short="" type=string default="" hidden=false noopt="" usage="dashboard user who creates the key, when several administer the account"
 ## banbot mcp skills
 use="skills" short="install the Banbot Agent Skills for a client" aliases=[] hidden=false runnable=false
 ## banbot mcp skills install
@@ -633,6 +655,17 @@ args=ok,no,no,no
   --project-dir short="" type=string default="" hidden=false noopt="" usage="project directory for project scope"
   --scope short="" type=string default="user" hidden=false noopt="" usage="user or project (claude-code)"
   --uninstall short="" type=bool default="false" hidden=false noopt="true" usage="remove skills installed by this command"
+## banbot mcp status
+use="status" short="show what an AI client can do with this workspace, and what stops it" aliases=[] hidden=false runnable=true
+long="Read the configuration the live robot would load (no running server is needed) and print whether MCP and\napprovals are on, the paired keys, what each AI principal may ask for, and every problem found.\nWith --expect the command exits 2 when that intent cannot work." example=""
+args=ok,no,no,no
+  --account short="" type=string default="" hidden=false noopt="" usage="only this account"
+  --config short="" type=stringArray default="[]" hidden=false noopt="" usage="extra config path the robot is started with; may be repeated"
+  --datadir short="" type=string default="" hidden=false noopt="" usage="data directory (defaults to BanDataDir)"
+  --expect short="" type=string default="" hidden=false noopt="" usage="exit 2 unless an AI client can do this: read, operate or trade"
+  --json short="" type=bool default="false" hidden=false noopt="true" usage="emit a versioned JSON result on stdout"
+  --no-env-expand short="" type=bool default="false" hidden=false noopt="true" usage="reject ${VAR} references in the configuration (env_expand_disabled) instead of reading the process environment"
+  --url short="" type=string default="" hidden=false noopt="" usage="also check the running robot at this dashboard address"
 ## banbot mcp token
 use="token" short="manage local research API tokens (a person at the keyboard only)" aliases=[] hidden=false runnable=false
   --datadir short="" type=string default="" hidden=false noopt="" usage="research data directory (defaults to BanDataDir)"
@@ -790,6 +823,7 @@ args=ok,no,no,no
   --pairs short="" type=string default="" hidden=false noopt="" usage="comma-separated pairs"
   --tables short="" type=string default="" hidden=false noopt="" usage="comma-separated registered source names"
   --timeend short="" type=string default="" hidden=false noopt="" usage="end time; requires --timestart"
+  --timeframes short="" type=string default="" hidden=false noopt="" usage="comma-separated timeframes"
   --timerange short="" type=string default="" hidden=false noopt="" usage="time range"
   --timestart short="" type=string default="" hidden=false noopt="" usage="start time in a supported time format"
   --tz short="" type=string default="" hidden=false noopt="" usage="IANA display and CLI input timezone; defaults to the host timezone"
@@ -1220,6 +1254,8 @@ args=ok,no,no,no
 ## banbot tool list-strats
 use="list-strats" short="list registered strategies" aliases=[list_strats] hidden=false runnable=true
 args=ok,no,no,no
+  --describe short="" type=string default="" hidden=false noopt="" usage="print the parameters of this strategy or factor definition as JSON"
+  --engine short="" type=string default="" hidden=false noopt="" usage="engine of --describe: time_series or factor"
   --json short="" type=bool default="false" hidden=false noopt="true" usage="emit a versioned JSON result on stdout"
   --prefix short="" type=string default="" hidden=false noopt="" usage="strategy name prefix"
 ## banbot tool market-block

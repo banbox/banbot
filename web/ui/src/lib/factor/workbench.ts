@@ -25,6 +25,9 @@ run_policy:
     engine: factor
     run_timeframes: [1h]
     archive: example.gob
+    # With bar-close prices the first price after a decision is the next bar's close,
+    # so targets must stay valid for one bar (default 60000 ms is for tick or 1m streams).
+    decision: {expiry_ms: 3600000}
     prices: {source: kline, timeframe: 1h, field: close}
     portfolio: {k: 3, long_notional: 0.5, short_notional: 0.5, mode: full}
     expressions:

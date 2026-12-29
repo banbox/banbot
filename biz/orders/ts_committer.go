@@ -40,9 +40,9 @@ type tsCommitter interface {
 	// sessionID names one run of the journal inside lot identities. A live journal draws a random one; a replay
 	// must give the same identities in every run (epoch is the writer epoch the account held when the robot started).
 	sessionID(epoch uint64) (string, error)
-	// facadeOrderID is the order ID a strategy sees; serial is the journal's command serial. Live IDs are random
-	// (robots sharing an account must not collide); a replay numbers its orders by serial.
-	facadeOrderID(serial int64) (int64, error)
+	// facadeOrderID is the order ID a strategy sees. Live IDs are hubFacadeOrderID; a replay numbers its orders
+	// by the journal's command serial.
+	facadeOrderID(journal *HubOrderJournal) int64
 	// capabilities are the mode-dependent rules of the manager that are not about durability.
 	capabilities() tsCapabilities
 	// release frees what the committer holds (the journal lock).
@@ -154,7 +154,7 @@ func (c *journalCommitter) now() time.Time                   { return time.Now()
 func (c *journalCommitter) archives() bool                   { return true }
 func (c *journalCommitter) sessionID(uint64) (string, error) { return hubRandomID() }
 
-func (c *journalCommitter) facadeOrderID(int64) (int64, error) { return hubFacadeOrderID() }
+func (c *journalCommitter) facadeOrderID(j *HubOrderJournal) int64 { return hubFacadeOrderID(j) }
 
 func (c *journalCommitter) release() {
 	if c.lock != nil {
@@ -188,7 +188,7 @@ func (c replayCommitter) sessionID(epoch uint64) (string, error) {
 	return "r" + strconv.FormatUint(epoch, 10), nil
 }
 
-func (c replayCommitter) facadeOrderID(serial int64) (int64, error) { return serial, nil }
+func (c replayCommitter) facadeOrderID(j *HubOrderJournal) int64 { return j.Serial }
 
 // committer is the manager's committer. A manager assembled without NewTSOrderMgr (test fixtures) commits like a
 // live one, to the journal file named by its bridge config.

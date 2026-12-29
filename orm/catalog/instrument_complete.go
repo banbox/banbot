@@ -51,7 +51,7 @@ func symbolCurrencies(exchange banexg.Venue, ins *orm.Instrument) *orm.Instrumen
 func (s *Catalog) completeVenueMaster(ctx context.Context, market *exgmarket.MarketCtx, venueID string,
 	exchange banexg.Venue, all banexg.MarketMap, add bool, report *MarketSyncReport,
 ) *errs.Error {
-	plan := s.planVenueCompletion(market, venueID, exchange, all, add)
+	plan := s.planVenueCompletion(ctx, market, venueID, exchange, all, add)
 	return s.executeVenueCompletion(ctx, market.Label, venueID, plan, report)
 }
 
@@ -62,9 +62,9 @@ type venueCompletion struct {
 	aliases     []*orm.SymbolAlias
 }
 
-// planVenueCompletion decides from the catalog's in-memory view (no storage access) what the venue table (all)
+// planVenueCompletion decides from the catalog's in-memory view (storage is read only when a market type conflicts) what the venue table (all)
 // adds to or completes in the master of venueID; add=false plans no additions.
-func (s *Catalog) planVenueCompletion(market *exgmarket.MarketCtx, venueID string, exchange banexg.Venue,
+func (s *Catalog) planVenueCompletion(ctx context.Context, market *exgmarket.MarketCtx, venueID string, exchange banexg.Venue,
 	all banexg.MarketMap, add bool) venueCompletion {
 	info := exchange.Info()
 	symbols := make([]string, 0, len(all))
@@ -75,7 +75,7 @@ func (s *Catalog) planVenueCompletion(market *exgmarket.MarketCtx, venueID strin
 	var plan venueCompletion
 	for _, symbol := range symbols {
 		want, insErr := orm.NewInstrument(venueID, info, all[symbol])
-		if insErr != nil || !market.Accepts(want.Asset, want.Kind, want.Quote, want.Settle) {
+		if insErr != nil || !market.Accepts(want.Asset, want.Kind, want.Inverse, want.Quote, want.Settle) {
 			continue
 		}
 		cur := s.Get(want.Scope, want.Symbol)
@@ -91,7 +91,7 @@ func (s *Catalog) planVenueCompletion(market *exgmarket.MarketCtx, venueID strin
 		if !cur.Factless() {
 			continue
 		}
-		merged := mergeVenueFacts(cur, want)
+		merged := mergeVenueFacts(cur, want, s.storedSeries(ctx, nil))
 		if merged.SameFacts(cur) {
 			continue
 		}
@@ -115,7 +115,7 @@ func (s *Catalog) planVenueCompletion(market *exgmarket.MarketCtx, venueID strin
 			continue
 		}
 		next := symbolCurrencies(exchange, cur)
-		if next == nil || !market.Accepts(next.Asset, next.Kind, next.Quote, next.Settle) {
+		if next == nil || !market.Accepts(next.Asset, next.Kind, next.Inverse, next.Quote, next.Settle) {
 			continue
 		}
 		plan.fills = append(plan.fills, next)

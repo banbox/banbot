@@ -2,6 +2,7 @@ package access
 
 import (
 	"context"
+	"strconv"
 	"strings"
 
 	"github.com/banbox/banbot/config"
@@ -77,8 +78,9 @@ func apiKeyFromRequest(c *fiber.Ctx) (string, bool) {
 }
 
 // mcpTokenAuth accepts API keys as a second credential for the MCP route; any
-// other request falls through to the JWT middleware. A key acts as the person
-// who created it, never above that person's role, mcp_level or allowed IPs,
+// other request falls through to the JWT middleware. A key reads with the access
+// of the person who created it, never above that person's role, mcp_level or
+// allowed IPs; its writes and requests carry the key's own principal (agent:<id>),
 // and it carries neither the JWT expiry nor the "JWT verified" mark, so it can
 // never approve operations, create tokens or use other dashboard APIs.
 func (h *Access) McpTokenAuth(jwtAuth fiber.Handler) fiber.Handler {
@@ -113,6 +115,7 @@ func (h *Access) McpTokenAuth(jwtAuth fiber.Handler) fiber.Handler {
 		c.Locals("accounts", roles)
 		c.Locals("mcp_level", levelName(level))
 		c.Locals("mcp_token_id", tok.ID)
+		c.Locals("mcp_token_label", tok.Label)
 		return c.Next()
 	}
 }
@@ -143,9 +146,17 @@ func (h *Access) RegConnectBot(app *fiber.App, auth fiber.Handler, cfg config.Li
 	op.Fiber(app.Group("/api/bot", auth), op.FiberOptions{Principal: h.RequestPrincipal}, h.ConnectOps(cfg)[1:]...)
 }
 
+// RegConnectOff mounts only the key list of a robot whose MCP is off, so the dashboard learns that from an answer
+// instead of a 404 it logs as a failed request.
+func (h *Access) RegConnectOff(app *fiber.App, auth fiber.Handler, cfg config.LiveMCPConfig) {
+	op.Fiber(app.Group("/api/bot", auth), op.FiberOptions{Principal: h.RequestPrincipal}, h.ConnectOps(cfg)[2])
+}
+
 type connectTokensOut struct {
 	Tokens  []pairing.View `json:"tokens"`
 	Clients []string       `json:"clients"`
+	// Enabled is false on a robot whose MCP is off: it lists no key and mounts no other pairing route.
+	Enabled bool `json:"enabled"`
 }
 
 type connectRevokeIn struct {
@@ -178,9 +189,12 @@ func (h *Access) ConnectOps(cfg config.LiveMCPConfig) []op.Op {
 			Meta: op.Meta{Name: "list_connect_tokens", Summary: "List the API keys created by the logged-in user", Path: "/connect/tokens",
 				Level: op.Read, NoStore: true, Idempotent: true},
 			Handle: func(ctx context.Context, h *Access, _ struct{}) (connectTokensOut, error) {
+				if !cfg.Enable {
+					return connectTokensOut{Tokens: []pairing.View{}, Clients: []string{}}, nil
+				}
 				p, _ := op.PrincipalFrom(ctx)
 				tokens, err := h.connectService().Tokens(pairing.AudienceLive, p.User)
-				return connectTokensOut{Tokens: tokens, Clients: pairing.Clients}, err
+				return connectTokensOut{Tokens: tokens, Clients: pairing.Clients, Enabled: true}, err
 			},
 		}.Bind(h),
 		op.Operation[*Access, connectRevokeIn, okOut]{
@@ -234,20 +248,47 @@ func (h *Access) createConnectCode(ctx context.Context, cfg config.LiveMCPConfig
 			return pairing.CodeResponse{}, connect.Invalid("base_url", err.Error())
 		}
 	}
+	// The pairing store keeps these: never keep strings of the request buffer.
+	account := strings.Clone(p.Account)
+	op.CloneStrings(&req)
 	scope := req.Scope
 	if len(scope) == 0 {
-		scope = []string{p.Account}
+		scope = []string{account}
 	}
 	for _, a := range scope {
 		if !strings.EqualFold(p.Roles[a], "admin") {
 			return pairing.CodeResponse{}, forbidden("scope contains an account you do not administer")
 		}
 	}
+	if level, _, _, err := req.Resolve(); err == nil {
+		if reason := levelRefusal(level, cfg.Level, u); reason != "" {
+			return pairing.CodeResponse{}, forbidden(reason)
+		}
+	}
 	mcpURL := base + mcp.HTTPPath
 	return h.connectService().Code(connect.Issue{
-		Audience: pairing.AudienceLive, Request: req, Scope: scope, Account: p.Account,
+		Audience: pairing.AudienceLive, Request: req, Scope: scope, Account: account,
 		Creator:    pairing.Creator{Name: p.User, Human: true, MaxLevel: levelToPairing(min(common.LiveMCPLevel(cfg.Level), common.LiveMCPLevel(u.MCPLevel)))},
-		ServerName: pairing.EntryName(pairing.AudienceLive, p.Account), URL: mcpURL,
-		DefaultLabel: p.Account, ExchangeBase: base,
+		ServerName: pairing.EntryName(pairing.AudienceLive, account), URL: mcpURL,
+		DefaultLabel: account, ExchangeBase: base,
 	})
+}
+
+// levelRefusal names the configuration keys that keep a key of level from being created: the robot's
+// api_server.mcp.level and the creator's own mcp_level, whichever are lower. An unset key means read.
+func levelRefusal(level pairing.Level, robotLevel string, u *config.UserConfig) string {
+	var limits []string
+	for _, limit := range []struct{ key, value string }{
+		{"api_server.mcp.level", robotLevel},
+		{"mcp_level of user " + strconv.Quote(u.Username) + " in api_server.users", u.MCPLevel},
+	} {
+		if allowed := common.LiveMCPLevel(limit.value); level > levelToPairing(allowed) {
+			limits = append(limits, limit.key+" is `"+levelName(allowed)+"`")
+		}
+	}
+	if len(limits) == 0 {
+		return ""
+	}
+	return "this robot cannot issue a `" + level.String() + "` key: " + strings.Join(limits, " and ") +
+		"; raise it in the configuration and restart the bot"
 }

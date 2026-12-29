@@ -1339,3 +1339,66 @@ func TestExplicitSymbolStateRequiresRecoveryDirectoryBinding(t *testing.T) {
 func recoveryRowOf(id int32, item *orm.Instrument) ExSymbolRecoveryRow {
 	return pendingExSymbolRows([]*orm.Instrument{item}, []int32{id})[0]
 }
+
+// A first sync records written rows in the markers a batch at a time, not with one synced rewrite per row.
+func TestAddSymbolsMarksInsertedRowsInBatches(t *testing.T) {
+	storage := storagetest.TestStorage(t, true, storagetest.WithScriptedPoll(1))
+	dataDir := t.TempDir()
+	allocator := NewSIDAllocatorForStorage("test:"+t.Name(), dataDir)
+	CleanupSharedSIDReservations(t, allocator)
+	state := NewCatalogWithAllocatorForVenue(allocator, "binance")
+	if err := BindExSymbolRecoveryDir(state, dataDir); err != nil {
+		t.Fatal(err)
+	}
+	total := insertMarkBatch + 2
+	arg := make([]*orm.Instrument, total)
+	for i := range arg {
+		base := fmt.Sprintf("C%d", i)
+		arg[i] = &orm.Instrument{Scope: "binance", Kind: orm.KindSpot, Symbol: base + "/USDT", Base: base, Quote: "USDT"}
+	}
+	stop := errors.New("process stops")
+	marked := map[int]int{} // inserts seen -> rows recorded as inserted at that moment
+	count := 0
+	db := &ormtest.VisibilityDBStub{
+		ExecX: func(string, ...interface{}) (pgconn.CommandTag, error) {
+			count++
+			if count == 10 || count == total {
+				markers, err := readPendingExSymbolMarkers(filepath.Join(dataDir, "recovery"))
+				if err != nil || len(markers) != 1 {
+					t.Fatalf("markers = %d/%v", len(markers), err)
+				}
+				for _, row := range markers[0].marker.Rows {
+					if !exSymbolRecoveryRowNeedsReplay(row) {
+						marked[count]++
+					}
+				}
+			}
+			if count == total {
+				return pgconn.CommandTag{}, stop
+			}
+			return pgconn.NewCommandTag("INSERT 0 1"), nil
+		},
+		QueryRowX: func(string, ...interface{}) pgx.Row {
+			return ormtest.VisibilityRowStub{ScanX: func(dest ...interface{}) error {
+				*dest[0].(**int32) = nil
+				return nil
+			}}
+		},
+	}
+	n, err := On(storage.NewQueries(db)).WithCatalog(state).AddInstruments(context.Background(), arg)
+	if n != int64(total-1) || !errors.Is(err, stop) {
+		t.Fatalf("AddInstruments = (%d, %v)", n, err)
+	}
+	if marked[10] != 0 || marked[total] != insertMarkBatch {
+		t.Fatalf("rows marked at insert 10 / %d = %d / %d, want 0 / %d", total, marked[10], marked[total], insertMarkBatch)
+	}
+	markers, err := readPendingExSymbolMarkers(filepath.Join(dataDir, "recovery"))
+	if err != nil || len(markers) != 1 {
+		t.Fatalf("markers = %d/%v", len(markers), err)
+	}
+	for i, row := range markers[0].marker.Rows {
+		if want := i == total-1; exSymbolRecoveryRowNeedsReplay(row) != want {
+			t.Fatalf("row %d needs replay = %v, want %v", i, !want, want)
+		}
+	}
+}

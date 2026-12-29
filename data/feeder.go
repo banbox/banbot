@@ -12,6 +12,7 @@ import (
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/data/pipeline"
+	exacct "github.com/banbox/banbot/execution/account"
 	"github.com/banbox/banbot/market/calendar"
 	"github.com/banbox/banbot/orm"
 	ormCatalog "github.com/banbox/banbot/orm/catalog"
@@ -383,9 +384,13 @@ func (f *Feeder) getTfKlines(tf string, endMS int64, limit int, pBar *cliui.PrgB
 	if f.Symbols != nil {
 		sess = ormCatalog.On(sess).WithSeriesCatalog(f.Symbols)
 	}
-	fetch := func() ([]*orm.DataSeries, *errs.Error) {
-		_, rows, fetchErr := ormDownload.On(sess).AutoFetchSeriesWithOptions(exchange, f.Instrument, tf, 0, endMS, limit, false, pBar,
-			f.Deps.KlineOptions())
+	fetch := func() (rows []*orm.DataSeries, fetchErr *errs.Error) {
+		// a warm-up download cut off by a venue rate limit resumes after the wait: stored bars are not fetched again
+		fetchErr = exacct.StartupRetry.DoVenue(f.Deps.Context(), "warm-up "+f.Symbol+" "+tf, func() (err *errs.Error) {
+			_, rows, err = ormDownload.On(sess).AutoFetchSeriesWithOptions(exchange, f.Instrument, tf, 0, endMS, limit, false, pBar,
+				f.Deps.KlineOptions())
+			return err
+		})
 		return rows, fetchErr
 	}
 	var fetchedRows []*orm.DataSeries

@@ -66,6 +66,11 @@ type BotOrder struct {
 	CurPriceMS  int64           `json:"cur_price_ms,omitempty"`
 	EnterIntent ormo.LegIntent  `json:"enter_intent"`
 	ExitIntent  *ormo.LegIntent `json:"exit_intent,omitempty"`
+	// OrderRef is the identity of the position that survives the close: the ledger lot of the open projection,
+	// which the archived row keeps while its database ID differs. Empty for orders without a lot.
+	OrderRef string `json:"order_ref,omitempty"`
+	// HistoryShared is set on a closed row of a shared dry-run history that names no account.
+	HistoryShared bool `json:"history_shared_across_accounts,omitempty"`
 }
 
 // NewBotOrder wraps od with its mark price and leg intents.
@@ -182,6 +187,7 @@ func (h *Portfolio) ReadBotOrders(ctx context.Context, acc string, data BotOrder
 		AfterID:     data.AfterID,
 		EnterTag:    data.EnterTag,
 		ExitTag:     data.ExitTag,
+		Account:     h.HistoryAccount(acc),
 	}
 	// A nonpositive task ID does not identify this account's history.
 	var orders []*ormo.InOutOrder
@@ -218,13 +224,19 @@ func (h *Portfolio) ReadBotOrders(ctx context.Context, acc string, data BotOrder
 		if err != nil {
 			return nil, err
 		}
+		// projections of an execution account carry no quote_cost: show the filled notional like stored orders do
+		if od.QuoteCost == 0 && od.Enter != nil && od.Enter.Average > 0 && od.Enter.Filled > 0 {
+			od.QuoteCost = od.Notional(od.Enter.Average, od.Enter.Filled)
+		}
 		od.NanInfTo(0)
+		ref, shared := od.GetInfoString("shared_lot"), h.Unattributed(od)
 		if h.GatewayRead {
 			// Order info is an open-ended strategy metadata map.
 			od.Info = nil
 		}
 		row := NewBotOrder(od, price)
 		row.CurPriceMS = h.feedPriceMS(od, price)
+		row.OrderRef, row.HistoryShared = ref, shared
 		odList = append(odList, row)
 	}
 	if scoped {
@@ -388,11 +400,7 @@ func (h *Portfolio) ReadConfig() ([]byte, error) {
 	if cfg == nil {
 		return nil, errs.NewMsg(core.ErrBadConfig, "runtime configuration is required")
 	}
-	data, err := cfg.Desensitize().DumpYaml()
-	if err != nil {
-		return nil, err
-	}
-	return data, nil
+	return cfg.PublicYAML()
 }
 
 // stratJobItem is one strategy task of an account.
@@ -429,7 +437,7 @@ func (h *Portfolio) readStratJobs(ctx context.Context, acc string) (*stratJobs, 
 			lock.Unlock()
 			return nil, err
 		}
-		if od != nil {
+		if od != nil && od.Status < ormo.InOutStatusFullExit {
 			counts[orderKey{od.Symbol, od.Timeframe, od.Strategy}]++
 		}
 	}
@@ -438,7 +446,7 @@ func (h *Portfolio) readStratJobs(ctx context.Context, acc string) (*stratJobs, 
 		arr := strings.SplitN(pairTF, "_", 3)
 		var price float64
 		if len(arr) >= 2 {
-			price = h.Price(arr[0])
+			price = max(h.Price(arr[0]), 0) // -1 is "no fresh price"
 		}
 		for stgName, job := range jobMap {
 			if err := ctx.Err(); err != nil {
@@ -479,7 +487,8 @@ type performance struct {
 	// empty window gives zero counts.
 	Total *GroupItem `json:"total"`
 	// Durations is the mean holding time (seconds) of the winning, draw and losing closed orders of the request.
-	Durations *HoldDurations `json:"durations"`
+	Durations     *HoldDurations `json:"durations"`
+	HistoryShared bool           `json:"history_shared_across_accounts,omitempty"`
 }
 
 func (h *Portfolio) readPerformance(ctx context.Context, acc string, data performanceArgs, location *time.Location, requireTask bool) (*performance, error) {
@@ -498,6 +507,7 @@ func (h *Portfolio) readPerformance(ctx context.Context, acc string, data perfor
 		Status:      2,
 		CloseAfter:  data.Start,
 		CloseBefore: data.Stop,
+		Account:     h.HistoryAccount(acc),
 	}
 	if h.GatewayRead {
 		query.MaxRows = gateway.MaxPerformanceRows
@@ -529,7 +539,7 @@ func (h *Portfolio) readPerformance(ctx context.Context, acc string, data perfor
 	exitTags := groupOrders(orders, func(od *ormo.InOutOrder) string {
 		return od.ExitTag
 	})
-	return &performance{SchemaVersion: common.SchemaPerformance, Items: res, Enters: enterTags, Exits: exitTags, Total: groupTotal(orders), Durations: holdDurations(orders)}, nil
+	return &performance{SchemaVersion: common.SchemaPerformance, Items: res, Enters: enterTags, Exits: exitTags, Total: groupTotal(orders), Durations: holdDurations(orders), HistoryShared: h.Unattributed(orders...)}, nil
 }
 
 type performanceArgs struct {
@@ -569,6 +579,12 @@ func (h *Portfolio) readBotInfo(ctx context.Context, account string) (*botInfo, 
 	if err != nil {
 		return nil, err
 	}
-	return &botInfo{SchemaVersion: common.SchemaBotInfo, CPUPct: percent[0], RAMPct: v.UsedPercent, LastProcess: h.LastProcessMS(), Env: h.RunEnv(),
+	// an execution-backed robot keeps its feed progress away from Market.PairCopied: the account's dashboard
+	// feed tracker knows when its last row arrived
+	lastProcess := h.LastProcessMS()
+	if market := common.MarketFrom(ctx); market != nil {
+		lastProcess = max(lastProcess, market.LastMS.Load())
+	}
+	return &botInfo{SchemaVersion: common.SchemaBotInfo, CPUPct: percent[0], RAMPct: v.UsedPercent, LastProcess: lastProcess, Env: h.RunEnv(),
 		AllowTradeAt: h.NoEnterUntil(account)}, nil
 }

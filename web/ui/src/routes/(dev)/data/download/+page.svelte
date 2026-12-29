@@ -72,6 +72,8 @@
 	});
 </script>
 
+<svelte:head><title>{m.wp15_download_task()} · Banbot</title></svelte:head>
+
 <div class="bb-page bb-page-narrow">
 	<PageHeader
 		title={task ? `${m.wp15_download_task()} #${task.id}` : m.wp15_download_task()}

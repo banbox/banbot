@@ -32,7 +32,6 @@
 	}
 
 	function clickItem(item: SymbolInfo) {
-		$ctx.clickSymbolPeriod += 1;
 		$save.symbol = item;
 		show = false;
 	}

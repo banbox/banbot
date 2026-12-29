@@ -4,6 +4,9 @@ package research
 
 import (
 	"context"
+
+	"go.uber.org/zap"
+
 	"github.com/banbox/banbot/web/workspace/btops"
 	"github.com/banbox/banbot/web/workspace/devapi"
 
@@ -86,6 +89,9 @@ func (s *Handlers) ResearchBackend() research.BacktestBackend {
 func (s *Handlers) StartResearchBacktests() error {
 	if err := s.RecoverTaskExecutions(); err != nil {
 		return err
+	}
+	if err := s.Sched.ScrubStoredSecrets(); err != nil {
+		s.Logger().Warn("remove credentials from stored task configurations", zap.Error(err))
 	}
 	s.Sched.Start()
 	return nil

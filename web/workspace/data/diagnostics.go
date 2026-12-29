@@ -161,8 +161,8 @@ func SeriesDiagnostics(parent context.Context, deps *bdata.RuntimeDeps, args Ser
 	// a download runs on the data venue of the instrument's market; an instrument outside every market has none
 	if market := deps.Symbols.MarketOf(symbol); market != nil {
 		scoped := deps.ForMarket(market)
-		result.DownloadAvailable = scoped.Exchange != nil && DownloadAvailable(scoped, info.Name) &&
-			DownloadSupportsSymbol(scoped.Exchange, info.Name, symbol)
+		result.DownloadAvailable = scoped.Venue() != nil && DownloadAvailable(scoped, info.Name) &&
+			DownloadSupportsSymbol(scoped.Venue(), info.Name, symbol)
 	}
 	fields, err := base.DiagnosticValueFields(schema, args.Fields)
 	if err != nil {

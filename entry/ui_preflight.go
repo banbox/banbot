@@ -37,6 +37,8 @@ type InspectOptions struct {
 	// SkipStrategyNames leaves out every check that needs compiled strategies: registered time-series strategy
 	// names and the Go builder of a factor definition. The pure configuration rules still run.
 	SkipStrategyNames bool
+	// KnownStrategy, when set, accepts time-series strategy names beyond the registered ones (a newer build).
+	KnownStrategy func(string) bool
 }
 
 // InspectBacktestRunSpecWith is InspectBacktestRunSpec with options.
@@ -90,8 +92,11 @@ func InspectBacktestRunSpecWith(spec *config.Spec, opts InspectOptions) (*dev.Ba
 	} else if err := validateNoColdHistory(spec); err != nil {
 		return nil, err
 	}
+	if err := validateAdviceRecording(spec); err != nil {
+		return nil, err
+	}
 	if !opts.SkipStrategyNames {
-		if err := validateBacktestStrategyNames(spec); err != nil {
+		if err := validateBacktestStrategyNames(spec, opts.KnownStrategy); err != nil {
 			return nil, err
 		}
 	}
@@ -132,6 +137,7 @@ func InspectBacktestRunSpecWith(spec *config.Spec, opts InspectOptions) (*dev.Ba
 	if err != nil {
 		return nil, err
 	}
-	report.EffectiveConfig = string(raw)
+	// the preflight document is shown to the page: also hide notification recipients and URLs with credentials
+	report.EffectiveConfig = config.RedactConfigText(string(raw))
 	return report, nil
 }

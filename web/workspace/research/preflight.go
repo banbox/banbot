@@ -81,5 +81,14 @@ func InspectBacktest(ctx context.Context, deps *data.RuntimeDeps, dataDir string
 			inspection.Warnings = slices.DeleteFunc(inspection.Warnings, func(issue PreflightIssue) bool { return issue.Code == "data_not_checked" })
 		}
 	}
+	inspection.DataCheck = NewDataCheck(report.TaskConfig(spec), inspection.DataCoverage, inspection.DataChecked)
+	if len(inspection.DataCoverage) > 0 {
+		// coverage was looked at: the static warning must not say it was not
+		for i, issue := range inspection.Warnings {
+			if issue.Code == "data_not_checked" {
+				inspection.Warnings[i].Message = "Data coverage was only partly checked (see data_check); archive identity, market metadata and live readiness are not checked."
+			}
+		}
+	}
 	return inspection, nil
 }

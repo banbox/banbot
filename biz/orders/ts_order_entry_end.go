@@ -1,8 +1,14 @@
 package orders
 
 import (
+	"errors"
+
+	dashboardpkg "github.com/banbox/banbot/biz/dashboard"
 	"github.com/banbox/banbot/execution/account"
 	exacct "github.com/banbox/banbot/execution/account"
+	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/strat/engine"
+	"github.com/banbox/banbot/strat/refusal"
 
 	"encoding/json"
 	"fmt"
@@ -11,6 +17,7 @@ import (
 	"github.com/banbox/banbot/execution/ledger"
 
 	"github.com/banbox/banbot/core"
+	"github.com/banbox/banbot/notify"
 	"github.com/banbox/banbot/orm/ormo"
 	"github.com/banbox/banbot/strat"
 	"github.com/banbox/banexg"
@@ -184,9 +191,27 @@ func (m *TSOrderMgr) queueDropLocked(id string, od *ormo.InOutOrder) {
 		}
 		m.dropped[command] = od.ID
 	}
-	if m.Deps.Strategies != nil && od != nil && od.IOrder != nil {
+	if od != nil && od.IOrder != nil {
 		// the same typed refusal event and counter as the simulated ledger (the code is the owner's)
-		m.Deps.Strategies.NotifyOrderRejected(m.Deps.DefaultAccount, od, od.GetInfoString("reject_code"), true)
+		m.reportEntryRejected(od, od.GetInfoString("reject_code"))
+	}
+}
+
+// reportEntryRejected tells the strategy that an entry was refused. A manual entry has no strategy waiting for it
+// and may be refused after its command was answered as submitted (the venue refuses after the owner accepted), so
+// its refusal also goes out on the notification channels.
+func (m *TSOrderMgr) reportEntryRejected(od *ormo.InOutOrder, code string) {
+	if m.Deps.Strategies != nil {
+		m.Deps.Strategies.NotifyOrderRejected(m.Deps.DefaultAccount, od, code, true)
+	}
+	if od.EnterTag == core.EnterTagUserOpen {
+		if m.Deps.Trading != nil {
+			m.Deps.Trading.DashboardStreamFor(m.Deps.DefaultAccount).Publish(dashboardpkg.Change{OrderID: od.ID,
+				Rejected: &dashboardpkg.Rejection{Symbol: od.Symbol, Strategy: od.Strategy, Code: code}}, "rejected")
+		}
+		notify.SendMap(m.Ctx, m.Deps.Notifications, map[string]any{"type": notify.MsgTypeException, "status": "manual_entry_rejected",
+			"account": m.Deps.DefaultAccount,
+			"text":    fmt.Sprintf("manual entry rejected, no position was opened: %s (%s, order %d): %s", od.Symbol, od.Strategy, od.ID, code)})
 	}
 }
 
@@ -211,6 +236,8 @@ func (m *TSOrderMgr) queueCommandDropLocked(command *HubFrozenCommand, code stri
 	// max_open_orders / max_simul_open refusals are silent in SimBroker (no
 	// order, no callback); the owner's account-wide limit is the same gate.
 	if code == account.RejectAdmissionLimit {
+		// silent for the strategy, but listed on the dashboard
+		m.noteAdmissionRefusal(command, code)
 		return
 	}
 	md := command.Pending.Metadata
@@ -221,6 +248,54 @@ func (m *TSOrderMgr) queueCommandDropLocked(command *HubFrozenCommand, code stri
 	}
 	msg := "entry rejected: " + code
 	m.queueDropLocked("drop/"+command.Pending.ID, m.dropOrderLocked(md.StrategyName, md.Symbol, md.TimeFrame, payload.SID, &payload.Request, md.OrderID, md.CreatedMS, md.InitPrice.InexactFloat64(), code, msg))
+}
+
+// noteAdmissionRefusal records an entry the owner refused without a callback to the strategy.
+func (m *TSOrderMgr) noteAdmissionRefusal(command *HubFrozenCommand, code string) {
+	state := m.Deps.Strategies
+	if state == nil || !state.RecordsRefusals() {
+		return
+	}
+	md := command.Pending.Metadata
+	var payload TimeSeriesEntryPayload
+	if json.Unmarshal(md.Payload, &payload) != nil || payload.Request.Tag == core.EnterTagUserOpen {
+		return
+	}
+	state.NoteRefusal(refusal.Refusal{TimeMS: m.refusalTimeMS(), Account: m.Deps.DefaultAccount, Pair: md.Symbol,
+		Strategy: md.StrategyName, TimeFrame: md.TimeFrame, Short: payload.Request.Short, Tag: payload.Request.Tag, Code: code})
+}
+
+func (m *TSOrderMgr) refusalTimeMS() int64 {
+	if m.Deps.Clock == nil {
+		return 0
+	}
+	return m.Deps.Clock.TimeMS()
+}
+
+// noteEntryFailure records an entry that failed before anything was sent. A gate or owner refusal is already
+// recorded where it was decided.
+func (m *TSOrderMgr) noteEntryFailure(exs *orm.Instrument, tf string, req *strat.EnterReq, err error) {
+	state := m.Deps.Strategies
+	if state == nil || !state.RecordsRefusals() || errors.Is(err, errTSEntryRejected) {
+		return
+	}
+	code := refusal.EntryFailed
+	if hubRouteRefusal(err) != nil {
+		code = refusal.InstrumentNotTraded
+	}
+	m.noteDroppedEntry(state, exs, tf, req, code, err.Error())
+}
+
+func (m *TSOrderMgr) noteDroppedEntry(state *engine.State, exs *orm.Instrument, tf string, req *strat.EnterReq, code, msg string) {
+	if req.Tag == core.EnterTagUserOpen {
+		return
+	}
+	r := refusal.Refusal{TimeMS: m.refusalTimeMS(), Account: m.Deps.DefaultAccount, Strategy: req.StratName, TimeFrame: tf,
+		Short: req.Short, Tag: req.Tag, Code: code, Msg: refusal.Bounded(msg, 200)}
+	if exs != nil {
+		r.Pair = exs.Symbol
+	}
+	state.NoteRefusal(r)
 }
 
 // deliverDrops delivers queued dropped-entry callbacks outside m.mu, oldest

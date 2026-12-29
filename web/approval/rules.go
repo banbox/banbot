@@ -1,6 +1,8 @@
 package approval
 
 import (
+	"errors"
+	"fmt"
 	"strconv"
 	"strings"
 	"time"
@@ -39,7 +41,7 @@ func ReasonCode(reason string) string {
 	case "preview_changed":
 		return "preview_changed"
 	case "approval_expired", "authorization_changed", "targets_unconfirmed", "execution_unconfirmed",
-		"dispatch_interrupted", "remote_command_limit":
+		"dispatch_interrupted", "remote_command_limit", "entry_rejected":
 		return strings.TrimPrefix(reason, "rule_")
 	}
 	return "other"
@@ -115,3 +117,35 @@ func RuleItem(index int, rule config.LiveMCPApprovalRule, now time.Time) RuleVie
 }
 
 func RuleRefID(index int) string { return "rule-" + strconv.Itoa(index) }
+
+// LimitError is a quota of an approval rule that is used up. It is an ErrLimit, and ErrDaily when Daily is set.
+// Key is the rule key (or a fixed limit), Used what already counts against it, without the refused request.
+type LimitError struct {
+	Key         string
+	Limit, Used float64
+	Daily       bool
+}
+
+func (e *LimitError) Error() string {
+	return fmt.Sprintf("%s is %s and %s is already used", e.Key,
+		strconv.FormatFloat(e.Limit, 'f', -1, 64), strconv.FormatFloat(e.Used, 'f', -1, 64))
+}
+
+func (e *LimitError) Is(target error) bool {
+	return target == ErrLimit || e.Daily && target == ErrDaily
+}
+
+// limitDetail names the used-up quota behind err, or "". principal is that of the rule, when known.
+func limitDetail(err error, principal string) string {
+	var limit *LimitError
+	if !errors.As(err, &limit) {
+		return ""
+	}
+	out := ": " + limit.Error()
+	if principal == config.PairedKeysPrincipal {
+		out += " (rule for " + principal + ", counted over paired keys)"
+	} else if principal != "" {
+		out += " (rule for " + principal + ")"
+	}
+	return out
+}

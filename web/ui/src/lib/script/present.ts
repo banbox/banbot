@@ -65,7 +65,10 @@ export type ScriptState = 'error' | 'rolled_back' | 'active' | 'inactive';
 
 /** The one state dot of a list row. A failing last run wins, then a self-rollback, then on/off. */
 export function scriptState(row: RowLite): ScriptState {
-	if (row.last_run && row.last_run.ok === false) return 'error';
+	// A failed trial of a version that is not the running one says nothing about the script.
+	const last = row.last_run;
+	const other = !!row.active && !!last?.version && last.version !== row.active.version;
+	if (last && last.ok === false && !other) return 'error';
 	if (row.auto_rolled_back) return 'rolled_back';
 	return row.active ? 'active' : 'inactive';
 }
@@ -123,9 +126,12 @@ export function runBrief(run: RunLite | null | undefined, max = 72): string {
 
 export type RelativeTime = { value: number; unit: 'second' | 'minute' | 'hour' | 'day' };
 
-/** Largest whole unit of an elapsed time, for Intl.RelativeTimeFormat. Negative = in the past. */
+/**
+ * Largest whole unit of an elapsed time, for Intl.RelativeTimeFormat. Negative = in the past. A timestamp after
+ * `now` (a run newer than the page's last clock tick) reads as now, not as a time to come.
+ */
 export function relativeTime(ms: number, now: number): RelativeTime {
-	const diff = Math.round((ms - now) / 1000);
+	const diff = Math.min(0, Math.round((ms - now) / 1000));
 	const abs = Math.abs(diff);
 	if (abs < 60) return { value: diff, unit: 'second' };
 	if (abs < 3600) return { value: Math.round(diff / 60), unit: 'minute' };

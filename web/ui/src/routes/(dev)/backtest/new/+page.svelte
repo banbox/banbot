@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { trapFocus } from '$lib/ui/a11y';
 	import * as m from '$lib/paraglide/messages.js';
 	import CodeMirror from '$lib/dev/CodeMirror.svelte';
 	import { oneDark } from '@codemirror/theme-one-dark';
@@ -14,7 +15,7 @@
 	import { alerts } from '$lib/stores/alerts';
 	import AllConfig from '$lib/dev/AllConfig.svelte';
 	import Modal from '$lib/kline/Modal.svelte';
-	import { localizeHref } from '$lib/paraglide/runtime';
+	import { getLocale, localizeHref } from '$lib/paraglide/runtime';
 	import { site } from '$lib/stores/site';
 	import { clickCompile } from '$lib/dev/common';
 	import { backtestSnapshot, rerunBacktest, submitGrid } from '$lib/backtest/api';
@@ -38,7 +39,8 @@
 	import { PageHeader, Panel, Notice, Tip } from '$lib/ui';
 
 	let separateStrat = $state(false);
-	let theme: Extension | null = $state(oneDark);
+	// raw：代理包装后 CodeMirror 认不出 oneDark，浅色主题下会套上深色配色
+	let theme: Extension | null = $state.raw(oneDark);
 	let editor: CodeMirror | null = $state(null);
 	let configDrawer = $state(false);
 	let configReady = $state(false);
@@ -57,6 +59,7 @@
 		engines: string[];
 		execution_mode: string;
 		data_checked: boolean;
+		data_check?: { code: string; message: string; messageZh: string };
 		data_coverage?: (DataSelection & {
 			pair: string;
 			gaps?: [number, number][];
@@ -90,6 +93,12 @@
 	let savingFactors = $state(false);
 	let factorEditStale = $state(false);
 	let inspection = $state<Inspection | null>(null);
+	// data_check replaces the static "coverage not checked" warning
+	const shownWarnings = $derived(
+		(inspection?.warnings ?? []).filter(
+			(warning) => !(inspection?.data_check && warning.code === 'data_not_checked')
+		)
+	);
 	let checking = $state(false);
 	let checkedDraft = $state('');
 	let checkError = $state('');
@@ -394,6 +403,8 @@
 	}
 </script>
 
+<svelte:head><title>{m.run_backtest()} · Banbot</title></svelte:head>
+
 <Modal
 	title={m.duplicate_backtest()}
 	buttons={['backup_start', 'overwrite_start', 'cancel']}
@@ -417,7 +428,14 @@
 </Modal>
 
 <div class="drawer drawer-end">
-	<input id="config-drawer" type="checkbox" class="drawer-toggle" bind:checked={configDrawer} />
+	<input
+		id="config-drawer"
+		type="checkbox"
+		class="drawer-toggle"
+		tabindex="-1"
+		aria-hidden="true"
+		bind:checked={configDrawer}
+	/>
 	<div class="drawer-content min-w-0">
 		<div class="bb-page bb-page-wide">
 			<PageHeader
@@ -426,8 +444,13 @@
 				backLabel={m.backtest_history()}
 			>
 				{#snippet actions()}
-					<label for="config-drawer" class="btn btn-sm btn-ghost"
-						><Icon name="book" class="size-4" />{m.full_config()}</label
+					<button
+						type="button"
+						class="btn btn-sm btn-ghost"
+						aria-haspopup="dialog"
+						aria-expanded={configDrawer}
+						onclick={() => (configDrawer = true)}
+						><Icon name="book" class="size-4" />{m.full_config()}</button
 					>
 				{/snippet}
 			</PageHeader>
@@ -468,7 +491,11 @@
 				<div class="flex min-w-0 flex-col gap-4">
 					<Panel title={m.bt_new_config()} flush>
 						{#snippet actions()}
-							<div class="tabs tabs-border tabs-sm" role="tablist">
+							<div
+								class="tabs tabs-border tabs-sm"
+								role="radiogroup"
+								aria-label={m.bt_new_config()}
+							>
 								{#each Object.keys(tabs) as tab (tab)}
 									<input
 										type="radio"
@@ -517,6 +544,7 @@
 										? m.local_config_desc()
 										: m.global_config_desc()}</span
 							>
+							<span class="basis-full">{m.ux19_bt_fields()}</span>
 						</div>
 						<div class="flex flex-col gap-2 border-t border-base-300 px-4 py-2 text-[0.8125rem]">
 							<div class="flex flex-wrap gap-x-8 gap-y-2">
@@ -617,9 +645,8 @@
 									{#if gapCount}<span class="badge badge-sm badge-soft badge-warning"
 											>{m.bt_preflight_gaps({ count: gapCount })}</span
 										>{/if}
-									{#if inspection.warnings?.length}<span
-											class="badge badge-sm badge-soft badge-warning"
-											>{m.bt_preflight_warnings({ count: inspection.warnings.length })}</span
+									{#if shownWarnings.length}<span class="badge badge-sm badge-soft badge-warning"
+											>{m.bt_preflight_warnings({ count: shownWarnings.length })}</span
 										>{/if}
 									<span class="badge badge-sm badge-soft badge-success" role="status"
 										><Icon name="check" class="size-3" />{m.preflight_passed()}</span
@@ -639,9 +666,9 @@
 						<div class="bb-panel-body flex flex-col gap-3 text-[0.8125rem]">
 							{#if checkError}<p class="text-error" role="alert">{checkError}</p>{/if}
 							{#if !inspection && !checkError}<p class="bb-muted">{m.bt_preflight_empty()}</p>{/if}
-							{#if inspection?.warnings?.length && checkedDraft === currentDraft}
+							{#if shownWarnings.length && checkedDraft === currentDraft}
 								<ul class="flex flex-col gap-1">
-									{#each inspection.warnings as warning, warnIndex (warnIndex)}
+									{#each shownWarnings as warning, warnIndex (warnIndex)}
 										<li class="text-warning">
 											<span class="font-mono text-xs">{warning.code}</span> · {warning.message}
 										</li>
@@ -659,13 +686,13 @@
 								</div>
 								<div class="flex flex-col gap-1 border-t border-base-300 pt-3">
 									<h3 class="text-xs font-semibold">{m.research_coverage()}</h3>
-									{#if !inspection.data_checked}<p class="text-warning">
-											{m.research_coverage_partial()}
-										</p>
-									{:else if !inspection.data_coverage?.some((row) => row.gaps?.length)}<p
-											class="bb-muted"
+									{#if inspection.data_check}<p
+											class:text-warning={inspection.data_check.code !== 'data_coverage_complete'}
+											class:bb-muted={inspection.data_check.code === 'data_coverage_complete'}
 										>
-											{m.research_coverage_ok()}
+											{getLocale().startsWith('zh')
+												? inspection.data_check.messageZh
+												: inspection.data_check.message}
 										</p>{/if}
 									{#each inspection.data_coverage ?? [] as row (`${row.pair}:${row.timeframe}`)}
 										{#if row.gaps?.length}
@@ -856,14 +883,21 @@
 	</div>
 
 	<div class="drawer-side z-40">
-		<label for="config-drawer" aria-label={m.close()} class="drawer-overlay"></label>
-		<div class="min-h-full w-full max-w-3xl border-l border-base-300 bg-base-100 p-4 md:w-2/3">
+		<label for="config-drawer" aria-hidden="true" class="drawer-overlay"></label>
+		<div
+			class="min-h-full w-full max-w-3xl border-l border-base-300 bg-base-100 p-4 md:w-2/3"
+			role="dialog"
+			aria-modal="true"
+			aria-label={m.full_config()}
+			use:trapFocus={{ active: configDrawer, onEscape: () => (configDrawer = false) }}
+		>
 			<div class="mb-2 flex justify-end">
-				<label
-					for="config-drawer"
+				<button
+					type="button"
 					class="btn btn-sm btn-ghost btn-square"
 					aria-label={m.close()}
-					title={m.close()}><Icon name="x" class="size-4" /></label
+					title={m.close()}
+					onclick={() => (configDrawer = false)}><Icon name="x" class="size-4" /></button
 				>
 			</div>
 			<AllConfig />

@@ -1,10 +1,13 @@
 <script lang="ts">
+	import SharedHistory from '$lib/dash/SharedHistory.svelte';
 	import { leverageText } from '$lib/dash/account-snapshot';
 	import { getContext, untrack } from 'svelte';
 	import { agentContext, type SetAgentContext } from '$lib/agent/api';
 	import { displayTimezone } from '$lib/stores/timezone';
 	import { page } from '$app/state';
+	import { browser } from '$app/env';
 	import Chart from '$lib/kline/Chart.svelte';
+	import { groupOrderFilter, orderStopMS } from '$lib/kline/groupFilter';
 	import { getAccApi } from '$lib/netio';
 	import { alerts } from '$lib/stores/alerts';
 	import type { OverlayCreate } from 'klinecharts';
@@ -160,10 +163,16 @@
 		};
 	});
 
+	// focusChart writes kcCtx, so the effect must depend on this boolean and not on the whole store
+	const chartReady = $derived($kcCtx.initDone > 0);
 	$effect(() => {
 		const { pair, tf, start_ms, end_ms } = linked;
 		const exs = pair && exsMap && Object.hasOwn(exsMap, pair) ? exsMap[pair] : undefined;
-		if (!$kcCtx.initDone || !exs || !pair) return;
+		if (!chartReady || !pair) return;
+		if (!exs) {
+			if (exsMap) untrack(() => alerts.error(`${m.bt_symbol_not_found()}: ${pair}`));
+			return;
+		}
 		untrack(() => {
 			const period = tf && /^[1-9]\d{0,3}[smhdw]$/.test(tf) ? makePeriod(tf) : $kcSave.period;
 			const end = end_ms ?? Date.now();
@@ -202,7 +211,12 @@
 		});
 	}
 
+	let ordersShared = $state(false);
+	let groupShared = $state(false);
+	let ordersRequest = 0;
+	let drawRequest = 0;
 	async function loadOrders() {
+		const request = ++ordersRequest;
 		const rsp = await getAccApi('/orders', {
 			symbol: job.symbol,
 			strategy: job.strategy,
@@ -213,8 +227,12 @@
 			limit: job.pageSize,
 			cursor: job.cursor || undefined
 		});
+		if (request !== ordersRequest) return;
 		if (rsp.code === 200) {
 			tradeList = rsp.items ?? [];
+			ordersShared = tradeList.some(
+				(od) => (od as { history_shared_across_accounts?: boolean }).history_shared_across_accounts
+			);
 			jobCursors = [
 				...jobCursors.slice(0, Math.max(job.page, 1)),
 				...(rsp.next_cursor ? [rsp.next_cursor as string] : [])
@@ -270,6 +288,7 @@
 
 		if (rsp.code === 200) {
 			groupStats = rsp.items ?? [];
+			groupShared = !!rsp.history_shared_across_accounts;
 		}
 	}
 
@@ -282,12 +301,11 @@
 		odNums = stat.nums;
 		gpStart = stat.minTime;
 		gpEnd = stat.maxTime;
-		job.strategy = search.strategy;
-		job.symbol = search.symbol;
-		job.enterTag = search.enterTag;
-		job.exitTag = search.exitTag;
+		Object.assign(job, groupOrderFilter(search, search.groupBy, stat.key));
+		// follow the group's first order on the chart
+		clickOrder = null;
 		job.startMS = stat.minTime;
-		job.endMS = stat.maxTime;
+		job.endMS = orderStopMS(stat.maxTime);
 		job.cursor = '';
 		jobCursors = [''];
 		job.page = 1;
@@ -297,7 +315,7 @@
 	function changeTimeRange(start: number, end: number) {
 		let rangeMS = gpEnd - gpStart;
 		job.startMS = Math.round(gpStart + (start / 1000) * rangeMS);
-		job.endMS = Math.round(gpStart + (end / 1000) * rangeMS);
+		job.endMS = orderStopMS(Math.round(gpStart + (end / 1000) * rangeMS));
 		job.cursor = '';
 		jobCursors = [''];
 		job.page = 1;
@@ -322,6 +340,7 @@
 	}
 
 	function onOrderSelect(order: InOutOrder) {
+		const request = ++drawRequest;
 		clickOrder = order;
 		drawOrder = order;
 		const exs = exsMap?.[order.symbol];
@@ -355,6 +374,7 @@
 			stop_ms: showEndMS,
 			limit: 100
 		}).then((rsp) => {
+			if (request !== drawRequest) return;
 			if (rsp.code === 200) {
 				pairOrders = rsp.items ?? [];
 				fireLoad();
@@ -496,6 +516,7 @@ ${m.holding()}: ${fmtDuration(Math.max(0, exitMS - enterMS) / 1000)}`;
 
 <!-- 全屏工作区：左侧可折叠的筛选与分组，中间图表，底部可折叠的订单面板 -->
 <div class="kl-live">
+	<h1 class="sr-only">{m.kline()}</h1>
 	{#if showSide}
 		<aside class="kl-side" aria-label={m.kline_filter_panel()}>
 			<header class="kl-head">
@@ -514,6 +535,7 @@ ${m.holding()}: ${fmtDuration(Math.max(0, exitMS - enterMS) / 1000)}`;
 					<Icon name="double-left" class="size-4" />
 				</button>
 			</header>
+			<div class="px-3 empty:hidden"><SharedHistory show={ordersShared || groupShared} /></div>
 			<form
 				class="grid grid-cols-2 gap-x-2 gap-y-2 border-b border-base-300 p-3"
 				onsubmit={(e) => {
@@ -656,7 +678,7 @@ ${m.holding()}: ${fmtDuration(Math.max(0, exitMS - enterMS) / 1000)}`;
 	<div class="kl-main">
 		<!-- K线图区域 -->
 		<div class="kl-chart">
-			<Chart bind:this={kc} ctx={kcCtx} save={kcSave} customLoad={true} />
+			<Chart bind:this={kc} ctx={kcCtx} save={kcSave} autoLoad={browser && !linked.pair} />
 		</div>
 
 		<!-- 订单面板 -->
@@ -808,7 +830,8 @@ ${m.holding()}: ${fmtDuration(Math.max(0, exitMS - enterMS) / 1000)}`;
 								job.pageSize,
 								job.page,
 								handlePageChange,
-								handlePageSizeChange
+								handlePageSizeChange,
+								jobCursors[job.page] === undefined
 							)}
 						</div>
 					{/if}
@@ -820,7 +843,11 @@ ${m.holding()}: ${fmtDuration(Math.max(0, exitMS - enterMS) / 1000)}`;
 	<!-- 订单详情弹窗 -->
 	<InOutOrderDetail bind:show={showOrderModal} order={detailOrder} editable={false}>
 		{#snippet diagnostics(order)}
-			<DiagnosticLinks current="kline" selection={linkedOrderDiagnostics(order, linked)} />
+			<DiagnosticLinks
+				current="kline"
+				name="{m.order()} #{order.id}"
+				selection={linkedOrderDiagnostics(order, linked)}
+			/>
 		{/snippet}
 	</InOutOrderDetail>
 </div>

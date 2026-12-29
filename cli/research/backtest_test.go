@@ -34,3 +34,13 @@ func TestResearchOutFlag(t *testing.T) {
 		t.Fatalf("--out is not passed to the run: %+v", opts.Run())
 	}
 }
+
+// The workspace server passes --offline-fallback to the back-tests it runs as child processes.
+func TestParseBacktestTaskOfflineFallback(t *testing.T) {
+	for args, want := range map[string]bool{"--out x": false, "--offline-fallback --out x": true} {
+		task, err := ParseBacktestTask(strings.Split(args, " "))
+		if err != nil || task.Options.OfflineFallback != want {
+			t.Fatalf("%q: OfflineFallback=%v err=%v", args, task.Options.OfflineFallback, err)
+		}
+	}
+}

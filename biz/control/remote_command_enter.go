@@ -2,10 +2,12 @@ package control
 
 import (
 	"cmp"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"math"
+	"time"
 
 	"github.com/banbox/banbot/strat/engine"
 
@@ -34,26 +36,35 @@ func remoteExitPct(pct, price float64) bool {
 	return remoteFinite(pct) && pct >= 0 && pct < 1 && (pct == 0 || price == 0)
 }
 
-func (s *RemoteCommandService) runForceEnter(cmd RemoteCommand) (*RemoteCommandResult, *errs.Error) {
+// checkForceEnter rejects a manual entry request that cannot be run at all.
+func (s *RemoteCommandService) checkForceEnter(cmd RemoteCommand) *errs.Error {
 	if !cmd.Confirmed {
-		return nil, errs.NewMsg(errs.CodeParamInvalid, "manual entry requires confirmation")
+		return errs.NewMsg(errs.CodeParamInvalid, "manual entry requires confirmation")
 	}
 	entry := cmd.Entry
 	if entry.Side != "long" && entry.Side != "short" {
-		return nil, errs.NewMsg(errs.CodeParamInvalid, "side must be long or short")
+		return errs.NewMsg(errs.CodeParamInvalid, "side must be long or short")
 	}
 	if !remoteFinite(entry.Cost) || entry.Cost <= 0 || !remoteFinite(entry.Limit) || entry.Limit < 0 ||
 		!remoteFinite(entry.StopLoss) || entry.StopLoss < 0 {
-		return nil, errs.NewMsg(errs.CodeParamInvalid, "entry cost must be positive; limit and stop loss must be nonnegative")
+		return errs.NewMsg(errs.CodeParamInvalid, "entry cost must be positive; limit and stop loss must be nonnegative")
 	}
 	if !remoteFinite(entry.TakeProfit) || entry.TakeProfit < 0 || !remoteExitPct(entry.StopLossPct, entry.StopLoss) ||
 		!remoteExitPct(entry.TakeProfitPct, entry.TakeProfit) {
-		return nil, errs.NewMsg(errs.CodeParamInvalid,
+		return errs.NewMsg(errs.CodeParamInvalid,
 			"take profit must be nonnegative; percentages must be in (0,1) and not combined with a price")
 	}
 	if s.Deps.Core == nil || s.Deps.Clock == nil {
-		return nil, errs.NewMsg(core.ErrBadConfig, "runtime core and clock are required")
+		return errs.NewMsg(core.ErrBadConfig, "runtime core and clock are required")
 	}
+	return nil
+}
+
+func (s *RemoteCommandService) runForceEnter(cmd RemoteCommand) (*RemoteCommandResult, *errs.Error) {
+	if err := s.checkForceEnter(cmd); err != nil {
+		return nil, err
+	}
+	entry := cmd.Entry
 	mgr, err := s.remoteOrderManager(cmd.Account)
 	if err != nil {
 		return nil, err
@@ -98,6 +109,17 @@ func (s *RemoteCommandService) runForceEnter(cmd RemoteCommand) (*RemoteCommandR
 	if cmd.Approval != nil {
 		req.CommandID = "approval/" + cmd.Approval.Id
 	}
+	// The order manager reports what became of this one request: it is submitted through the job's queue, where a
+	// refusal (size, admission, account owner) would otherwise only reach the strategy and the log.
+	var outcome <-chan string
+	if watcher, ok := mgr.(entryWatcher); ok {
+		if req.CommandID == "" {
+			req.CommandID = "remote/" + rand.Text()
+		}
+		var stop func()
+		outcome, stop = watcher.WatchEntry(req.CommandID)
+		defer stop()
+	}
 	err = func() *errs.Error {
 		defer state.Mu.Unlock()
 		if cmd.Approval != nil {
@@ -106,10 +128,17 @@ func (s *RemoteCommandService) runForceEnter(cmd RemoteCommand) (*RemoteCommandR
 				return err
 			}
 		}
-		return engine.Of(job).SubmitEnter(req)
+		if cmd.Action == RemoteActionScriptEnter {
+			// a script decided on this entry; the person who activated the script did not
+			return engine.Of(job).SubmitEnter(req)
+		}
+		return engine.Of(job).SubmitManualEnter(req)
 	}()
 	if err != nil {
 		return nil, err
+	}
+	if reason := engine.Of(job).Eng().Refusal(req); reason != "" {
+		return entryRejected(reason)
 	}
 	// Another dispatch may already be processing this job and drain the request.
 	// Report submission here. A fill is only observable through the order view.
@@ -121,7 +150,50 @@ func (s *RemoteCommandService) runForceEnter(cmd RemoteCommand) (*RemoteCommandR
 			res.OrderIDs = []int64{id}
 		}
 	}
-	return res, err
+	if err != nil || outcome == nil {
+		return res, err
+	}
+	// The account owner answers asynchronously; without an answer in time the request stays "submitted".
+	timer := time.NewTimer(entryOutcomeWait)
+	defer timer.Stop()
+	select {
+	case reason := <-outcome:
+		if reason != "" {
+			return entryRejected(reason)
+		}
+	case <-timer.C:
+	case <-s.Deps.Context().Done():
+	}
+	return res, nil
+}
+
+// entryWatcher is the order manager that can report what became of one entry request (orders.TSOrderMgr).
+type entryWatcher interface {
+	WatchEntry(commandID string) (<-chan string, func())
+}
+
+var entryOutcomeWait = 5 * time.Second
+
+// entryRefusalText explains the reason codes that need it; other codes are shown as they are.
+var entryRefusalText = map[string]string{
+	"size_rejected":               "the size is below the instrument's minimum quantity or notional, or above the strategy allowance",
+	"venue_minimum":               "the size is below the venue minimum",
+	"ladder_unsupported":          "the take-profit ladder cannot be expressed",
+	strat.RejectRoundsToZero:      "the quantity rounds to zero",
+	strat.RejectInsufficientFunds: "insufficient funds",
+	"risk_limit":                  "the account or strategy risk limit would be exceeded",
+	"admission_limit":             "the open-order limit of the account is reached",
+	"max_open_orders":             "the open-order limit of the account is reached",
+	"account_entry_disabled":      "new entries are disabled for the account",
+	"pair_banned":                 "the symbol is banned for new entries",
+}
+
+func entryRejected(reason string) (*RemoteCommandResult, *errs.Error) {
+	msg := "entry rejected: " + reason
+	if text := entryRefusalText[reason]; text != "" {
+		msg = "entry rejected: " + text + " (" + reason + ")"
+	}
+	return &RemoteCommandResult{Rejected: reason}, errs.NewMsg(errs.CodeParamInvalid, "%s", msg)
 }
 
 func remoteFinite(value float64) bool {

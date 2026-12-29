@@ -2,7 +2,9 @@ package hub
 
 import (
 	"context"
+	"encoding/json"
 
+	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/execution/account"
 	"github.com/banbox/banbot/execution/ledger"
 	"github.com/banbox/banbot/execution/store"
@@ -58,6 +60,32 @@ type hubAdvanceReq struct {
 	Account    ledger.AccountKey
 	Projection string
 	Through    int64
+}
+
+type hubUnfreezeReply struct {
+	Refused string `json:"refused,omitempty"`
+}
+
+type hubAlignReq struct {
+	Account ledger.AccountKey
+	Apply   bool
+	Digest  string
+	By      string
+}
+
+type hubAlignReply struct {
+	Alignment account.Alignment
+	Refused   string `json:"refused,omitempty"`
+}
+
+type hubExchangeDataReq struct {
+	Account ledger.AccountKey
+	Request core.ExchangeDataRequest
+}
+
+type hubExchangeDataReply struct {
+	Data    json.RawMessage `json:"data,omitempty"`
+	Refused string          `json:"refused,omitempty"`
 }
 
 type hubResetHaltReq struct {
@@ -144,6 +172,19 @@ var (
 	})
 	routeResetOrderHalt = NewHubRoute("reset-order-halt", func(ctx context.Context, h *Hub, r hubResetHaltReq) (HubNone, error) {
 		return HubNone{}, h.ResetOrderHalt(ctx, r.Account, r.By)
+	})
+	// a refusal is part of the reply: route errors reach the caller only as a generic failure, and the operator
+	// needs to know why the account stays frozen
+	routeUnfreezeRisk = NewHubRoute("unfreeze-risk", func(ctx context.Context, h *Hub, r hubResetHaltReq) (hubUnfreezeReply, error) {
+		return hubUnfreezeReply{Refused: account.FailureText(h.UnfreezeRisk(ctx, r.Account, r.By))}, nil
+	})
+	routeAlignExchange = NewHubRoute("align-exchange", func(ctx context.Context, h *Hub, r hubAlignReq) (hubAlignReply, error) {
+		out, err := h.AlignExchange(ctx, r.Account, r.Apply, r.Digest, r.By)
+		return hubAlignReply{Alignment: out, Refused: account.FailureText(err)}, nil
+	})
+	routeExchangeData = NewHubRoute("exchange-data", func(ctx context.Context, h *Hub, r hubExchangeDataReq) (hubExchangeDataReply, error) {
+		out, err := h.ReadExchangeData(ctx, r.Account, r.Request)
+		return hubExchangeDataReply{Data: out, Refused: account.FailureText(err)}, nil
 	})
 	routeEntryGate = NewHubRoute("entry-gate", func(ctx context.Context, h *Hub, r hubAccountReq) (store.EntryGateStatus, error) {
 		return h.EntryGateStatus(ctx, r.Account)
@@ -251,7 +292,7 @@ func HubRouteTable() map[string]hubEndpoint {
 	for _, e := range []hubEndpoint{
 		routeWriterLease.endpoint(), routeRegister.endpoint(), routeMoneyScales.endpoint(), routeRegisterContributor.endpoint(), routeSnapshot.endpoint(),
 		routeRecoveryStatus.endpoint(), routeDashboardStatus.endpoint(), routeDashboardTargets.endpoint(), routeLifecycle.endpoint(),
-		routeSetLossStop.endpoint(), routeOrderHalt.endpoint(), routeResetOrderHalt.endpoint(), routeEntryGate.endpoint(), routeSetEntryGate.endpoint(), routeBindLease.endpoint(), routeUnbindLease.endpoint(), routeLossStop.endpoint(), routeOrderReopen.endpoint(),
+		routeSetLossStop.endpoint(), routeOrderHalt.endpoint(), routeResetOrderHalt.endpoint(), routeUnfreezeRisk.endpoint(), routeAlignExchange.endpoint(), routeExchangeData.endpoint(), routeEntryGate.endpoint(), routeSetEntryGate.endpoint(), routeBindLease.endpoint(), routeUnbindLease.endpoint(), routeLossStop.endpoint(), routeOrderReopen.endpoint(),
 		routeSetAdmission.endpoint(), routeAdmission.endpoint(), routeAccountRisk.endpoint(), routeStrategyTotals.endpoint(),
 		routeVisibleQuote.endpoint(), routeDefaultLimitPrice.endpoint(), routeInstrumentSettled.endpoint(), RouteSettleEvent.endpoint(),
 		RouteSettleState.endpoint(), routeSettleStatus.endpoint(), routeSettleMarket.endpoint(), RouteRebalance.endpoint(), routeTargetResume.endpoint(),

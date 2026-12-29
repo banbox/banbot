@@ -109,6 +109,22 @@ func mixedPolicyNAV(c runner.Config) float64 {
 	return c.InitialNAV
 }
 
+// tsStrategyCount is the number of distinct time-series strategy identities trading on account.
+func tsStrategyCount(u *config.Config, account string) int {
+	ids := map[string]bool{}
+	for _, p := range u.Policies {
+		if p.Engine != config.EngineTimeSeries || !mixedLivePolicyAccount(u, p, account) {
+			continue
+		}
+		id := p.StrategyID
+		if id == "" {
+			id = p.ID()
+		}
+		ids[id] = true
+	}
+	return len(ids)
+}
+
 // mixedPairList is the sorted symbol set the account's time-series policies trade on the markets of its venue
 // session (config.AccountPairs, the set resolveTSExecution declares); when that is empty the symbols already bound
 // are used.
@@ -274,6 +290,14 @@ func bindMixedStrategies(u, cfg *config.Config, c runner.Config, bridge *biz.Sha
 			return false, fmt.Errorf("mixed live: TS strategy %s requires positive capital", id)
 		}
 		stake := dnum.NewFromFloat(cfg.StakePct / 100)
+		_, written, err := configuredCapitalWeight(p)
+		if err != nil {
+			return false, err
+		}
+		if !written && tsStrategyCount(u, c.AccountID) > 1 {
+			// stake_pct is a share of the account: keep it when the strategy gets a defaulted part of the account
+			stake = dnum.Min(stake.Mul(dnum.NewFromFloat(mixedPolicyNAV(c))).Div(amount).Round(12), dnum.NewFromInt(1))
+		}
 		if stake.IsZero() && cfg.StakeAmount > 0 {
 			stake = dnum.NewFromFloat(cfg.StakeAmount).Div(amount)
 		}

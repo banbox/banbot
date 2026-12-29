@@ -7,6 +7,8 @@ import (
 	"testing"
 	"time"
 
+	accountpkg "github.com/banbox/banbot/execution/account"
+
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
 )
@@ -109,5 +111,25 @@ func TestLocallyStampedBookIsNotShifted(t *testing.T) {
 	}
 	if venue.timeCall != 0 {
 		t.Fatalf("the venue clock was read for a locally stamped book")
+	}
+}
+
+type rateLimitedVenue struct{ *skewedVenue }
+
+func (v rateLimitedVenue) FetchOrderBook(string, int, map[string]any) (*banexg.OrderBook, *errs.Error) {
+	err := errs.NewMsg(errs.CodeRateLimit, "exchange request failed with HTTP status 429")
+	err.Data = int64(7)
+	return nil, err
+}
+
+// A rate-limited depth read must stay a transient account read with its Retry-After: flattening the venue error
+// to text froze the account for good on a single HTTP 429.
+func TestAccountDepthQuoteRateLimitStaysTransient(t *testing.T) {
+	_, err := readAccountDepthQuote(context.Background(), rateLimitedVenue{&skewedVenue{}}, &venueClock{}, "BTC/USDT:USDT", time.Second)
+	if !accountpkg.TransientAccountReadError(err) || accountpkg.RateLimitPause(err) != 7*time.Second {
+		t.Fatalf("transient=%v pause=%v err=%v", accountpkg.TransientAccountReadError(err), accountpkg.RateLimitPause(err), err)
+	}
+	if !strings.Contains(err.Error(), "account depth snapshot unavailable") || strings.Contains(err.Error(), "\n") {
+		t.Fatalf("message = %q", err.Error())
 	}
 }

@@ -15,6 +15,7 @@ import (
 func init() {
 	strat.AddStratGroup("examples", map[string]strat.FuncMakeStrat{
 		"ma_cross":         MACross,
+		"ai_entry":         AIEntry,
 		"quality_stock":    QualityStock,
 		"multi_tf":         MultiTF,
 		"session_breakout": SessionBreakout,

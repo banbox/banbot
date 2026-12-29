@@ -112,7 +112,17 @@ func CollectEquityInputs(ctx context.Context, deps *biz.RuntimeDeps, account str
 	if err != nil {
 		return in, err
 	}
-	closed, err := ormo.ClosedProfitSum(ctx, conn, in.TaskID)
+	if !in.Real {
+		// another process of the bot may have recorded that the task is shared since this one started
+		if task, taskErr := ormo.New(conn).GetTask(ctx, in.TaskID); taskErr == nil && task.Info != deps.Orders.GetTask(account).Info {
+			deps.Orders.SetTask(account, task)
+		}
+	}
+	of := ""
+	if deps.Orders.GetTask(account).Owner().SharedSince > 0 {
+		of = account
+	}
+	closed, err := ormo.ClosedProfitSumOf(ctx, conn, in.TaskID, of)
 	conn.Close()
 	if err != nil {
 		return in, err
@@ -226,7 +236,7 @@ func (r *EquityRecorder) recordAccount(account string, now int64, refresh bool) 
 	if err = ormo.EnsureEquitySnapshotTable(ctx, conn); err != nil {
 		return err
 	}
-	base, _, ok, err := ormo.LoadEquityBase(ctx, conn, in.TaskID)
+	base, _, ok, err := ormo.LoadEquityBaseSince(ctx, conn, in.TaskID, r.deps.Orders.GetTask(account).Owner().SharedSince)
 	if err != nil {
 		return err
 	}

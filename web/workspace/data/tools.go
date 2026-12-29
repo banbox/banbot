@@ -6,6 +6,7 @@ import (
 	tasks "github.com/banbox/banbot/web/workspace/task"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/banbox/banbot/core"
 	utils2 "github.com/banbox/banexg/utils"
@@ -25,7 +26,7 @@ func ValidTool(action string) bool {
 func ToolNeedsMarket(action string) bool { return action != "export" && action != "import" }
 
 // CheckTool names the first missing or malformed argument of a data tool request, or returns "".
-func CheckTool(action, folder string, periods []string, startMs int64) string {
+func CheckTool(action, folder string, periods []string, startMs, endMs int64) string {
 	if !ValidTool(action) {
 		return "invalid action"
 	}
@@ -33,9 +34,18 @@ func CheckTool(action, folder string, periods []string, startMs int64) string {
 		if folder == "" {
 			return "folder is required"
 		}
-	} else if action != "correct" {
+	} else if action == "purge" {
+		// The purge removes every stored bar of the timeframes; a range would suggest otherwise.
+		if startMs != 0 || endMs != 0 {
+			return "purge removes all stored data of the selected periods and takes no time range"
+		} else if len(periods) == 0 {
+			return "periods is required"
+		}
+	} else if action == "download" {
 		if startMs == 0 {
 			return "startTime is required"
+		} else if endMs != 0 && endMs <= startMs {
+			return "endTime must be after startTime"
 		} else if len(periods) == 0 {
 			return "periods is required"
 		}
@@ -53,8 +63,8 @@ func CheckTool(action, folder string, periods []string, startMs int64) string {
 
 // ToolPlan describes an unconfirmed data tool run. concurrency is the download concurrency of the runtime.
 func ToolPlan(action, market, venue, folder string, pairs int, periods []string, startMs, endMs int64, concurrency int) string {
-	msg := fmt.Sprintf("\nMarket: %s\nVenue: %s\nPairs: %v\nPeriods: %v\nStartMs: %d\nEndMs: %d\n",
-		market, venue, pairs, periods, startMs, endMs)
+	msg := fmt.Sprintf("\nMarket: %s\nVenue: %s\nPairs: %v\nPeriods: %v\nStart: %s\nEnd: %s\n",
+		market, venue, pairs, periods, planTime(startMs), planTime(endMs))
 	if action == "download" {
 		barNum := 0
 		for _, tf := range periods {
@@ -64,10 +74,21 @@ func ToolPlan(action, market, venue, folder string, pairs int, periods []string,
 		concurrency = max(concurrency, 1)
 		totalMins := barNum/concurrency/core.DownKNumMin + 1
 		msg += fmt.Sprintf("Cost Time: %d Hours %d Minutes", totalMins/60, totalMins%60)
+	} else if action == "purge" {
+		msg = fmt.Sprintf("\nMarket: %s\nVenue: %s\nPairs: %v\nPeriods: %v\nTime range: all stored data of these periods is deleted\nThe adjustment factors and corporate actions of these pairs are deleted too",
+			market, venue, pairs, periods)
 	} else if !ToolNeedsMarket(action) {
 		msg = fmt.Sprintf("\nFolder: %s", folder)
 	}
 	return msg
+}
+
+// planTime renders a plan bound for the confirmation dialog.
+func planTime(ms int64) string {
+	if ms == 0 {
+		return "-"
+	}
+	return time.UnixMilli(ms).UTC().Format("2006-01-02 15:04 UTC")
 }
 
 // ToolProgress lists the progress stages of an action and their weights.
@@ -82,7 +103,8 @@ func ToolProgress(action string) ([]string, []float64) {
 	case "purge":
 		return []string{"purge"}, []float64{1}
 	default:
-		return []string{"syncTFs"}, []float64{1}
+		// the stages series.SyncKlineTFsWithDeps reports: a name missing here panics the task
+		return []string{"fixKInfoZeros", "syncTfRanges"}, []float64{1, 9}
 	}
 }
 

@@ -5,6 +5,7 @@ import (
 
 	"errors"
 	"fmt"
+	"hash/fnv"
 	"slices"
 
 	"github.com/banbox/banbot/execution/ledger"
@@ -51,21 +52,29 @@ type hubEntry struct {
 	orderID   int64
 	lot       ledger.VirtualLotID
 	command   exacct.PendingCommand
+	dropped   bool // the refusal was already reported through a queued drop
 }
 
 func (m *TSOrderMgr) enterLocked(exs *orm.Instrument, tf string, req *strat.EnterReq, source map[string]any, relay bool) (int64, error) {
 	e := &hubEntry{exs: exs, tf: tf, req: req, source: source, relay: relay}
 	if id, replayed, err := m.validateEntryLocked(e); replayed || err != nil {
+		// without a body hash the request was refused by the declarations or the route, not replayed
+		if err != nil && e.hash == "" {
+			m.noteEntryFailure(e.exs, e.tf, e.req, err)
+		}
 		return id, err
 	}
-	if err := m.normalizeEntryLocked(e); err != nil {
-		return 0, hubUnread{err}
-	}
-	if err := m.admitEntryLocked(e); err != nil {
-		return 0, hubUnread{err}
-	}
-	if err := m.buildEntryLocked(e); err != nil {
-		return 0, err
+	// the stages before the command is frozen: a failure here sends nothing
+	for i, stage := range []func(*hubEntry) error{m.normalizeEntryLocked, m.admitEntryLocked, m.buildEntryLocked} {
+		if err := stage(e); err != nil {
+			if !e.dropped {
+				m.noteEntryFailure(e.exs, e.tf, e.req, err)
+			}
+			if i < 2 { // only market and account data are read so far
+				err = hubUnread{err}
+			}
+			return 0, err
+		}
 	}
 	return m.submitEntryLocked(e)
 }
@@ -111,10 +120,14 @@ func (m *TSOrderMgr) replayedEntryLocked(e *hubEntry) (id int64, replayed bool, 
 				return 0, true, hubConfigError("biz: Hub command ID reused")
 			}
 			if !cmd.Done {
+				cmd.requestID = e.req.CommandID
 				err = m.submitLocked(cmd)
 			}
 			if cmd.Rejected {
-				return 0, true, errTSEntryRejected
+				return 0, true, tsRefused("rejected_before")
+			}
+			if cmd.Done {
+				m.resolveEntryLocked(e.req.CommandID, "")
 			}
 			return cmd.OrderID, true, err
 		}
@@ -228,11 +241,12 @@ func (m *TSOrderMgr) admitEntryLocked(e *hubEntry) error {
 		return err
 	}
 	if !allowed {
-		return errTSEntryRejected
+		return tsRefused(e.state.Refused)
 	}
 	// Ladder / OCO are orchestrated by the robot from the first rung and the
 	// group id; a request that cannot be expressed is refused, never dropped.
 	if e.plan, err = newHubLotPlan(&e.req2, e.mid.InexactFloat64()); err != nil {
+		e.dropped = true // recorded by the drop below
 		rejected := hubRejectLadderPlan(m, e.name, e.exs.Symbol, e.req.Tag, err)
 		if saveErr := m.queueRequestDropLocked(e.name, e.exs.Symbol, e.tf, int32(e.exs.ID), &e.req2, 0, hubDropLadder, "entry rejected: take-profit ladder / OCO group cannot be expressed on the Hub path: "+err.Error()); saveErr != nil {
 			return saveErr
@@ -252,19 +266,15 @@ func (m *TSOrderMgr) admitEntryLocked(e *hubEntry) error {
 	return nil
 }
 
-// hubFacadeOrderID draws a positive random facade order ID. Positive random IDs avoid collisions between robots
-// sharing an account; 52 bits keep them exact in JSON consumers that read numbers as float64 (browsers): a larger
-// ID is rounded there and no longer names the order.
-func hubFacadeOrderID() (int64, error) {
-	random, err := hubRandomID()
-	if err != nil {
-		return 0, err
-	}
-	var id int64
-	for _, c := range []byte(random[:13]) {
-		id = id*16 + int64(slices.Index([]byte("0123456789abcdef"), c))
-	}
-	return id + 1, nil
+// hubFacadeOrderID is the next order ID of a live journal: a four-digit prefix of the journal's session followed
+// by its own order number (e.g. 4821000017). Short enough to read and type, exact in JSON consumers that read
+// numbers as float64, above every database order ID, never reused within a journal; the prefix keeps the IDs of
+// robots sharing an account apart.
+func hubFacadeOrderID(journal *HubOrderJournal) int64 {
+	sum := fnv.New32a()
+	sum.Write([]byte(journal.Session))
+	journal.OrderSeq++
+	return (1000+int64(sum.Sum32()%9000))*1_000_000 + journal.OrderSeq
 }
 
 // buildEntryLocked allocates the command identity, sizes the order and builds the owner command. An order below
@@ -278,11 +288,9 @@ func (m *TSOrderMgr) buildEntryLocked(e *hubEntry) error {
 		e.req2.CommandID = e.commandID
 		e.key = string(e.binding.ID) + "/entry/" + e.commandID
 	}
-	if e.orderID, err = m.committer().facadeOrderID(m.Journal.Serial); err != nil {
-		return err
-	}
+	e.orderID = m.committer().facadeOrderID(&m.Journal)
 	e.lot = ledger.VirtualLotID("ts/" + m.Journal.Session + "/" + fmt.Sprint(m.Journal.Serial))
-	c := IntentBridgeContext{Account: m.Config.Account, Strategy: e.binding.ID, StrategyName: e.name, Lot: e.lot, Intent: ledger.VirtualIntentID(e.commandID), Instrument: e.instrument.ID, QuantityStep: e.instrument.QuantityStep, ContractSize: e.instrument.ContractSize, Inverse: e.instrument.IsInverse(), ReferencePrice: e.mid, StrategyNAV: e.nav, StakeNAVFraction: e.binding.StakeNAVFraction, MaxNotional: e.binding.MaxNotional, NowMS: m.Deps.Clock.TimeMS()}
+	c := IntentBridgeContext{Account: m.Config.Account, Strategy: e.binding.ID, StrategyName: e.name, Lot: e.lot, Intent: ledger.VirtualIntentID(e.commandID), Instrument: e.instrument.ID, Valuation: e.instrument.Valuation, QuantityStep: e.instrument.QuantityStep, ContractSize: e.instrument.ContractSize, ReferencePrice: e.mid, StrategyNAV: e.nav, StakeNAVFraction: e.binding.StakeNAVFraction, MaxNotional: e.binding.MaxNotional, NowMS: m.Deps.Clock.TimeMS()}
 	info := map[string]any{}
 	for k, v := range e.req.Infos {
 		info[k] = v
@@ -296,7 +304,7 @@ func (m *TSOrderMgr) buildEntryLocked(e *hubEntry) error {
 		// frozen command stops this robot. Size is a property of the request,
 		// not of the account, so it is checked here before anything is frozen.
 		steps := e.command.Create.QuantitySteps
-		if steps < e.instrument.MinSteps || e.instrument.Notional(steps, c.ReferencePrice).LessThan(e.instrument.MinNotional) {
+		if steps < e.instrument.MinSteps || e.instrument.BelowMinNotional(steps, c.sizingPrice(&e.req2)) {
 			err = errEntrySizeRejected
 		}
 	}
@@ -311,18 +319,20 @@ func (m *TSOrderMgr) buildEntryLocked(e *hubEntry) error {
 		if saveErr := m.queueRequestDropLocked(e.name, e.exs.Symbol, e.tf, int32(e.exs.ID), &e.req2, e.orderID, hubDropSize, "entry rejected: size below the tradable minimum or above the strategy allowance"); saveErr != nil {
 			return saveErr
 		}
-		return errTSEntryRejected
+		return tsRefused(hubDropSize)
 	}
 	if err != nil {
 		return err
 	}
 	e.command.StrategyEpoch, e.command.StrategySequence = e.epoch, e.sequence
+	// read before the command was built: the owner refuses it if a risk freeze is lifted from here on
+	e.command.RiskLifts = e.snapshot.RiskLifts
 	return nil
 }
 
 // submitEntryLocked freezes the command in the journal (persist before send), then hands it to the sender.
 func (m *TSOrderMgr) submitEntryLocked(e *hubEntry) (int64, error) {
-	frozen := &HubFrozenCommand{Hash: e.hash, Pending: &e.command, OrderID: e.orderID}
+	frozen := &HubFrozenCommand{Hash: e.hash, Pending: &e.command, OrderID: e.orderID, requestID: e.req2.CommandID}
 	m.Journal.Commands[e.key] = frozen
 	if e.plan != nil {
 		if m.Journal.Plans == nil {
@@ -344,6 +354,9 @@ func (m *TSOrderMgr) submitEntryLocked(e *hubEntry) (int64, error) {
 		if saveErr := m.saveLocked(); saveErr != nil {
 			return 0, saveErr
 		}
+	}
+	if entry := e.req.AdviceEntryID(); entry != "" && err == nil {
+		m.Deps.Strategies.NoteAdviceOrder(entry, e.orderID, timeSeriesArchiveKey(m.Config.Account, e.binding.ID, e.lot))
 	}
 	return e.orderID, err
 }

@@ -20,16 +20,20 @@ go build -o bot
 ./bot web --datadir /path/to/data
 ```
 
-WebUI顶部有[策略]/[回测]/[数据]/[实盘交易]四个选项。
+侧边栏依次为[策略]、[回测]、数据页面和部署。
 
-您可先在[策略]中编写策略，如果您想要使新修改或添加的策略生效，您需要在右上角点击[编译]按钮（刷新图标）。
+您可先在[策略]中编写策略，如果您想要使新修改或添加的策略生效，您需要在右上角点击[编译]按钮（刷新图标）。编译失败时，提示框显示编译输出的前几行（含文件和行号），完整输出在任务中心。
 
-然后在[回测]中配置参数并运行回测。
+然后在[回测]中配置参数并运行回测。需要设置回测区间（`time_start`、`time_end`）、品种（`pairs`）、策略与周期（`run_policy`）、初始资金（`wallet_amounts`）和单笔金额（`stake_amount`）。行情场所提供公开 K 线时，缺失的部分在回测开始时下载（开启 `bt_no_kline_download` 时除外）。
 
 回测结束后您可进入回测报告页面，查看详细的回测报告。
 
+WebUI 提交的每个回测默认在独立子进程中运行：策略崩溃只让该任务失败，WebUI 继续服务；取消任务会结束对应进程。交易所连不上时，回测改用库中已保存的品种信息和本地 K 线离线运行，不下载缺失数据，任务目录的 `out.log` 会记录一条警告。如需让回测在 WebUI 进程内执行（每个任务约省 0.25 秒，但策略自起 goroutine 中的 panic 会使 WebUI 整个退出），启动前设置环境变量 `BANBOT_BACKTEST_EXECUTOR=inprocess`。
+
 #### 在报告中下钻
 
+- 列表中的回测区间按 UTC 显示，与配置中填写的日期一致；其他时间使用显示时区。完成但没有任何成交的回测标记为**无订单**。没有处理任何 K 线的回测没有结果：报告会说明原因并隐藏指标。
+- 收益、风险、胜率和手续费等主要指标的信息图标给出简短解释。收益为整个区间扣除手续费后的净值；年化收益、Sharpe、Sortino 均为年化值，不足一年得出的年化收益会标注为外推。
 - 在资产曲线上拖选或输入起止时间，然后打开运行日志、订单或订单分析查看同一时间窗。日志按正文中可识别的回放时间筛选。清除选区可查看完整日志。
 - 在概览导出绩效、分组指标，在订单页导出匹配的订单和累计成交，格式均可选 CSV 或 JSON。启用了 `bt_record_signals` 的回测还可从分析页下载模拟成交事件。
 - 在订单分析打开「叠加时序字段」，查询本地 K 线扩展列或已注册的自定义时序。数值可以绘图，原始取值表保留 NULL 和字段类型。
@@ -86,12 +90,13 @@ bot backtest --datadir /path/to/data --config experiment.yml --separate
 
 ### 疑似失真警告 (`distortionWarnings`)
 
-回测不能提前规避的失真，会在结束时汇总进 `detail.json` 顶层的 `distortionWarnings`（无警告为 `[]`；旧文件没有这个键），同时以红色（high）/黄色（medium）/青色（low）醒目行打印在 CLI 汇总里，并显示在 `assets.html` 页面顶部横幅。每项：`code`、`severity`（`high`/`medium`/`low`）、`message`（英文）、`messageZh`、`detail`（数字证据）、可选 `suggest`（如 `{"refine_tf":"1m"}`）。阈值是引擎常量（`opt/distortion.go`）。
+回测不能提前规避的失真，会在结束时汇总进 `detail.json` 顶层的 `distortionWarnings`（无警告为 `[]`；旧文件没有这个键），同时以红色（high）/黄色（medium）/青色（low）醒目行打印在 CLI 汇总里，显示在 `assets.html` 页面顶部横幅，并列在 Web 回测报告概况页的指标上方（advice 类警告显示在 AI 参与块中）。每项：`code`、`severity`（`high`/`medium`/`low`）、`message`（英文）、`messageZh`、`detail`（数字证据）、可选 `suggest`（如 `{"refine_tf":"1m"}`）。阈值是引擎常量（`opt/distortion.go`）。
 
 | code | 严重度 | 触发 | 处置 |
 |---|---|---|---|
 | `COARSE_BAR_NO_REFINE` | high | 未设 `refine_tf`、主周期大于 1m，且主周期 ≥15m 或有止损/止盈触发；受影响订单（入场 bar 内离场、出口价落在入场 bar 内、止损止盈同 bar 都可触及，以及同一品种同 bar 成交多个止损/限价入场、OCO 入场两侧同 bar 都可触发、同 bar 有入场因资金不足被拒时一起成交的入场——这些成交先后和谁能拿到保证金都由假设路径决定，等需要 bar 内路径假设的订单，去重）占已成交订单（历史订单记录数，分批平仓的子单分别计）的比例 ≥5%（常量 `DistCoarseMinRatio`）且不少于 3 笔（`DistCoarseMinCount`：1～2 笔看不出规律，避免小样本误报） | 先用主周期回测；出现此警告再用 `refine_tf: 1m` 复核。不要预先开启，小周期撮合有明显性能损耗；低于 5% 的零星订单不告警也不给 `suggest` |
 | `AUX_CALLBACK_ORDER_DROPPED` | high | 辅助回调（Info/Trades/Depth/Live）里下单却没调用 `ProcessJobOrders`：订单被丢弃，策略交易少于代码所写 | 在回调里调用 `orders.ProcessJobOrders(s)`（顶部 `defer`） |
+| `NO_DATA` | high | 本次回测没有处理任何 K 线，不存在结果；0% 收益与各项比率不代表任何结论 | 下载该区间的数据（`banbot kline down` 或 MCP `submit_data_download`），或换到有数据的区间后重跑 |
 | `AUX_TF_ORDER_DECISION` | low | 有来自辅助周期回调的订单，已按决策周期撮合 | 仅提示 |
 | `UPI_METRIC_ARTIFACT` | high | `upiDaily / upiIntrabar > 20`，或在市时间占比 <5% 且 `upiDaily > 200` | 采用 `upiIntrabar` |
 | `EQUITY_DEPLETED_NOT_LIQUIDATED` | high | bar 级权益回撤 ≥90% 却未爆仓 | 检查杠杆与 `bt_liquidation_intrabar`，用 `refine_tf` 复核 |
@@ -100,10 +105,18 @@ bot backtest --datadir /path/to/data --config experiment.yml --separate
 | `HIGH_TURNOVER_LOW_EDGE` | high | 成交额/初始权益 >100，且毛利 < 手续费+滑点，或手续费+滑点 ≥ 毛利的 80% | 提高单笔优势或降低换手 |
 | `CAPACITY_VOLUME_PARTICIPATION` | medium | 有成交超过所在 bar 成交额的 5%（给出最大值、p90、笔数） | 降低规模，或用 `bt_volume_cap_pct` 截断 |
 | `ZERO_SLIPPAGE` | medium | `bt_slippage_bps` 为 0 且订单数 >5000 | 设置合理滑点 |
-| `REJECT_HEAVY` | low | 拒单数 > 成交订单数的 50%。`insufficient_funds` 同时包含挂单成交时因余额不足被自动取消的订单，引擎目前无法按原因码区分“挂单竞争”与“真正的开仓被拒”，所以只作低级提示 | 可能是预期的挂单竞争（先成交者胜，其余因余额不足取消）；如关心路径依赖再增大本金或降低仓位复核 |
+| `REJECT_HEAVY` | low | 拒单数 > 成交订单数的 50%（不含 AI 建议拒绝的开仓）。`insufficient_funds` 同时包含挂单成交时因余额不足被自动取消的订单，引擎目前无法按原因码区分“挂单竞争”与“真正的开仓被拒”，所以只作低级提示 | 可能是预期的挂单竞争（先成交者胜，其余因余额不足取消）；如关心路径依赖再增大本金或降低仓位复核 |
 | `LEVERAGE_OVER_LIMIT` | medium | 有订单杠杆高于配置杠杆（通常是策略用 `strat.Leverage` 指定了更高的杠杆） | 配置杠杆并非实际生效杠杆，确认是否有意 |
 | `CONCENTRATION` | medium | 订单数 <200，且利润前 3 笔订单或前 3 个 UTC 日占总利润 >60% | 结果不稳健 |
 | `NEG_STOP_PARAM` | medium | 止损/止盈阈值为负数，已按绝对值生效（Freqtrade 约定）；0 仍表示关闭 | 修正参数范围 |
+| `ADVICE_REPLAY_PARTIAL` | high | 回放的 AI 决策录制没有覆盖整个回测，且 `ai_advice.replay.on_miss` 为 `block`：范围外的开仓全部被跳过 | 缩短回测区间或导出更长的录制，见 [AI 建议](./ai_advice.md) |
+| `ADVICE_REPLAY_GAPS` | high | 回放的录制有空档：其中的开仓被拒，策略读取姿态也落空。`detail.entryShare`、`detail.viewShare` 是各占全部开仓与读取的比例，`share` 取较大者 | 检查是提问失败、录制程序未运行，还是记录缺失 |
+| `ADVICE_BEFORE_MODEL_CUTOFF` | high | 回放区间早于作答模型的知识截止日期，模型可能已知道结果 | 只回放截止日期之后录下的决策 |
+| `ADVICE_NOT_APPLIED` | low | 配置的 `ai_advice.mode` 是 `shadow` 或 `paper`，在回测中不生效：AI 未参与，结果等同于 `off` | 需要回测 AI 决策时用 `replay` |
+| `ADVICE_PROPOSALS_IGNORED` | high | 录制中有 AI 开仓提议，但 `ai_advice.propose.enabled` 为 false：均未应用，结果不是录制时的运行 | 打开 `propose.enabled`，见 [AI 建议](./ai_advice.md#propose_replay) |
+| `ADVICE_PROPOSAL_MISS` | high | 有开仓提议不在录制中（`on_miss: block`），未开仓：策略、`Facts` 或数据与录制时不同 | 用录制时的策略与数据回放，或重新录制 |
+| `ADVICE_PROPOSAL_UNUSED` | medium | 回放时间范围内有录下的提议从未被提问：回测在那些 bar 上的持仓与录制时不同，开仓结果与录制时的运行不一致 | 把结果当作另一次运行看待，见[回放提议](./ai_advice.md#propose_replay) |
+| `ADVICE_REVIEW_DIVERGED` | medium | 启用 `ai_advice.review.apply` 时，回放的复核与录制时的运行不一致：开仓没有记录、结果不同或记录从未用到 | 查看 `advice.json` 的 `reviews` |
 
 `bt_volume_cap_pct`（默认 0 关闭）：大于 0 时入场成交量不超过成交 bar 成交额的该百分比（所有入场单，不限于显式 Notional），超出部分不成交，余量低于最小手数按 `below_lot` 拒单。成交额取该 bar 的计价币成交额，无成交额的数据不受限。毛利按 利润+手续费 计，换手按 2×入场名义累计，滑点按 `bt_slippage_bps` 估算。
 

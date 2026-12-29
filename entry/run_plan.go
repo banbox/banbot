@@ -144,6 +144,9 @@ func planTrade(spec *config.Spec, plan RunPlan) (RunPlan, error) {
 	if err := config.ValidateLiveEnv(u.Env); err != nil {
 		return RunPlan{}, err
 	}
+	if err := u.ValidateAdviceLive(); err != nil {
+		return RunPlan{}, err
+	}
 	if issues := u.TestnetIssues(); len(issues) > 0 {
 		// env: test never falls back to production hosts: a trading venue without a test environment refuses the run
 		return RunPlan{}, &config.IssueList{Issues: issues}

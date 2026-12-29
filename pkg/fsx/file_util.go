@@ -439,6 +439,8 @@ func ReadFileObjRange(file *os.File, size int64, offset int64) ([]byte, int64, e
 	if pos < 0 {
 		pos = fileSize + pos + 1
 	}
+	// a caller-supplied position past the end (a forged log cursor) would be walked back 4 KB at a time
+	pos = min(pos, fileSize)
 	// 设定缓冲区大小和读取偏移量
 	bufferSize := 4096
 	var buffer = make([]byte, bufferSize)

@@ -35,6 +35,7 @@ func TestBanexgNormalizedInstrumentPreservesUnitsAndVersion(t *testing.T) {
 	if changed.Version == instrument.Version {
 		t.Fatal("unit change retained metadata version")
 	}
+	market.Precision.Amount = 0.001
 	for _, failure := range []string{"significant", "missing-mode", "nonfinite", "spot", "option", "no-resolver", "settlement", "money-tick"} {
 		t.Run(failure, func(t *testing.T) {
 			bad, precision, money := *market, *market.Precision, *currency

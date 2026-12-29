@@ -25,7 +25,7 @@ func (h *Portfolio) ReadStrategyEquity(ctx context.Context, account string, args
 		return metrics.NewStrategyEquityBuilder("", 0).Build(), nil
 	}
 	targs := trader.StrategyEquityArgs{
-		StartMS: args.Start, StopMS: args.Stop,
+		StartMS: args.Start, StopMS: args.Stop, Account: h.HistoryAccount(account), BaseSince: h.sharedSince(account),
 		MarketOf: func(symbol string) string {
 			if m := h.Deps.MarketForSymbol(symbol); m != nil { // the recorder's own lookup
 				return m.Label
@@ -40,7 +40,7 @@ func (h *Portfolio) ReadStrategyEquity(ctx context.Context, account string, args
 			// The stored history is still readable without a live reading.
 			log.Warn("strategy equity: live reading fail", zap.String("account", account), zap.Error(err))
 		} else {
-			targs.NowMS, targs.NowBotPnL = now, in.BotPnL
+			targs.NowMS, targs.NowBotPnL, targs.NowOpen = now, in.BotPnL, in.OpenAttr
 		}
 	}
 	_, conn, cerr := h.OrderReadConn(ctx)
@@ -52,5 +52,7 @@ func (h *Portfolio) ReadStrategyEquity(ctx context.Context, account string, args
 	if cerr != nil {
 		return nil, cerr
 	}
+	// snapshots are stored per task: those of a task that several accounts shared are not split by account
+	out.HistoryShared = h.TaskShared(account)
 	return out, nil
 }

@@ -32,13 +32,13 @@ func TestInverseContractDryRunFigures(t *testing.T) {
 			instrument := ledger.Instrument{ID: "BTC", SettlementCurrency: "BTC", Valuation: ledger.ValuationInversePerpetual,
 				QuantityStep: d(c.step), ContractSize: d("100"), PriceTick: d("0.1"), MoneyScale: 8}
 			bridge := bridgeContext()
-			bridge.QuantityStep, bridge.ContractSize, bridge.Inverse = instrument.QuantityStep, instrument.ContractSize, true
+			bridge.QuantityStep, bridge.ContractSize, bridge.Valuation = instrument.QuantityStep, instrument.ContractSize, instrument.Valuation
 			bridge.ReferencePrice, bridge.StrategyNAV, bridge.StakeNAVFraction = d(c.price), d(c.nav), d(c.fraction)
-			steps, unit, err := entrySteps(bridge, &strat.EnterReq{})
+			steps, err := entrySteps(bridge, &strat.EnterReq{})
 			if err != nil || steps != c.steps {
 				t.Fatalf("%d steps, want %d (%v)", steps, c.steps, err)
 			}
-			if got := unit.InexactFloat64() * float64(steps); math.Abs(got-c.value) > 1e-6 {
+			if got := instrument.Notional(steps, d(c.price)).InexactFloat64(); math.Abs(got-c.value) > 1e-6 {
 				t.Fatalf("entry worth %v BTC, want %v", got, c.value)
 			}
 			cost := instrument.Notional(steps, d(c.price))
@@ -49,6 +49,7 @@ func TestInverseContractDryRunFigures(t *testing.T) {
 			m := &TSOrderMgr{marks: map[string]float64{"BTC/USD:BTC": d(c.mark).InexactFloat64()}}
 			od := &ormo.InOutOrder{IOrder: &ormo.IOrder{Symbol: "BTC/USD:BTC", Short: c.short, Status: ormo.InOutStatusFullEnter},
 				Enter: &ormo.ExOrder{Average: d(c.price).InexactFloat64(), Filled: d(c.step).InexactFloat64() * float64(steps)}}
+			od.SetLedger(&ormo.OrderLedger{Currency: instrument.SettlementCurrency, Multiplier: instrument.ContractSize.InexactFloat64(), Inverse: true})
 			m.applyProfitsLocked(&HubProjectedLot{LotTotals: LotTotals{Entered: steps}, EntryCost: cost}, od, instrument)
 			if math.Abs(od.Profit-c.profit) > 1e-7 || math.Abs(od.ProfitRate-c.profit/c.value) > 1e-4 {
 				t.Fatalf("profit %v (rate %v), want %v (rate %v)", od.Profit, od.ProfitRate, c.profit, c.profit/c.value)

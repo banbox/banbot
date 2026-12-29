@@ -62,6 +62,11 @@ func Prepare(expand func(string) (string, error), configs map[string]string, pat
 		if strings.TrimSpace(text) == "" {
 			continue
 		}
+		if strings.Contains(text, config.SecretMarker) {
+			if text, err = restore(expand, raw, text); err != nil {
+				return "", nil, err
+			}
+		}
 		data, err := contents(expand, raw, []byte(text))
 		if err != nil {
 			return "", nil, err
@@ -93,6 +98,19 @@ func Prepare(expand func(string) (string, error), configs map[string]string, pat
 		resolved = append(resolved, targets[pathKey(raw)])
 	}
 	return dir, resolved, nil
+}
+
+// restore puts the credentials the editor was not shown back into an inline configuration.
+func restore(expand func(string) (string, error), raw, text string) (string, error) {
+	source, err := expand(raw)
+	if err != nil {
+		return "", err
+	}
+	current, err := os.ReadFile(source)
+	if err != nil {
+		return "", config.ErrSecretPlaceholder
+	}
+	return config.RestoreConfigFile(text, string(current))
 }
 
 // tempPath is the relative file name of a configuration path inside the temporary directory.

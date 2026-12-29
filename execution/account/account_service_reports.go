@@ -31,13 +31,18 @@ func reconcileRaceError(err error) bool {
 // service lifecycle therefore cannot reuse an earlier immutable event ID.
 // Close joins each drain once and retains its result, including failed commits.
 func (s *SharedAccount) FreezeFailure(ctx context.Context, reason string, now int64) error {
+	return s.freezeFailure(ctx, reason, nil, now)
+}
+
+// freezeFailure is FreezeFailure keeping the cause for the operator (Store.LoadRiskFreeze).
+func (s *SharedAccount) freezeFailure(ctx context.Context, reason string, cause error, now int64) error {
 	s.failureFreezeMu.Lock()
 	defer s.failureFreezeMu.Unlock()
 	snapshot, err := s.AccountStore.Snapshot(ctx)
 	if err != nil {
 		return err
 	}
-	event := ledger.CashEvent{ID: fmt.Sprintf("%s/%d", reason, snapshot.Checkpoint), Kind: ledger.ExternalCashChange, Postings: []ledger.CashPosting{{Amount: dnum.Zero}}, AtMS: now}
+	event := ledger.CashEvent{ID: fmt.Sprintf("%s/%d", reason, snapshot.Checkpoint), Kind: ledger.ExternalCashChange, Postings: []ledger.CashPosting{{Amount: dnum.Zero}}, AtMS: now, Detail: FailureText(cause)}
 	_, err = s.AccountStore.ApplyCashEvent(ctx, event)
 	return err
 }
@@ -60,6 +65,22 @@ func (s *SharedAccount) reportShutdownFailure(cause error) {
 	}
 }
 
+var errReportHintsQueued = errors.New("private recovery hints remain unsettled after cancellation")
+
+// onlyQueuedHints reports that a stopped report source was joined and nothing but discarded hints went wrong. A
+// hint only names something to look up, so a later successful reconciliation covers it.
+func onlyQueuedHints(err error) bool {
+	if joined, ok := err.(interface{ Unwrap() []error }); ok {
+		for _, part := range joined.Unwrap() {
+			if !onlyQueuedHints(part) {
+				return false
+			}
+		}
+		return true
+	}
+	return errors.Is(err, errReportHintsQueued)
+}
+
 func drainReportSource(stream <-chan BanexgStreamReport, limit time.Duration) error {
 	timer := time.NewTimer(limit)
 	defer timer.Stop()
@@ -69,7 +90,7 @@ func drainReportSource(stream <-chan BanexgStreamReport, limit time.Duration) er
 		case _, ok := <-stream:
 			if !ok {
 				if queued > 0 {
-					return fmt.Errorf("execution: %d private recovery hints remain unsettled after cancellation; durable orders require startup recovery", queued)
+					return fmt.Errorf("execution: %d %w; durable orders require startup recovery", queued, errReportHintsQueued)
 				}
 				return nil
 			}
@@ -198,6 +219,7 @@ func (s *SharedAccount) openReportStream(b *SharedAccountBorrow, callerCtx conte
 // launchReportWorker records the worker's lifetime on the service and runs it on its own goroutine.
 func (s *SharedAccount) launchReportWorker(opened openedReports, journal *lifecycle.Journal) {
 	s.reportCancel = opened.cancel
+	s.reportJournal = journal
 	s.ReportDone = make(chan struct{})
 	s.reportErrors = make(chan error, 1)
 	done := s.ReportDone
@@ -260,9 +282,18 @@ func (s *SharedAccount) NotifyCommitted() {
 // when a prior occurrence was reconciled at the same clock timestamp. Explicit
 // externally supplied immutable events continue to use Freeze or CashEvent.
 func (b *SharedAccountBorrow) FreezeFailure(reason string, now int64) error {
+	return b.freezeFailure(reason, nil, now)
+}
+
+// FreezeFailureWithCause is FreezeFailure keeping the cause for the operator.
+func (b *SharedAccountBorrow) FreezeFailureWithCause(reason string, cause error, now int64) error {
+	return b.freezeFailure(reason, cause, now)
+}
+
+func (b *SharedAccountBorrow) freezeFailure(reason string, cause error, now int64) error {
 	return b.Use(func(s *SharedAccount) error {
 		s.Ready = false
-		return s.Owner.DoLocal(s.Owner.Token(), func(ctx context.Context) error { return s.FreezeFailure(ctx, reason, now) })
+		return s.Owner.DoLocal(s.Owner.Token(), func(ctx context.Context) error { return s.freezeFailure(ctx, reason, cause, now) })
 	})
 }
 

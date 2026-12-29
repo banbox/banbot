@@ -17,7 +17,7 @@ var ErrNotInProcess = errors.New("backtest cannot run in-process")
 // Executor runs the queued backtests of a workspace inside the server process. The scheduler owns the queue, the
 // task row, the lease, progress persistence and cancellation; the executor only runs the back-test described by
 // the task's stored command line (task.Args, the `backtest` subcommand flags) and reports the progress (0..1).
-// Run must stop when ctx ends. A nil Deps.Executor keeps the child-process backend.
+// Run must stop when ctx ends. A nil Deps.Executor, the default, keeps the child-process backend.
 type Executor interface {
 	Run(ctx context.Context, task *ormu.Task, progress func(float64)) error
 }

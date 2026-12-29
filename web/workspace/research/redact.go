@@ -7,12 +7,14 @@ import (
 	"maps"
 	"net/url"
 	"os"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/web/workspace/fail"
 	"github.com/banbox/banbot/web/workspace/report"
 	"github.com/banbox/banbot/web/workspace/setup"
@@ -72,6 +74,7 @@ func redact(raw []byte, prefix string, sensitive func(*yaml.Node, string, string
 	}
 	secrets := make(map[string]Secret)
 	err := walk(&doc, "", "", func(node *yaml.Node, path, key string) (bool, error) {
+		config.RedactComments(node)
 		if !sensitive(node, path, key) {
 			return false, nil
 		}
@@ -93,16 +96,17 @@ func sensitiveField(node *yaml.Node, path, key string) bool {
 		return false
 	}
 	lower := strings.ToLower(key)
-	if strings.Contains(lower, "secret") || strings.Contains(lower, "password") ||
-		strings.Contains(lower, "passphrase") || strings.Contains(lower, "token") {
-		return true
-	}
-	switch strings.ReplaceAll(strings.ReplaceAll(lower, "_", ""), "-", "") {
-	case "pwd", "pwdhash", "apikey", "privatekey", "accesskey", "authorization", "sidregistryurl":
+	if config.SecretKey(key) || lower == "sid_registry_url" {
 		return true
 	}
 	if path == `["mail"]` || path == `["database"]["url"]` ||
 		(strings.Contains(path, `["rpc_channels"]`) && (lower == "url" || lower == "webhook")) {
+		return true
+	}
+	if keys := pathKeys(path); len(keys) == 3 && keys[0] == "llm_models" && keys[2] == "base_url" {
+		return true // an expanded reference may name a private gateway
+	}
+	if node.Kind == yaml.ScalarNode && config.SecretScalar(pathKeys(path), node.Value) {
 		return true
 	}
 	if node.Kind != yaml.ScalarNode || node.Tag != "!!str" {
@@ -112,6 +116,19 @@ func sensitiveField(node *yaml.Node, path, key string) bool {
 	return err == nil && endpoint.Host != "" &&
 		(endpoint.User != nil || endpoint.RawQuery != "" || endpoint.Fragment != "")
 }
+
+// pathKeys lists the mapping keys of a walk path ("[\"a\"][0][\"b\"]"), sequence positions omitted.
+func pathKeys(path string) []string {
+	var keys []string
+	for _, match := range walkKey.FindAllString(path, -1) {
+		if key, err := strconv.Unquote(match); err == nil {
+			keys = append(keys, key)
+		}
+	}
+	return keys
+}
+
+var walkKey = regexp.MustCompile(`"(?:[^"\\]|\\.)*"`)
 
 func walk(node *yaml.Node, path, key string, visit func(*yaml.Node, string, string) (bool, error)) error {
 	stop, err := visit(node, path, key)

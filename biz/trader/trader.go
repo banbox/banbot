@@ -943,6 +943,9 @@ func (t *Trader) onAccountInfoSeries(account string, env *ta.BarEnv, evt *orm.Da
 func (t *Trader) onAccountDataSeriesJob(odMgr accountpkg.IOrderMgr, job *strat.StratJob, evt *orm.DataSeries, fields *strat.DataFields, barExpired bool) *errs.Error {
 	t.bindJobRuntime(job)
 	account := job.Account
+	if barExpired {
+		engine.Of(job).Eng().ExpireProposal() // a waiting AI proposal is handed over as too late
+	}
 	engine.Of(job).Eng().BeforeBar(evt) // day roll, session open, suspension, queued rejections (OnEvent); warm-up bars only advance the tracker
 	engine.Of(job).Eng().DeliverMain(fields)
 	engine.Of(job).Eng().AfterBar(evt) // session close
@@ -971,6 +974,9 @@ func (t *Trader) onAccountDataSeriesJob(odMgr accountpkg.IOrderMgr, job *strat.S
 		}
 		if odMgr == nil {
 			return errs.NewMsg(core.ErrRunTime, "order manager is not available for account %s", account)
+		}
+		if !isBatch || barExpired { // a batch job takes its reviews after OnBatchJobs
+			t.strategyState().ApplyAdviceReview(job, reviewBook(odMgr)) // after the strategy's exits, which win
 		}
 		_, _, err = odMgr.ProcessOrders(job)
 		if t.tolerate(job, "orders", &err); err != nil {

@@ -8,7 +8,25 @@ export type AgentEvent = {
 	result?: AgentResult;
 	op?: string;
 	args?: Record<string, unknown>;
+	seq?: number;
+	session_id?: string;
+	kind?: string;
+	task_id?: number;
+	status?: string;
+	sources?: AgentSource[];
+	marks?: { segment: number; marks: MarkSpan[] }[];
+	withheld?: boolean;
 };
+
+export type AgentSource = {
+	id: string;
+	tool: string;
+	label?: string;
+	as_of_ms?: number;
+	note?: 'failed' | 'withheld' | 'truncated';
+};
+
+export type MarkSpan = { start: number; end: number };
 
 export type AgentResult = {
 	source?: { task_id?: number | string | null };
@@ -41,7 +59,8 @@ export async function readAgentStream(
 				const data = lines.filter((line) => line.startsWith('data:'));
 				if (!type || !data.length) continue;
 				receive({ ...JSON.parse(data.map((line) => line.slice(5).trimStart()).join('\n')), type });
-				if (type === 'done' || type === 'error' || type === 'status') finished = true;
+				if (type === 'done' || type === 'error' || type === 'status' || type === 'idle')
+					finished = true;
 			}
 			if (buffer.length > 256 * 1024) throw new Error('invalid_stream');
 		}

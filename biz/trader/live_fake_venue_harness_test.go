@@ -89,12 +89,15 @@ type fvVenue struct {
 	hedged   map[string]bool // two-sided instruments: long and short are kept apart
 	// acctMode is the position mode of the margined account (banexg.PosModeHedge / PosModeOneWay, "" = not
 	// simulated): see checkAccountModeLocked. In hedge mode the long and short maps hold the two sides.
-	acctMode string
+	acctMode     string
+	balanceReads atomic.Int64 // calls of FetchBalance: every reconciliation makes one
 	// denyModeSwitch makes SetPositionMode answer as a key without the permission.
 	denyModeSwitch bool
-	posSides       map[string]string  // position side of each order, by exchange id
-	long           map[string]float64 // two-sided books
-	short          map[string]float64
+	// onCancel runs after the venue answered a cancel, outside the venue lock.
+	onCancel func()
+	posSides map[string]string  // position side of each order, by exchange id
+	long     map[string]float64 // two-sided books
+	short    map[string]float64
 	// opened today per two-sided symbol and side, rolled to yesterday when the trading day changes
 	today    map[string]map[string]float64
 	todayDay map[string]int64
@@ -515,12 +518,18 @@ func (v *fvVenue) FetchOrder(symbol, id string, params map[string]any) (*banexg.
 
 func (v *fvVenue) CancelOrder(id, symbol string, _ map[string]any) (*banexg.Order, *errs.Error) {
 	v.mu.Lock()
-	defer v.mu.Unlock()
+	hook := v.onCancel
+	defer func() {
+		v.mu.Unlock()
+		if hook != nil {
+			hook()
+		}
+	}()
 	od := v.orders[id]
 	if od == nil {
 		return nil, errs.NewMsg(errs.CodeOrderNotFound, "no such order")
 	}
-	if od.Status == banexg.OdStatusOpen {
+	if od.Status == banexg.OdStatusOpen || od.Status == banexg.OdStatusPartFilled {
 		od.Status = banexg.OdStatusCanceled
 	}
 	cp := *od
@@ -528,6 +537,7 @@ func (v *fvVenue) CancelOrder(id, symbol string, _ map[string]any) (*banexg.Orde
 }
 
 func (v *fvVenue) FetchBalance(map[string]any) (*banexg.Balances, *errs.Error) {
+	v.balanceReads.Add(1)
 	v.mu.Lock()
 	defer v.mu.Unlock()
 	bal := &banexg.Balances{Total: map[string]float64{v.currency: v.cash}}
@@ -568,8 +578,17 @@ func (v *fvVenue) FetchPositions([]string, map[string]any) ([]*banexg.Position, 
 }
 
 // FetchOrders completes the OrderFetcher interface; the broker's history is not queried by the bot.
-func (v *fvVenue) FetchOrders(string, int64, int, map[string]any) ([]*banexg.Order, *errs.Error) {
-	return nil, nil
+func (v *fvVenue) FetchOrders(symbol string, since int64, _ int, _ map[string]any) ([]*banexg.Order, *errs.Error) {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	var rows []*banexg.Order
+	for _, od := range v.orders {
+		if od.Symbol == symbol && od.Timestamp >= since {
+			cp := *od
+			rows = append(rows, &cp)
+		}
+	}
+	return rows, nil
 }
 
 func (v *fvVenue) FetchOpenOrders(string, int64, int, map[string]any) ([]*banexg.Order, *errs.Error) {
@@ -577,7 +596,7 @@ func (v *fvVenue) FetchOpenOrders(string, int64, int, map[string]any) ([]*banexg
 	defer v.mu.Unlock()
 	var rows []*banexg.Order
 	for _, od := range v.orders {
-		if od.Status == banexg.OdStatusOpen {
+		if od.Status == banexg.OdStatusOpen || od.Status == banexg.OdStatusPartFilled {
 			cp := *od
 			rows = append(rows, &cp)
 		}
@@ -694,6 +713,10 @@ type fvWorld struct {
 	last   int64
 	// manualRecovery stops the stand-in of the private report worker: the test then drives recovery itself.
 	manualRecovery bool
+	// frozenStart starts an account whose ledger differs from the venue frozen, as entry's Hub startup does.
+	frozenStart bool
+	// policy is the robot's execution.order_mode/protection_mode.
+	policy ledger.OrderPolicy
 	// corp is the corp_action store of the world: what a restarted runtime catches up from.
 	corp    []*orm.CorpAction
 	clockMu sync.Mutex
@@ -793,6 +816,7 @@ type fvAccountRT struct {
 	borrow   *exacct.SharedAccountBorrow
 	hub      *testkit.EmbeddedHub
 	bridge   *biz.HubOrderBridgeConfig
+	port     *fvHeldPort // bridge.Client
 	mgr      *orderspkg.TSOrderMgr
 	units    []testkit.BanexgInstrument
 	deps     *biz.RuntimeDeps
@@ -1077,7 +1101,6 @@ func (w *fvWorld) start(opts ...func(*fvRuntime)) *fvRuntime {
 	if _, _, loadErr := deps.Strategies.LoadJobs(traded, tfScores, deps.Orders); loadErr != nil {
 		t.Fatalf("load strategy jobs: %v", loadErr)
 	}
-	InitOdSubs(env.deps)
 	for _, o := range opts {
 		o(rt)
 	}
@@ -1219,7 +1242,11 @@ func (rt *fvRuntime) startAccount(spec fvAccountSpec, base *biz.RuntimeDeps) *fv
 	if err := a.borrow.RecoverPersisted(context.Background()); err != nil {
 		t.Fatalf("%s recover: %v", spec.Name, err)
 	}
-	if err := a.borrow.Reconcile("startup", now); err != nil {
+	if err := a.borrow.Reconcile("startup", now); err != nil && w.frozenStart && exacct.LedgerDiffersFromVenue(err) {
+		if err := a.borrow.FreezeFailureWithCause("startup-reconcile", err, now); err != nil {
+			t.Fatal(err)
+		}
+	} else if err != nil {
 		snap, _ := a.borrow.Snapshot(context.Background())
 		var led []string
 		for _, p := range snap.ActualPositions {
@@ -1248,8 +1275,9 @@ func (rt *fvRuntime) startAccount(spec fvAccountSpec, base *biz.RuntimeDeps) *fv
 	}
 	bridge := biz.SharedOrderBridgeConfig{Version: "v1", Instruments: instruments, QuoteContext: quote, IntentTTLMS: 3_600_000,
 		Strategies: map[string]biz.SharedStrategyBinding{fvStrat: {ID: "ts", StakeNAVFraction: dnum.NewFromInt(1), MaxNotional: nav}},
-		Risk:       risk}
-	a.bridge = &biz.HubOrderBridgeConfig{Client: a.hub.Port(), Account: a.key, Bridge: bridge, WriterID: "fv-" + spec.Name,
+		Risk:       risk, OrderPolicy: w.policy}
+	a.port = &fvHeldPort{LocalHubPort: a.hub.Port()}
+	a.bridge = &biz.HubOrderBridgeConfig{Client: a.port, Account: a.key, Bridge: bridge, WriterID: "fv-" + spec.Name,
 		StatePath: filepath.Join(dir, "robot", "hub.json"), LocalAccount: true}
 	if w.wrapPort != nil {
 		a.bridge.Client = w.wrapPort(a.bridge.Client)

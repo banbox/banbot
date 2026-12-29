@@ -11,6 +11,8 @@ import (
 	"sync/atomic"
 	"time"
 
+	exacct "github.com/banbox/banbot/execution/account"
+
 	"github.com/banbox/banbot/biz"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/internal/registry"
@@ -55,13 +57,16 @@ type RemoteCommand struct {
 	ExecPositionMode func(mode string) (PositionModeSwitchResult, *errs.Error)
 	// Principal is the authenticated identity for rate limits and idempotency.
 	// Actor can additionally include a client label for audit.
-	Principal           string
-	Job                 RemoteJobID
-	Entry               RemoteEntry
-	Params              map[string]float64
-	Script              *RemoteScript
+	Principal string
+	Job       RemoteJobID
+	Entry     RemoteEntry
+	Params    map[string]float64
+	Script    *RemoteScript
+	// AlignDigest names the alignment preview RemoteActionAlignExchange applies.
+	AlignDigest         string
 	Approval            *RemoteMCPApproval `json:"-"` // set by the approval flow only
 	notificationContext context.Context
+	advice              *RemoteAdviceAudit // of RecordAdvicePush only
 }
 
 type RemoteCommandResult struct {
@@ -72,6 +77,10 @@ type RemoteCommandResult struct {
 	Submitted  bool
 	// OrderIDs are the orders a command created or changed, when the order manager knows them at once.
 	OrderIDs []int64
+	// Alignment is the outcome of RemoteActionAlignExchange.
+	Alignment *exacct.Alignment
+	// Rejected is the reason code of an entry the order manager dropped: nothing was placed.
+	Rejected string
 	// PositionMode is the exchange account's mode after RemoteActionSetPositionMode, PositionModeBefore the mode before.
 	PositionMode, PositionModeBefore string
 	Notifications                    []notify.NotificationTestResult
@@ -212,6 +221,8 @@ func newRemoteActionTable() *registry.Registry[string, remoteAction] {
 	t.MustRegister(RemoteActionSetJobEnabled, remoteAction{run: plain((*RemoteCommandService).runJobControl), digest: jobPayloadDigest})
 	t.MustRegister(RemoteActionSetEntryPause, remoteAction{run: plain((*RemoteCommandService).runEntryPause), digest: jobPayloadDigest})
 	t.MustRegister(RemoteActionSetPositionMode, remoteAction{run: plain((*RemoteCommandService).runPositionMode), digest: positionModeDigest})
+	t.MustRegister(RemoteActionUnfreezeRisk, remoteAction{run: plain((*RemoteCommandService).runUnfreezeRisk)})
+	t.MustRegister(RemoteActionAlignExchange, remoteAction{run: plain((*RemoteCommandService).runAlignExchange)})
 	t.MustRegister(RemoteActionTestNotifications, remoteAction{run: plain((*RemoteCommandService).runNotificationTest)})
 	for _, name := range []string{RemoteActionScriptActivate, RemoteActionScriptDisable, RemoteActionScriptRollback} {
 		t.MustRegister(name, remoteAction{run: plain((*RemoteCommandService).runScriptControl), digest: scriptDigest})

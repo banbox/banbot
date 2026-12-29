@@ -260,7 +260,7 @@ func (c *Config) validateSections() error {
 			return err
 		}
 	}
-	return nil
+	return c.validateAdvice()
 }
 
 // validatePolicies checks the run_policy list: names, engines, factor overrides, ids, capital_weight budgets

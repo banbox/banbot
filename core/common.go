@@ -2,15 +2,11 @@ package core
 
 import (
 	"bytes"
-	"fmt"
 	"math"
-	"os"
 	"strconv"
 	"strings"
 	"unicode"
 
-	"github.com/banbox/banexg/log"
-	"go.uber.org/zap"
 	"gopkg.in/yaml.v3"
 )
 
@@ -49,57 +45,6 @@ func (p *PerfSta) Log2(profit float64) float64 {
 		logPft = -logPft
 	}
 	return logPft
-}
-
-func (s *State) DumpPerfs(outDir string) {
-	if s == nil {
-		return
-	}
-	jobPerfs, stratPerfSta := s.PerformanceSnapshot()
-	dumpPerfs(outDir, jobPerfs, stratPerfSta)
-}
-
-func dumpPerfs(outDir string, jobPerfs map[string]*JobPerf, stratPerfSta map[string]*PerfSta) {
-	perfs := make(map[string]map[string]string)
-	for key, pf := range jobPerfs {
-		if pf == nil {
-			continue
-		}
-		parts := strings.Split(key, "_")
-		data, ok := perfs[parts[0]]
-		if !ok {
-			data = make(map[string]string)
-			perfs[parts[0]] = data
-		}
-		cacheKey := strings.Join(parts[1:], "_")
-		data[cacheKey] = fmt.Sprintf("%v|%.5f|%.5f", pf.Num, pf.TotProfit, pf.Score)
-	}
-	res := make(map[string]interface{})
-	for name, sta := range stratPerfSta {
-		if sta == nil {
-			continue
-		}
-		perf, _ := perfs[name]
-		res[name] = map[string]interface{}{
-			"od_num":     sta.OdNum,
-			"last_gp_at": sta.LastGpAt,
-			"splits":     sta.Splits,
-			"delta":      sta.Delta,
-			"perf":       perf,
-		}
-	}
-	data, err_ := MarshalYaml(res)
-	if err_ != nil {
-		log.Error("marshal strat_perfs fail", zap.Error(err_))
-		return
-	}
-	outName := fmt.Sprintf("%s/strat_perfs.yml", outDir)
-	err_ = os.WriteFile(outName, data, 0644)
-	if err_ != nil {
-		log.Error("save strat_perfs fail", zap.Error(err_))
-		return
-	}
-	log.Info("dump strat_perfs ok", zap.String("path", outName))
 }
 
 func PNorm(min, max float64) *Param {

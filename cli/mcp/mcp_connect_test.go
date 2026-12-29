@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -166,7 +167,7 @@ func TestConnectApplyDoctorRevokeUninstall(t *testing.T) {
 
 func TestConnectRejectsBadCodeAndForeignHost(t *testing.T) {
 	e := newConnectEnv(t)
-	_, _, err := runMCPCommand(t, "connect", "AAAA-BBBB-CCCC-DDDD", "--client", "generic", "--from", e.srv.URL, "--apply")
+	_, _, err := runMCPCommand(t, "connect", "AAAA-BBBB-CCCC-DDDD", "--client", "claude-code", "--from", e.srv.URL, "--apply")
 	if err == nil || !strings.Contains(err.Error(), "invalid, expired or already used") {
 		t.Fatalf("bad code: %v", err)
 	}
@@ -377,5 +378,51 @@ func TestDoctorAcceptsClientFlagAndChecksClientConfig(t *testing.T) {
 	}
 	if err := checkClientHasEntry(&out, "generic", "banbot-research"); err != nil {
 		t.Fatalf("generic has no fixed file: %v", err)
+	}
+}
+
+func TestConnectSaysWhenTheAddressIsNotTheMCPEndpoint(t *testing.T) {
+	e := newConnectEnv(t)
+	code := e.code(t, pairing.LevelRead)
+	server := func(h http.HandlerFunc) string {
+		s := httptest.NewServer(h)
+		t.Cleanup(s.Close)
+		return s.URL
+	}
+	ping := func(body string) http.HandlerFunc {
+		return func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path == "/api/ping" {
+				_, _ = io.WriteString(w, body)
+				return
+			}
+			http.Error(w, "Cannot "+r.Method+" "+r.URL.Path, http.StatusNotFound)
+		}
+	}
+	for name, tc := range map[string]struct {
+		base string
+		want []string
+	}{
+		"web UI": {server(ping(`{"status":"dev","mcp":"http://127.0.0.1:9911/api/mcp"}`)),
+			[]string{"is the Banbot Web UI", "--from http://127.0.0.1:9911", "still unused"}},
+		"web UI with a password": {server(func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("WWW-Authenticate", `Basic realm="BanBot WebUI"`)
+			w.WriteHeader(http.StatusUnauthorized)
+		}), []string{"is the Banbot Web UI", "--from http://127.0.0.1:8001"}},
+		"dashboard without MCP": {server(ping(`{"status":"pong"}`)), []string{"api_server.mcp.enable"}},
+		"another server":        {server(ping(`<html></html>`)), []string{"not a Banbot MCP address", "wrong port"}},
+	} {
+		_, _, err := runMCPCommand(t, "connect", code, "--client", "claude-code", "--from", tc.base, "--apply")
+		for _, want := range tc.want {
+			if err == nil || !strings.Contains(err.Error(), want) {
+				t.Errorf("%s: want %q in %v", name, want, err)
+			}
+		}
+		if err != nil && strings.Contains(err.Error(), "expired") {
+			t.Errorf("%s blames the code: %v", name, err)
+		}
+	}
+	// The code was never spent on any of them.
+	if _, _, err := runMCPCommand(t, "connect", code, "--client", "claude-code", "--from", e.srv.URL, "--apply", "--no-doctor"); err != nil {
+		t.Fatalf("code after the wrong addresses: %v", err)
 	}
 }

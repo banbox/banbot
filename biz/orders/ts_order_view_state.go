@@ -175,7 +175,8 @@ func (m *TSOrderMgr) markPriceLocked(symbol string) float64 {
 //     while no price is known.
 //   - fully exited: the ledger result (realized + funding - fees).
 //
-// ProfitRate is Profit / (Enter.Average * Enter.Filled) like the archive row.
+// ProfitRate is Profit / entry notional (Enter.Average * Enter.Filled * contract size, face / average for an
+// inverse contract) like the archive row.
 // MaxPftRate / MaxDrawDown are running extremes kept on the lot, updated with
 // UpdateProfits' own rules.
 func (m *TSOrderMgr) applyProfitsLocked(lot *HubProjectedLot, od *ormo.InOutOrder, instrument ledger.Instrument) {
@@ -188,23 +189,14 @@ func (m *TSOrderMgr) applyProfitsLocked(lot *HubProjectedLot, od *ormo.InOutOrde
 		if mark <= 0 {
 			return
 		}
-		held := dnum.NewFromInt(lot.Entered - lot.Exited).Mul(instrument.QuantityStep).Mul(instrument.ContractSize)
-		unrealized := held.Mul(dnum.NewFromFloat(mark).Sub(dnum.NewFromFloat(od.Enter.Average)))
-		if instrument.IsInverse() {
-			// long profit in the base coin: what the position cost there less what it is worth at the mark
-			basis := lot.EntryCost.Mul(dnum.NewFromInt(lot.Entered - lot.Exited)).Div(dnum.NewFromInt(lot.Entered))
-			unrealized = basis.Sub(instrument.Notional(lot.Entered-lot.Exited, dnum.NewFromFloat(mark)))
-		}
-		if od.Short {
-			unrealized = unrealized.Neg()
-		}
+		unrealized := instrument.OpenPnL(!od.Short, lot.Entered-lot.Exited, dnum.NewFromFloat(od.Enter.Average), dnum.NewFromFloat(mark))
 		od.Profit = lot.Realized.Add(lot.Funding).Add(unrealized).Sub(lot.Fees).InexactFloat64()
 	}
-	enterValue := od.Enter.Average * od.Enter.Filled
+	notional := od.Enter.Average * od.Enter.Filled * instrument.ContractSize.InexactFloat64()
 	if instrument.IsInverse() {
-		enterValue = lot.EntryCost.InexactFloat64()
+		notional = od.Notional(od.Enter.Average, od.Enter.Filled)
 	}
-	od.ProfitRate = od.Profit / enterValue
+	od.ProfitRate = od.Profit / notional
 	if math.IsNaN(od.ProfitRate) || math.IsInf(od.ProfitRate, 0) {
 		od.ProfitRate = 0
 		return

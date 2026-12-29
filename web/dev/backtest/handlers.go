@@ -46,7 +46,17 @@ func New(c *common.Core, preflight func(*config.Spec) error, inspect func(*confi
 			}
 			return h.Data.Core.LogFile()
 		},
+		Secrets: func() []string {
+			if h.Data == nil || h.Data.Config == nil {
+				return nil
+			}
+			return h.Data.Config.View().SecretStrings()
+		},
 		Store: h.artifactStore(),
+		RedactDraft: func(raw []byte) ([]byte, error) {
+			draft, _, err := h.DraftSecrets.Redact(raw)
+			return draft, err
+		},
 		Task: func(ctx context.Context, id int64, source *mcp.Source) (*ormu.Task, error) {
 			return h.McpTask(ctx, id, source, true)
 		},
@@ -55,7 +65,8 @@ func New(c *common.Core, preflight func(*config.Spec) error, inspect func(*confi
 			out, _ := view.(map[string]any)
 			return out, err
 		},
-		Writes: &h.McpWrites.Idempotency,
+		Writes:   &h.McpWrites.Idempotency,
+		Confirms: &h.McpWrites.Confirms,
 	}
 	return h
 }
@@ -79,6 +90,11 @@ func (s *Handlers) artifactStore() *artifact.Store {
 		Prepare: func(c map[string]string, p []string) (string, []string, error) {
 			return runcfg.Prepare(s.ProjectPath, c, p)
 		},
+		Overlay: func(c map[string]string, p []string, databaseOnly bool) (map[string]string, []string, error) {
+			configs, paths, _, err := s.Workspace().Under(s.ProjectPath, c, p, databaseOnly)
+			return configs, paths, err
+		},
+		Hold: func(id int64, full, stored []byte) { s.Sched.HoldSecrets(id, full, stored) },
 		Load: func(files []string) (artifact.Loaded, error) {
 			spec, cfg, raw, err := s.loadBacktestRunSpec(files)
 			if err != nil {

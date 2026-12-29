@@ -34,6 +34,7 @@ type View struct {
 	Account        string                        `json:"account"`
 	Action         string                        `json:"action"`
 	Applicant      string                        `json:"applicant"`
+	Key            *Key                          `json:"key,omitempty"`
 	Status         string                        `json:"status"`
 	CreatedAtMS    int64                         `json:"created_at_ms"`
 	ExpiresAtMS    int64                         `json:"expires_at_ms"`
@@ -89,7 +90,7 @@ func (a *Service) OperationStatus(r Record) (string, string) {
 func (a *Service) plainView(r Record) View {
 	r = a.Settled(r)
 	status, reason := a.OperationStatus(r)
-	v := View{ID: r.ID, Node: r.Node, Account: r.Account, Action: r.Action, Applicant: r.Applicant, Status: status,
+	v := View{ID: r.ID, Node: r.Node, Account: r.Account, Action: r.Action, Applicant: r.Applicant, Key: r.Key, Status: status,
 		CreatedAtMS: r.CreatedAtMS, ExpiresAtMS: r.ExpiresAtMS, Preview: r.Preview, Approver: r.Approver,
 		Reason: reason, ReasonCode: ReasonCode(reason), ApprovedAtMS: r.ApprovedAtMS, DispatchedAtMS: r.DispatchedAtMS,
 		CompletedAtMS: r.CompletedAtMS, Reconciliation: r.Reconciliation}
@@ -108,6 +109,9 @@ func (a *Service) plainView(r Record) View {
 func (a *Service) View(r Record) View {
 	v := a.plainView(r)
 	rule := a.Rule(r)
+	if rule == nil && r.Key != nil && a != nil {
+		rule, _ = a.configuredRule(r) // keys are short lived: an old record keeps naming its rule
+	}
 	if idx := a.ruleIndex(rule); idx >= 0 {
 		ref := RuleRefID(idx)
 		v.RuleRef = &ref
@@ -120,8 +124,11 @@ func (a *Service) View(r Record) View {
 		}
 	}
 	v.DailyUsed = Usage{Notional: map[string]float64{}}
-	if r.Applicant != "" {
-		if u, err := a.Store.DailyUsage(r.Node, r.Account, r.Applicant, time.Now()); err != nil {
+	if principal := r.Applicant; principal != "" {
+		if rule != nil {
+			principal = rule.Principal
+		}
+		if u, err := a.Store.DailyUsage(r.Node, r.Account, principal, time.Now()); err != nil {
 			LogStoreError("daily usage", r.ID)
 		} else {
 			v.DailyUsed = u

@@ -13,6 +13,7 @@ BanBot文档项目旨在为BanBot量化交易机器人的用户和开发者提�
 - custom_cmd.md: 指导用户如何注册自定义终端命令，并介绍了内置的数据验证和报告生成工具命令。
 - kline_tools.md: 介绍K线数据管理工具，包括下载、导入、导出、删除和纠正K线数据。
 - ai_operate.md: 面向零基础用户的“用 AI 操作 Banbot”指南：一句话连接、示例对话、权限三档、真实账户开关与紧急停止。
+- ai_connect.md: 模拟盘接入 AI 客户端的最短步骤（`bot init`、`bot mcp setup/connect/status`），其命令由 `cli/ai_connect_docs_test.go` 执行。
 - mcp.md: MCP 接入指南（stdio/HTTP/网关、客户端安装与体检）。
 
 ### `zh-CN/guide/` (使用指南)
@@ -37,6 +38,7 @@ BanBot文档项目旨在为BanBot量化交易机器人的用户和开发者提�
 - cli_json.md: CLI 机器可读输出契约：`--json` 信封、`tool validate-config` 问题列表、`tool config-upgrade` 与 `tool migrate-strategy` 报告、`tool db-migrate` 计划、`version`、`tool factor-analysis` 单因子分析、目录与覆盖查询、行情与参考数据读取、离线目录、导出与导入工具、JSON 行进度、致命错误行与退出码表。
 - dashboard_api.md: 实盘 Dashboard 的登录、余额、账户快照与统计接口载荷：`schema_version` 版本规则、各接口字段表、golden 测试位置。
 - backtest.md: 回测指南：回测引擎特点、运行方式与结果解读。
+- ai_advice.md: AI 建议（实验）：`ai_advice` 段的概念与限制、开仓闸门规则、模拟盘启用方法与发给模型的数据、回测回放步骤与 `advice.json`。
 - configuration.md: 详细介绍了 `banbot` 的 `yaml` 配置文件结构和所有可用选项。
 - custom_data.md: 自定义时序数据：K线之外的资金费率、持仓量、指标等数据的存储与策略消费。
 - execution.md: 共享账户与 Hub：时序、因子及混合策略的默认实时入口、账户账本与净额下单。

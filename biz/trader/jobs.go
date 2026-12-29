@@ -297,6 +297,7 @@ func tryFireBatches(state *engine.BatchState, currMS int64, isWarmUp bool,
 				}
 				for _, job := range item.MainJobs {
 					bindBatchJobRuntime(job, deps)
+					deps.Strategies.ApplyAdviceReview(job, reviewBook(odMgr))
 					_, _, err = odMgr.ProcessOrders(job)
 					if err != nil {
 						log.Error("process orders fail", zap.Error(err))
@@ -336,4 +337,10 @@ func withDecisionTF(jobs map[int32]*strat.JobEnv, tf string, callback func()) {
 		engine.Of(list[i]).WithDecisionTF(tf, func() { nest(i + 1) })
 	}
 	nest(0)
+}
+
+// reviewBook is what an order manager can tell the reviews, nil when it keeps nothing beyond the order views.
+func reviewBook(mgr any) engine.ReviewBook {
+	book, _ := mgr.(engine.ReviewBook)
+	return book
 }

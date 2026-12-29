@@ -61,6 +61,9 @@ type BackTestLite struct {
 	stoppedEarly bool
 	liquidation  *liquidationInfo // the account blew up (charge_on_bomb off): the run ends normally, see BTResult.applyLiquidation
 	eqDirty      bool             // the wallet or an open order changed since the last equity check, see checkEquityDepleted
+	// investPending: TotalInvest still has to be valued, see priceInvest
+	investPending bool
+	advice        *adviceReplay // the replayed recording of ai_advice, nil when none is
 }
 
 type BackTest struct {
@@ -236,6 +239,8 @@ func newBackTestLite(trader trd.Trader, symbols *ormCatalog.Catalog, mode Backte
 	}
 	wallets := biz.InitFakeWallets(deps)
 	b.TotalInvest = wallets.TotalLegal(nil, false)
+	// funds held in another currency than the base one have no rate before the first prices
+	b.investPending = len(wallets.Unpriced()) > 0
 	if onBar == nil {
 		onBar = func(evt *orm.DataSeries) {
 			b.FeedDataSeries(evt)
@@ -273,7 +278,26 @@ func newBackTestLite(trader trd.Trader, symbols *ormCatalog.Catalog, mode Backte
 		stopBacktest = b.dp.Terminate
 	}
 	ords.InitSimOrderMgr(deps, b.orderCB, mode == ModeFull, stopBacktest)
+	b.setRunError(b.bindAdvice(deps))
 	return b
+}
+
+// priceInvest values the initial funds in the base currency at the first prices the run has, for funds whose rate
+// was unknown when the wallets were built. It does nothing once priced.
+func (b *BackTestLite) priceInvest() {
+	if !b.investPending {
+		return
+	}
+	deps := b.RuntimeDependencies()
+	if deps == nil || deps.Trading == nil {
+		return
+	}
+	wallets := b.reportWallet()
+	if wallets == nil || len(wallets.Unpriced()) > 0 {
+		return
+	}
+	b.TotalInvest = wallets.TotalLegal(nil, false)
+	b.investPending, b.investFXPriced = false, true
 }
 
 func backtestKlineDownloadAllowed(mode BacktestMode, deps *biz.RuntimeDeps) bool {
@@ -317,6 +341,9 @@ func (b *BackTestLite) FeedDataSeries(evt *orm.DataSeries) bool {
 		}
 		return true
 	}
+	if !evt.IsWarmUp {
+		b.priceInvest() // at the last warm-up price, before this bar trades
+	}
 	b.BarNum += 1
 	if curTime > b.lastTime {
 		b.lastTime = curTime
@@ -334,6 +361,9 @@ func (b *BackTestLite) FeedDataSeries(evt *orm.DataSeries) bool {
 			b.setRunError(errRun)
 		}
 		return false
+	}
+	if !evt.IsWarmUp {
+		b.priceInvest() // a run without warm-up has its first price only now
 	}
 	if !evt.IsWarmUp && b.eqDirty && b.checkEquityDepleted(evt.Symbol()) {
 		return false
@@ -567,6 +597,31 @@ func (b *BackTestLite) orderCB(order *ormo.InOutOrder, isEnter bool) {
 	}
 }
 
+// The pipeline stages of a backtest and their weights in its reported progress; replay ("runBT") is last and
+// advances with simulated time.
+var (
+	backtestStages       = []string{"init", "listMs", "loadPairs", "tfScores", "loadJobs", "warmJobs", "downKline", "runBT"}
+	backtestStageWeights = []float64{1, 1, 2, 2, 1, 2, 10, 10}
+)
+
+// BacktestReplayFraction turns the reported progress of a time-series backtest into the share of its simulated
+// period already replayed. ok is false while preparation stages run and once progress reaches 1.
+func BacktestReplayFraction(progress float64) (fraction float64, ok bool) {
+	total, prep := 0.0, 0.0
+	for i, weight := range backtestStageWeights {
+		total += weight
+		if i < len(backtestStageWeights)-1 {
+			prep += weight
+		}
+	}
+	replay := total - prep
+	fraction = (progress*total - prep) / replay
+	if fraction <= 1e-9 || progress >= 1 {
+		return 0, false
+	}
+	return fraction, true
+}
+
 // NewBackTest constructs a backtest over one explicit runtime.
 // Its symbol state and data-provider dependencies are projected from deps.
 func NewBackTest(deps *biz.RuntimeDeps, opts BacktestOptions) (*BackTest, *errs.Error) {
@@ -593,10 +648,8 @@ func newBackTest(trader trd.Trader, symbols *ormCatalog.Catalog, mode BacktestMo
 	if err := validateBacktestRuntimeDeps(deps, deps.Symbols); err != nil {
 		return nil, err
 	}
-	stages := []string{"init", "listMs", "loadPairs", "tfScores", "loadJobs", "warmJobs", "downKline", "runBT"}
-	stgWeis := []float64{1, 1, 2, 2, 1, 2, 10, 10}
 	b := &BackTest{
-		PBar: cliui.NewStagedPrg(stages, stgWeis),
+		PBar: cliui.NewStagedPrg(backtestStages, backtestStageWeights),
 	}
 	getEnd := func() int64 {
 		if b.nextRefresh > 0 {
@@ -872,6 +925,7 @@ func (b *BackTest) FeedDataSeries(evt *orm.DataSeries) {
 		}
 	}
 	if !evt.IsWarmUp {
+		b.priceInvest()
 		b.observeIntrabar(evt, seriesEndMS(evt))
 	}
 	if auxiliary {
@@ -1085,6 +1139,7 @@ func (b *BackTest) RunContext(ctx context.Context) *errs.Error {
 	if err := ctx.Err(); err != nil {
 		return errs.New(core.ErrRunTime, err)
 	}
+	b.finishAdvice()
 	b.runAfterBacktestCallback()
 	if err := ctx.Err(); err != nil {
 		return errs.New(core.ErrRunTime, err)
@@ -1101,6 +1156,7 @@ func (b *BackTest) RunContext(ctx context.Context) *errs.Error {
 		if err := b.printBtResult(true); err != nil {
 			return err
 		}
+		b.writeRunCard()
 	}
 	if lifecycle != nil {
 		if err := lifecycle.finish(ctx.Err() == nil); err != nil {

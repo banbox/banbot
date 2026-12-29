@@ -1,4 +1,6 @@
 <script lang="ts">
+	import { tabKeys } from '$lib/ui/a11y';
+	import SharedHistory from '$lib/dash/SharedHistory.svelte';
 	import { displayTimezone } from '$lib/stores/timezone';
 	import { tick, untrack } from 'svelte';
 	import { acc } from '$lib/dash/store';
@@ -9,7 +11,15 @@
 	import { parseInputTime } from '$lib/dateutil';
 	import { fmtAmount } from '$lib/common';
 	import { fmtNum, fmtPct } from '$lib/format';
-	import { fmtHold, fmtWinRate, perfDurations, perfTotals } from '$lib/dash/perf';
+	import {
+		MAX_PAIR_FILTER,
+		canCheckPair,
+		fmtHold,
+		fmtWinRate,
+		pairFilter,
+		perfDurations,
+		perfTotals
+	} from '$lib/dash/perf';
 	import type { OdGroup } from '$lib/order/types';
 	import { localizeHref } from '$lib/paraglide/runtime';
 	import Icon from '$lib/Icon.svelte';
@@ -127,19 +137,29 @@
 		const request = ++performanceRequest;
 		const times = timeFilters(timezone);
 		if (!times) return;
+		const filter = pairFilter(selectedPairs.length, allPairs.length);
 		const data = {
 			group_by: tabName,
-			pairs: selectedPairs,
+			pairs: filter === 'some' ? selectedPairs : undefined,
 			...times,
 			timezone
 		};
 
 		loading = true;
 		appliedRange = { start: times.start_ms, end: times.end_ms };
-		const rsp = await getAccApi('/performance', data);
+		// an empty or too long selection shows nothing; sending no pairs would show everything
+		const rsp =
+			filter === 'none' || filter === 'too_many'
+				? { code: 200 }
+				: await getAccApi('/performance', data);
 		if (request !== performanceRequest) return;
 		loading = false;
 		loaded = true;
+		if (rsp.code !== 200) {
+			alerts.error(rsp.msg || m.ui_load_failed());
+			return;
+		}
+		statsShared = !!rsp.history_shared_across_accounts;
 		totals = perfTotals(rsp.total);
 		dataList.splice(0, dataList.length, ...(rsp.items ?? []));
 		exitTags.splice(0, exitTags.length, ...(rsp.exits ?? []));
@@ -147,24 +167,18 @@
 		enterTags.splice(0, enterTags.length, ...(rsp.enters ?? []));
 	}
 
+	let statsShared = $state(false);
+	let pairsShared = $state(false);
+
 	async function loadPairs() {
 		const times = timeFilters($displayTimezone);
 		if (!times) return;
 		const rsp = await getAccApi('/task_pairs', times);
 		allPairs = rsp.pairs ?? [];
+		pairsShared = !!rsp.history_shared_across_accounts;
 		if (selectedPairs.length === 0) {
 			selectedPairs = [...allPairs];
 		}
-	}
-
-	function tabKey(event: KeyboardEvent) {
-		if (event.key !== 'ArrowRight' && event.key !== 'ArrowLeft') return;
-		const index = tabLabels.findIndex((tab) => tab.name === tabName);
-		const next =
-			(index + (event.key === 'ArrowRight' ? 1 : -1) + tabLabels.length) % tabLabels.length;
-		event.preventDefault();
-		clickTab(tabLabels[next].name);
-		void tick().then(() => document.getElementById(`perf-tab-${tabLabels[next].name}`)?.focus());
 	}
 
 	function clickTab(name: string) {
@@ -262,7 +276,7 @@
 
 <div class="bb-page" id="perf-panel" role="tabpanel" aria-labelledby="perf-tab-{tabName}">
 	<PageHeader title={m.perf()}>
-		<div class="tabs tabs-border" role="tablist" tabindex="-1" onkeydown={tabKey}>
+		<div class="tabs tabs-border" role="tablist" use:tabKeys>
 			{#each tabLabels as { name, title } (name)}
 				<button
 					type="button"
@@ -272,7 +286,6 @@
 					class:tab-active={tabName === name}
 					aria-selected={tabName === name}
 					aria-controls="perf-panel"
-					tabindex={tabName === name ? 0 : -1}
 					onclick={() => clickTab(name)}
 				>
 					{title}
@@ -280,6 +293,7 @@
 			{/each}
 		</div>
 	</PageHeader>
+	<SharedHistory show={statsShared || pairsShared} />
 
 	<div class="bb-toolbar">
 		<label class="input input-sm w-60 max-w-full">
@@ -347,6 +361,7 @@
 						aria-label={m.perf_pairs_search()}
 						bind:value={pairQuery}
 					/>
+					<p class="bb-subtle mb-1 text-xs">{m.perf_pairs_limit({ num: MAX_PAIR_FILTER })}</p>
 					<div class="flex max-h-72 flex-col overflow-y-auto">
 						{#each shownPairs as pair (pair)}
 							<label class="bb-check">
@@ -355,6 +370,8 @@
 									class="checkbox checkbox-primary checkbox-xs"
 									bind:group={selectedPairs}
 									value={pair}
+									disabled={!selectedPairs.includes(pair) &&
+										!canCheckPair(selectedPairs.length, allPairs.length)}
 									onchange={() => tick().then(loadData)}
 								/>
 								<span class="wrap-anywhere">{pair}</span>
@@ -378,6 +395,12 @@
 			{m.refresh()}
 		</button>
 	</div>
+
+	{#if pairFilter(selectedPairs.length, allPairs.length) === 'too_many'}
+		<div class="alert alert-warning alert-soft text-sm" role="alert">
+			{m.perf_pairs_too_many({ num: MAX_PAIR_FILTER, selected: selectedPairs.length })}
+		</div>
+	{/if}
 
 	<div class="bb-kpis">
 		<Kpi

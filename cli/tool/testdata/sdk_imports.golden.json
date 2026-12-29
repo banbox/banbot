@@ -4616,11 +4616,19 @@
         },
         {
           "kind": "method",
+          "name": "InOutOrder.HeldReviewStop"
+        },
+        {
+          "kind": "method",
           "name": "InOutOrder.HoldAmount"
         },
         {
           "kind": "method",
           "name": "InOutOrder.HoldCost"
+        },
+        {
+          "kind": "method",
+          "name": "InOutOrder.HoldReviewStop"
         },
         {
           "kind": "method",
@@ -4677,6 +4685,10 @@
         {
           "kind": "method",
           "name": "InOutOrder.Reject"
+        },
+        {
+          "kind": "method",
+          "name": "InOutOrder.ReleaseReviewStop"
         },
         {
           "kind": "method",
@@ -4831,6 +4843,15 @@
         "AccountBridge",
         "AccountMetrics",
         "AddStratGroup",
+        "AdviceAct",
+        "AdviceBlock",
+        "AdviceEntry",
+        "AdviceGate",
+        "AdviceHold",
+        "AdviceHost",
+        "AdvicePass",
+        "AdviceScale",
+        "AdviceView",
         "Amount",
         "ApiCaller",
         "BarHistory",
@@ -4951,6 +4972,32 @@
         "PickTimeFrameFunc",
         "PlanJob",
         "PositionSide",
+        "Proposal",
+        "ProposalBadSpec",
+        "ProposalBarExpired",
+        "ProposalBars",
+        "ProposalDisabled",
+        "ProposalError",
+        "ProposalExitTag",
+        "ProposalInFlight",
+        "ProposalMiss",
+        "ProposalModelNone",
+        "ProposalNoData",
+        "ProposalNotCovered",
+        "ProposalOpt",
+        "ProposalPaused",
+        "ProposalPositionOpen",
+        "ProposalRescaled",
+        "ProposalShadow",
+        "ProposalStaleBar",
+        "ProposalStalePrice",
+        "ProposalTakeProfit",
+        "ProposalTimeout",
+        "ProposalTooLarge",
+        "ProposalUsed",
+        "ProposalWarmup",
+        "ProposalWrongPhase",
+        "ProposeSpec",
         "Quiet",
         "Rate",
         "RebalanceActionClose",
@@ -4963,6 +5010,12 @@
         "RefineSplit",
         "RefineTo",
         "RegisterStrategy",
+        "RejectAdviceCooldown",
+        "RejectAdviceDirection",
+        "RejectAdviceInvalid",
+        "RejectAdviceMiss",
+        "RejectAdviceScaleZero",
+        "RejectAdviceStale",
         "RejectFXUnavailable",
         "RejectInsufficientFunds",
         "RejectRoundsToZero",
@@ -5012,6 +5065,22 @@
         "WsTrade"
       ],
       "symbols": [
+        {
+          "kind": "const",
+          "name": "AdviceBlock"
+        },
+        {
+          "kind": "const",
+          "name": "AdviceHold"
+        },
+        {
+          "kind": "const",
+          "name": "AdvicePass"
+        },
+        {
+          "kind": "const",
+          "name": "AdviceScale"
+        },
         {
           "kind": "const",
           "name": "Both"
@@ -5126,6 +5195,90 @@
         },
         {
           "kind": "const",
+          "name": "ProposalBadSpec"
+        },
+        {
+          "kind": "const",
+          "name": "ProposalBarExpired"
+        },
+        {
+          "kind": "const",
+          "name": "ProposalBars"
+        },
+        {
+          "kind": "const",
+          "name": "ProposalDisabled"
+        },
+        {
+          "kind": "const",
+          "name": "ProposalError"
+        },
+        {
+          "kind": "const",
+          "name": "ProposalInFlight"
+        },
+        {
+          "kind": "const",
+          "name": "ProposalMiss"
+        },
+        {
+          "kind": "const",
+          "name": "ProposalModelNone"
+        },
+        {
+          "kind": "const",
+          "name": "ProposalNoData"
+        },
+        {
+          "kind": "const",
+          "name": "ProposalNotCovered"
+        },
+        {
+          "kind": "const",
+          "name": "ProposalPaused"
+        },
+        {
+          "kind": "const",
+          "name": "ProposalPositionOpen"
+        },
+        {
+          "kind": "const",
+          "name": "ProposalRescaled"
+        },
+        {
+          "kind": "const",
+          "name": "ProposalShadow"
+        },
+        {
+          "kind": "const",
+          "name": "ProposalStaleBar"
+        },
+        {
+          "kind": "const",
+          "name": "ProposalStalePrice"
+        },
+        {
+          "kind": "const",
+          "name": "ProposalTimeout"
+        },
+        {
+          "kind": "const",
+          "name": "ProposalTooLarge"
+        },
+        {
+          "kind": "const",
+          "name": "ProposalUsed"
+        },
+        {
+          "kind": "const",
+          "name": "ProposalWarmup"
+        },
+        {
+          "kind": "const",
+          "name": "ProposalWrongPhase"
+        },
+        {
+          "kind": "const",
           "name": "RebalanceActionClose"
         },
         {
@@ -5139,6 +5292,30 @@
         {
           "kind": "const",
           "name": "RebalanceActionScaleIn"
+        },
+        {
+          "kind": "const",
+          "name": "RejectAdviceCooldown"
+        },
+        {
+          "kind": "const",
+          "name": "RejectAdviceDirection"
+        },
+        {
+          "kind": "const",
+          "name": "RejectAdviceInvalid"
+        },
+        {
+          "kind": "const",
+          "name": "RejectAdviceMiss"
+        },
+        {
+          "kind": "const",
+          "name": "RejectAdviceScaleZero"
+        },
+        {
+          "kind": "const",
+          "name": "RejectAdviceStale"
         },
         {
           "kind": "const",
@@ -5306,6 +5483,14 @@
         },
         {
           "kind": "func",
+          "name": "ProposalExitTag"
+        },
+        {
+          "kind": "func",
+          "name": "ProposalTakeProfit"
+        },
+        {
+          "kind": "func",
           "name": "Quiet"
         },
         {
@@ -5427,6 +5612,10 @@
         {
           "kind": "func",
           "name": "WsSubKind"
+        },
+        {
+          "kind": "method",
+          "name": "AdviceView.Gate"
         },
         {
           "kind": "method",
@@ -5571,6 +5760,14 @@
         {
           "kind": "method",
           "name": "DataHub.SetMaxCache"
+        },
+        {
+          "kind": "method",
+          "name": "EnterReq.AdviceCap"
+        },
+        {
+          "kind": "method",
+          "name": "EnterReq.AdviceEntryID"
         },
         {
           "kind": "method",
@@ -5742,6 +5939,10 @@
         },
         {
           "kind": "method",
+          "name": "JobFacts.Advice"
+        },
+        {
+          "kind": "method",
           "name": "JobFacts.Bond"
         },
         {
@@ -5910,6 +6111,26 @@
         },
         {
           "kind": "method",
+          "name": "Proposal.Action"
+        },
+        {
+          "kind": "method",
+          "name": "Proposal.Note"
+        },
+        {
+          "kind": "method",
+          "name": "Proposal.Ratio"
+        },
+        {
+          "kind": "method",
+          "name": "Proposal.Reason"
+        },
+        {
+          "kind": "method",
+          "name": "Proposal.StopPrice"
+        },
+        {
+          "kind": "method",
           "name": "Refine.IsZero"
         },
         {
@@ -5931,6 +6152,10 @@
         {
           "kind": "method",
           "name": "StratJob.Enter"
+        },
+        {
+          "kind": "method",
+          "name": "StratJob.EnterProposal"
         },
         {
           "kind": "method",
@@ -5971,6 +6196,10 @@
         {
           "kind": "method",
           "name": "StratJob.Position"
+        },
+        {
+          "kind": "method",
+          "name": "StratJob.Propose"
         },
         {
           "kind": "method",
@@ -6031,6 +6260,26 @@
         {
           "kind": "type",
           "name": "AccountMetrics"
+        },
+        {
+          "kind": "type",
+          "name": "AdviceAct"
+        },
+        {
+          "kind": "type",
+          "name": "AdviceEntry"
+        },
+        {
+          "kind": "type",
+          "name": "AdviceGate"
+        },
+        {
+          "kind": "type",
+          "name": "AdviceHost"
+        },
+        {
+          "kind": "type",
+          "name": "AdviceView"
         },
         {
           "kind": "type",
@@ -6247,6 +6496,18 @@
         {
           "kind": "type",
           "name": "PositionSide"
+        },
+        {
+          "kind": "type",
+          "name": "Proposal"
+        },
+        {
+          "kind": "type",
+          "name": "ProposalOpt"
+        },
+        {
+          "kind": "type",
+          "name": "ProposeSpec"
         },
         {
           "kind": "type",
@@ -6758,6 +7019,10 @@
         {
           "kind": "method",
           "name": "Asset.IsEmpty"
+        },
+        {
+          "kind": "method",
+          "name": "Asset.UsedFromTotal"
         },
         {
           "kind": "method",

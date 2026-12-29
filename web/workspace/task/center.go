@@ -3,6 +3,7 @@ package task
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 
 	"github.com/banbox/banbot/orm/ormu"
 )
@@ -20,13 +21,37 @@ type Row struct {
 	Strats   string  `json:"strats,omitempty"`
 	Periods  string  `json:"periods,omitempty"`
 	Pairs    string  `json:"pairs,omitempty"`
+	// NoData marks a finished backtest that processed no candle.
+	NoData bool `json:"no_data,omitempty"`
+	// Run is the time passed and replay position of a running task.
+	Run *RunProgress `json:"run_progress,omitempty"`
+}
+
+// RunProgress is what the server knows about the passage of a run. Fields it does not know are omitted.
+type RunProgress struct {
+	ElapsedMS *int64 `json:"elapsed_ms,omitempty"`
+	Basis     string `json:"progress_basis,omitempty"`
+	// Phase is "preparing" or "replaying", for a running single-report time-series backtest.
+	Phase     string   `json:"phase,omitempty"`
+	ReplayPct *float64 `json:"replay_pct,omitempty"` // share of the simulated period replayed (estimate)
+	// SimulatedDate is the approximate simulated day being replayed, derived from ReplayPct (estimate).
+	SimulatedDate string `json:"simulated_date,omitempty"`
 }
 
 // RowOf summarizes a stored task for the task center.
 func RowOf(task *ormu.Task) Row {
 	stage, _ := Lifecycle(task.Status)
-	return Row{ID: task.ID, Mode: task.Mode, Status: task.Status, Stage: stage, Progress: task.Progress, CreateAt: task.CreateAt,
+	return Row{NoData: noData(task), ID: task.ID, Mode: task.Mode, Status: task.Status, Stage: stage, Progress: task.Progress, CreateAt: task.CreateAt,
 		StartAt: task.StartAt, StopAt: task.StopAt, Strats: SafeText(task.Strats), Periods: SafeText(task.Periods), Pairs: SafeText(task.Pairs)}
+}
+
+// noData reports a finished backtest that processed no candle (the SQL of ListCenter applies the same rule).
+func noData(task *ormu.Task) bool {
+	var info struct {
+		BarNum *float64 `json:"barNum"`
+	}
+	return task.Mode == ModeBacktest && task.Status == ormu.BtStatusDone &&
+		json.Unmarshal([]byte(task.Info), &info) == nil && info.BarNum != nil && *info.BarNum == 0
 }
 
 // ListQuery filters ListCenter: zero Mode, Status and Before select everything. Before is an
@@ -41,7 +66,8 @@ type ListQuery struct {
 // ListCenter reads up to Limit task center rows, newest first.
 func ListCenter(ctx context.Context, db *sql.DB, q ListQuery) ([]Row, error) {
 	rows, err := db.QueryContext(ctx, `
-		SELECT id, mode, status, progress, create_at, start_at, stop_at, strats, periods, pairs
+		SELECT id, mode, status, progress, create_at, start_at, stop_at, strats, periods, pairs,
+			COALESCE(CASE WHEN mode = 'backtest' AND status = 3 AND json_valid(info) THEN json_extract(info, '$.barNum') = 0 END, 0)
 		FROM task WHERE mode IN `+Modes+`
 			AND (? = '' OR mode = ?) AND (? = 0 OR status = ?)
 			AND (? = 0 OR id < ?) ORDER BY id DESC LIMIT ?`,
@@ -54,7 +80,7 @@ func ListCenter(ctx context.Context, db *sql.DB, q ListQuery) ([]Row, error) {
 	for rows.Next() {
 		var row Row
 		if err := rows.Scan(&row.ID, &row.Mode, &row.Status, &row.Progress, &row.CreateAt, &row.StartAt, &row.StopAt,
-			&row.Strats, &row.Periods, &row.Pairs); err != nil {
+			&row.Strats, &row.Periods, &row.Pairs, &row.NoData); err != nil {
 			return nil, err
 		}
 		row.Strats, row.Periods, row.Pairs = SafeText(row.Strats), SafeText(row.Periods), SafeText(row.Pairs)
@@ -66,7 +92,7 @@ func ListCenter(ctx context.Context, db *sql.DB, q ListQuery) ([]Row, error) {
 
 // ListArgs filters the task center list.
 type ListArgs struct {
-	Mode   string `json:"mode,omitempty" query:"mode" jsonschema:"Filter by data_download, data_import, build, backtest, optimize or script_run"`
+	Mode   string `json:"mode,omitempty" query:"mode" jsonschema:"Filter by data_download, data_import, data_export, build, backtest, optimize or script_run"`
 	Status int64  `json:"status,omitempty" query:"status" jsonschema:"Task status code, or zero for all statuses"`
 }
 

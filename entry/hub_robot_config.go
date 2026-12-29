@@ -94,7 +94,7 @@ func robotPublicBinding(ctx context.Context, venue *accountVenue, markets *exgma
 			c.Execution.Instruments[sid] = ledger.Instrument{ID: unit.ID}
 		}
 	}
-	symbols, units, refused, err := bindingUnits(venue, markets, c, cfg.BaseCurrency, scales)
+	symbols, units, refused, err := bindingUnits(venue, markets, c, cfg, scales)
 	if err != nil {
 		return binding, fmt.Errorf("hub robot: %w", err)
 	}
@@ -106,7 +106,7 @@ func robotPublicBinding(ctx context.Context, venue *accountVenue, markets *exgma
 			return binding, fmt.Errorf("hub robot: read the money scales of the account ledger from the Hub: %w", err)
 		}
 		*c = declared
-		if symbols, units, refused, err = bindingUnits(venue, markets, c, cfg.BaseCurrency, scales); err != nil {
+		if symbols, units, refused, err = bindingUnits(venue, markets, c, cfg, scales); err != nil {
 			return binding, fmt.Errorf("hub robot: %w", err)
 		}
 		binding.scales = &scales
@@ -299,7 +299,7 @@ func applyHubExecutionMode(request *HubAccountConfig, cfg *config.Config, config
 			if feeRate, feeErr = configuredTakerFee(cfg, broker, marketType); feeErr != nil {
 				return feeErr
 			}
-			if feeRate == 0 && hasPlainInstrument(request.Instruments) {
+			if feeRate == 0 && chargesPaperFee(request.Instruments) {
 				log.Warn("dry_run fills are simulated without fees: set venues.<id>.fees.<type>.taker", zap.String("account", key.Account), zap.String("venue", broker), zap.String("market", label))
 			}
 		}
@@ -334,6 +334,17 @@ func declaredAccountLeverage(cfg *config.Config, account string) (int, error) {
 	return int(value), nil
 }
 
+// chargesPaperFee reports whether fills of the account may be priced by the flat paper fee rate: rule-bound
+// instruments pay the itemised fees of their rule set instead, so a zero flat rate does not make them free.
+func chargesPaperFee(units []venue.BanexgInstrument) bool {
+	for _, unit := range units {
+		if unit.Instrument.Rules == nil && !unit.Instrument.RuleBound() {
+			return true
+		}
+	}
+	return len(units) == 0
+}
+
 // pureTimeSeriesAccount reports whether no factor strategy contributes to the
 // account: time-series accounts are declared with an empty strategy ID.
 func pureTimeSeriesAccount(configs []runner.Config) bool {
@@ -359,12 +370,6 @@ func registrationVenue(cfg *config.Config, binding FactorLiveBinding, account st
 		return "", "", "", bindErr
 	}
 	return bound.Venue, bound.Type, bound.Labels[0], nil
-}
-
-// hasPlainInstrument reports whether some instrument is priced by the account's fee rate: rule-bound ones pay the
-// fees of their rule set.
-func hasPlainInstrument(units []venue.BanexgInstrument) bool {
-	return slices.ContainsFunc(units, func(u venue.BanexgInstrument) bool { return !u.Instrument.RuleBound() })
 }
 
 // configuredTakerFee reads venues.<venue>.fees.<type>.taker for the broker session of an account (overlaid with

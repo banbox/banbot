@@ -14,6 +14,7 @@ import (
 )
 
 func TestExpressionYAMLResearchAndBacktest(t *testing.T) {
+	t.Setenv("BanDataDir", t.TempDir())
 	_, path := factorYAMLFixture(t)
 	formula := `      expressions:
         schema_version: 1

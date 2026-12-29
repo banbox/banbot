@@ -83,4 +83,4 @@ Binance U 本位、Bybit、Bitget、BingX、Kraken、Deribit、Hyperliquid 等�
 
 ## 期权数量单位
 
-banbot 账本按“数量 × 合约乘数 × 权利金”记账。本仓库依赖的 banexg（v1.0.1 及同线版本）期权数量以场所张数计；v1.0.3 起的版本以标的币数计，在其上乘数会被算两次。因此 `execution/venue/banexg_instrument.go` 拒绝合约乘数不为 1 的加密期权。`TestBanexgOptionQuantityUnits`（`execution/venue/banexg_option_units_test.go`）在 banexg 改变单位时失败；接入新单位前须先去掉账本对期权数量的乘数，再放开拒绝。
+banexg 的加密期权数量以标的币数计，账本按“数量 × 权利金”记账，合约乘数为 1。`TestBanexgOptionQuantityUnits`（`execution/venue/banexg_option_units_test.go`）在 banexg 改变单位时失败。

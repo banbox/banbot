@@ -258,26 +258,14 @@ func (s *Store) ApplyFunding(ctx context.Context, event FundingSettlement) (bool
 				lots = append(lots, lot)
 			}
 		}
-		// every booked charge is money, at the instrument's scale. The modelled total is what the venue books: the
-		// charge of its position (each side of a two-sided one), rounded once.
-		scale := event.Instrument.MoneyScale
-		assigned, long, short := dnum.Zero, dnum.Zero, dnum.Zero
-		charge := func(steps int64) dnum.Dec {
-			exact := event.Instrument.Notional(steps, event.Mark).Mul(event.Rate).Neg()
-			if steps > 0 {
-				long = long.Add(exact)
-			} else {
-				short = short.Add(exact)
-			}
-			return exact.Round(scale)
-		}
+		assigned := dnum.Zero
 		for _, lot := range lots {
 			a, _ := ledger.Payload(lot.Instrument)
 			b, _ := ledger.Payload(event.Instrument)
 			if a != b {
 				return errors.New("execution: funding instrument revision mismatch")
 			}
-			amount := charge(lot.SignedSteps)
+			amount := event.Instrument.FundingCash(lot.SignedSteps, event.Mark, event.Rate)
 			lot.Funding = lot.Funding.Add(amount)
 			if err := s.WriteLot(tx, lot); err != nil {
 				return err
@@ -308,7 +296,7 @@ func (s *Store) ApplyFunding(ctx context.Context, event FundingSettlement) (bool
 				// Like virtual lots, quarantine accrues the modelled funding for
 				// its signed exposure. Only the unexplained remainder is residual;
 				// both postings remain in unassigned cash until explicit adoption.
-				amount := charge(external.SignedSteps)
+				amount := event.Instrument.FundingCash(external.SignedSteps, event.Mark, event.Rate)
 				external.Funding = external.Funding.Add(amount)
 				externalBody, err = ledger.Payload(external)
 				if err != nil {
@@ -329,11 +317,11 @@ func (s *Store) ApplyFunding(ctx context.Context, event FundingSettlement) (bool
 			return err
 		}
 		if event.Modelled {
-			// no venue amount: the account settles what its positions were charged
-			if event.Instrument.Hedged() {
-				event.AccountAmount = long.Round(scale).Add(short.Round(scale))
-			} else {
-				event.AccountAmount = long.Add(short).Round(scale)
+			// no venue amount: the account settles what a venue charges its net holding, per side, as the Book's
+			// funding event (and so the simulated venue) computes it. What the lots' own rounding leaves over is
+			// the residual below.
+			if event.AccountAmount, err = s.modelledFunding(tx, event); err != nil {
+				return err
 			}
 		}
 		residual := event.AccountAmount.Sub(assigned)
@@ -354,6 +342,19 @@ func (s *Store) ApplyFunding(ctx context.Context, event FundingSettlement) (bool
 	return applied, err
 }
 
+func (s *Store) modelledFunding(tx *StoreTxn, event FundingSettlement) (dnum.Dec, error) {
+	b, bi, err := s.txBookFor(tx, event.Instrument)
+	if err != nil {
+		return dnum.Zero, err
+	}
+	p, err := b.PeekPosition(bi.ID)
+	if err != nil {
+		return dnum.Zero, err
+	}
+	i := event.Instrument
+	return i.FundingCash(p.Long.Total(), event.Mark, event.Rate).Add(i.FundingCash(-p.Short.Total(), event.Mark, event.Rate)), nil
+}
+
 type ExternalPositionEvent struct {
 	ID         string
 	Kind       ledger.CashEventKind // ExternalCashChange (manual fill) or Liquidation
@@ -362,6 +363,8 @@ type ExternalPositionEvent struct {
 	Steps      int64
 	Price      dnum.Dec
 	Fee        dnum.Dec
+	// FeeOffCash is the part of Fee charged in another asset (see ledger.FillReport).
+	FeeOffCash dnum.Dec `json:",omitzero"`
 	AtMS       int64
 	// Offset is the open/close flag of the trade on a two-sided (hedged) instrument: which side it opened
 	// or closed. rule.OffsetNone reduces the opposite side first and opens the rest.
@@ -463,7 +466,13 @@ func (s *Store) ApplyExternalPosition(ctx context.Context, event ExternalPositio
 			return err
 		}
 		freeze := true
+		if err := noteRiskFreeze(tx, event.ID, "external fill on the account", event.AtMS); err != nil {
+			return err
+		}
 		if err := s.commitEventCash(tx, event.ID, currency, accountCash, &freeze); err != nil {
+			return err
+		}
+		if err := s.returnOffCashFee(tx, event.ID, currency, event.FeeOffCash, event.AtMS); err != nil {
 			return err
 		}
 		applied = true
@@ -483,6 +492,9 @@ type AccountReconciliation struct {
 	// venue has not stated yet (nil = none). The fees are booked when they are read.
 	FeeAllowance *dnum.Dec `json:",omitempty"`
 	AtMS         int64
+	// LiftSticky marks a reconciliation that is an explicit act (process start-up, operator unfreeze or exchange
+	// alignment): it also lifts the freeze causes a routine reconciliation keeps (FreezeSticky).
+	LiftSticky bool `json:",omitempty"`
 }
 
 // ErrReconciliationCashMismatch: venue cash differs from the settled ledger
@@ -585,6 +597,8 @@ func (s *Store) repairFundingRounding(tx *StoreTxn, event AccountReconciliation,
 	return event.AccountCash, nil
 }
 
+var ErrReconciliationUnassigned = errors.New("execution: unassigned open position requires explicit attribution")
+
 // Reconcile validates, rather than overwrites, the ledger against an
 // authoritative account snapshot. Unassigned open positions and uncertain
 // orders keep admission frozen; their attribution needs an explicit migration.
@@ -625,7 +639,8 @@ func (s *Store) Reconcile(ctx context.Context, event AccountReconciliation) (boo
 				return err
 			}
 			if event.Positions[position.Instrument.ID] != position.SignedSteps {
-				return ErrReconciliationPositionMismatch
+				return fmt.Errorf("%w: %s ledger %s, venue %s", ErrReconciliationPositionMismatch, position.Instrument.ID,
+					quantityOf(position.Instrument, position.SignedSteps), quantityOf(position.Instrument, event.Positions[position.Instrument.ID]))
 			}
 			seen[position.Instrument.ID] = true
 		}
@@ -639,7 +654,7 @@ func (s *Store) Reconcile(ctx context.Context, event AccountReconciliation) (boo
 			return err
 		}
 		if blocked > 0 {
-			return errors.New("execution: unassigned open position requires explicit attribution")
+			return ErrReconciliationUnassigned
 		}
 		blocked, err = tx.Repo.CountUncertainOrders()
 		if err != nil {
@@ -651,12 +666,23 @@ func (s *Store) Reconcile(ctx context.Context, event AccountReconciliation) (boo
 		if err := s.bookVenueBuckets(tx, event); err != nil {
 			return err
 		}
-		freeze := false
-		if err := s.CommitAccountEvent(tx, event.ID, dnum.Zero, &freeze); err != nil {
+		lift, err := liftRiskFreeze(tx, event.LiftSticky, event.AtMS)
+		if err != nil {
+			return err
+		}
+		var freeze *bool
+		if lift {
+			freeze = new(bool)
+		}
+		if err := s.CommitAccountEvent(tx, event.ID, dnum.Zero, freeze); err != nil {
 			return err
 		}
 		applied = true
 		return nil
 	})
 	return applied, err
+}
+
+func quantityOf(instrument ledger.Instrument, steps int64) string {
+	return dnum.NewFromInt(steps).Mul(instrument.QuantityStep).String()
 }

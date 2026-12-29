@@ -6,6 +6,7 @@ export interface BtTask {
 	unified?: boolean;
 	run?: unknown;
 	reportPaths?: string[];
+	no_data?: boolean;
 	args: string; // 参数
 	config: string; // 配置
 	path: string; // 路径
@@ -135,6 +136,20 @@ export interface UnifiedResult {
 	Executions: number;
 	Skipped: number;
 	Incomplete: number;
+	Issues?: { code: string; severity: string; message: string }[] | null;
+	IncompleteStreams?:
+		| {
+				SID: number;
+				Source: string;
+				TimeFrame: string;
+				Missing: number;
+				Invalid: number;
+				FirstGridTime: number;
+				LastGridTime: number;
+				FoundEventTime?: number;
+				WantEventTime?: number;
+		  }[]
+		| null;
 	Unresolved: number;
 	ManifestID: string;
 	StrategyHash: string;

@@ -2,7 +2,7 @@
 name: banbot-factor-research
 description: "Research Banbot factor and statistical-arbitrage strategies: data, preflight, backtests, interpretation and robustness."
 metadata:
-  version: "0.2.0"
+  version: "0.3.0"
 ---
 
 <!-- Generated from kb/skills. Regenerate with go run ./packaging/mcp. -->
@@ -19,4 +19,5 @@ Banbot research tools come from the `banbot-research` server. If they are not av
 4. 回测：`submit_backtest` 带新的 `idempotency_key`，`get_task` 轮询，`get_backtest_summary` 读结果。
 5. 解释结果：用大白话说明“收益来自哪些因子/品种，回撤多大，换手多高”；不只看总收益。多个版本用 `compare_backtests`。
 6. 稳健性：留一段没参与调参的最新数据做检验；换成本、品种、时间窗都看一遍；参数搜索见 `banbot-optimize`。
-7. 上线前走 `banbot-deploy-check`。
+7. 报告前按 `banbot-research` 的结果核对规则做：缺市场、区间或成本先问；首笔进出场对账；差结果照报，不自行改参数重跑；对照实验每次只改一处；结论写明什么会推翻它。
+8. 上线前走 `banbot-challenge` 和 `banbot-deploy-check`。

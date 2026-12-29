@@ -30,7 +30,7 @@ The strategy SDK is separated from the engine: strategy authors face `TradeStrat
 | `s.BarHistory()`, `s.Local(key, mk)`, `s.JobKey()`, `s.LastBarEndMS()`, `s.OrderCounts()` | `strat.Bars(s)`, `strat.Local(s, key, mk)` (for SDK extension packages such as `strat/kit`); `engine.Of(s).JobKey()/LastBarEndMS()/OrderCounts()` |
 | A local function variable such as `onCheckExit := func(...) *strat.ExitReq {...}` that is not declared directly in the `OnCheckExit` body, or a package function whose result is also used elsewhere | manual: port the helper by hand (return a request built with the new options, or call `s.Exit(...)` from the callback). A closure declared directly in the `OnCheckExit` body, and a package function the handler only returns the result of, are converted together with the handler (row above) |
 | `strat.OdChgNew` | manual: the engine never dispatches it, so a callback waiting for it never runs; use `OdChgEnter` (entry order created), `OdChgEnterFill` or `OdChgExit` |
-| `StopLoss` / `StopLossVal` / `TakeProfit` / `TakeProfitVal` taken from a parameter or a negative literal | info: a negative threshold is now used by its absolute value and reported as `NEG_STOP_PARAM` (0 still disables it); the migrator flags these sites for review (rule `stop-from-param`) |
+| `StopLoss` / `StopLossVal` / `TakeProfit` / `TakeProfitVal` taken from a parameter or a negative literal | info: a negative threshold is now used by its absolute value and reported as `NEG_STOP_PARAM` (0 still disables it); the migrator flags for review the values that can be negative: a negation or a run parameter, also through local variables and products, in `StopLossVal`/`TakeProfitVal` and the strategy ratios; in an entry request's `StopLoss`/`TakeProfit` (trigger prices) only a negated value or a parameter used as the price itself. Computed stop prices and `math.Abs(...)` are not flagged (rule `stop-from-param`) |
 | `strat.ScriptHost`, `strat.NewScriptRegistrySource`, `state.SetScriptSource` | manual: `stratjs.Host`, `stratjs.NewRegistrySource`, `stratjs.SetSource(state, src)` (`github.com/banbox/banbot/script/stratjs`; call `stratjs.Register()` first) |
 | `strat.ListStrats` / `NewListStratsCommand` | manual: the `tool list-strats` command lives in `cli/tool`; in code use `strat.SnapshotStrategyFactories()` |
 
@@ -207,6 +207,8 @@ Package-level identifiers that moved or disappeared while the SDK was split. `to
 | `map[string]*strat.JobEnv` (the `jobs` of `OnBatchInfos`) | `map[int32]*strat.JobEnv` when the body only ranges over the values or takes the length (a review note is reported); manual when it reads a key: the map is keyed by sid, look symbols up through `JobEnv` |
 | `env.Data[k]` on a bar environment (`*ta.BarEnv`; `v, ok := env.Data[k]`, `env.Data[k] = v`, `delete(env.Data, k)`, a single-value read) | `env.Data.Load(k)` / `env.Data.Store(k, v)` / `env.Data.Delete(k)` (`Data` is a `sync.Map` now; a single-value read becomes `func() any { v, _ := env.Data.Load(k); return v }()`) |
 
+Optional addition: AI-proposed entries (`StratJob.Propose`, `Handlers.OnProposal`, `StratJob.EnterProposal`), off by default; strategies that do not use them need no change. See [AI advice](./ai_advice.md#propose).
+
 ## From v0.9.6 end to end
 
 Apply Steps 1 to 3 in order. The common v0.9.6 forms and their final shape:
@@ -240,3 +242,7 @@ Concurrency contract: the callbacks of one `StratJob` run serially, jobs of diff
 Complete runnable pattern examples are in `strat/examples`: `ma_cross`, `multi_tf`, `session_breakout`, `rank_pick`, `ws_flow`, `derived_spread`, `quality_stock`; the JS version is `script/stratjs/examples/ma_cross.js`.
 
 Read-only methods added to the `strat` and `orm` SDK surface (nothing removed or renamed): `TradeStrat.CandidateTimeFrames` (the timeframes the strategy may run on, from the strategy or `run_timeframes`), `TradeStrat.SoleTimeFrame` (the only candidate timeframe when there is one and no `PickTimeFrame`), `Instrument.MissingFacts` (which facts an identity-only instrument lacks) and `Instrument.CalendarUnresolved` (the calendar ID is empty or not loaded).
+
+With the dependency at banexg v1.0.3, the banexg types on the SDK surface gain `Asset.UsedFromTotal` (sets `Used` to `Total − Free`); nothing was removed or renamed.
+
+Added for reviews that change paper orders (`ai_advice.review.apply`): `InOutOrder.HoldReviewStop`, `ReleaseReviewStop` and `HeldReviewStop` (the stop a review set, which a looser request does not replace) and `strat.RejectAdviceCooldown`. Nothing was removed or renamed; a strategy does not need to call them.

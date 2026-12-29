@@ -16,6 +16,9 @@ const StatusPollDelay = 250 * time.Millisecond
 // backtest, optimization and download tasks in the same transaction as the task update, including
 // writes by workers and other server instances sharing the data directory.
 func EnsureStatusLog(ctx context.Context, db *sql.DB) error {
+	if err := ensureRunStart(ctx, db); err != nil {
+		return err
+	}
 	var installed bool
 	err := db.QueryRowContext(ctx, `SELECT EXISTS (
 		SELECT 1 FROM sqlite_schema WHERE type = 'trigger' AND name = 'dev_mcp_task_status_update')`).Scan(&installed)
@@ -51,6 +54,44 @@ func EnsureStatusLog(ctx context.Context, db *sql.DB) error {
 		return err
 	}
 	return tx.Commit()
+}
+
+// ensureRunStart records when each task began running, including runs by workers and other server instances.
+func ensureRunStart(ctx context.Context, db *sql.DB) error {
+	var installed bool
+	err := db.QueryRowContext(ctx, `SELECT EXISTS (
+		SELECT 1 FROM sqlite_schema WHERE type = 'trigger' AND name = 'dev_task_run_start')`).Scan(&installed)
+	if err != nil || installed {
+		return err
+	}
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	_, err = tx.ExecContext(ctx, `CREATE TABLE IF NOT EXISTS dev_task_run (
+		task_id INTEGER PRIMARY KEY, started_at_ms INTEGER NOT NULL);
+	CREATE TRIGGER IF NOT EXISTS dev_task_run_start AFTER UPDATE OF status ON task
+	WHEN NEW.status = 2 AND OLD.status != 2
+	BEGIN
+		INSERT OR REPLACE INTO dev_task_run (task_id, started_at_ms)
+		VALUES (NEW.id, CAST(round(unixepoch('subsec') * 1000) AS INTEGER));
+	END;
+	CREATE TRIGGER IF NOT EXISTS dev_task_run_delete AFTER DELETE ON task
+	BEGIN
+		DELETE FROM dev_task_run WHERE task_id = OLD.id;
+	END;`)
+	if err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+// RunStart is when the task last began running, 0 when that was not recorded.
+func RunStart(ctx context.Context, db *sql.DB, id int64) (int64, error) {
+	var ms sql.NullInt64
+	err := db.QueryRowContext(ctx, `SELECT (SELECT started_at_ms FROM dev_task_run WHERE task_id = ?)`, id).Scan(&ms)
+	return ms.Int64, err
 }
 
 // LoadStatus reads a backtest, optimization or download task together with its last lifecycle
@@ -140,6 +181,9 @@ func Retry(mode, stage string) *RetrySuggestion {
 			tool = "submit_data_download"
 		}
 		reason := "Review the failure before submitting a replacement with a new idempotency key."
+		if mode == ModeBacktest {
+			reason = "Read the reason with search_backtest_logs (query Error), fix it, then submit with a new idempotency key."
+		}
 		switch stage {
 		case "cancelled":
 			reason = "Submit with a new idempotency key to start a replacement."

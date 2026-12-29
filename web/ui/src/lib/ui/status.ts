@@ -3,7 +3,8 @@
  * 本地化文案与颜色在对应组件里按键映射。
  */
 
-export type StatusKey = 'ok' | 'running' | 'pending' | 'warn' | 'error' | 'idle' | 'done';
+export type StatusKey =
+	'ok' | 'running' | 'pending' | 'warn' | 'error' | 'idle' | 'done' | 'canceled';
 
 const STATUS_ALIASES: Record<string, StatusKey> = {
 	ok: 'ok',
@@ -40,8 +41,8 @@ const STATUS_ALIASES: Record<string, StatusKey> = {
 	stopped: 'idle',
 	disabled: 'idle',
 	inactive: 'idle',
-	canceled: 'idle',
-	cancelled: 'idle',
+	canceled: 'canceled',
+	cancelled: 'canceled',
 	done: 'done',
 	finished: 'done',
 	completed: 'done',

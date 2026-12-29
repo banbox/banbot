@@ -29,12 +29,24 @@ interface OperationResult {
 	failNum?: unknown;
 	doneNum?: unknown;
 	errMsg?: unknown;
+	serverMessage?: unknown;
 }
 
 export interface OperationReceipt {
 	status: 'success' | 'warning' | 'error' | 'forbidden';
 	replayed?: boolean;
 	counts?: { close: number; fail: number; filled: number };
+	/** why the server refused, when it may be shown */
+	reason?: string;
+}
+
+// The statuses of a refused request (web/mcp Classify): their message states what the user must change.
+// Internal failures (5xx) keep their text on the server.
+const refusals = new Set([400, 404, 409, 429]);
+
+function shown(value: unknown) {
+	const text = typeof value === 'string' ? value.trim() : '';
+	return text ? { reason: text.length > 200 ? `${text.slice(0, 200)}…` : text } : {};
 }
 
 function count(value: unknown) {
@@ -43,7 +55,8 @@ function count(value: unknown) {
 
 export function operationReceipt(result: OperationResult, closing = false): OperationReceipt {
 	if (result.code !== 200) {
-		return { status: result.code === 401 || result.code === 403 ? 'forbidden' : 'error' };
+		if (result.code === 401 || result.code === 403) return { status: 'forbidden' };
+		return { status: 'error', ...(refusals.has(result.code) ? shown(result.serverMessage) : {}) };
 	}
 	const replayed = result.idempotent === true;
 	if (!closing) return { status: 'success', replayed };
@@ -56,6 +69,7 @@ export function operationReceipt(result: OperationResult, closing = false): Oper
 	return {
 		status: failed ? (counts.close > 0 ? 'warning' : 'error') : 'success',
 		replayed,
-		counts
+		counts,
+		...shown(result.errMsg)
 	};
 }

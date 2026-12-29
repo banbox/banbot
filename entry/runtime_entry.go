@@ -220,6 +220,35 @@ func (s *explicitEntrySession) marketsFor(cfg *config.Config, mode string) (*exg
 	return markets, nil
 }
 
+// offlineIfUnreachable loads the market tables a back-test of snapshot needs and, when a venue cannot serve one,
+// turns the session offline so that the run resolves its instruments from the stored master, as the Web workbench
+// does when it starts without the exchange. A table that loads stays on its venue session for the run.
+func (s *explicitEntrySession) offlineIfUnreachable(snapshot *config.Spec) *errs.Error {
+	if s.netDisable {
+		return nil
+	}
+	markets, err := s.marketsFor(snapshot.View(), core.RunModeBackTest)
+	if err != nil {
+		return err
+	}
+	for _, market := range markets.List() {
+		exchange := market.DataExchange()
+		if exchange == nil || hasExplicitMarketSnapshot(snapshot, core.RunModeBackTest, exgvenue.VenueID(exchange)) {
+			continue
+		}
+		if _, err := exchange.LoadMarkets(false, map[string]interface{}{banexg.ParamContext: s.ctx}); err != nil {
+			if s.ctx.Err() != nil {
+				return errs.New(core.ErrRunTime, s.ctx.Err())
+			}
+			s.logger.Warn("exchange unreachable, back-testing OFFLINE on the stored instrument master (no downloads)",
+				zap.String("venue", exgvenue.VenueID(exchange)), zap.String("error", err.Short()))
+			s.netDisable = true
+			return nil
+		}
+	}
+	return nil
+}
+
 // marketsKey fingerprints what decides the venue sessions of a configuration.
 func marketsKey(cfg *config.Config, real, netDisable bool) string {
 	sum := sha256.New()
@@ -645,6 +674,11 @@ func runTimeSeriesBacktest(ctx context.Context, opts RunOptions, spec *config.Sp
 	}
 	defer session.close()
 	cfg := snapshot.View()
+	if opts.OfflineFallback {
+		if err := session.offlineIfUnreachable(snapshot); err != nil {
+			return err
+		}
+	}
 	outPath := opts.Out
 	allocatedOutput := false
 	if outPath == "" {
@@ -668,6 +702,9 @@ func runTimeSeriesBacktest(ctx context.Context, opts RunOptions, spec *config.Sp
 		}
 	}()
 	if opts.Separate && len(cfg.TimeSeriesPolicies()) > 1 {
+		if adviceErr := cfg.ValidateAdvicePolicies(); adviceErr != nil {
+			return errs.New(core.ErrBadConfig, adviceErr)
+		}
 		session.logger.Info("run backtest separately for policies", zap.Int("num", len(cfg.TimeSeriesPolicies())))
 		// the policies run one after another on forks of one base runtime: markets and venues are synced once
 		// and the bars of the shared pairs are read once
@@ -682,6 +719,7 @@ func runTimeSeriesBacktest(ctx context.Context, opts RunOptions, spec *config.Sp
 			session.logger.Info("start backtest", zap.Int("id", i+1), zap.String("name", policy.Name))
 			policyCfg := cfg.CloneForRun()
 			policyCfg.Policies = []*config.RunPolicyConfig{policy.Clone()}
+			policyCfg.NarrowAdvice()
 			policySnapshot := config.NewSpecWithDirs(policyCfg, snapshot.DataDir(), snapshot.StrategyDir(), snapshot.Location())
 			policyOut := filepath.Join(outPath, fmt.Sprintf("policy_%d", i+1))
 			policyOut, runErr := runForkedBackTest(session, runner, policySnapshot, policyOut, orderLifecycle,
@@ -707,7 +745,7 @@ func writeDesensitizedBacktestConfig(outDir string, cfg *config.Config) *errs.Er
 	if cfg == nil || outDir == "" {
 		return errs.NewMsg(core.ErrBadConfig, "backtest output config is not configured")
 	}
-	data, err := cfg.Desensitize().DumpYaml()
+	data, err := cfg.SnapshotYAML()
 	if err != nil {
 		return err
 	}

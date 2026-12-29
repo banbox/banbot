@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { trapFocus } from '$lib/ui/a11y';
 	import { displayTimezone } from '$lib/stores/timezone';
 	import { formatLogTimes } from '$lib/dateutil';
 	import * as m from '../../lib/paraglide/messages.js';
@@ -10,15 +11,22 @@
 	import { initWsConn } from '$lib/dev/websocket';
 	import { alerts } from '$lib/stores/alerts';
 	import { getApi } from '$lib/netio';
-	import { getLocale, localizeHref } from '$lib/paraglide/runtime';
+	import { deLocalizeHref, getLocale, localizeHref } from '$lib/paraglide/runtime';
+	import SetupRequired from '$lib/dev/SetupRequired.svelte';
+	import { worksDuringSetup } from '$lib/dev/setup-pages';
 	import { clickCompile } from '$lib/dev/common';
 	import { onMount, setContext, tick, untrack } from 'svelte';
 	import AgentPanel from '$lib/agent/AgentPanel.svelte';
+	import { countPending, pendingConfirms } from '$lib/ai/pending';
+	import { pollWhileVisible } from '$lib/visible-poll';
+	import type { DevListConfirmsOutput } from '$lib/api.gen';
 	import { agentAsk } from '$lib/agent/ask';
+	import { unreadTracker } from '$lib/agent/unread';
 	import { AppShell, CopyButton, ThemeSwitch, type NavGroup } from '$lib/ui';
 	import Palette from '../../lib/palette/Palette.svelte';
 	import {
 		agentContext,
+		listSessions,
 		pageContext,
 		type PageContext,
 		type SetAgentContext
@@ -62,7 +70,7 @@
 		if ($agentAsk) showAgent = true;
 	});
 
-	const navGroups: NavGroup[] = [
+	const navGroups: NavGroup[] = $derived([
 		{
 			label: m.nav_start(),
 			items: [{ href: localizeHref('/'), label: m.nav_overview(), icon: 'home' }]
@@ -99,7 +107,12 @@
 			items: [
 				{ href: localizeHref('/setting'), label: m.setting(), icon: 'setting' },
 				{ href: localizeHref('/agent'), label: m.agent_settings_title(), icon: 'academic' },
-				{ href: localizeHref('/ai'), label: m.ai_title(), icon: 'link' },
+				{
+					href: localizeHref('/ai'),
+					label: m.ai_title(),
+					icon: 'link',
+					badge: $pendingConfirms
+				},
 				{
 					href: `https://docs.banbot.site/${getLocale()}/`,
 					label: m.document(),
@@ -108,7 +121,7 @@
 				}
 			]
 		}
-	];
+	]);
 
 	site.update((s) => {
 		if (dev) {
@@ -118,14 +131,50 @@
 		return s;
 	});
 
+	let setup = $state<'checking' | 'required' | 'done'>('checking');
+	const usable = $derived(worksDuringSetup(deLocalizeHref(page.url.pathname)));
+
 	onMount(() => {
 		let active = true;
 		void getApi('/dev/setup/mode').then((response) => {
-			if (active && response.code === 200 && response.setup_only === false) initWsConn();
+			if (!active) return;
+			setup = response.code === 200 && response.setup_only ? 'required' : 'done';
+			if (response.code === 200 && response.setup_only === false) initWsConn();
 		});
 		return () => {
 			active = false;
 		};
+	});
+
+	// Approvals waiting for the person; the overview of a server in setup has none.
+	$effect(() => {
+		if (setup !== 'done') return;
+		return pollWhileVisible(async () => {
+			const res = await getApi('/dev/confirms');
+			if (res.code === 200) {
+				pendingConfirms.set(countPending((res as unknown as DevListConfirmsOutput).items));
+			}
+		}, 10000);
+	});
+
+	// A follow-up can finish while the drawer is closed: mark the assistant button until it is opened.
+	let unread = $state(false);
+	const tracker = unreadTracker({
+		get: () => browserTaskStorage.getItem(`banbot.agent.seen/${$site.apiHost}`),
+		set: (value) => browserTaskStorage.setItem(`banbot.agent.seen/${$site.apiHost}`, value)
+	});
+	$effect(() => {
+		if (setup !== 'done') return;
+		const open = showAgent;
+		if (open) unread = false;
+		return pollWhileVisible(async () => {
+			try {
+				const { sessions } = await listSessions(false);
+				if (open === showAgent) unread = tracker(sessions, open);
+			} catch {
+				// The next poll tries again.
+			}
+		}, 10000);
 	});
 
 	let showLogs = $state(false);
@@ -137,7 +186,8 @@
 		const res = await getApi('/dev/logs', params);
 		if (res.code === 200) {
 			if (cursor) {
-				logs = logs + res.data;
+				// the cursor points at older text, so it goes above what is shown
+				logs = res.data + logs;
 			} else {
 				logs = res.data;
 			}
@@ -202,14 +252,17 @@
 		<ThemeSwitch />
 		<button
 			type="button"
-			class="btn btn-sm btn-square {showAgent ? 'btn-primary' : 'btn-ghost'}"
-			title={m.agent_title()}
-			aria-label={m.agent_title()}
+			class="btn btn-sm btn-square relative {showAgent ? 'btn-primary' : 'btn-ghost'}"
+			title={unread ? m.ux5_agent_unread() : m.agent_title()}
+			aria-label={unread ? m.ux5_agent_unread() : m.agent_title()}
 			aria-expanded={showAgent}
 			aria-controls={showAgent ? 'agent-panel' : undefined}
 			bind:this={agentButton}
 			onclick={() => (showAgent = !showAgent)}
-			><Icon name="academic" class="size-[1.125rem]" /></button
+			><Icon name="academic" class="size-[1.125rem]" />{#if unread}<span
+					class="status status-primary absolute top-1 right-1"
+					aria-hidden="true"
+				></span>{/if}</button
 		>
 	{/snippet}
 	{#snippet topProgress()}
@@ -225,7 +278,11 @@
 
 	<div class="flex min-w-0 flex-1 flex-col-reverse lg:flex-row lg:items-start">
 		<main class="flex min-w-0 flex-1 flex-col self-stretch">
-			{@render children()}
+			{#if usable || setup === 'done'}
+				{@render children()}
+			{:else if setup === 'required'}
+				<SetupRequired />
+			{/if}
 		</main>
 		{#if showAgent}
 			<AgentPanel
@@ -239,8 +296,19 @@
 </AppShell>
 
 {#if showLogs}
-	<div class="bb-logs" role="dialog" aria-modal="true" aria-label={m.logs()}>
-		<button type="button" class="bb-logs-scrim" aria-label={m.close()} onclick={toggleLogs}
+	<div
+		class="bb-logs"
+		role="dialog"
+		aria-modal="true"
+		aria-label={m.logs()}
+		use:trapFocus={{ onEscape: toggleLogs }}
+	>
+		<button
+			type="button"
+			class="bb-logs-scrim"
+			aria-label={m.close()}
+			tabindex="-1"
+			onclick={toggleLogs}
 		></button>
 		<div class="bb-logs-panel">
 			<div class="bb-panel-head">
@@ -267,7 +335,8 @@
 					<Icon name="x" class="size-4" />
 				</button>
 			</div>
-			<pre class="bb-logs-body">{formatLogTimes(logs, $displayTimezone)}</pre>
+			<!-- svelte-ignore a11y_no_noninteractive_tabindex -->
+			<pre class="bb-logs-body" tabindex="0">{formatLogTimes(logs, $displayTimezone)}</pre>
 		</div>
 	</div>
 {/if}

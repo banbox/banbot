@@ -4,10 +4,12 @@ package devapi
 
 import (
 	"context"
+	"crypto/rand"
 	"database/sql"
 	"errors"
 	"fmt"
 	"net/http"
+	"regexp"
 	"strings"
 
 	"github.com/banbox/banbot/config"
@@ -17,7 +19,10 @@ import (
 	"github.com/banbox/banbot/web/workspace/report"
 	tasks "github.com/banbox/banbot/web/workspace/task"
 	"github.com/banbox/banbot/web/workspace/task/sched"
+	"github.com/banbox/banexg/errs"
+	"github.com/banbox/banexg/log"
 	"github.com/gofiber/fiber/v2"
+	"go.uber.org/zap"
 )
 
 // FaultError maps a workspace Fault kind to the HTTP status handlers reply with.
@@ -147,49 +152,108 @@ func McpSubmissionError(err error) error {
 	return err
 }
 
-// McpResearchTaskError classifies the failure of a research task tool.
+// McpResearchTaskError classifies the failure of a research task tool. A mistake of the caller (arguments,
+// configuration, a missing item) is told as it is, without server paths, with what to do next; anything else
+// is reported generically with an ID that finds the full error in the server log.
 func McpResearchTaskError(err error, stage, field string) error {
+	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		return err
+	}
+	out := researchTaskFailure(err, stage, field)
+	if out == nil {
+		id := rand.Text()[:8]
+		log.Error("research task operation failed", zap.String("error_id", id), zap.String("stage", stage),
+			zap.String("field", field), zap.String("error", config.RedactText(err.Error())))
+		return &mcp.ToolError{Code: mcp.CodeInternal, Stage: stage, Field: field,
+			Reason: "research task operation failed (error id " + id + ")"}
+	}
+	if out.Next == "" && (out.Code == mcp.CodeInvalidArgument || out.Stage == "validation") {
+		out.Next = "Fix what the reason names and call the tool again."
+		if out.Field == "configs" {
+			out.Next = "Fix the configuration as the reason says, check it with backtest_preflight and submit again."
+		}
+	}
+	return out
+}
+
+// researchTaskFailure returns the failure the caller may see, or nil for an internal one.
+func researchTaskFailure(err error, stage, field string) *mcp.ToolError {
 	var toolErr *mcp.ToolError
 	if errors.As(err, &toolErr) {
-		return toolErr
+		out := *toolErr
+		return &out
+	}
+	var failure *fail.Error
+	if errors.As(err, &failure) {
+		if failure.Kind != fail.KindFailed && errors.As(WorkspaceError(failure), &toolErr) {
+			toolErr.Reason = callerReason(toolErr.Reason)
+			return toolErr
+		}
+		return nil
 	}
 	if errors.Is(err, sql.ErrNoRows) {
 		return &mcp.ToolError{Code: mcp.CodeNotFound, Stage: "lookup", Field: field, Reason: "research task was not found"}
 	}
-	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
-		return err
-	}
 	var httpErr *fiber.Error
 	if errors.As(err, &httpErr) {
-		code := mcp.CodeInternal
+		out := &mcp.ToolError{Field: field, Stage: stage, Reason: callerReason(httpErr.Message)}
 		switch httpErr.Code {
 		case fiber.StatusBadRequest:
-			code, stage = mcp.CodeInvalidArgument, "validation"
+			out.Code, out.Stage = mcp.CodeInvalidArgument, "validation"
 		case fiber.StatusForbidden:
-			code, stage = mcp.CodeForbidden, "authorization"
+			out.Code, out.Stage = mcp.CodeForbidden, "authorization"
 		case fiber.StatusNotFound:
-			code, stage = mcp.CodeNotFound, "lookup"
+			out.Code, out.Stage = mcp.CodeNotFound, "lookup"
 		case fiber.StatusConflict:
-			code, stage = mcp.CodeConflict, "conflict"
+			out.Code, out.Stage = mcp.CodeConflict, "conflict"
 		case fiber.StatusTooManyRequests:
-			return &mcp.ToolError{Code: mcp.CodeRateLimited, Stage: "rate_limit", Field: field,
-				Reason: fail.Bounded(httpErr.Message), Retryable: true, RetryAfterMS: 1000}
+			out.Code, out.Stage, out.Retryable, out.RetryAfterMS = mcp.CodeRateLimited, "rate_limit", true, 1000
 		case fiber.StatusServiceUnavailable:
-			return &mcp.ToolError{Code: mcp.CodeUnavailable, Stage: stage, Field: field,
-				Reason: fail.Bounded(httpErr.Message), Retryable: true, RetryAfterMS: 1000}
+			out.Code, out.Retryable, out.RetryAfterMS = mcp.CodeUnavailable, true, 1000
+		default:
+			return nil
 		}
-		return &mcp.ToolError{Code: code, Stage: stage, Field: field, Reason: fail.Bounded(httpErr.Message)}
+		return out
+	}
+	invalid := func(reason string, details any) *mcp.ToolError {
+		return &mcp.ToolError{Code: mcp.CodeInvalidArgument, Stage: "validation", Field: field,
+			Reason: callerReason(reason), Details: details}
 	}
 	if issues := config.IssuesOf(err); len(issues) > 0 {
 		// A rejected configuration is the caller's to fix, not an internal fault.
 		parts := make([]string, len(issues))
 		for i := range issues {
+			issues[i].Message = callerReason(issues[i].Message)
 			parts[i] = issues[i].Field + ": " + issues[i].Message
 		}
-		return &mcp.ToolError{Code: mcp.CodeInvalidArgument, Stage: "validation", Field: field,
-			Reason: fail.Bounded(strings.Join(parts, "; ")), Details: issues}
+		return invalid(strings.Join(parts, "; "), issues)
 	}
-	return &mcp.ToolError{Code: mcp.CodeInternal, Stage: stage, Field: field, Reason: "research task operation failed"}
+	if param, ok := config.AsBadParamError(err); ok {
+		return invalid(param.Error(), nil)
+	}
+	var banErr *errs.Error
+	if errors.As(err, &banErr) && banErr != nil {
+		switch mcp.CodeOfErrs(banErr) {
+		case mcp.CodeInvalidArgument:
+			return invalid(banErr.Message(), nil)
+		case mcp.CodeNotFound:
+			return &mcp.ToolError{Code: mcp.CodeNotFound, Stage: "lookup", Field: field, Reason: callerReason(banErr.Message())}
+		}
+		return nil
+	}
+	if errors.Is(err, config.ErrSecretPlaceholder) || strings.HasPrefix(err.Error(), "yaml: ") {
+		return invalid(err.Error(), nil)
+	}
+	return nil
+}
+
+// absolutePath finds Unix and Windows paths that start a word; folder names may hold spaces.
+var absolutePath = regexp.MustCompile(`(^|[\s'"(=\[])((?:[A-Za-z]:\\|/)(?:[^/\\\n:'"]+[/\\])+)`)
+
+// callerReason is one bounded line of an error without credentials or the server's folders: a path keeps
+// only its file name.
+func callerReason(message string) string {
+	return fail.Bounded(absolutePath.ReplaceAllString(config.RedactText(message), "$1"))
 }
 
 // BacktestDraftSubmitError hides the detail of a failed draft submission.

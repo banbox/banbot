@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 )
@@ -32,7 +33,7 @@ func journalApprovalFixture(id string) Record {
 
 func createJournalFixture(t *testing.T, store *Store, record Record) Record {
 	t.Helper()
-	created, err := store.Create(record, time.Hour, 0, 0)
+	created, err := store.Create(record, "", time.Hour, 0, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -83,7 +84,7 @@ func TestApprovalStoreRestart(t *testing.T) {
 		after.Command.OrderID != request.Command.OrderID {
 		t.Fatalf("reopened record = %+v, err=%v", after, err)
 	}
-	retry, err := store.Create(request, time.Hour, 1, 1)
+	retry, err := store.Create(request, "", time.Hour, 1, 1)
 	if err != nil || !reflect.DeepEqual(retry, after) {
 		t.Fatalf("duplicate after restart = %+v, err=%v", retry, err)
 	}
@@ -97,7 +98,7 @@ func TestApprovalStoreRestart(t *testing.T) {
 		t.Fatalf("wrong applicant key lookup: %v", err)
 	}
 	request.Fingerprint = "changed"
-	if _, err := store.Create(request, time.Hour, 1, 1); !errors.Is(err, ErrConflict) {
+	if _, err := store.Create(request, "", time.Hour, 1, 1); !errors.Is(err, ErrConflict) {
 		t.Fatalf("changed fingerprint: %v", err)
 	}
 	if _, err := store.Get(created.Node, "different-account", created.ID); !errors.Is(err, ErrNotFound) {
@@ -116,20 +117,20 @@ func TestApprovalStoreCreateLimitsAndScopedList(t *testing.T) {
 	store := openTestApprovalJournal(t, t.TempDir())
 	first := createJournalFixture(t, store, journalApprovalFixture("first"))
 	second := journalApprovalFixture("second")
-	if _, err := store.Create(second, time.Hour, 1, 0); !errors.Is(err, ErrLimit) {
+	if _, err := store.Create(second, "", time.Hour, 1, 0); !errors.Is(err, ErrLimit) {
 		t.Fatalf("request rate: %v", err)
 	}
-	if _, err := store.Create(second, time.Hour, 0, 1); !errors.Is(err, ErrLimit) {
+	if _, err := store.Create(second, "", time.Hour, 0, 1); !errors.Is(err, ErrLimit) {
 		t.Fatalf("pending cap: %v", err)
 	}
 	first.Status = "rejected"
 	if err := store.Transition(first, "pending", nil); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := store.Create(second, time.Hour, 1, 1); !errors.Is(err, ErrLimit) {
+	if _, err := store.Create(second, "", time.Hour, 1, 1); !errors.Is(err, ErrLimit) {
 		t.Fatalf("rejection released request rate: %v", err)
 	}
-	if _, err := store.Create(second, time.Hour, 0, 1); err != nil {
+	if _, err := store.Create(second, "", time.Hour, 0, 1); err != nil {
 		t.Fatal(err)
 	}
 	for i := range 51 {
@@ -138,7 +139,7 @@ func TestApprovalStoreCreateLimitsAndScopedList(t *testing.T) {
 	other := journalApprovalFixture("first")
 	other.ID = "other-applicant"
 	other.Applicant = "another-agent"
-	if _, err := store.Create(other, time.Hour, 1, 1); err != nil {
+	if _, err := store.Create(other, "", time.Hour, 1, 1); err != nil {
 		t.Fatal(err)
 	}
 	isolated := journalApprovalFixture("first")
@@ -251,10 +252,10 @@ func TestApprovalStoreCrossConnectionRaces(t *testing.T) {
 	twin.ID = "duplicate"
 	var a, b Record
 	errs := run(func() (err error) {
-		a, err = first.Create(req, time.Hour, 1, 1)
+		a, err = first.Create(req, "", time.Hour, 1, 1)
 		return err
 	}, func() (err error) {
-		b, err = second.Create(twin, time.Hour, 1, 1)
+		b, err = second.Create(twin, "", time.Hour, 1, 1)
 		return err
 	})
 	if errs != [2]error{} || a.ID != b.ID || a.ID == "" {
@@ -266,10 +267,10 @@ func TestApprovalStoreCrossConnectionRaces(t *testing.T) {
 
 	one, two := journalApprovalFixture("two"), journalApprovalFixture("three")
 	requireOne(run(func() error {
-		_, err := first.Create(one, time.Hour, 2, 0)
+		_, err := first.Create(one, "", time.Hour, 2, 0)
 		return err
 	}, func() error {
-		_, err := second.Create(two, time.Hour, 2, 0)
+		_, err := second.Create(two, "", time.Hour, 2, 0)
 		return err
 	}), ErrLimit)
 	one.ID, two.ID = "dispatch-one", "dispatch-two"
@@ -309,5 +310,24 @@ func TestStoreListPaging(t *testing.T) {
 	want := []string{"op4", "op3", "op2", "op1", "op0"}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("paged order %v, want %v", got, want)
+	}
+}
+
+func TestDispatchLimitErrorsNameTheQuota(t *testing.T) {
+	store := openTestApprovalJournal(t, t.TempDir())
+	record := createJournalFixture(t, store, journalApprovalFixture("one"))
+	record.Status = "dispatching"
+	record.Preview.Notional = map[string]float64{"USDT": 30}
+	for want, limits := range map[string]DispatchLimits{
+		"max_cumulative.USDT is 20 and 0 is already used":     {Window: time.Hour, MaxCumulative: map[string]float64{"USDT": 20}},
+		"daily_max_notional.USDT is 25 and 0 is already used": {DailyNotional: map[string]float64{"USDT": 25}},
+	} {
+		err := store.Transition(record, "pending", &limits)
+		if !errors.Is(err, ErrLimit) || !strings.Contains(err.Error(), want) || !strings.Contains(ToolError(err).Reason, want) {
+			t.Fatalf("want %q, got %v", want, err)
+		}
+		if errors.Is(err, ErrDaily) != strings.HasPrefix(ToolError(err).Reason, "daily_limit") {
+			t.Fatalf("daily marker of %v = %q", err, ToolError(err).Reason)
+		}
 	}
 }

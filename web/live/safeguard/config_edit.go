@@ -85,7 +85,7 @@ func (h *Safeguard) ConfigEditOps() []op.Op {
 					return nil, err
 				}
 				if st.path == "" {
-					return &configEditView{Running: st.running, Provenance: SettingsConfigOrigins(st.cfg, st.running, nil, false)}, nil
+					return &configEditView{Running: st.running, Provenance: common.SettingsConfigOrigins(st.cfg, st.running, nil, false)}, nil
 				}
 				editor.mu.Lock()
 				defer editor.mu.Unlock()
@@ -94,7 +94,7 @@ func (h *Safeguard) ConfigEditOps() []op.Op {
 					return nil, fiber.NewError(fiber.StatusInternalServerError, "could not read the restart override")
 				}
 				return &configEditView{CanWrite: true, Running: st.running, Saved: overlay.values, Overlay: "@" + filepath.Base(st.path),
-					Provenance: SettingsConfigOrigins(st.cfg, st.running, overlay.values, true)}, nil
+					Provenance: common.SettingsConfigOrigins(st.cfg, st.running, overlay.values, true)}, nil
 			}),
 		common.AccountOp(h.Core, op.Meta{Name: "preview_config_edit", Path: "/config_edit_preview", Method: "POST", Level: op.Trade, NoStore: true,
 			Summary: "Preview a restart-time configuration change; the returned preview ID is valid for ten minutes"},
@@ -170,11 +170,11 @@ func (h *Safeguard) configEditState(ctx context.Context, account string, write b
 }
 
 type configEditView struct {
-	CanWrite   bool                            `json:"can_write"`
-	Running    map[string]string               `json:"running"`
-	Saved      map[string]string               `json:"saved,omitempty"`
-	Overlay    string                          `json:"overlay,omitempty"`
-	Provenance map[string]SettingsConfigOrigin `json:"provenance"`
+	CanWrite   bool                                   `json:"can_write"`
+	Running    map[string]string                      `json:"running"`
+	Saved      map[string]string                      `json:"saved,omitempty"`
+	Overlay    string                                 `json:"overlay,omitempty"`
+	Provenance map[string]common.SettingsConfigOrigin `json:"provenance"`
 }
 
 type configEditPreviewIn struct {

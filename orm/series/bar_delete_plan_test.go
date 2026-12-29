@@ -13,7 +13,7 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-// planBarDelete is a pure function of the counted rows: it decides between nothing, truncate, skip and rewrite.
+// planBarDelete is a pure function of the counted rows: it decides between nothing, truncate and rewrite.
 func TestPlanBarDelete(t *testing.T) {
 	counts := []sidRowCount{{1, 10}, {2, 20}, {3, 70}}
 	cases := []struct {
@@ -27,8 +27,8 @@ func TestPlanBarDelete(t *testing.T) {
 	}{
 		{name: "empty table", counts: nil, del: map[int32]bool{1: true}, action: barDeleteNone},
 		{name: "every sid deleted", counts: counts, del: map[int32]bool{1: true, 2: true, 3: true}, action: barDeleteTruncate, rem: 100},
-		{name: "unknown sid keeps all rows", counts: counts, del: map[int32]bool{9: true}, action: barDeleteSkip, valid: []string{"1", "2", "3"}, keep: 100},
-		{name: "below half is skipped", counts: counts, del: map[int32]bool{2: true}, action: barDeleteSkip, valid: []string{"1", "3"}, keep: 80, rem: 20},
+		{name: "unknown sid keeps all rows", counts: counts, del: map[int32]bool{9: true}, action: barDeleteNone, valid: []string{"1", "2", "3"}, keep: 100},
+		{name: "a small share is rewritten too", counts: counts, del: map[int32]bool{2: true}, action: barDeleteRewrite, valid: []string{"1", "3"}, keep: 80, rem: 20, predicate: `"sid" IN (1,3)`},
 		{name: "exactly half is rewritten", counts: []sidRowCount{{1, 50}, {2, 50}}, del: map[int32]bool{1: true},
 			action: barDeleteRewrite, valid: []string{"2"}, keep: 50, rem: 50, predicate: `"sid" IN (2)`},
 		{name: "scan order is kept", counts: []sidRowCount{{7, 1}, {3, 1}, {5, 10}}, del: map[int32]bool{5: true},

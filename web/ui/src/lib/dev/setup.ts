@@ -10,7 +10,12 @@ export type SetupField = {
 	source?: string;
 	running?: SetupValue;
 };
-export type SetupConfig = { fields: SetupField[]; digest: string; setup_only?: boolean };
+export type SetupConfig = {
+	fields: SetupField[];
+	digest: string;
+	setup_only?: boolean;
+	setup_reason?: string;
+};
 export type SetupChanges = Record<string, SetupValue>;
 export type SetupErrors = Record<string, string>;
 
@@ -85,4 +90,14 @@ export function setupChanges(
 		else if (Object.keys(changes).some(isAccountField)) errors['account.name'] = 'required';
 	}
 	return { changes, errors };
+}
+
+/** Why a test or save failed: a rejected input is reported as such, not as a failed connection. */
+export function failureKind(
+	code: unknown,
+	errors: SetupErrors
+): 'conflict' | 'invalid_fields' | 'other' {
+	const values = Object.values(errors);
+	if (code === 409 || values.includes('conflict')) return 'conflict';
+	return values.some((value) => value !== 'connection_failed') ? 'invalid_fields' : 'other';
 }

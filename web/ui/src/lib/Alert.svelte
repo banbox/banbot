@@ -117,8 +117,8 @@
 		flex: none;
 		display: inline-grid;
 		place-items: center;
-		width: 1.5rem;
-		height: 1.5rem;
+		width: 24px;
+		height: 24px;
 		margin: -0.25rem -0.5rem -0.25rem 0;
 		border-radius: var(--radius-field);
 		color: var(--bb-muted);

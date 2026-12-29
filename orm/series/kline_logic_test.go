@@ -21,13 +21,13 @@ func TestRefreshAggPgReturnsRepairedWindow(t *testing.T) {
 	db := &ormtest.VisibilityDBStub{ExecX: func(sql string, _ ...interface{}) (pgconn.CommandTag, error) {
 		if !strings.Contains(sql, `DELETE FROM "bar_crypto_5m" target`) || !strings.Contains(sql, `INSERT INTO "bar_crypto_5m"`) ||
 			!strings.Contains(sql, "SELECT $1::integer AS sid") ||
-			!strings.Contains(sql, "HAVING COUNT(*) = 5 OR ($4::bigint >") ||
+			strings.Contains(sql, "HAVING") ||
 			!strings.Contains(sql, "ON CONFLICT (sid, time) DO UPDATE") {
 			t.Fatalf("unexpected aggregation SQL: %s", sql)
 		}
 		return pgconn.NewCommandTag("INSERT 0 2"), nil
 	}}
-	start, end, err := On(storagetest.TestQueries(t, db, false)).refreshAggPg(context.Background(), orm.BarFamilyByName(orm.BarFamilyCrypto), orm.NewKlineAgg("5m", "1m", "", "", "", "", ""), sid, base, base+900_000, "", 0)
+	start, end, err := On(storagetest.TestQueries(t, db, false)).refreshAggPg(context.Background(), orm.BarFamilyByName(orm.BarFamilyCrypto), orm.NewKlineAgg("5m", "1m", "", "", "", "", ""), sid, base, base+900_000, "")
 	if err != nil {
 		t.Fatal(err)
 	}

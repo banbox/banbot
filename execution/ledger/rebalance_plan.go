@@ -123,7 +123,7 @@ func planInstrument(request CombinedRebalance, r InstrumentRebalance, facts Reba
 		if leg.ReduceOnly {
 			reducing = leg.Steps
 		}
-		if leg.Steps < r.Instrument.MinSteps || !leg.ReduceOnly && r.Instrument.Notional(leg.Steps, price).LessThan(r.Instrument.MinNotional) {
+		if leg.Steps < r.Instrument.MinSteps || !leg.ReduceOnly && r.Instrument.BelowMinNotional(leg.Steps, price) {
 			if leg.ReduceOnly {
 				reducing = 0
 			}

@@ -116,22 +116,28 @@ func authenticatedHTTP(handler http.Handler, password string, verify ...TokenVer
 	mux := http.NewServeMux()
 	expected := sha256.Sum256([]byte(password))
 	mux.Handle(HTTPPath, http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
-		if secret, ok := apiKeyBearer(req); ok && verifier != nil {
+		// A presented credential must verify: it never falls back to anonymous access.
+		authorization, alternate := req.Header.Values("Authorization"), req.Header.Values("X-Authorization")
+		secret, isKey := apiKeyBearer(req.Header)
+		switch {
+		case isKey && verifier != nil && len(alternate) == 0:
 			capLevel, valid := verifier(secret)
 			if !valid {
-				w.Header().Set("WWW-Authenticate", `Bearer realm="BanBot MCP"`)
-				http.Error(w, "Unauthorized", http.StatusUnauthorized)
+				unauthorized(w, "Bearer")
 				return
 			}
 			req = req.WithContext(context.WithValue(req.Context(), tokenCapKey{}, capLevel))
-		} else if password != "" {
+		case password != "":
 			user, supplied, ok := req.BasicAuth()
 			hash := sha256.Sum256([]byte(supplied))
-			if !ok || user != "banbot" || subtle.ConstantTimeCompare(expected[:], hash[:]) != 1 {
-				w.Header().Set("WWW-Authenticate", `Basic realm="BanBot WebUI"`)
-				http.Error(w, "Unauthorized", http.StatusUnauthorized)
+			if !ok || len(authorization) != 1 || len(alternate) != 0 || user != "banbot" ||
+				subtle.ConstantTimeCompare(expected[:], hash[:]) != 1 {
+				unauthorized(w, "Basic")
 				return
 			}
+		case len(authorization) != 0 || len(alternate) != 0:
+			unauthorized(w, "Bearer")
+			return
 		}
 		// This endpoint has no browser client. Reject browser Origin headers
 		// even on GET, which can open a Streamable HTTP session's SSE channel.
@@ -145,9 +151,20 @@ func authenticatedHTTP(handler http.Handler, password string, verify ...TokenVer
 	return mux
 }
 
+func unauthorized(w http.ResponseWriter, scheme string) {
+	realm := "BanBot WebUI"
+	if scheme == "Bearer" {
+		realm = "BanBot MCP"
+	}
+	w.Header().Set("WWW-Authenticate", scheme+` realm="`+realm+`"`)
+	http.Error(w, "Unauthorized: the credential was not accepted. Check the API key or password "+
+		"(an unset environment variable sends a placeholder); a server without a password also accepts "+
+		"local requests that send no Authorization header", http.StatusUnauthorized)
+}
+
 // apiKeyBearer extracts a Banbot API key from a single Authorization header.
-func apiKeyBearer(req *http.Request) (string, bool) {
-	values := req.Header.Values("Authorization")
+func apiKeyBearer(header http.Header) (string, bool) {
+	values := header.Values("Authorization")
 	if len(values) != 1 {
 		return "", false
 	}

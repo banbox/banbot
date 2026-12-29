@@ -664,6 +664,7 @@ func PurgeKlines(opts PurgeOptions, deps *KlineMaintenanceDeps) *errs.Error {
 	isOk := confirm([]string{
 		fmt.Sprintf("markets: %s, exg_real: %s", marketNames(scope), opts.ExgReal),
 		fmt.Sprintf("date range: all"),
+		"the adjustment factors and corporate actions of these symbols are deleted too",
 		fmt.Sprintf("timeFrames: %s", strings.Join(tfList, ", ")),
 		fmt.Sprintf("symbols(%v): %s", len(exsList), strings.Join(pairs, ", ")),
 		"input `y` to delete, `n` to cancel:",

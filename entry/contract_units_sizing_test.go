@@ -67,7 +67,7 @@ func TestStakeSizesLinearContractsInVenueValue(t *testing.T) {
 // sized as budget x price / face value.
 func TestStakeSizesInverseContracts(t *testing.T) {
 	ctx := orders.IntentBridgeContext{Account: ledger.AccountKey{VenueSessionIdentity: "paper", Account: "account", SettlementDomain: "BTC"}, Strategy: "s", StrategyName: "s", Lot: "l", Intent: "i", Instrument: "x",
-		QuantityStep: dnum.RequireFromString("0.1"), ContractSize: dnum.NewFromInt(100), Inverse: true, ReferencePrice: dnum.NewFromInt(60000),
+		QuantityStep: dnum.RequireFromString("0.1"), ContractSize: dnum.NewFromInt(100), Valuation: ledger.ValuationInversePerpetual, ReferencePrice: dnum.NewFromInt(60000),
 		StrategyNAV: dnum.RequireFromString("0.5"), StakeNAVFraction: dnum.RequireFromString("0.1"), MaxNotional: dnum.RequireFromString("0.05"), NowMS: 10, Bar: 5}
 	got, err := orders.BridgeEntryReq(ctx, &strat.EnterReq{Tag: "t"})
 	if err != nil || got.Intent.QuantitySteps != 300 {

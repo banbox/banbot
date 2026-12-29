@@ -12,6 +12,8 @@ import (
 type CatalogOps interface {
 	// InstrumentSelect is the select list of an instrument read (ts as unix microseconds).
 	InstrumentSelect() string
+	// SeriesCountSQL counts the recorded series coverage rows of the sid $1.
+	SeriesCountSQL() string
 	// ListScopesSQL lists the scopes that have a live instrument.
 	ListScopesSQL() string
 	// ListInstrumentsSQL reads the current version of the live instruments that pass f (the zero filter = all),

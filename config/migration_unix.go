@@ -29,3 +29,5 @@ func syncConfigDir(path string) error {
 	defer file.Close()
 	return file.Sync()
 }
+
+func tryLockFile(file *os.File) error { return unix.Flock(int(file.Fd()), unix.LOCK_EX|unix.LOCK_NB) }

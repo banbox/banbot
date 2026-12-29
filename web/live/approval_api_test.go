@@ -2,6 +2,7 @@ package live
 
 import (
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -125,7 +126,7 @@ func liveApprovalCreation(t *testing.T, raw string) (string, map[string]any) {
 	}
 	id, _ := data["approval_id"].(string)
 	preview, ok := data["preview"].(map[string]any)
-	if !liveApprovalIDPattern.MatchString(id) || data["approval_url"] != "/dash/approvals?id="+id ||
+	if !liveApprovalIDPattern.MatchString(id) || !strings.HasSuffix(fmt.Sprint(data["approval_url"]), "/dash/approvals?id="+id) ||
 		data["confirmation_required"] != true || data["account"] != "acc" || !ok {
 		t.Fatalf("invalid approval receipt: %s", raw)
 	}
@@ -733,4 +734,31 @@ func listApprovalPage(t *testing.T, app *fiber.App, query string) (int, []byte) 
 		t.Fatal(err)
 	}
 	return resp.StatusCode, raw
+}
+
+func TestLiveApprovalPasswordRecheckIsRateLimited(t *testing.T) {
+	app, h := liveMCPTestApp(t, liveApprovalTestConfig())
+	manager := &liveMCPOrderManager{}
+	seedLiveApprovalOrders(h, manager, 1)
+	session, ctx := liveMCPSession(t, app, "trader", "acc")
+	_, failed, raw := callLiveMCP(t, ctx, session, "close_order", map[string]any{"order_id": 1, "idempotency_key": "brute-force"})
+	if failed {
+		t.Fatal(raw)
+	}
+	id, _ := liveApprovalCreation(t, raw)
+	approve := func(password string) int {
+		status, _ := liveApprovalRequest(t, app, http.MethodPost, "/"+id+"/approve", "approver", "acc", password)
+		return status
+	}
+	for i := range 5 {
+		if status := approve("wrong-password"); status != http.StatusUnauthorized {
+			t.Fatalf("wrong password %d returned %d", i, status)
+		}
+	}
+	if status := approve(liveApprovalPassword); status != http.StatusTooManyRequests {
+		t.Fatalf("locked user was not refused: %d", status)
+	}
+	if record := getLiveApproval(t, app, id); record["status"] != "pending" || len(manager.exitIDs()) != 0 {
+		t.Fatalf("locked request changed state: %+v", record)
+	}
 }

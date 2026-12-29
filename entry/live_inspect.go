@@ -65,7 +65,7 @@ func InspectLiveRunSpec(spec *config.Spec, opts InspectOptions) *LiveInspection 
 	}
 	res.Accounts, res.Venues, res.Topology = plan.Accounts, plan.Venues, plan.Topology
 	if !opts.SkipStrategyNames {
-		if err := validateBacktestStrategyNames(spec); err != nil {
+		if err := validateBacktestStrategyNames(spec, nil); err != nil {
 			res.Problems = append(res.Problems, livePlanIssues(err)...)
 		}
 	}

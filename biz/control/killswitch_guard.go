@@ -175,12 +175,29 @@ func writeKillSwitchFile(path string, st core.KillSwitchState) error {
 	return os.Rename(tmp.Name(), path)
 }
 
+// RemoteSourceSystem marks control events the runtime raised itself (no person or agent asked for them).
+const RemoteSourceSystem = "system"
+
 // RecordControlEvent appends a control-plane event (kill switch trip/reset, approval pause) to the remote audit ledger.
-func (s *RemoteCommandService) RecordControlEvent(account, actor, action, status string) {
+// source is where the request came from (a RemoteSource* value), so the audit can be filtered by it.
+func (s *RemoteCommandService) RecordControlEvent(source, account, actor, action, status string) {
 	if s == nil {
 		return
 	}
 	s.Mu.Lock()
-	s.auditLocked(RemoteCommand{Source: "system", Actor: actor, Account: account, Action: action}, status, nil, nil)
+	s.auditLocked(RemoteCommand{Source: source, Actor: actor, Account: account, Action: action}, status, nil, nil)
+	s.Mu.Unlock()
+}
+
+// RemoteActionAdvicePosture is the audit action of a pushed market posture.
+const RemoteActionAdvicePosture = "advice_posture"
+
+// RecordAdvicePush is RecordControlEvent for a market posture pushed over the web.
+func (s *RemoteCommandService) RecordAdvicePush(account, actor, status string, push RemoteAdviceAudit) {
+	if s == nil {
+		return
+	}
+	s.Mu.Lock()
+	s.auditLocked(RemoteCommand{Source: RemoteSourceWeb, Actor: actor, Account: account, Action: RemoteActionAdvicePosture, advice: &push}, status, nil, nil)
 	s.Mu.Unlock()
 }

@@ -177,7 +177,7 @@ func BenchmarkEntryCommandGate(b *testing.B) {
 				if open, ok := ex.EntriesOpen(10); !ok || !open {
 					gate, _ = ex.EntryGate(ctx, 10)
 				}
-				err := account.AdmitPendingGate(create, true, true, 10, gate)
+				err := account.AdmitPendingGate(create, true, true, 10, gate, 0)
 				if (err != nil) != closed {
 					b.Fatal(err)
 				}

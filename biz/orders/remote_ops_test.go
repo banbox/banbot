@@ -18,6 +18,7 @@ import (
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/orm"
+	ormCatalog "github.com/banbox/banbot/orm/catalog"
 	"github.com/banbox/banbot/orm/ormo"
 	"github.com/banbox/banbot/rtenv"
 	"github.com/banbox/banbot/strat"
@@ -69,7 +70,7 @@ func remoteOpsFixture(t *testing.T) (*control.RemoteCommandService, *strat.Strat
 				Name: jobID.Strategy,
 			},
 		}, TimeFrame: jobID.TF, Env: env,
-		Ins: &orm.Instrument{ID: jobID.Sid, Symbol: jobID.Pair, Kind: orm.KindPerp}, Account: "acc",
+		Ins: &orm.Instrument{ID: jobID.Sid, Scope: "fixture", Symbol: jobID.Pair, Kind: orm.KindPerp}, Account: "acc",
 	}
 	engine.Of(job).BindRuntimeState(deps.Strategies, deps.Core, deps.Clock)
 	engine.Of(job).SetOpenLimits(3, -1)
@@ -204,5 +205,27 @@ func TestRemoteOpsParameterValidationAndDurableAudit(t *testing.T) {
 	records, err = reopened.RemoteAudit(control.RemoteAuditFilter{Account: "read-only"})
 	if err != nil || len(records) != 0 {
 		t.Fatalf("audit escaped the account: %+v %v", records, err)
+	}
+}
+
+// The dashboard's manual entry names the task by pair, without an instrument id.
+func TestRemoteOpsForceEnterFindsTheTaskByPair(t *testing.T) {
+	service, job, manager, command := remoteOpsFixture(t)
+	symbols := ormCatalog.NewCatalogForVenue("fixture")
+	if err := symbols.SetInstruments([]*orm.Instrument{job.Ins}); err != nil {
+		t.Fatal(err)
+	}
+	service.Deps.Symbols = symbols
+	command.Action, command.Job.Sid = control.RemoteActionForceEnter, 0
+	if _, err := service.Run(command); err != nil || manager.entries.Load() != 1 {
+		t.Fatalf("entries = %d, err = %v", manager.entries.Load(), err)
+	}
+	// a task paused by pair name is listed as paused and resumable
+	command.Action, command.Idempotency, command.Enable = control.RemoteActionSetJobEnabled, "pause", false
+	if _, err := service.Run(command); err != nil {
+		t.Fatal(err)
+	}
+	if got := service.JobControls("acc"); len(got) != 1 || got[0].Enabled || !got[0].CanToggle {
+		t.Fatalf("controls after pause = %+v", got)
 	}
 }

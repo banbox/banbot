@@ -8,15 +8,15 @@ banbot 的前端：SvelteKit（Svelte 5 runes、`adapter-static` 静态输出）
 
 ```bash
 npm ci
-npx @inlang/paraglide-js compile --project ./project.inlang --outdir ./src/lib/paraglide   # 生成 src/lib/paraglide
 npm run dev        # 开发服务器
-npm run check      # svelte-check
+npm run check      # 先生成文案，再 svelte-check
 npm run lint       # prettier + eslint
+npm test           # node --test
 npm run build      # 静态资源输出到 dist/
 npm run preview
 ```
 
-单元测试是 `src/**/*.test.mjs`、`scripts/*.test.{mjs,ts}`，基于 `node:test`，用 `node --test <文件>` 运行。
+`src/lib/paraglide`（已忽略）由 `npm run messages` 生成，`check`、`lint`、`test` 会先运行它，`dev`、`build` 由 vite 插件生成；两者共用 `paraglide.config.js`。单元测试是 `src/**/*.test.mjs`、`scripts/*.test.{mjs,ts}`，基于 `node:test`，用 `node --test <文件>` 运行。需要交互的组件测试用 `src/lib/advice/mount-helper.mjs`（vite 打包真实组件，挂载到 happy-dom，请求函数由测试替换）。
 
 发布：后端 `web/ui/run.go` 在 `uidist/version.txt` 与 `core.UIVersion`（`core/data.go`）不一致时从发布页下载 `dist.zip`。修改前端并重新编译打包后，需把 `core.UIVersion` 更新为新版本号；`.github/workflows/node.js.yml` 在前端文件变更后自动编译并上传 `dist` 构建物。
 
@@ -36,20 +36,28 @@ npm run preview
   - `Icon` 默认 `aria-hidden`；传 `title` 时输出 `role="img"` 与 `<title>`。
 - API 请求集中在 `src/lib/netio.ts`（`getApi`、`postApi`、`getAccApi`、`postAccApi`，分别对应开发端与实盘账户接口）。
 - 所有面向用户的文案走 paraglide：`import * as m from '$lib/paraglide/messages.js'; m.hello()`。新增文案用 `node scripts/add-msg.mjs <key> "<中文>" "<English>"`，同时写入 `messages/zh-CN.json` 与 `messages/en-US.json`；新增语言需在 `project.inlang/settings.json` 登记并在 `messages/` 添加文件。
+- inlang 的两个插件是 `package.json` 的开发依赖，`project.inlang/settings.json` 按 `node_modules` 本地路径加载，编译文案不访问 CDN。插件缺失时 `paraglide.config.js` 直接报错；`messages.js` 为空或过期时，执行 `npm ci`，删除 `src/lib/paraglide`（以及旧的 `project.inlang/cache`），再 `npm run messages`。
 - 云端指标：后端提供 `/kline/all_inds` 与 `/kline/calc_ind`，参数见 `src/lib/kline/indicators/cloudInds.ts`。
+- 键盘与无障碍（共享行为在 `src/lib/ui/a11y.ts`）：
+  - 弹层用 `use:trapFocus`（焦点移入、Tab 循环、Esc 关闭、还给触发元素）；`Modal` 带「取消」按钮时焦点从取消开始，自绘确认区用 `use:focusOnMount` 放在取消上；危险表单的输入框加 `use:noEnterSubmit`。
+  - `role="tablist"` 用 `use:tabKeys`，`role="menu"` 用 `use:menuKeys`，原生下拉用 `use:closeOnEscape`，行内表单用 `use:escapeCancels`（取消后把焦点还给打开它的按钮），toast 容器用 `use:toastFocus`。根布局的 `keepFocusWhenBusy` 在按钮忙碌结束后归还焦点；`keepScrollersFocusable` 让出现滚动条且没有可聚焦控件的区域进入 Tab 序列并命名，新增滚动区无须单独处理。
+  - `summary` 内不放交互控件；`Disclosure` 带 `hint` 或 `actions` 时改用独立的开关按钮。
+  - K 线画布的文字替代在 `lib/kline/ChartSummary.svelte`：读屏可达的摘要（不逐笔播报）与工具条「以表格查看」最近 200 根 K 线；订单生命周期的小 K 线图（`order/OrderEventChart.svelte`）复用它。
+  - 外壳提供「跳到主要内容」链接，实盘另有直达暂停/平仓控制的链接。每页一个 `h1`；只有图标的控件带 `aria-label`，可见文字须包含在可访问名称里。
+  - 文字对比度不低于 4.5:1、状态不只靠颜色；点击目标不小于 24px（根字号为 15px，尺寸下限用 `min-h-[24px]` 这类像素值，不用 `min-h-6`；表格内 `.checkbox` 已由全局样式放大命中区），手机上的暂停/平仓类主操作加 `bb-tap`（44px）。
 
 ## 源码结构
 
 | 路径                                                                            | 内容                                                                                                                                                                                     |
 | ------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `src/app.html`、`src/hooks.ts`、`src/hooks.server.ts`                           | HTML 模板；国际化路由钩子                                                                                                                                                                |
+| `src/app.html`、`src/hooks*.ts`                                                 | HTML 模板；国际化路由钩子                                                                                                                                                                |
 | `src/routes/+layout.svelte`                                                     | 全局布局：toast 容器与模态框                                                                                                                                                             |
 | `src/lib/ui/`                                                                   | 外壳与页面骨架：`AppShell`、`PageHeader`、`Panel`、`Kpi`、`EmptyState`、共享原语（见「界面约定」）、`ThemeSwitch`、`DateTimeInput`、`PnlCurve`，以及验证码组件 `PowCaptcha`、`Turnstile` |
 | `src/lib/stores/`                                                               | 全站状态（`site`、`alerts`、`modals`、`theme`、`timezone`）                                                                                                                              |
 | `src/lib/kline/`                                                                | K 线图：`Chart.svelte`、菜单与绘图工具栏、`mydatafeed.ts` 数据源、`indicators/`、`overlays/`、`figures/`、各设置模态框                                                                   |
 | `src/lib/dev/`                                                                  | 开发端：`CodeMirror.svelte`（Go/YAML 高亮；`.js`/`.mjs` 无高亮）、配置抽屉、数据工具抽屉、首次配置向导（`Setup*`、`onboarding.ts`）、`websocket.ts` 实时消息、`ban_hints.ts` 代码提示    |
 | `src/lib/dash/`                                                                 | 实盘监控：机器人列表与接入（`ConnectBot`、`connect*.ts`）、部署包导出（`ExportPackage`）、审批（`approvals.ts`）、诊断跳转、日志、账户快照、生命周期、PoW 验证码求解（`pow.ts`）         |
-| `src/lib/agent/`、`src/lib/ai/`                                                 | 内置助手面板、结果渲染与页面命令总线；外部 AI 客户端连接与安全说明                                                                                                                       |
+| `src/lib/agent/`、`src/lib/ai/`                                                 | 内置助手面板、结果渲染与页面命令总线；外部 AI 客户端连接与安全说明，及 `/ai` 页的破坏性操作批准（`PendingConfirms.svelte`）                                                              |
 | `src/lib/backtest/`、`src/lib/optimize/`、`src/lib/factor/`、`src/lib/results/` | 回测对比与出处、超参数优化报告、因子工作台与研究结果、统一报告与收益分析                                                                                                                 |
 | `src/lib/series/`、`src/lib/order/`、`src/lib/script/`                          | 任意时序数据查看器、订单与持仓详情及生命周期、脚本管理（版本、差异、试跑、启用/回滚/停用）                                                                                               |
 | `src/lib/treeview/`                                                             | 文件树（改自 svelte-treeview-dnd）                                                                                                                                                       |
@@ -71,4 +79,5 @@ npm run preview
 - **实盘审批**：控制台显示当前账户待处理数（切换会话时清空，窗口聚焦或每 30 秒刷新，审批功能停用时隐藏）。`/dash/approvals?id=<32 位十六进制编号>` 展示影响预览、执行结果、可用的 Hub 命令证据和对账结论；与申请人不同的同账户管理员重新输入自己的密码后可批准、拒绝或把待人工核实的记录标记为已核实，冲突时页面重新加载状态。助手在 `tool_result.result.data.confirmation_required` 为 `true` 时用同一结果里的 `approval_id` 显示审批入口。
 - **脚本管理**：`src/lib/script/api.ts` 是页面所需的最小 REST 约定（开发端 `/api/dev/script/*`，实盘只读 `/api/bot/script/*`）。启用、回滚、停用先取 `confirm_preview`，显示 `reasons` 与 `preview_hints`，勾选确认后才提交；实盘页只读并提供审批入口。
 - **接入机器人**：`ConnectBot` 接受连接码、地址、用户名、密钥，按 `auth_options` 的 `captcha` 字段显示内置 PoW 验证码或 Turnstile，分类显示登录错误与 429 倒计时；不保存密码。
+- **分块加载失败**：`src/hooks.client.ts` 监听 `vite:preloadError`（多见于机器人升级后仍开着的旧标签页），经确认框询问是否重新加载；`src/lib/chunk-recovery.ts` 保证重载后 60 秒内不再询问，不会形成循环。客户端路由跳转时若构建版本已变，SvelteKit 自身也会整页重载。
 - **后端边界**：开发后端 `web/dev.DevServer` 持有任务、订单缓存、WebSocket 和数据工具状态；实盘后端 `web/live.ApiServer` 使用各自 Runtime，前端切换机器人不合并后端状态。

@@ -36,12 +36,14 @@ var layerOf = map[string]int{
 	"factor": 4,
 	"lab":    8,
 	"data":   3, "execution": 3,
-	"orm/derive": 2, "orm": 2, "orm/sqlitex": 0, "rtenv": 2, "series": 2, "execution/dnum": 2, "execution/wireclone": 2,
+	"orm/derive": 2, "orm/odvalue": 2, "orm": 2, "orm/sqlitex": 0, "rtenv": 2, "series": 2, "execution/dnum": 2, "execution/wireclone": 2,
 	"opt/metrics": 2, "opt/report": 2, "opt/tools": 2,
 	"market/calendar": 1, "exg": 1, "exg/venue": 1, "exg/market": 1, "exg/calendarsync": 1, "exg/rulemap": 1, "market/pricing": 1,
 	"marketstate": 2,
-	"pkg/banio":   0, "pkg/childenv": 0, "market/rule": 0, "btime": 0, "pkg/cliui": 0, "pkg/colls": 0, "config": 0, "core": 0, "pkg/fsx": 0, "internal": 0, "internal/testenv": 8, "testguard": 0, "notify": 0,
-	"kb": 0, "pkg/exprlang": 0, "pkg/sched": 0, "pkg/stats": 0, "pkg/sysx": 0, "pkg/textx": 0, "cli/tool/offline": 0,
+	"llm/advice":  1,
+	"pkg/banio":   0, "pkg/childenv": 0, "pkg/cite": 0, "market/rule": 0, "btime": 0, "pkg/cliui": 0, "pkg/colls": 0, "config": 0, "core": 0, "pkg/fsx": 0, "internal": 0, "internal/testenv": 8, "testguard": 0, "notify": 0,
+	"llm": 1,
+	"kb":  0, "pkg/exprlang": 0, "pkg/sched": 0, "pkg/stats": 0, "pkg/sysx": 0, "pkg/textx": 0, "cli/tool/offline": 0,
 }
 
 // sidewaysForbidden lists same-layer edges that must not exist (plan §4).

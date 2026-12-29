@@ -46,6 +46,9 @@ type RunOptions struct {
 	ProgressFD     int    // file descriptor the progress lines go to; 0 = stdout
 	Separate       bool   // back-test every time-series policy separately
 	OrderLifecycle bool   // write order-lifecycle.jsonl next to a time-series back-test report
+	// OfflineFallback replays a time-series back-test on the stored instrument master when a venue's market table
+	// cannot be loaded, instead of failing. The workspace servers set it on the back-tests they run.
+	OfflineFallback bool
 }
 
 // progressSink is the progress reporter the options ask for: nil when neither a text prefix nor JSON lines were

@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"math"
 	"slices"
 	"strings"
@@ -21,62 +22,78 @@ func ActionLevel(action string) mcp.Level {
 	switch action {
 	case "pause_entries", "resume_entries", "close_order":
 		return mcp.Operate
-	case "close_all_orders", "force_enter", "set_job_params", "enable_job", "disable_job":
+	case "close_all_orders", "force_enter", "set_job_params", "enable_job", "disable_job",
+		config.ActionScriptPreAuth, config.ActionScriptChange:
 		return mcp.Trade
 	default:
 		return mcp.Read
 	}
 }
 
+// Violation is the code of the first limit of rule that p breaks, or "".
 func Violation(rule *config.LiveMCPApprovalRule, action string, p Preview, now time.Time) string {
+	code, _ := violation(rule, action, p, now)
+	return code
+}
+
+// violation is Violation with the rule key and the offending value of the request.
+func violation(rule *config.LiveMCPApprovalRule, action string, p Preview, now time.Time) (string, string) {
+	no := func(code, format string, args ...any) (string, string) { return code, fmt.Sprintf(format, args...) }
 	if rule == nil {
-		return "no_rule"
+		return no("no_rule", "no approval rule applies")
 	}
 	if !rule.ActiveAt(now) {
-		return "rule_not_active"
+		return no("rule_not_active", "now is outside valid_from %q to valid_until %q", rule.ValidFrom, rule.ValidUntil)
 	}
 	if rule.ReduceOnly && action != "" && !slices.Contains(config.ApprovalReducingActions, action) {
-		return "reduce_only"
+		return no("reduce_only", "reduce_only is true and %s can add exposure", action)
 	}
 	for _, t := range p.Targets {
 		if t.Pair != "" {
 			if !slices.Contains(rule.Pairs, t.Pair) {
-				return "pair_not_allowed"
+				return no("pair_not_allowed", "pair %q is not in pairs (symbols match exactly, a linear contract is like BTC/USDT:USDT)", t.Pair)
 			}
 			if len(rule.AllowSymbols) > 0 && !slices.Contains(rule.AllowSymbols, t.Pair) {
-				return "symbol_not_allowed"
+				return no("symbol_not_allowed", "pair %q is not in allow_symbols", t.Pair)
 			}
 		}
 		if t.Strategy != "" && !slices.Contains(rule.Strategies, t.Strategy) {
-			return "strategy_not_allowed"
+			return no("strategy_not_allowed", "strategy %q is not in strategies", t.Strategy)
 		}
 		if t.Currency != "" {
 			limit, cumulative := rule.MaxOrder[t.Currency], rule.MaxCumulative[t.Currency]
-			if !PositiveFinite(limit) || !PositiveFinite(cumulative) || t.Notional > limit {
-				return "order_limit"
+			switch {
+			case !PositiveFinite(limit):
+				return no("order_limit", "max_order has no positive limit for %s", t.Currency)
+			case !PositiveFinite(cumulative):
+				return no("order_limit", "max_cumulative has no positive limit for %s", t.Currency)
+			case t.Notional > limit:
+				return no("order_limit", "an order of %.8g %s exceeds max_order %.8g", t.Notional, t.Currency, limit)
 			}
 		}
 	}
-	for currency, value := range p.Notional {
+	for _, currency := range slices.Sorted(maps.Keys(p.Notional)) {
+		value := p.Notional[currency]
 		if math.IsNaN(value) || math.IsInf(value, 0) || value > rule.MaxCumulative[currency] {
-			return "cumulative_limit"
+			return no("cumulative_limit", "%.8g %s exceeds max_cumulative %.8g", value, currency, rule.MaxCumulative[currency])
 		}
 		if len(rule.DailyMaxNotional) > 0 && value > rule.DailyMaxNotional[currency] {
-			return "daily_limit"
+			return no("daily_limit", "%.8g %s exceeds daily_max_notional %.8g", value, currency, rule.DailyMaxNotional[currency])
 		}
 	}
 	if len(rule.AllowParams) > 0 {
-		for name, value := range p.Parameters.Params {
+		for _, name := range slices.Sorted(maps.Keys(p.Parameters.Params)) {
+			value := p.Parameters.Params[name]
 			allowed, ok := rule.AllowParams[name]
 			if !ok {
-				return "param_not_allowed"
+				return no("param_not_allowed", "parameter %q is not in allow_params", name)
 			}
 			if value < allowed.Min || value > allowed.Max {
-				return "param_range"
+				return no("param_range", "parameter %q = %v is outside allow_params [%v, %v]", name, value, allowed.Min, allowed.Max)
 			}
 		}
 	}
-	return ""
+	return "", ""
 }
 
 func PositiveFinite(value float64) bool { return value > 0 && !math.IsInf(value, 0) }

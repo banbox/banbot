@@ -19,6 +19,7 @@ import (
 	"github.com/banbox/banbot/marketstate"
 	"github.com/banbox/banbot/orm/ormo"
 	"github.com/banbox/banbot/strat"
+	"github.com/banbox/banbot/web/approval"
 	"github.com/banbox/banbot/web/base"
 	"github.com/banbox/banbot/web/live/access"
 	"github.com/banbox/banbot/web/live/common"
@@ -88,7 +89,7 @@ func liveMCPTestAppWith(t *testing.T, cfg config.LiveMCPConfig, dataDir string, 
 	h.InitApprovals(cfg)
 	if h.Approvals != nil && h.Approvals.Store != nil {
 		t.Cleanup(h.Approvals.Close)
-	} else if cfg.Enable && cfg.Approvals.Enable {
+	} else if cfg.Enable && cfg.Approvals.Enable && approval.ValidNode(cfg.Approvals.Node) {
 		t.Fatal("expected the approval store to initialize")
 	}
 	app := fiber.New(fiber.Config{ErrorHandler: base.ErrHandler})
@@ -96,6 +97,8 @@ func liveMCPTestAppWith(t *testing.T, cfg config.LiveMCPConfig, dataDir string, 
 	h.RegApiBiz(app.Group("/api/bot", auth))
 	h.regMCP(app, auth, cfg, nil)
 	h.regMCPShared(app, cfg)
+	// before the data directory is removed
+	t.Cleanup(h.MCPCalls.Close)
 	return app, h
 }
 
@@ -173,11 +176,12 @@ func TestLiveMCPEndpointAuthentication(t *testing.T) {
 
 func TestLiveMCPToolLevels(t *testing.T) {
 	read := []string{"get_account_snapshot", "get_balance", "get_bot_info", "get_config", "get_exec_status", "get_operation", "get_performance",
-		"get_risk_summary", "list_orders", "list_strat_jobs", "query_series", "tail_log", "get_order_lifecycle",
+		"get_risk_summary", "list_orders", "list_refused_entries", "list_strat_jobs", "query_series", "tail_log", "get_order_lifecycle",
 		"get_shutdown_progress", "get_factor_state", "get_order_detail", "get_trade_diagnostics", "query_audit",
 		"get_inspect_result", "list_operations", "get_kill_switch", "list_approval_rules",
 		"get_equity_curve", "get_strategy_equity", "get_today_stats", "get_statistics", "get_group_stats", "get_task_pairs", "list_incomes",
-		"list_exchange_orders", "get_exchange_symbols", "get_hub_diagnostics", "get_private_exchange_data", "get_exchange_positions", "get_close_preview", "get_trade_download", "get_notification_status", "get_kline"}
+		"list_exchange_orders", "get_exchange_symbols", "get_hub_diagnostics", "get_private_exchange_data", "get_exchange_positions", "get_close_preview", "get_trade_download", "get_notification_status", "get_kline",
+		"get_advice_status", "list_advice", "score_advice"}
 	operate := append(slices.Clone(read), "close_order", "set_trading_switch", "trip_kill_switch", "refresh_wallet", "start_trade_download")
 	trade := append(slices.Clone(operate), "close_all_orders", "force_enter", "set_job_enabled", "set_job_params")
 	for _, tc := range []struct {

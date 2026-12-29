@@ -16,7 +16,7 @@ func (h *Link) ApiMounts(cfg config.LiveMCPConfig) []op.Mount {
 	return []op.Mount{
 		{Prefix: "/api", Ops: slices.Concat(connectOps[:1], h.PublicOps(), []op.Op{h.InspectResultOp()})},
 		{Prefix: "/api/bot", Ops: h.BotInfoOps()},
-		{Prefix: "/api/bot", Ops: slices.Concat(h.BotAccountOps(), h.DashboardOps(), h.ToolOps(), h.DashboardOnlyOps(), h.ControlOps(), h.ConfigEditOps(), []op.Op{h.NotificationTestOp()}, h.ScriptReadOps(), h.ScriptPreAuthOps(), []op.Op{h.AgentOrderOp()}), Headers: []op.Header{dashboard.AccountHeader}},
+		{Prefix: "/api/bot", Ops: slices.Concat(h.BotAccountOps(), h.DashboardOps(), h.ToolOps(), h.DashboardOnlyOps(), h.ControlOps(), h.ConfigEditOps(), []op.Op{h.NotificationTestOp(), h.MCPCallsOp()}, h.ScriptReadOps(), h.ScriptPreAuthOps(), []op.Op{h.AgentOrderOp()}, h.Advice.PushOps()), Headers: []op.Header{dashboard.AccountHeader}},
 		{Prefix: "/api/bot", Ops: connectOps[1:], Headers: []op.Header{{Name: "X-Account", Description: dashboard.AccountHeader.Description}}},
 		{Prefix: "/api/bot/kline", Ops: base.KlineSeriesOps(h.Deps.DataDeps()), Headers: []op.Header{dashboard.AccountHeader}},
 		{Prefix: "/api/kline", Ops: base.KlineOps(h.Deps.DataDeps())},

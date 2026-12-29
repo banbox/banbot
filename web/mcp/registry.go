@@ -9,6 +9,7 @@ import (
 	"maps"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/google/jsonschema-go/jsonschema"
 	protocol "github.com/modelcontextprotocol/go-sdk/mcp"
@@ -57,6 +58,32 @@ type Tool struct {
 	Level             Level
 	Exposure          Exposure
 	Idempotent        bool
+	// Destructive and OpenWorld are the MCP annotations of the same names; nil leaves them undeclared,
+	// which clients read as the protocol defaults. Read tools are always advertised as not destructive
+	// unless declared otherwise.
+	Destructive, OpenWorld *bool
+}
+
+// destructiveTools names the write tools that delete data, close positions, stop or pause something,
+// or start and stop deployments. They are declared destructive when registered.
+var destructiveTools = map[string]bool{
+	"cancel_task": true, "close_all_orders": true, "close_order": true, "delete_bt_reports": true,
+	"disable_script": true, "manage_strategy_file": true, "research_prune": true, "run_data_maintenance": true,
+	"set_job_enabled": true, "set_trading_switch": true, "start_deploy": true, "stop_deploy": true,
+	"trip_kill_switch": true,
+}
+
+func (t *Tool) declareDestructive() {
+	if t.Destructive == nil && t.Level > Read && destructiveTools[t.Name] {
+		t.Destructive = new(true)
+	}
+}
+
+func (t Tool) destructiveHint() *bool {
+	if t.Destructive == nil && t.Level == Read {
+		return new(false)
+	}
+	return t.Destructive
 }
 
 type Source struct {
@@ -87,6 +114,13 @@ type Registry struct {
 	defaults   Source
 	content    []func(*protocol.Server, Level)
 	serverName string
+	// instructions overrides the default of the server name; restricted marks a WithAllowedTools copy.
+	instructions string
+	restricted   bool
+	// keyLabel names the API key of a request.
+	keyLabel func(secret string) (string, bool)
+	// observe sees every finished call; nil by default.
+	observe CallObserver
 }
 
 // Protocol server names match the client configuration entry names.
@@ -95,6 +129,8 @@ const (
 	ServerResearch = "banbot-research"
 	ServerFleet    = "banbot-fleet"
 )
+
+const liveServerPrefix = "banbot-live"
 
 // LiveServerName returns the protocol name of a single-robot live server.
 func LiveServerName(name string) string {
@@ -105,9 +141,9 @@ func LiveServerName(name string) string {
 		}
 	}
 	if b.Len() == 0 || b.Len() > 64 {
-		return "banbot-live"
+		return liveServerPrefix
 	}
-	return "banbot-live-" + b.String()
+	return liveServerPrefix + "-" + b.String()
 }
 
 // SetServerName sets the serverInfo name advertised by transports built afterwards.
@@ -131,8 +167,10 @@ func Register[Input any](r *Registry, name, description string, level Level, han
 	if _, exists := r.tools[name]; exists {
 		panic("duplicate MCP tool: " + name)
 	}
+	tool := Tool{Name: name, Description: description, InputSchema: schema, Level: level, Exposure: ExposeDefault}
+	tool.declareDestructive()
 	r.tools[name] = registeredTool{
-		Tool: Tool{Name: name, Description: description, InputSchema: schema, Level: level, Exposure: ExposeDefault},
+		Tool: tool,
 		call: func(ctx context.Context, raw json.RawMessage, source *Source) (any, error) {
 			if len(raw) == 0 {
 				raw = json.RawMessage("{}")
@@ -168,7 +206,24 @@ func (r *Registry) RegisterTool(tool Tool, call func(context.Context, json.RawMe
 	if tool.Exposure == 0 {
 		tool.Exposure = ExposeDefault
 	}
+	tool.declareDestructive()
 	r.tools[tool.Name] = registeredTool{Tool: tool, call: call}
+}
+
+// Annotate declares the destructive and open-world annotations of a registered tool; a nil value
+// keeps the current one, and an unregistered name is ignored. It affects transports built afterwards.
+func (r *Registry) Annotate(name string, destructive, openWorld *bool) {
+	tool, ok := r.tools[name]
+	if !ok {
+		return
+	}
+	if destructive != nil {
+		tool.Destructive = destructive
+	}
+	if openWorld != nil {
+		tool.OpenWorld = openWorld
+	}
+	r.tools[name] = tool
 }
 
 // Lookup returns the metadata of a registered tool.
@@ -220,14 +275,27 @@ func (r *Registry) List(level Level) []Tool {
 }
 
 func (r *Registry) Call(ctx context.Context, level Level, name string, args json.RawMessage) Result {
+	if r.observe == nil {
+		return r.dispatch(ctx, level, name, args)
+	}
+	start, done := time.Now(), false
+	var result Result
+	// deferred so a panicking handler is still observed; the panic itself passes on
+	defer func() { r.notify(ctx, name, args, result.Error, done, start) }()
+	result = r.dispatch(ctx, level, name, args)
+	done = true
+	return result
+}
+
+func (r *Registry) dispatch(ctx context.Context, level Level, name string, args json.RawMessage) Result {
 	result := Result{RequestID: rand.Text(), Source: r.defaults}
 	tool, ok := r.tools[name]
 	if !ok {
-		result.Error = &ToolError{Code: CodeNotFound, Stage: "lookup", Field: "name", Reason: "tool was not found"}
+		result.Error = normalizeError(&ToolError{Code: CodeNotFound, Stage: "lookup", Field: "name", Reason: "tool was not found"})
 		return result
 	}
 	if tool.Level > level {
-		result.Error = &ToolError{Code: CodeForbidden, Stage: "authorization", Field: "name", Reason: "tool is unavailable at this permission level"}
+		result.Error = normalizeError(&ToolError{Code: CodeForbidden, Stage: "authorization", Field: "name", Reason: "tool is unavailable at this permission level"})
 		return result
 	}
 	data, err := tool.call(ctx, args, &result.Source)
@@ -244,7 +312,8 @@ func (r *Registry) server(level Level, stdio bool) *protocol.Server {
 	if name == "" {
 		name = ServerDefault
 	}
-	server := protocol.NewServer(&protocol.Implementation{Name: name, Version: r.defaults.Version}, nil)
+	server := protocol.NewServer(&protocol.Implementation{Name: name, Version: r.defaults.Version},
+		&protocol.ServerOptions{Instructions: r.serverInstructions()})
 	// The SDK only routes advertised tools. Handle direct calls to hidden and
 	// unknown tools here so wire clients also get the stable error envelope.
 	server.AddReceivingMiddleware(func(next protocol.MethodHandler) protocol.MethodHandler {
@@ -252,6 +321,9 @@ func (r *Registry) server(level Level, stdio bool) *protocol.Server {
 			if call, ok := req.(*protocol.CallToolRequest); ok && call.Params != nil {
 				tool, found := r.tools[call.Params.Name]
 				if !found || tool.Level > level {
+					if r.observe != nil {
+						ctx = WithCaller(ctx, r.callerOf(call))
+					}
 					return toolResponse(r.Call(ctx, level, call.Params.Name, nil)), nil
 				}
 			}
@@ -262,9 +334,10 @@ func (r *Registry) server(level Level, stdio bool) *protocol.Server {
 		// ReadOnlyHint lets clients (and `bot mcp doctor`) tell read-level tools
 		// from tools that can change things without guessing from names.
 		server.AddTool(&protocol.Tool{Name: tool.Name, Description: tool.Description, InputSchema: tool.InputSchema,
-			Annotations: &protocol.ToolAnnotations{ReadOnlyHint: tool.Level == Read, IdempotentHint: tool.Idempotent}},
+			Annotations: &protocol.ToolAnnotations{ReadOnlyHint: tool.Level == Read, IdempotentHint: tool.Idempotent,
+				DestructiveHint: tool.destructiveHint(), OpenWorldHint: tool.OpenWorld}},
 			func(ctx context.Context, req *protocol.CallToolRequest) (*protocol.CallToolResult, error) {
-				result := r.Call(withProgress(ctx, req), level, tool.Name, req.Params.Arguments)
+				result := r.Call(WithCaller(withProgress(ctx, req), r.callerOf(req)), level, tool.Name, req.Params.Arguments)
 				if stdio && result.Error == nil && result.Source.TaskID != nil {
 					result.Notice = "In stdio mode, running tasks stop when the Banbot host process exits."
 				}

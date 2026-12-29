@@ -129,7 +129,7 @@ func (m *MarketFilter) Venues() []string { return m.venues() }
 // accepts is the market's decision for one instrument: a venue of the market lists it (its scope is that venue or
 // the venue has an alias of it, listed) and the market's asset/kind/quote/settle filters take it.
 func (m *MarketFilter) accepts(ins *orm.Instrument, listed map[int32]bool) bool {
-	return (listed[ins.ID] || slices.Contains(m.venues(), ins.Scope)) && m.ctx.Accepts(ins.Asset, ins.Kind, ins.Quote, ins.Settle)
+	return (listed[ins.ID] || slices.Contains(m.venues(), ins.Scope)) && m.ctx.Accepts(ins.Asset, ins.Kind, ins.Inverse, ins.Quote, ins.Settle)
 }
 
 // InMarket reports which of the instruments sids belong to the market: the same decision SearchInstruments takes

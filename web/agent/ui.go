@@ -151,7 +151,7 @@ func uiRouteRule(live bool, route string) (string, bool) {
 		switch route {
 		case "order", "approvals":
 			return "optional", true
-		case "script", "setting":
+		case "advice", "script", "setting":
 			return "", true
 		}
 		return "", false
@@ -474,13 +474,15 @@ func (s *Server) uiWait() time.Duration {
 
 // modelUIResult is what the model sees. Page details are withheld unless the
 // user allowed sharing trading data.
-func (s *Server) modelUIResult(r mcp.Result) string {
+func (s *Server) modelUIResult(r mcp.Result) string { return s.policy().modelUIResult(r) }
+
+func (p policy) modelUIResult(r mcp.Result) string {
 	data, _ := r.Data.(map[string]any)
 	out := map[string]any{"applied": data["applied"]}
 	if v, ok := data["reason"]; ok {
 		out["reason"] = v
 	}
-	if v, ok := data["detail"]; ok && s.shareTradingData {
+	if v, ok := data["detail"]; ok && p.trading {
 		out["detail"] = v
 	}
 	if r.Error != nil {

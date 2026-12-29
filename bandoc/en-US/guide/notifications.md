@@ -42,7 +42,7 @@ webhook:
 | Field | Meaning |
 | --- | --- |
 | `disable` | Disable the channel |
-| `msg_types` | Allowed message types; empty allows all, including `status`, `exception`, `startup`, `entry`, `exit`, `market`, `script_notify`, `approval_notify` |
+| `msg_types` | Allowed message types; empty allows all, including `status`, `exception`, `startup`, `entry`, `exit`, `market`, `script_notify`, `approval_notify` `approval_notify` is sent for every new live approval request and its outcome, on dry-run and real accounts alike (see [Dry-run approvals](../advanced/mcp.md#dry-run-approvals)) |
 | `accounts` | Allowed account names; empty allows all |
 | `keywords` | Message keyword filtering |
 | `min_intv_secs` | Minimum send interval, seconds |
@@ -79,6 +79,8 @@ accounts:
 Dashboard Configuration shows notification channel types visible to the selected account, including account overrides and configured status. Account administrators can select **Send test** to send a fixed message through enabled email, WeCom, and custom Telegram bot channels. The table shows each channel's result. Tests run independently of message filters and the async queue. Success means the provider or SMTP server accepted the message. The Dashboard shows sanitized failure reasons and skips the official Telegram relay because it cannot verify delivery.
 
 On the default prod / dry-run shared-account path every account of a robot has its own notification session. Telegram channels (`type: telegram`, including account references to them) are started only for the first tradable account (smallest account name, `no_trade` accounts excluded; with a single account, that account), because one bot token allows a single command listener per process; the other accounts skip them and a warning is logged (their messages do not go out through Telegram). The listener serves every account of the process: `/account` lists them, `/switch <account>` selects the target, and a command is executed by the runtime of the selected account. With several accounts and none selected yet, commands that change trading (`/close`, `/close_all`, `/disable`, `/enable`, `/script_off`) are refused with a request to select an account first; read-only commands always show the account they describe. WeCom and email channels work for every account. Messages are asynchronous: they go through a bounded queue of 256 and are dropped, with a warning, when it is full. A startup status message is sent, and a `bot stop` message is sent on shutdown with a wait of at most 3 seconds; anything still queued is discarded. Exception alerts are sent through the same queue.
+
+A manual entry (dashboard or `force_enter`) waits at most 5 seconds for the outcome. If the exchange or the account refuses it later, the order page shows that it did not fill and an `exception` notification is sent (`status: manual_entry_rejected`, with symbol, strategy, order ID and reason code). To receive it, the channel's `msg_types` must include `exception` (or be empty). A dashboard with the Orders or Overview page open also shows a pop-up.
 
 ## Signal push
 
@@ -130,6 +132,6 @@ Telegram adds `/scripts` (enabled scripts of the current account with their late
 
 WeCom uses `type: wework` with `corp_id`, `agent_id`, `corp_secret` and `touser`. A custom Telegram bot uses `type: telegram` with `token`, `chat_id` and related settings. See the configuration template for all forms.
 
-Telegram also exposes remote commands such as `/orders`, `/close`, `/status`, `/disable` and `/enable`, which can affect trading. Authorization depends on the selected Telegram channel; it is separate from Dashboard `api_server.users` roles. Verify channel access before deployment.
+Telegram also exposes remote commands such as `/orders`, `/close`, `/status`, `/disable`, `/enable` and `/unfreeze` (re-checks the account and lifts a risk freeze, see [Shared accounts and Hub](./execution.md)), which can affect trading. Authorization depends on the selected Telegram channel; it is separate from Dashboard `api_server.users` roles. Verify channel access before deployment.
 
 Notification changes normally require a restart. Check delivery and logs with a controlled test account first. See [Configuration](./configuration.md) and notify/channel API.

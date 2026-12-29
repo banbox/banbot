@@ -97,7 +97,7 @@ func cutOrdersInRange(orders []*ormo.InOutOrder, startMS, endMS int64, deps *Rep
 			if od.RealEnterMS() < openMS {
 				od.InitPrice = priceOpen
 				if od.Enter != nil {
-					curAmt := od.EnterCost() / priceOpen
+					curAmt := od.EnterCost() / od.Notional(priceOpen, 1)
 					amtRate = curAmt / od.Enter.Filled
 					od.Enter.Filled = curAmt
 					od.Enter.Amount = curAmt

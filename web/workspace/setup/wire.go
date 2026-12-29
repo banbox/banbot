@@ -15,7 +15,8 @@ type OKOut struct {
 
 // ModeOut tells whether the server runs in setup-only mode.
 type ModeOut struct {
-	SetupOnly bool `json:"setup_only"`
+	SetupOnly   bool   `json:"setup_only"`
+	SetupReason string `json:"setup_reason,omitempty"`
 }
 
 // ConfigIn selects the account and market of the structured form.
@@ -32,8 +33,9 @@ type YAMLIn struct {
 // ApplyIn is the agent form of a YAML save: it needs the confirmation of the user and an idempotency key.
 type ApplyIn struct {
 	SaveYAMLIn
-	Confirm bool   `json:"confirm,omitempty" jsonschema:"Must be true. Set it only after the user reviewed preview_setup_config"`
-	Key     string `json:"idempotency_key" validate:"max=128"`
+	Confirm   bool   `json:"confirm,omitempty" jsonschema:"Rejected from MCP clients; only the built-in assistant sets it after the user agreed"`
+	ConfirmID string `json:"confirm_id,omitempty" validate:"max=64" jsonschema:"ID of the confirmation the user approved in the Web UI"`
+	Key       string `json:"idempotency_key" validate:"max=128"`
 }
 
 // TestIn is the agent form of a connection check of the stored configuration.

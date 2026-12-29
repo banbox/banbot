@@ -24,6 +24,7 @@ type (
 const (
 	MaintenanceDownloading    = common.MaintenanceDownloading
 	MaintenanceImporting      = common.MaintenanceImporting
+	MaintenanceExporting      = common.MaintenanceExporting
 	MaintenanceUpdatingRanges = common.MaintenanceUpdatingRanges
 )
 

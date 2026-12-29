@@ -81,13 +81,17 @@ A user YAML holding only `markets` and `run_policy` is supported: accounts are d
 
 **User-level guard.** `tool validate-config --user-level` treats every `--config` file and `--config-data` as user level (the data directory's `config.yml`/`config.local.yml` are not) and reports each literal credential in them as the warning `secret_in_user_config`: keys whose name contains secret, password, token, api_key, access_key or private_key, every value under `accounts.*.prod/test` except `uid`, and URLs with an embedded password. Values that came from `${VAR}` and `*_env`/`*_file` keys are not reported. The warning does not make `ok` false, its field is a config path, its message holds no value; see [CLI JSON contracts](./cli_json.md).
 
-**Snapshot redaction.** The `config.yml` in backtest, optimization and portfolio result directories is a redacted copy: it drops the accounts' `prod`/`test` and per-account `api_server`, `venues`, market `options`, `database.url`, `mail`, the keys of notification channels (account-level ones included) whose name contains secret, token, password or key plus `url`, `proxy`, `corp_id`, `chat_id`, `agent_id`, `touser` and `webhook`, `signal_push.secret`, the `api_server` `jwt_secret_key`, Turnstile secret, MCP gateway entries and user passwords/hashes, and `llm_models.*.api_key`.
+**Snapshot redaction.** The `config.yml` in backtest, optimization and portfolio result directories is a redacted copy: it drops the accounts' `prod`/`test` and per-account `api_server`, `venues`, market `options`, `database.url`, `mail`, the keys of notification channels (account-level ones included) whose name contains secret, token, password or key plus `url`, `proxy`, `corp_id`, `chat_id`, `agent_id`, `touser` and `webhook`, `signal_push.secret`, the `api_server` `jwt_secret_key`, Turnstile secret, MCP gateway entries and user passwords/hashes, and `llm_models.*.api_key`. Any other entry whose key names a credential (including cookie, authorization, credential and free-form arguments such as `api_key` under `universe.args`), and any value with an embedded password (`user:password@`, `password=` in a connection string, `token=` in a URL), is removed together with its key; replaying the file takes such values from your local configuration or environment.
+
+For backtests and optimizations submitted from the developer web UI, the configuration written to the result directory and the task database holds no credential from the moment of submission (failed and cancelled tasks included). A run gets its credentials from the in-memory submission or from `config.yml`/`config.local.yml` of the data directory, through an owner-only temporary file that is removed when the task ends. A credential typed only in the editor is therefore unavailable after a server restart or a later re-run: keep it in the local configuration. On start the developer server also removes credentials that earlier versions left in result directories and the task database.
 
 ## Display timezone
 
 The server uses the host's local timezone for logs, reports, and notifications by default. Set the top-level YAML option `display_timezone: Asia/Shanghai` or pass `--tz America/New_York` for one command. Use `UTC` to select UTC explicitly. This timezone also applies to Banexg and Banta diagnostics.
 
 The Web UI uses the browser's local timezone by default. Change it in Settings or on the K-line chart. The browser converts entered dates to instants before querying data. Command-line date range flags interpret times without an offset in the server's display timezone. YAML dates without an offset use UTC. Use RFC3339 with an offset to specify an exact instant.
+
+The K-line pages (`/kline` in the research UI and the dashboard chart) load the last symbol and timeframe as soon as they open, and reload when you change the symbol, timeframe or dates; the Load button refreshes. An empty start date means the latest 500 bars, and an empty end date (or today) means up to now with live updates. Nothing is requested while a date is incomplete or the start is not before the end. The research page can be opened with address parameters, for example `/kline?pair=ETH/USDT:USDT&tf=1h`.
 
 ## Complete Yaml configuration
 > You can use environment variables to replace sensitive content in the configuration, such as `${bnb_user1_key}`
@@ -190,6 +194,9 @@ run_policy:  # The strategy to run, multiple strategies can run simultaneously o
     strat_perf:  # Same as root-level strat_perf configuration
       enable: false
 strat_perf:
+  # Scores are kept per bot name, environment and account in <data dir>/strat_perfs/, so a paper run never
+  # writes the scores of a real one. A strat_perfs.yml of an earlier version in the data directory is still read
+  # for jobs without a score of their own; live runs no longer change it.
   enable: false  # Whether to enable strategy symbol performance tracking, automatically reduces order size for symbols with significant losses
   min_od_num: 5  # Minimum of 5 orders, default is 5; performance will not be calculated if fewer than 5
   max_od_num: 30  # Maximum number of orders in a job, minimum is 8, default is 30
@@ -266,7 +273,7 @@ accounts:
       - name: wx_bot
         to_user: ChannelUserID
     api_server:  # password & role for dashboard ui
-      pwd: abc
+      pwd_hash: "<bcrypt hash>"
       role: admin  # admin/guest
 database:  # Database configuration, supports QuestDB and TimescaleDB
   max_pool_size: 50
@@ -351,7 +358,7 @@ api_server:  # For external control of the bot or access to dashboard via API
   CORS_origins: []  # When accessed through banweb, add banweb's origin here
   users:
     - user: ban
-      pwd: "123"
+      pwd_hash: "<bcrypt hash>"  # from htpasswd -nBC 12 ban (the text after the colon)
       allow_ips: []
       exp_hours: 168  # Token expiry in hours, default 168
       acc_roles:
@@ -370,7 +377,7 @@ llm_models:  # LLM model configs keyed by model name; called explicitly by strat
 
 ```
 
-The block above is a field reference, not a runnable live configuration. Default Hub live entry does not support `env: test`. Ordinary `trade`, including pure time-series, uses the shared Hub and requires `prod` / `dry_run` plus complete account execution declarations; spot, shares, linear and inverse contracts are registered per instrument, while options and physically delivered contracts are refused per instrument. Changing only `env: prod` does not make this template runnable. Follow [shared accounts and Hub](./execution.md) for instruments, funding, risk, store, sender leases, and accounts, then start Hub first.
+The block above is a field reference, not a runnable live configuration. Ordinary `trade`, including pure time-series, uses the shared Hub, which accepts `prod`, `test` and `dry_run` and needs complete account execution declarations (derived from the ordinary configuration where it can be); spot, shares, linear and inverse contracts are registered per instrument; single-leg options and bonds are supported (see [Options and bonds](./options_bonds.md)); multi-leg and inverse options and physically delivered futures are refused. Changing only `env: prod` does not make this template runnable. Follow [shared accounts and Hub](./execution.md) for instruments, funding, risk, store, sender leases, and accounts, then start Hub first.
 
 
 ## Markets, Venues and Accounts
@@ -783,7 +790,7 @@ The tables below are generated from the configuration struct tags (`config/types
 
 | Key | Type | Default | Constraint | Description |
 | --- | --- | --- | --- | --- |
-| `name` | string |  |  | Robot name, used to tell robots apart in notifications. |
+| `name` | string |  |  | Robot name, used to tell robots apart in notifications and in the ai_advice records; required by ai_advice mode paper. |
 | `env` | string | dry_run | `prod` / `test` / `dry_run` | Run environment: prod (production network), test (the trading venues' testnet, sandbox or demo trading: real orders on the test environment with the accounts.&lt;name>.test credentials; klines still come from production), dry_run (simulated live trading). |
 | `leverage` | number |  | >= 0 | Leverage multiple; only margined (contract) markets use it. |
 | `margin_mode` | string |  |  | Contract margin mode: cross (default) or isolated; accounts.&lt;name>.margin_mode and markets.&lt;label>.margin_mode override it; spot ignores it. |
@@ -872,6 +879,7 @@ The tables below are generated from the configuration struct tags (`config/types
 | `entry_gate` | map |  |  | Startup state of the account entry gate of every execution account (see POST /api/bot/open_gate). |
 | `signal_push` | map |  |  | Push filled live order legs to a bansite signal (copy trading); only for live env prod/test. |
 | `llm_models` | map |  |  | LLM model definitions (name, extend, api_type, api_key, base_url ...). |
+| `ai_advice` | map |  |  | Experimental: a model may pass, shrink or block new entries of a paper account, and a recording of its decisions can be replayed in a backtest. Missing = off. |
 
 #### `markets.<label>`
 
@@ -942,9 +950,9 @@ The tables below are generated from the configuration struct tags (`config/types
 | --- | --- | --- | --- | --- |
 | `url` | string |  |  | Connection URL (postgres://... for QuestDB PGWire or TimescaleDB). |
 | `max_pool_size` | integer |  | >= 0 | Maximum pooled database connections; 0 = max(40, 4 x CPU cores). Values below 30 log a warning because batch downloads can exhaust the pool. |
-| `auto_create` | bool |  |  | Create the database/schema when missing. |
+| `auto_create` | bool |  |  | Create the schema and tables when missing; the database itself must already exist. |
 | `migrate` | bool |  |  | Allow schema upgrade steps that delete, drop or rename existing data; without it such a step stops the start-up (see tool db-migrate --plan). |
-| `db_type` | string |  | `questdb` / `timescale` | questdb or timescale; when empty it is taken from the port (8812 questdb, 5432 timescale, otherwise QuestDB is assumed). Always set it: tool validate-config warns when it is unset. Neither value makes banbot install anything. |
+| `db_type` | string |  | `questdb` / `timescale` | questdb or timescale; when empty it is taken from the port (8812 questdb, 5432 timescale, otherwise QuestDB is assumed). Set it when the port is not one of these two: tool validate-config warns then. Neither value makes banbot install anything. |
 | `sid_registry_url` | string |  |  | PostgreSQL registry for QuestDB multi-writer SID allocation. |
 | `qdb_mem_pct` | number |  | >= 0, <= 1 | QuestDB memory usage ratio (0..1), default 0.3. |
 | `qdb_max_mem_mb` | integer |  | >= 0 | QuestDB maximum memory in MB, default 16384. |
@@ -971,6 +979,7 @@ The tables below are generated from the configuration struct tags (`config/types
 | `strat_perf` | map |  |  | Performance based sizing for this policy only; takes precedence over the top-level strat_perf. See strat_perf. |
 | `pairs` | list |  |  | Pairs this policy trades, such as BTC/USDT; when set the policy ignores the market universe and pairlists and the top-level pairs; empty = fall back to the top-level pairs or the universe. |
 | `roll` | string |  | `auto` / `manual` / `close_only` | Position policy at a contract roll: auto (default), manual or close_only. |
+| `no_review_apply` | bool |  |  | Opt this policy out of ai_advice.review.apply: its orders are still reviewed and recorded, but no review changes them. |
 | `params` | map |  |  | Strategy parameters, name -> number, read by the strategy through its params accessors; names the strategy does not declare are still passed through. |
 | `pair_params` | map |  |  | Parameters for one instrument, keyed market@symbol (market is the market label, e.g. spot@BTC/USDT) or the bare symbol; market@symbol wins. A matching entry replaces params entirely for that instrument, it is not merged. |
 | `engine` | string |  | `time_series` / `factor` | Engine running the policy: time_series (default), factor, or the name of an engine the running binary registered; any other value is rejected (the key is reserved, strategy parameters go under params). An explicit engine enables id/account/factor keys. |
@@ -1129,7 +1138,7 @@ The tables below are generated from the configuration struct tags (`config/types
 | `instrument` | `bond` | Bond terms (face value, annual coupon rate, coupon frequency, issue and maturity time, day count, quantity unit, quote mode); only valid with valuation spot. |
 | `instrument` | `settlement_currency` | Currency in which this instrument's profit, fees and margin are settled (nonempty, no surrounding spaces). |
 | `instrument` | `quantity_step` | Smallest tradable quantity increment (positive decimal); the ledger counts quantity in whole steps, so notional = steps x quantity_step x contract_size x price. |
-| `instrument` | `contract_size` | Underlying units per contract (positive decimal; 1 for spot), the multiplier in notional and profit calculation. |
+| `instrument` | `contract_size` | Value of one ledger quantity unit (positive decimal), the multiplier in notional and profit calculation. Crypto spot and linear contracts count base units, so it is 1 (not the venue's contract size, also on OKX, Gate and the like); inverse contracts take the quote-currency face value per contract; lot-quoted futures and CFDs the underlying units per lot. |
 | `instrument` | `price_tick` | Minimum price increment (positive decimal) the instrument's prices are quoted in. |
 | `instrument` | `money_scale` | Decimal places (0..18) that money amounts are rounded to; it matters where results are not finite decimals, such as inverse contract notional (rounded half-up). |
 | `instrument` | `min_steps` | Minimum order size in quantity steps (nonnegative integer); smaller orders are rejected. Ignored when dated rule versions are attached, then the rule set of that time applies. |

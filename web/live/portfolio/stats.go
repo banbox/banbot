@@ -129,8 +129,9 @@ type todayStats struct {
 	DayOpenPft    float64 `json:"dayOpenPft"`
 	// Stale tells that the open profit rests on a price older than the freshness bound, or on none; PriceAtMS is
 	// the time of the oldest price behind it (both omitted with no open position or no price feed).
-	Stale     bool  `json:"stale,omitempty"`
-	PriceAtMS int64 `json:"price_at_ms,omitempty"`
+	Stale         bool  `json:"stale,omitempty"`
+	PriceAtMS     int64 `json:"price_at_ms,omitempty"`
+	HistoryShared bool  `json:"history_shared_across_accounts,omitempty"`
 	// FxUnavailable lists currencies without a rate; their profit is not in the sums.
 	FxUnavailable []string `json:"fxUnavailable"`
 	// OrderRejects counts, by reason code, the order requests refused since the bot started (e.g. size_rejected: below
@@ -164,6 +165,7 @@ func (h *Portfolio) todayStatsCore(ctx context.Context, acc string) (*todayStats
 	taskId := h.TaskID(acc)
 	dayDoneNum := 0
 	dayDonePft := float64(0)
+	var today []*ormo.InOutOrder
 	if taskId > 0 {
 		sess, conn, err := h.OrderConn(false)
 		if err != nil {
@@ -172,6 +174,7 @@ func (h *Portfolio) todayStatsCore(ctx context.Context, acc string) (*todayStats
 		orders, err := sess.GetOrders(ctx, ormo.GetOrdersArgs{
 			TaskID:      taskId,
 			Status:      2, // 已完成状态
+			Account:     h.HistoryAccount(acc),
 			CloseAfter:  nowMS - common.TradingDayLookbackMS,
 			CloseBefore: nowMS,
 		})
@@ -179,7 +182,6 @@ func (h *Portfolio) todayStatsCore(ctx context.Context, acc string) (*todayStats
 		if err != nil {
 			return nil, err
 		}
-		var today []*ormo.InOutOrder
 		for _, od := range orders {
 			if common.OnCurrentTradingDay(h.OrderCalendar(od), od.RealExitMS(), nowMS) {
 				today = append(today, od)
@@ -200,6 +202,7 @@ func (h *Portfolio) todayStatsCore(ctx context.Context, acc string) (*todayStats
 	res.PriceAtMS, res.Stale = h.openPriceAge(openList, nowMS)
 	// profits are in the base currency; these currencies have no rate and are not in the sums
 	res.FxUnavailable = fxMissing
+	res.HistoryShared = h.Unattributed(today...)
 	if res.FxUnavailable == nil {
 		res.FxUnavailable = []string{}
 	}
@@ -244,6 +247,7 @@ func (h *Portfolio) openPriceAge(orders []*ormo.InOutOrder, nowMS int64) (atMS i
 
 // accountStatistics is the whole-history statistics of the bot orders of an account.
 type accountStatistics struct {
+	HistoryShared     bool     `json:"history_shared_across_accounts,omitempty"`
 	SchemaVersion     int      `json:"schema_version"`
 	FxUnavailable     []string `json:"fxUnavailable"`
 	DoneProfitMean    float64  `json:"doneProfitMean"`
@@ -263,7 +267,7 @@ type accountStatistics struct {
 	BestProfitPct     float64  `json:"bestProfitPct"`
 	WinNum            int      `json:"winNum"`
 	LossNum           int      `json:"lossNum"`
-	ProfitFactor      float64  `json:"profitFactor"`
+	ProfitFactor      *float64 `json:"profitFactor"` // null without a loss: the ratio has no value
 	WinRate           float64  `json:"winRate"`
 	Expectancy        float64  `json:"expectancy"`
 	ExpectancyRatio   float64  `json:"expectancyRatio"`
@@ -307,10 +311,20 @@ func (h *Portfolio) statisticsCore(ctx context.Context, acc string) (*accountSta
 	defer conn.Close()
 	taskId := h.TaskID(acc)
 	orders, err := sess.GetOrders(ctx, ormo.GetOrdersArgs{
-		TaskID: taskId,
+		TaskID:  taskId,
+		Account: h.HistoryAccount(acc),
 	})
 	if err != nil {
 		return nil, err
+	}
+	historyShared := h.Unattributed(orders...)
+	// an execution-backed runtime stores closed orders only: add its open projections like /orders does
+	if h.OrderReadExecutionBacked(acc) {
+		projected, err := h.projectedOpenOrders(ctx, acc, newBotOrderFilter(BotOrderArgs{}, false), BotOrderArgs{})
+		if err != nil {
+			return nil, err
+		}
+		orders = append(orders, projected...)
 	}
 	_, _, backed, _ := h.ExecutionAccount(acc)
 	var wallets *acct.VenueBalances
@@ -382,13 +396,20 @@ func (h *Portfolio) statisticsCore(ctx context.Context, acc string) (*accountSta
 	dayProfits := dayPft.series() // Daily Profit 每日利润
 	doneProfitMean := doneProfitSum / float64(max(1, doneNum))
 	profitMean := profitSum / float64(max(1, odNum))
-	profitFactor := winValue / max(1e-6, math.Abs(lossValue))
+	profitFactor := ratioToLoss(winValue, lossValue)
 	winRate := float64(winNum) / float64(max(1, doneNum))
 
+	// the database returns orders by ID, not by entry time
 	firstEntMs, lastEntMs := int64(0), int64(0)
-	if odNum > 0 {
-		firstEntMs = orders[0].RealEnterMS()
-		lastEntMs = orders[len(orders)-1].RealEnterMS()
+	for _, od := range orders {
+		if od.Status < ormo.InOutStatusPartEnter || od.Status > ormo.InOutStatusFullExit {
+			continue
+		}
+		at := od.RealEnterMS()
+		if firstEntMs == 0 || at < firstEntMs {
+			firstEntMs = at
+		}
+		lastEntMs = max(lastEntMs, at)
 	}
 
 	expProfit, expRatio := stats.CalcExpectancy(dayProfits)
@@ -402,7 +423,7 @@ func (h *Portfolio) statisticsCore(ctx context.Context, acc string) (*accountSta
 		totalLegal = wallets.TotalLegal(nil, true)
 	}
 	initBalance := totalLegal - profitSum
-	ddPct, ddVal, _, _, _, _ := stats.CalcMaxDrawDown(dayProfits, initBalance)
+	ddPct, ddVal := accountDrawdown(dayProfits, initBalance)
 
 	jobs := h.Jobs(acc)
 	pairs := make(map[string]bool)
@@ -424,6 +445,7 @@ func (h *Portfolio) statisticsCore(ctx context.Context, acc string) (*accountSta
 		Stale:             stale,
 		PriceAtMS:         priceAtMS,
 		SchemaVersion:     common.SchemaStatistics,
+		HistoryShared:     historyShared,
 		FxUnavailable:     fxUnavailable,
 		DoneProfitMean:    doneProfitMean,
 		DoneProfitPctMean: doneProfitRateSum / float64(max(1, doneNum)) * 100,
@@ -465,6 +487,7 @@ type taskPairsArgs struct {
 type taskPairsOut struct {
 	SchemaVersion int      `json:"schema_version"`
 	Pairs         []string `json:"pairs"`
+	HistoryShared bool     `json:"history_shared_across_accounts,omitempty"`
 }
 
 func (h *Portfolio) taskPairsCore(ctx context.Context, acc string, data taskPairsArgs) (*taskPairsOut, error) {
@@ -477,15 +500,12 @@ func (h *Portfolio) taskPairsCore(ctx context.Context, acc string, data taskPair
 	if data.Stop == 0 {
 		data.Stop = math.MaxInt64
 	}
-	pairs, pairsErr := sess.GetTaskPairs(ctx, ormo.GetTaskPairsParams{
-		TaskID:    taskId,
-		EnterAt:   data.Start,
-		EnterAt_2: data.Stop,
-	})
+	query := ormo.GetTaskPairsParams{TaskID: taskId, EnterAt: data.Start, EnterAt_2: data.Stop}
+	pairs, unattributed, pairsErr := sess.AccountTaskPairs(ctx, query, h.HistoryAccount(acc))
 	if pairsErr != nil {
 		return nil, pairsErr
 	}
-	return &taskPairsOut{SchemaVersion: common.SchemaTaskPairs, Pairs: pairs}, nil
+	return &taskPairsOut{SchemaVersion: common.SchemaTaskPairs, Pairs: pairs, HistoryShared: unattributed}, nil
 }
 
 type GroupItem struct {
@@ -624,6 +644,7 @@ type GroupStaPage struct {
 	SchemaVersion int         `json:"schema_version"`
 	Items         []*GroupSta `json:"items"`
 	NextCursor    string      `json:"next_cursor,omitempty"`
+	HistoryShared bool        `json:"history_shared_across_accounts,omitempty"`
 }
 
 // Next implements op.Cursorer.
@@ -652,6 +673,7 @@ func (h *Portfolio) groupStaCore(ctx context.Context, acc string, data groupStat
 		CloseBefore: endMS,
 		EnterTag:    data.EnterTag,
 		ExitTag:     data.ExitTag,
+		Account:     h.HistoryAccount(acc),
 	})
 	if err != nil {
 		return nil, err
@@ -676,5 +698,21 @@ func (h *Portfolio) groupStaCore(ctx context.Context, acc string, data groupStat
 			MaxTime:   maxTime,
 		})
 	}
-	return &GroupStaPage{SchemaVersion: common.SchemaGroupStats, Items: staList}, nil
+	return &GroupStaPage{SchemaVersion: common.SchemaGroupStats, Items: staList, HistoryShared: h.Unattributed(orders...)}, nil
+}
+
+// accountDrawdown is the deepest daily drawdown (ratio, amount) of an account. The starting balance is the
+// first peak: a loss on the first traded day is a drawdown.
+func accountDrawdown(dayProfits []float64, initBalance float64) (float64, float64) {
+	pct, val, _, _, _, _ := stats.CalcMaxDrawDown(append([]float64{0}, dayProfits...), initBalance)
+	return pct, val
+}
+
+// ratioToLoss is gross profit over gross loss. Without a loss there is no finite ratio and none is invented.
+func ratioToLoss(win, loss float64) *float64 {
+	if loss = math.Abs(loss); loss == 0 {
+		return nil
+	}
+	ratio := win / loss
+	return &ratio
 }

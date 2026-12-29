@@ -22,7 +22,8 @@ const TEXTS: Record<ReasonCode, () => string> = {
 	targets_unconfirmed: m.approvals_targets_unconfirmed,
 	execution_unconfirmed: m.approvals_execution_unconfirmed,
 	dispatch_interrupted: m.approvals_dispatch_interrupted,
-	remote_command_limit: m.approvals_remote_command_limit
+	remote_command_limit: m.approvals_remote_command_limit,
+	entry_rejected: m.approvals_entry_rejected
 };
 
 /** Text of a failed approval's reason: by code, else the backend's own text, else "result unknown". */

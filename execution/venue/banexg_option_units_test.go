@@ -1,13 +1,11 @@
 package venue
 
 import (
-	"errors"
 	"net/http"
 	"net/http/httptest"
 	"testing"
 
 	"github.com/banbox/banbot/execution/dnum"
-	"github.com/banbox/banbot/execution/ledger"
 	"github.com/banbox/banbot/market/rule"
 	"github.com/banbox/banbot/market/rule/profile"
 	"github.com/banbox/banexg"
@@ -21,9 +19,8 @@ const binanceOptionInfo = `{"optionSymbols":[
 {"symbol":"DOGE-261225-0.5-C","side":"CALL","strikePrice":"0.5","underlying":"DOGEUSDT","unit":1000,"quoteAsset":"USDT","status":"TRADING","expiryDate":1798185600000,
  "priceScale":5,"quantityScale":0,"filters":[{"filterType":"PRICE_FILTER","tickSize":"0.00001","minPrice":"0.00001","maxPrice":"10"},{"filterType":"LOT_SIZE","minQty":"1","maxQty":"10000","stepSize":"1"}]}]}`
 
-// The ledger books an option as quantity x contract size x premium, which is right only while banexg states option
-// amounts in venue contracts. A banexg release that states them in base units (v1.0.3 and later do) makes this
-// test fail; before adopting it, make the ledger stop multiplying option quantities by the contract size.
+// banexg states crypto option amounts in base units, so the ledger books quantity x premium and must not apply
+// the venue contract size again. A banexg release that changes the unit makes this test fail.
 func TestBanexgOptionQuantityUnits(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
@@ -46,26 +43,19 @@ func TestBanexgOptionQuantityUnits(t *testing.T) {
 			continue
 		}
 		found++
-		unit, step := 1.0, 0.01
+		step := 0.01
 		if market.Base == "DOGE" {
-			unit, step = 1000, 1
+			step = 1000
 		}
-		if market.ContractSize != unit || market.Precision.Amount != step {
-			t.Fatalf("%s: banexg option amounts changed unit (contract size %v, amount step %v; contracts would be %v, %v): the ledger's contract size multiplier now double counts",
-				market.Symbol, market.ContractSize, market.Precision.Amount, unit, step)
+		if market.Precision.Amount != step {
+			t.Fatalf("%s: banexg option amounts changed unit (amount step %v, base units would be %v)", market.Symbol, market.Precision.Amount, step)
 		}
 		got, err := InstrumentFromBanexgMarket(market.Symbol, market, currency, optionRules(market))
-		if unit != 1 {
-			if !errors.Is(err, ledger.ErrUnsupported) {
-				t.Fatalf("%s: a contract size other than 1 must be refused, got %v", market.Symbol, err)
-			}
-			continue
-		}
 		if err != nil {
 			t.Fatal(market.Symbol, err)
 		}
-		// 50 steps = 0.5 contracts = 0.5 BTC at a premium of 2000 USDT per BTC
-		if notional := got.Notional(50, dnum.NewFromInt(2000)); !notional.Equal(dnum.NewFromInt(1000)) {
+		// 50 steps of the base-unit amount at a premium of 2000 per base unit
+		if notional := got.Notional(50, dnum.NewFromInt(2000)); !notional.Equal(dnum.NewFromInt(int64(50 * 2000 * step))) {
 			t.Fatal(market.Symbol, "option notional", notional)
 		}
 	}

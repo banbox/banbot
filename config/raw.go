@@ -101,7 +101,7 @@ func configFilePaths(input *LoadOptions, dir string) ([]string, *errs.Error) {
 		if dir == "" {
 			return nil, errs.New(core.ErrBadConfig, NewIssue(CodeDataDirRequired, "", "-datadir or env BanDataDir is required"))
 		}
-		for _, name := range []string{"config.yml", "config.local.yml"} {
+		for _, name := range DefaultFileNames {
 			path := filepath.Join(dir, name)
 			if _, err := os.Stat(path); err == nil {
 				paths = append(paths, path)

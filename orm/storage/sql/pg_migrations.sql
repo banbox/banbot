@@ -280,6 +280,9 @@ SELECT id, symbol, CASE WHEN exg_real = '' THEN exchange ELSE exg_real END,
        CASE WHEN market = 'option' THEN 'option' WHEN market IN ('linear', 'inverse') THEN 'perp' ELSE 'spot' END,
        market = 'inverse', list_ms, delist_ms, combined, agg_rules
 FROM public.exsymbol
+-- Instruments are identified by (scope, symbol), without the market. Where a spot and a contract row share one, the
+-- row whose market matches its symbol (contracts carry ':') keeps it, not one written with the wrong market.
+ORDER BY (market = 'spot') <> (position(':' in symbol) = 0), id
 ON CONFLICT DO NOTHING;
 
 INSERT INTO public.instrument_ver
@@ -291,9 +294,10 @@ SELECT e.exchange, e.symbol, 0, e.id, 0
 FROM public.exsymbol e JOIN public.instrument i ON i.sid = e.id
 ON CONFLICT DO NOTHING;
 
+-- also past the rows left out above: their stored series must never come under a new instrument
 SELECT setval(
     'public.instrument_sid_seq'::regclass,
-    COALESCE((SELECT max(sid)::bigint FROM public.instrument), 1),
+    COALESCE((SELECT max(id)::bigint FROM (SELECT sid AS id FROM public.instrument UNION ALL SELECT id FROM public.exsymbol) s), 1),
     (SELECT count(*) > 0 FROM public.instrument)
 );
 
@@ -337,3 +341,15 @@ CREATE TABLE IF NOT EXISTS public.corp_action
 ALTER TABLE public.exsymbol ALTER COLUMN id DROP DEFAULT;
 
 DROP SEQUENCE IF EXISTS public.exsymbol_sid_seq;
+
+-- version 16
+-- Step 11 was corrected after it shipped, so databases that ran the earlier text are brought up to it: the
+-- instrument sid sequence moves past every exsymbol id, so that the stored series of a row the carry-over left out
+-- never comes under a new instrument. Such rows are reported by the runner after the step (see base.go).
+SELECT setval(
+    'public.instrument_sid_seq'::regclass,
+    GREATEST((SELECT last_value FROM public.instrument_sid_seq),
+             COALESCE((SELECT max(id)::bigint FROM public.exsymbol), 1),
+             COALESCE((SELECT max(sid)::bigint FROM public.instrument), 1)),
+    (SELECT count(*) > 0 FROM public.instrument) OR (SELECT count(*) > 0 FROM public.exsymbol)
+);

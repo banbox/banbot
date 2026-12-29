@@ -13,6 +13,7 @@
 • <code>/status</code> - View current account's trading status
 • <code>/disable [hours]</code> - Disable current account trading (default 1 hour)
 • <code>/enable</code> - Re-enable current account trading
+• <code>/unfreeze</code> - Re-verify the current account and lift its risk freeze (it stays frozen if the check fails)
 
 <b>Wallet Information:</b>
 • <code>/wallet</code> - View current account wallet total/available/unrealized PnL

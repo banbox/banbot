@@ -13,8 +13,11 @@ import "context"
 // runs cycles, so at most one is open.
 func (s *SharedAccount) beginReconcileCycle() (end func()) {
 	done := make(chan struct{})
+	s.Mu.Lock()
+	wasReady := s.Ready
+	s.Mu.Unlock()
 	s.cycleMu.Lock()
-	s.cycle = done
+	s.cycle, s.cycleWasReady = done, wasReady
 	s.cycleMu.Unlock()
 	ended := false
 	return func() {
@@ -29,6 +32,17 @@ func (s *SharedAccount) beginReconcileCycle() (end func()) {
 		s.cycleMu.Unlock()
 		close(done)
 	}
+}
+
+// readyForDisplay reports readiness as an operator sees it: a routine cycle of a ready account holds it unready
+// for a moment, which commands wait out, so it is not shown as unready. The caller holds s.Mu.
+func (s *SharedAccount) readyForDisplay() bool {
+	if s.Ready {
+		return true
+	}
+	s.cycleMu.Lock()
+	defer s.cycleMu.Unlock()
+	return s.cycle != nil && s.cycleWasReady
 }
 
 // awaitReconcileCycle blocks while a cycle is open; it gives up when either context ends.

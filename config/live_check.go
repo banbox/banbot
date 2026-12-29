@@ -30,6 +30,10 @@ func (c *Config) LiveAccessIssues() []Issue {
 	}
 	for _, name := range slices.Sorted(maps.Keys(c.Accounts)) {
 		if account := c.Accounts[name]; account != nil && account.APIServer != nil {
+			// the account name is the user name of this login
+			if looksPaired(name) {
+				issues = append(issues, *NewIssue(CodeAPIServerInvalid, "accounts."+name, "account names starting with %q cannot have a dashboard login: that prefix names paired AI client keys", PairedPrincipalPrefix))
+			}
 			role(fmt.Sprintf("accounts.%s.api_server.role", name), account.APIServer.Role)
 		}
 	}

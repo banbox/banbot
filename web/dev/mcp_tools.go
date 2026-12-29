@@ -56,10 +56,13 @@ func (s *DevServer) MCPRegistry() *mcp.Registry {
 func (s *DevServer) mcpHTTPHandler(level mcp.Level, password string) http.Handler {
 	registry := s.MCPRegistry()
 	verifier := s.deploy.ConnectService().TokenVerifier(pairing.AudienceResearch)
+	labels := s.deploy.ConnectService().TokenLabels(pairing.AudienceResearch)
+	registry.SetKeyLabels(labels)
 	if password == "" || !s.deploy.ManagedReady() {
 		return registry.LocalHTTPWithTokens(level, password, nil, verifier)
 	}
 	local := s.MCPRegistry()
+	local.SetKeyLabels(labels)
 	s.deploy.RegisterMCPDeployments(local)
 	return registry.LocalHTTPWithTokens(level, password, local, verifier)
 }

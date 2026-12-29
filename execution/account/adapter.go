@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"go.uber.org/zap"
@@ -32,6 +33,9 @@ type OwnerExecutor struct {
 	Lease *botlease.Guard
 	// Leases are the leases bound for strategies of other processes (BindStrategyLeases).
 	Leases *strategyLeases
+	// VenueCanceled hears, inside the transaction that records it, of a resting order the venue cancelled
+	// without the owner asking (a manual cancel on the exchange); nil ignores it.
+	VenueCanceled func(context.Context, ledger.StoredOrder) error
 }
 
 func (e *OwnerExecutor) local(call func(context.Context) error) error {
@@ -424,12 +428,7 @@ func (e *OwnerExecutor) Recover(id string) error {
 			return nil
 		}
 		if result.Canceled {
-			return e.Store.Commit(detachedPersist(ctx), func(tx *store.StoreTxn) error {
-				if _, err := e.Store.TransitionOrder(tx, id, ledger.EventCanceled, ledger.OrderFacts{}); err != nil {
-					return err
-				}
-				return e.Store.RecordAttemptResult(tx, id, -1, string(ledger.OrderCanceled))
-			})
+			return e.recordCanceled(ctx, order, current)
 		}
 		if order.State == ledger.OrderCancelPending {
 			return e.Store.Commit(detachedPersist(ctx), func(tx *store.StoreTxn) error {
@@ -446,6 +445,35 @@ func (e *OwnerExecutor) Recover(id string) error {
 // order query; persisting the query's quantity/cost/fee highwaters prevents the
 // same historical trade from being credited twice. Periodic Recover handles
 // eventual query visibility when a venue snapshot temporarily trails a trade.
+// recordCanceled records the final cancellation a query proved. before is the order as the recovery found it:
+// an acknowledged order nobody asked to cancel was cancelled on the venue, and VenueCanceled hears of it in the
+// same transaction. "Asked" is the durable cancel attempt, written before the venue is called: a crash between
+// the venue's confirmation and its recording cannot turn the robot's own cancel into an external one.
+func (e *OwnerExecutor) recordCanceled(ctx context.Context, before, current ledger.StoredOrder) error {
+	unasked := before.State == ledger.OrderAcknowledged || before.State == ledger.OrderPartial
+	if unasked {
+		attempts, err := e.Store.OrderAttempts(ctx, before.Intent.ID)
+		if err != nil {
+			return err
+		}
+		unasked = !slices.ContainsFunc(attempts, func(a ledger.OrderAttempt) bool { return a.Kind == ledger.CancelAttempt })
+	}
+	return e.Store.Atomically(detachedPersist(ctx), func(ctx context.Context) error {
+		if err := e.Store.Commit(ctx, func(tx *store.StoreTxn) error {
+			if _, err := e.Store.TransitionOrder(tx, before.Intent.ID, ledger.EventCanceled, ledger.OrderFacts{}); err != nil {
+				return err
+			}
+			return e.Store.RecordAttemptResult(tx, before.Intent.ID, -1, string(ledger.OrderCanceled))
+		}); err != nil {
+			return err
+		}
+		if !unasked || e.VenueCanceled == nil {
+			return nil
+		}
+		return e.VenueCanceled(ctx, current)
+	})
+}
+
 func (e *OwnerExecutor) ApplyTrade(report ledger.FillReport) error {
 	return e.local(func(ctx context.Context) error {
 		var mode string

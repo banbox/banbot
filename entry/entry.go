@@ -5,6 +5,7 @@ import (
 	"context"
 	_ "embed"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -24,6 +25,8 @@ import (
 	"github.com/banbox/banbot/pkg/cliui"
 	"github.com/banbox/banbot/pkg/fsx"
 	"github.com/banbox/banbot/runtime"
+	"github.com/banbox/banbot/strat"
+	"github.com/banbox/banbot/web/credential"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
 	"github.com/banbox/banexg/log"
@@ -283,6 +286,14 @@ func AggKlineBigs(p Process, marketLabel string, opts dataio.AggOptions) *errs.E
 	})
 }
 
+// printLogin shows the dashboard login of a new workspace, the only time its password exists in plaintext.
+func printLogin(out io.Writer, password, local string) {
+	fmt.Fprintf(out, "Dashboard login: user %s, password %s\n"+
+		"  Keep it now: it is shown only once, %s holds its bcrypt hash only.\n"+
+		"  To change it, set api_server.users[].pwd_hash there (`htpasswd -nBC 12 %s`, copy the text after the colon),\n"+
+		"  or replace pwd_hash with pwd: '<12 or more characters>'.\n", datadir.LoginUser, password, local, datadir.LoginUser)
+}
+
 // RunInit initializes config.yml/config.local.yml in the data directory.
 func RunInit(p Process) *errs.Error {
 	dataDir := p.Load.DataDir
@@ -294,7 +305,25 @@ func RunInit(p Process) *errs.Error {
 	}
 	p.Load.DataDir = dataDir
 	fmt.Printf("BanDataDir=%s\n", dataDir)
-	err := datadir.InitDataDirAt(dataDir)
+	var sample *datadir.Sample
+	registered := strat.SnapshotStrategyFactories()
+	if s, ok := datadir.PickSample(func(name string) bool { _, found := registered[name]; return found }); ok {
+		sample = &s
+	}
+	fresh := !fsx.Exists(filepath.Join(dataDir, "config.yml")) && !fsx.Exists(filepath.Join(dataDir, "config.local.yml"))
+	var password, hash string
+	if fresh {
+		password = credential.GeneratePassword()
+		var hashErr error
+		if hash, hashErr = credential.HashPassword(password); hashErr != nil {
+			return errs.New(errs.CodeRunTime, hashErr)
+		}
+	}
+	err := datadir.InitDataDirWith(dataDir, sample, hash)
+	// printed as soon as the file holds the hash, and only to the terminal: the password is never logged
+	if local := filepath.Join(dataDir, "config.local.yml"); fresh && fsx.Exists(local) {
+		printLogin(os.Stdout, password, local)
+	}
 	if err != nil {
 		return err
 	}
@@ -303,5 +332,17 @@ func RunInit(p Process) *errs.Error {
 		return err
 	}
 	log.Info("init done")
+	switch {
+	case !fresh:
+	case sample == nil:
+		fmt.Println("No sample strategy is registered in this binary: run_policy is empty, add your own before running.")
+	default:
+		fmt.Printf("Sample strategy: %s; the new workspace trades on paper (env: dry_run).\n", sample.Name)
+	}
+	fmt.Printf("Next: set the strategy, pairs and dates in %s\n"+
+		"      the default database is QuestDB (install it once with: bot tool install-questdb), or set database.db_type: timescale\n"+
+		"      then run: bot backtest --datadir %q  (or the Web UI: bot web --datadir %q)\n"+
+		"      paper trading: bot trade --datadir %q; to connect an AI client: bot mcp setup --help\n",
+		filepath.Join(dataDir, "config.local.yml"), dataDir, dataDir, dataDir)
 	return nil
 }

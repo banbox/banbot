@@ -42,6 +42,7 @@ accounts:
     venue: binance
     prod: {api_key: exchange-key, api_secret: exchange-secret}
 llm_models:
+  plain: {base_url: 'https://gateway.internal.test/v1'}
   sample:
     base_url: https://test-user:proxy-pass@example.test/v1
     payload:
@@ -68,7 +69,7 @@ llm_models:
 			t.Errorf("draft omitted %q", value)
 		}
 	}
-	secrets := []string{dbURL, "database-pass", "exchange-key", "exchange-secret", "proxy-pass", "signature-value", "nested-key"}
+	secrets := []string{dbURL, "database-pass", "exchange-key", "exchange-secret", "proxy-pass", "signature-value", "nested-key", "gateway.internal"}
 	for _, secret := range secrets {
 		if strings.Contains(response.Config, secret) || strings.Contains(fmt.Sprint(source), secret) {
 			t.Fatal("draft disclosed a fixture credential")
@@ -114,8 +115,8 @@ llm_models:
 		t.Fatal("private optimization config lost the edit or retained redaction markers")
 	}
 	for _, secret := range secrets {
-		if !strings.Contains(string(stored), secret) {
-			t.Fatal("private optimization config lost a fixture credential")
+		if strings.Contains(string(stored), secret) {
+			t.Fatalf("stored optimization config holds %s:\n%s", secret, stored)
 		}
 	}
 }
@@ -133,6 +134,10 @@ func TestOptimizeTrialDraftSourceIdentity(t *testing.T) {
 	s, app := optimizeTestServer(t)
 	regAPI(s, app.Group("/api/dev"))
 	const secret = "trial-fixture-credential"
+	local := strings.Replace(optimizeTestConfig, "postgres://local/test", "postgres://test:"+secret+"@localhost/db", 1)
+	if err := os.WriteFile(filepath.Join(s.DataDir(), "config.yml"), []byte(local), 0600); err != nil {
+		t.Fatal(err)
+	}
 	id, err := s.SubmitOptimize(t.Context(), optimize.Request{
 		Configs: map[string]string{"@config.yml": strings.Replace(optimizeTestConfig, "postgres://local/test", "postgres://test:"+secret+"@localhost/db", 1)},
 	})
@@ -168,8 +173,8 @@ func TestOptimizeTrialDraftSourceIdentity(t *testing.T) {
 		Paths:   []string{"@config.yml"},
 	}, 200, &submission)
 	raw, err := os.ReadFile(filepath.Join(s.BacktestDir(), submission.Path, "config.yml"))
-	if err != nil || !strings.Contains(string(raw), secret) || !strings.Contains(string(raw), "lookback: 5") {
-		t.Fatalf("private submission did not preserve the credential and edit, read error: %v", err)
+	if err != nil || strings.Contains(string(raw), secret) || !strings.Contains(string(raw), "lookback: 5") {
+		t.Fatalf("stored submission kept a credential or lost the edit, read error: %v", err)
 	}
 }
 
@@ -213,7 +218,7 @@ func TestDataBacktestDraftSourceIdentity(t *testing.T) {
 		t.Fatalf("expected one grid task, got %+v", submission)
 	}
 	task, taskErr := qu.GetTask(t.Context(), submission.IDs[0])
-	if taskErr != nil || !strings.Contains(task.Config, secret) || !strings.Contains(task.Config, pair) {
-		t.Fatalf("grid task did not preserve the credential and data selection, lookup error: %v", taskErr)
+	if taskErr != nil || strings.Contains(task.Config, secret) || !strings.Contains(task.Config, pair) {
+		t.Fatalf("grid task kept the credential or lost the data selection, lookup error: %v", taskErr)
 	}
 }

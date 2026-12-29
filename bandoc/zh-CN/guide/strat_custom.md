@@ -13,9 +13,12 @@ title: "自定义策略"
 
 下面我们看看在策略函数中应该如何实现我们的自定义逻辑。
 
-:::tip
-强烈推荐您使用我们的在线AI助手辅助开发：[链接](https://www.banbot.site/zh-CN/backtest/new){target="_self"}。  
-AI助手虽然很方便，但依然会犯错，您必须检查并理解AI输出的策略代码，确保符合您的逻辑，否则后续回测和实盘没有意义。
+:::tip[用你的 AI 客户端开发]
+Claude Code、Codex、Cursor 等 AI 客户端可以直接在你的项目上编写和验证策略。在策略项目目录执行 `./bot mcp install --client claude-code --datadir /path/to/research-data --skills --apply`（Codex 用 `--client codex`）：它通过 MCP 把客户端接到 banbot 的研究工具，并安装随 banbot 发布的工作流 skills。客户端可调用 `get_strategy_research_guide` 获取研究步骤。见 [MCP 服务](../advanced/mcp.md)。
+
+也可以使用我们的[在线 AI 助手](https://www.banbot.site/zh-CN/backtest/new){target="_self"}。
+
+AI 依然会犯错，您必须检查并理解它写出的策略代码，否则后续回测和实盘没有意义。
 :::
 
 :::tip[统计套利与截面策略]
@@ -223,7 +226,7 @@ type Handlers struct {
 ```
 
 :::tip[并发约定]
-同一个`StratJob`的所有回调在同一goroutine内串行执行；不同品种的任务可并行（`ParallelOnBar`）。`TradeStrat`及其闭包由所有任务共享，只读；逐品种状态放在`StratJob.More`。`OnData`收到的K线类`*DataEvent`归任务所有并被复用，仅在回调内有效。实盘WS推送（逐笔/盘口/实时K线）在数据goroutine上投递，与该任务的bar回调并发，推送与bar回调共同访问的状态须自行加锁（见`examples/ws_flow.go`）。
+同一个`StratJob`的所有回调在同一goroutine内串行执行；不同品种的任务可并行（`ParallelOnBar`）。`TradeStrat`及其闭包由所有任务共享，只读；逐品种状态放在`StratJob.More`。`OnData`收到的K线类`*DataEvent`归任务所有并被复用，仅在回调内有效。实盘WS推送（逐笔/盘口/实时K线）在数据goroutine上投递，与该任务的bar回调并发，推送与bar回调共同访问的状态须自行加锁（见`examples/ws_flow.go`）。策略自己起的 goroutine 要自行 `recover`：引擎捕获不到其中的 panic，会使整个进程退出；开发端默认在服务进程内回测，若要让这类错误只失败当前回测，启动前设置环境变量 `BANBOT_BACKTEST_EXECUTOR=subprocess`（每个回测多约零点几秒启动时间）。
 :::
 
 :::tip[tip]

@@ -377,6 +377,10 @@ api_server:  # 供外部通过api控制机器人
     enable: false
     level: read # read | operate | trade，全局上限
     allow_real_account: false # 允许审批流操作真实（非 dry_run）账户，默认 false；还需 approvals.enable、仅一个可交易账户，且每条规则带齐真实账户的硬性限额
+    call_log: # 实盘 MCP 入口的工具调用记录（不含参数与结果），仅账户管理员在 /dash/audit 查看
+      disable: false # true 停止记录
+      retention_days: 30 # 保留天数 1-365
+      max_rows: 20000 # 每个账户的条数上限 1-200000
     approvals:
       enable: false # 开启写操作审批；需配置 node 和精确规则。真实账户另需 allow_real_account
       blocked: false # 也可在数据目录创建 mcp-approvals.block 即时阻断
@@ -415,20 +419,21 @@ api_server:  # 供外部通过api控制机器人
     #   write_actions: [close_order]  # 接受经网关提交申请的写工具；为空则不接受写申请
   users:
     - user: ban
-      pwd: "123" # 兼容明文。设置 pwd_hash 后删除 pwd。
-      # pwd_hash: "<bcrypt hash>" # 用 htpasswd -nB -C 12 banbot 交互生成，填冒号后的哈希，登录仍输入原密码
+      pwd_hash: "<bcrypt hash>" # 用 htpasswd -nBC 12 ban 交互生成，填冒号后的哈希，登录仍输入原密码
+      # pwd: "<12 个字符以上>" # 明文写法；设置了 pwd_hash 时忽略
       exp_hours: 168 # 登录 token 有效小时数
       allow_ips: []
       acc_roles: {user1: admin} # 写接口始终按账户角色校验：admin 可执行全部写动作，trade 可平仓、延迟入场、重算盈亏，operate 可刷新钱包及发起交易记录下载。
       mcp_level: read # 用户上限，与全局上限取较低者
 
-llm_models:  # 浏览器助手使用的模型，按键排序选用首个；仅添加配置不会让回测或实盘调用 LLM
+llm_models:  # 浏览器助手使用的模型，按键排序选用首个；仅添加配置不会让回测或实盘调用 LLM（ai_advice 另行启用）
   base:
-    api_type: openai  # openai（默认，任意 OpenAI 兼容端点）或 glm-plan
-    timeout: 180  # 请求超时秒数；只能缩短内置的 90 秒，0 保持 90 秒
+    api_type: openai  # openai（默认，任意 OpenAI 兼容端点）、glm-plan 或 anthropic（仅结构化调用，不支持浏览器助手）
+    timeout: 180  # 请求超时秒数；浏览器助手只能缩短内置的 90 秒，0 为 90 秒
   gpt4:
     name: gpt-4  # 发给提供方的模型 id；映射键只是本地条目名
     agent_share_trading_data: false # 浏览器助手默认仅在本地显示交易类工具结果。仅在助手使用的模型上显式设 true 才可外发。
+    agent_share_strategy_source: false # 浏览器助手默认不把策略源码发给模型。仅在助手使用的模型上显式设 true 才可外发。
     extend: base  # 继承的条目名或列表；本条目的非零字段覆盖父条目，payload 按键合并
     api_type: openai
     api_key: ${OPENAI_API_KEY}  # 提供方 API key
@@ -437,6 +442,51 @@ llm_models:  # 浏览器助手使用的模型，按键排序选用首个；仅�
     temperature: 0.7  # 采样温度；不设置用提供方默认值
     concurrency: 10  # 并发请求上限；只能调低内置的 4，0 保持 4
     payload: {}  # 合并进每个请求体的额外字段
+    # price_in: 2.5  # 每百万输入 token 的美元单价；与 price_out 都设置才能估算费用
+    # price_out: 10
+    # price_cache_read: 1.25  # 缓存命中输入单价，不设置=price_in
+    # knowledge_cutoff: "2025-01-31"  # 模型训练数据截止日期
+
+# ai_advice:  # 实验功能：模型可放行、缩小或拦截新开仓，不能放大仓位、改止损或自己下单；省略即关闭。见 bandoc 指南 guide/ai_advice
+#   mode: off  # off；replay 在回测中按录制执行；shadow 只记录、paper 约束 dry_run 账户的新开仓（回测中等同 off）。env 为 prod/test 只接受 off
+#   model: gpt4  # llm_models 的条目名；replay 与推送姿态不需要
+#   policies: []  # 生效的 run_policy 名（同名为 name、name_2……）；为空表示全部
+#   posture:  # 市场姿态：允许的开仓方向与比例
+#     source: builtin  # builtin 定时询问模型；push 接收外部推送；off 不使用
+#     every: 1h  # 询问间隔，最小 5m
+#     ttl: 2h  # 有效期，不短于 every（建议至少两倍），最长 24h；没有有效姿态时不开新仓
+#   review:  # 逐单复核（仅 dry_run）：记录与打分“假设会怎么做”；默认不改订单（见 apply），默认关闭，开启时 bot 需要 name
+#     entries: false  # 对每笔符合条件的新开仓询问
+#     exits_every: ""  # 持仓复核间隔，15m 到 24h，如 4h；为空不询问
+#     model: ""  # 回答复核的 llm_models 条目，空则沿用 model；独立密钥可不占用姿态的配额
+#     deadline: 20s  # 等待回答的最长时间，5s 到 60s
+#     budget:  # 复核独立的每日上限，与下面的 budget 互不占用
+#       calls_per_day: 150
+#       tokens_per_day: 400000
+#       usd_per_day: 4  # 默认 4（模型条目无 price_in 与 price_out 时不设）；0 为不限
+#     apply: false  # 让复核结果改动模拟盘订单，只朝降低风险的方向；需 mode paper（shadow 只记录本会执行的动作）；env 为 prod/test 时 true 拒绝启动；run_policy 的 no_review_apply 让单个策略退出
+#     veto_cooldown: 15m  # apply：复核否决或平仓后，同策略同标的同方向暂停新开仓的时长；0s 关闭
+#     max_actions_per_position: 3  # apply：单个订单最多的复核动作数
+#     max_actions_per_day: 20  # apply：每个策略每个 UTC 日最多的复核动作数（启动起计）
+#   propose:  # AI 提议开仓（策略调用 StratJob.Propose）；默认关闭，仅模拟盘与回测回放；env 为 prod/test 时拒绝启动
+#     enabled: false
+#     model: ""  # 提议用的 llm_models 条目，空则沿用 model
+#     deadline: 20s  # 等待提议的最长时间，5s 到 60s，不超过该 K 线的下一次收盘
+#     calls_per_run: 0  # 一次模拟盘运行最多向模型提问的次数，0 表示只受 propose.budget 约束
+#     usd_per_run: 0  # 一次运行的美元费用上限，0 不限；需要模型条目的 price_in 与 price_out
+#     budget:  # 提议自己的每个 UTC 日上限，不占用复核与姿态的预算
+#       calls_per_day: 100
+#       tokens_per_day: 200000
+#       usd_per_day: 2  # 默认 2（模型条目无 price_in 与 price_out 时不设）；0 为不限
+#   budget:  # 每个 UTC 日的上限，共用数据目录的账户合计
+#     calls_per_day: 200
+#     tokens_per_day: 300000
+#     usd_per_day: 0  # 0 为不限；需要模型条目的 price_in 与 price_out
+#   outcome_days: 180  # 姿态对每笔开仓的处理结果（打分依据）保留天数；决策记录不删除
+#   share_account_data: false  # true 时把账户金额发给模型；默认只发送比例
+#   replay:
+#     file: $advice/recording.jsonl  # 录制文件（JSONL），$ 或 @ 表示数据目录
+#     on_miss: error  # 开仓时刻不在录制范围内：error 使回测失败；block 跳过并在报告中标记
 
 # === 可选场景 A：普通存储上的因子 weights 研究 ===
 # 这是覆盖示例；替换上方 run_policy，并按实际市场修改 pairs、markets 和时间范围。

@@ -70,6 +70,11 @@ type PendingCommand struct {
 	Limit            dnum.Dec
 	Protections      []ledger.PositionProtection
 	Metadata         *store.TimeSeriesMetadata `json:",omitempty"`
+	// RiskLifts is the account's lift count (ledger.AccountSnapshot.RiskLifts) read before a time-series create
+	// was built. The owner refuses the create when a risk freeze was lifted since. A pointer so that a count of
+	// zero ("no lift seen") is on the wire and differs from nil: a sender that does not count, admitted by the
+	// readiness at arrival alone.
+	RiskLifts *uint64 `json:",omitempty"`
 }
 
 type pendingCommandReceipt struct {
@@ -100,6 +105,14 @@ func (b *SharedAccountBorrow) ApplyPendingCommand(caller context.Context, comman
 	if err := json.Unmarshal(body, &owned); err != nil {
 		return 0, err
 	}
+	// The lift count is a precondition of admission, not part of the command: the same command resent without it
+	// (to or from a hub that does not take it) must still replay.
+	unconditioned := owned
+	unconditioned.RiskLifts = nil
+	identity, err := json.Marshal(unconditioned)
+	if err != nil {
+		return 0, err
+	}
 	var revision int64
 	// a routine reconciliation cycle holds the account unready for a moment: wait it out instead of refusing
 	if err = b.service.awaitReconcileCycle(b.Ctx, caller); err != nil {
@@ -109,7 +122,7 @@ func (b *SharedAccountBorrow) ApplyPendingCommand(caller context.Context, comman
 		ctx, done := JoinedOperationContext(b.Ctx, caller)
 		defer done()
 		var err error
-		revision, err = s.ApplyPendingCommand(ctx, owned, sha256.Sum256(body), now)
+		revision, err = s.ApplyPendingCommand(ctx, owned, sha256.Sum256(identity), now)
 		return err
 	})
 	// An uncertain send may have committed the command and projection already.
@@ -403,7 +416,15 @@ func (s *SharedAccount) admitPendingCommand(ctx context.Context, c PendingComman
 	if err != nil {
 		return nil, err
 	}
-	return ordering, AdmitPendingGate(c, policy.StrategyGrossLimits[c.Strategy].IsPositive(), s.Ready, now, gate)
+	var lift store.RiskLift
+	if c.Create != nil && c.Metadata != nil {
+		if c.RiskLifts == nil {
+			s.warnUncountedEntry(now)
+		} else if lift, err = s.AccountStore.LoadRiskLift(ctx); err != nil {
+			return nil, err
+		}
+	}
+	return ordering, AdmitPendingGate(c, policy.StrategyGrossLimits[c.Strategy].IsPositive(), s.Ready, now, gate, lift.Count)
 }
 
 // checkCommandMetadata validates the time-series metadata of a command against the entry it belongs to.

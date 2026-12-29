@@ -6,6 +6,7 @@ import (
 
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banexg/errs"
 )
 
 func TestPlanKlineFetchWindowAndArchive(t *testing.T) {
@@ -52,5 +53,15 @@ func TestPlanFastBulkReads(t *testing.T) {
 	long := planFastBulkReads(exsMap, int64(core.KBatchSize))
 	if len(long.raw) != 0 || len(long.perSeries) != 3 {
 		t.Fatalf("long window reads every instrument by itself: raw=%v perSeries=%v", long.raw, long.perSeries)
+	}
+}
+
+// The wrapped download error keeps the venue's Retry-After, which rate limit waits read.
+func TestContextualKlineErrorKeepsRetryAfter(t *testing.T) {
+	cause := errs.NewMsg(errs.CodeRateLimit, "HTTP 429")
+	cause.Data = int64(9)
+	got := contextualKlineOperationError("fetch", "BTC/USDT", "1h", 1, 2, 3, cause)
+	if got.Code != errs.CodeRateLimit || got.Data != int64(9) {
+		t.Fatalf("code=%d data=%v", got.Code, got.Data)
 	}
 }

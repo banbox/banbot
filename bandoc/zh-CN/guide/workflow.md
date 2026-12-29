@@ -9,12 +9,12 @@ title: "典型使用流程"
 | 方式 | 适用 | 说明 |
 | --- | --- | --- |
 | 自行编译策略二进制 | 编写、回测自己的策略（必需） | 在策略项目（如示例项目 [banstrats](https://github.com/banbox/banstrats)）中执行 `go build -o bot`，策略与 Banbot 编译为单个文件。见[快速开始](./quick_local.md)、[初始化项目](./init_project.md) |
-| 安装通用预编译二进制 | 只需让 AI 助手接入已有服务 | 每个 Release 附带 `banbot_<tag>_<os>_<arch>` 压缩包和 `checksums.txt`，用 `scripts/install/install.sh`（Windows 用 `install.ps1`）安装。足以运行 `bot mcp connect`、`bot mcp doctor`、`bot mcp skills`，不含你的策略 |
+| 安装通用预编译二进制 | 只需让 AI 助手接入已有服务 | Release 附带 `banbot_<tag>_<os>_<arch>` 压缩包和 `checksums.txt`，用 `scripts/install/install.sh`（Windows 用 `install.ps1`）安装。足以运行 `bot mcp connect`、`bot mcp doctor`、`bot mcp skills`，不含你的策略 |
 
 ## 2. 初始化与首次设置
 
 1. 执行 `./bot init --datadir /path/to/bandata`，在数据目录生成 `config.yml` 和 `config.local.yml`。
-2. 执行 `./bot web --datadir /path/to/bandata` 启动开发 WebUI（默认 `127.0.0.1:8000`）。运行配置或存储未就绪时，服务进入仅设置模式，研究路由、任务调度和 MCP 暂不可用，先在设置页填写数据库、交易所、市场、计价币种和回测开始日期，保存前可测试连接，保存后按提示重启。
+2. 执行 `./bot web --datadir /path/to/bandata` 启动开发 WebUI（默认 `127.0.0.1:8000`）。运行配置或存储未就绪时，服务进入仅设置模式，研究路由、任务调度和 MCP 暂不可用，先在设置页填写数据库、交易所、市场、计价币种和回测开始日期，保存前可测试连接，保存后按提示重启。首页与设置页会显示进入该模式的原因（例如数据库不存在并给出 `createdb` 命令，或 host:port 连接被拒）。该模式不提供 MCP；`bot mcp` 会带同样的原因退出。
 3. 首页的引导清单检查数据目录、数据库、本地 K 线、已编译策略和回测记录，并指向下一步。若二进制已编入时序示例策略且尚无策略配置，可直接选择示例作为首次回测策略。
 4. 绑定 `0.0.0.0` 或 `::` 必须设置 `--password`（Basic Auth 用户名 `banbot`）。
 
@@ -40,14 +40,14 @@ title: "典型使用流程"
 
 ## 7. 模拟盘
 
-已完成的回测、优化试验或选定策略可进入「模拟盘部署预览」，在预检通过后由开发端启动受管的 `dry_run` 机器人，并给出独立的 dashboard 登录链接；也可导出实盘部署包（zip）到服务器部署。模拟盘依赖本机 Hub 注册的 `dry_run` 账户。见[实时交易](./live_trading.md)、[共享账户与 Hub](./execution.md)。
+已完成的回测、优化试验或选定策略可进入「模拟盘部署预览」，在预检通过后由开发端启动受管的 `dry_run` 机器人，并给出独立的 dashboard 登录链接；也可导出实盘部署包（zip）到服务器部署。模拟盘默认由机器人进程内承载 Hub；配置了 `execution.hub_socket` 时改用该外部 Hub，账户须已在其上注册。见[实时交易](./live_trading.md)、[共享账户与 Hub](./execution.md)。
 
 ## 8. 实盘
 
 1. 启动前先做两项检查：`bot tool validate-config --for live`（静态预检）和 `bot tool check-account`（联网、只读的账户体检），见[实时交易](./live_trading.md)。
 2. 启动 Hub（公共行情和账户执行），再启动 `bot trade`；配置 `api_server` 后即有实盘 Dashboard，可查看看板、订单、绩效、风控、执行状态、审计与巡检。
 3. 通过 `rpc_channels` 配置企业微信、Telegram 或邮件通知，见[消息通知](./notifications.md)。
-4. AI 的写操作进入审批页等待你确认；真实账户默认关闭 AI 操作，需按[实时交易](./live_trading.md)中的步骤显式开启，并有紧急熔断。
+4. AI 申请的下单、交易开关和策略改动进入审批页等待你确认；真实账户默认关闭 AI 操作，需按[实时交易](./live_trading.md)中的步骤显式开启，并有紧急熔断。
 
 先完整验证模拟盘，再考虑小金额实盘。
 

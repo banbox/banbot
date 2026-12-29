@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/banbox/banbot/orm/odvalue"
 	"github.com/banbox/banbot/rtenv"
 
 	"github.com/banbox/banbot/marketstate"
@@ -313,7 +314,10 @@ func (s *StratJob) shortAllowed() bool {
 	return s.Facts().Rules().ShortAllowed
 }
 
-func (s *StratJob) submitEnter(req *EnterReq) *errs.Error {
+func (s *StratJob) submitEnter(req *EnterReq) *errs.Error { return s.submitEntryFrom(req, false) }
+
+// submitEntryFrom submits an entry; manual marks the ones a person placed or approved (JobEngine.SubmitManualEnter).
+func (s *StratJob) submitEntryFrom(req *EnterReq, manual bool) *errs.Error {
 	// the request is counted before any gate, so every early return below (planning job, nil request, missing tag, market
 	// rule, ...) still leaves "requested" in the funnel
 	if s.planning() {
@@ -329,9 +333,10 @@ func (s *StratJob) submitEnter(req *EnterReq) *errs.Error {
 	if doLog {
 		q = req.Clone()
 	}
-	err := s.openOrder(req)
+	err := s.openOrder(req, manual)
 	if err != nil {
 		s.countFunnel(FunnelEnterErr)
+		s.noteOpenError(req, err)
 	}
 	if err != nil && req != nil && s.observesRequests() {
 		s.observeOrderRequest(req, nil, nil, err.Short())
@@ -343,7 +348,7 @@ func (s *StratJob) submitEnter(req *EnterReq) *errs.Error {
 	return err
 }
 
-func (s *StratJob) openOrder(req *EnterReq) *errs.Error {
+func (s *StratJob) openOrder(req *EnterReq, manual bool) *errs.Error {
 	if req == nil {
 		return errs.NewMsgNoStack(errs.CodeParamRequired, "req cannot be nil")
 	}
@@ -404,6 +409,9 @@ func (s *StratJob) openOrder(req *EnterReq) *errs.Error {
 	}
 	if err := s.finishLimitEntry(req, curPrice); err != nil {
 		return err
+	}
+	if !manual && !s.passAdvice(req, enterPrice) {
+		return nil
 	}
 	if s.enqueueEntry(req) {
 		if s.IsLive() {
@@ -472,6 +480,14 @@ func (s *StratJob) checkEnterReqValues(req *EnterReq) *errs.Error {
 	return nil
 }
 
+// limitEnterPrice is the price a limit entry is expected at: its limit, or the current price when that is better.
+func limitEnterPrice(limit, curPrice, dirFlag float64) float64 {
+	if (limit-curPrice)*dirFlag < 0 {
+		return limit
+	}
+	return curPrice
+}
+
 // resolveEnterPrice derives the expected entry price from the current price and the Limit/Stop fields,
 // normalising req.Limit/req.Stop on the way.
 func (s *StratJob) resolveEnterPrice(req *EnterReq, curPrice, dirFlag float64) float64 {
@@ -498,9 +514,7 @@ func (s *StratJob) resolveEnterPrice(req *EnterReq, curPrice, dirFlag float64) f
 			}
 		}
 	} else if req.Limit > 0 {
-		if (req.Limit-enterPrice)*dirFlag < 0 {
-			enterPrice = req.Limit
-		}
+		enterPrice = limitEnterPrice(req.Limit, enterPrice, dirFlag)
 	} else if req.Stop > 0 {
 		legacyIntrabar := false
 		if s.Strat.runtimeConfig != nil {
@@ -551,7 +565,12 @@ func badStopLossErr(symbol string, slPrice, enterPrice float64, short bool, dirT
 
 // sizeByRisk sets LegalCost so that hitting the stop loss loses RiskRate of the equity.
 func (s *StratJob) sizeByRisk(req *EnterReq, enterPrice, curSLPrice float64) {
-	slDistRate := math.Abs(enterPrice-curSLPrice) / enterPrice
+	// loss per unit of notional: |entry-stop|/entry, or /stop for an inverse contract (PnL = face x (1/entry - 1/stop))
+	lossBase := enterPrice
+	if s.Ins != nil && s.Ins.Inverse {
+		lossBase = curSLPrice
+	}
+	slDistRate := math.Abs(enterPrice-curSLPrice) / lossBase
 	if slDistRate <= 0 {
 		return
 	}
@@ -1117,8 +1136,8 @@ func (v JobOrders) AvgPrice(side Side, enterTag string) float64 {
 		totalCost += od.HoldCost()
 		totalAmount += od.HoldAmount()
 	}
-	if totalAmount > 0 {
-		return totalCost / totalAmount
+	if totalAmount > 0 && len(orders) > 0 {
+		return odvalue.AveragePrice(orders[0], totalCost, totalAmount)
 	}
 	return 0
 }
@@ -1187,7 +1206,7 @@ func (JobOrders) AvgCost(odList ...*ormo.InOutOrder) float64 {
 	if totalAmt == 0 {
 		return 0
 	}
-	return totalCost / totalAmt
+	return odvalue.AveragePrice(odList[0], totalCost, totalAmt)
 }
 
 func (f JobFeeds) TmpEnv(stamp int64, o, h, l, c, v, quote, buyVolume float64, tradeNum int64) *ta.BarEnv {

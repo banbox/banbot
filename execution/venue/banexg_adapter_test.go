@@ -456,21 +456,27 @@ func TestBanexgConditionalCannotDegradeIntoMarketOrder(t *testing.T) {
 func TestVenueNotionalAppliesContractSize(t *testing.T) {
 	inst := ledgerInstrument()
 	inst.ContractSize = intentPrice("10")
-	if got, err := venueNotional(intentPrice("10200"), inst, 10, 10200); err != nil || !got.Equal(intentPrice("102000")) {
-		t.Fatalf("lot-quoted notional: %s %v", got, err)
+	if got := venueNotional(intentPrice("10200"), intentPrice("0"), 1, inst); !got.Equal(intentPrice("102000")) {
+		t.Fatalf("lot-quoted notional: %s", got)
 	}
 	inst.ContractSize = intentPrice("1")
-	if got, err := venueNotional(intentPrice("20"), inst, 2, 100); err != nil || !got.Equal(intentPrice("20")) {
-		t.Fatalf("unit contract notional: %s %v", got, err)
+	if got := venueNotional(intentPrice("20"), intentPrice("0"), 1, inst); !got.Equal(intentPrice("20")) {
+		t.Fatalf("unit contract notional: %s", got)
 	}
 }
 
-// No real order, fill or fee report of an inverse contract has been verified, so none is traded on a real venue.
-func TestBanexgAdapterRefusesInverseContracts(t *testing.T) {
-	_, _, exchange, _, config := banexgFixture(t)
-	config.Instruments[0].Instrument.Valuation = ledger.ValuationInversePerpetual
-	if _, err := NewBanexgAdapter(context.Background(), exchange, config); !errors.Is(err, ledger.ErrUnsupported) {
-		t.Fatal("inverse contract admitted to real trading", err)
+// An inverse Cost is the face value in the quote currency (10 contracts x 100 USD = 1000); the ledger books coin:
+// 1000 USD / 50000 = 0.02 BTC, and the price is recovered as face / notional = 50000.
+func TestVenueNotionalInverseBooksCoin(t *testing.T) {
+	inst := ledgerInstrument()
+	inst.Valuation, inst.MoneyScale = ledger.ValuationInversePerpetual, 8
+	inst.QuantityStep, inst.ContractSize = intentPrice("1"), intentPrice("100")
+	got := venueNotional(intentPrice("1000"), intentPrice("50000"), 10, inst)
+	if !got.Equal(intentPrice("0.02")) {
+		t.Fatalf("inverse notional: %s BTC", got)
+	}
+	if price := inst.AveragePrice(10, got); !price.Equal(intentPrice("50000")) {
+		t.Fatalf("inverse price: %s", price)
 	}
 }
 
@@ -481,4 +487,32 @@ func (e *fakeBanexgSession) FetchAccountPositions(symbols []string, params map[s
 
 func (e *fakeBanexgSession) FetchOrders(string, int64, int, map[string]any) ([]*banexg.Order, *errs.Error) {
 	return nil, nil
+}
+
+// An order of the robot cancelled between the open-order listing and its re-query is not an open order.
+func TestBanexgSnapshotDropsOrderCancelledSinceTheListing(t *testing.T) {
+	s, _, exchange, _, config := banexgFixture(t)
+	adapter, err := NewBanexgAdapter(context.Background(), exchange, config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	intent := planOrder(t, s, "cancel-race", 1, ledger.Buy, ledger.EntryIntent, map[string]int64{"strategy": 1})
+	if err := s.PrepareOrder(context.Background(), intent, 10); err != nil {
+		t.Fatal(err)
+	}
+	stored, _ := s.Order(context.Background(), intent.ID)
+	if err := adapter.BindStore(s); err != nil {
+		t.Fatal(err)
+	}
+	raw := &banexg.Order{ID: "raced", ClientOrderID: stored.ClientID, Symbol: "BTC/USDT:USDT", Side: banexg.OdSideBuy, Amount: 0.1, Status: banexg.OdStatusOpen}
+	exchange.orders = []*banexg.Order{raw}
+	exchange.query = func(string, string, map[string]any) (*banexg.Order, *errs.Error) {
+		canceled := *raw
+		canceled.Status = banexg.OdStatusCanceled
+		return &canceled, nil
+	}
+	snapshot, err := adapter.Snapshot(context.Background())
+	if err != nil || len(snapshot.OpenOrders) != 0 {
+		t.Fatal(snapshot.OpenOrders, err)
+	}
 }

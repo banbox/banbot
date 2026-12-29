@@ -4,6 +4,7 @@ import (
 	"time"
 
 	"github.com/banbox/banbot/biz/control"
+	"github.com/banbox/banbot/web/mcp"
 )
 
 type DispatchLimits struct {
@@ -14,6 +15,9 @@ type DispatchLimits struct {
 	// are released from the quota; unresolved ones (dispatching, unknown) stay charged until reconciled.
 	DailyCalls    int
 	DailyNotional map[string]float64
+	// Scope is the principal whose dispatches count against these limits; empty means the record's applicant.
+	// config.PairedKeysPrincipal counts the dispatches of every paired key together.
+	Scope string
 }
 
 type Command struct {
@@ -51,6 +55,20 @@ type Result struct {
 	Targets      []control.RemoteCloseOutcome `json:"targets,omitempty"`
 }
 
+// Key describes the paired API key a request was filed with, as it was at that time.
+type Key struct {
+	ID    string `json:"id"`
+	Label string `json:"label"`
+	// Owner is the person who created the key.
+	Owner string `json:"owner"`
+}
+
+// PairedKey is a usable paired key on one account: Level is the lower of the key's and its creator's.
+type PairedKey struct {
+	Key
+	Level mcp.Level
+}
+
 type Record struct {
 	ID             string          `json:"id"`
 	Node           string          `json:"node"`
@@ -58,6 +76,7 @@ type Record struct {
 	Action         string          `json:"action"`
 	Applicant      string          `json:"applicant"`
 	Actor          string          `json:"actor"`
+	Key            *Key            `json:"key,omitempty"`
 	IdempotencyKey string          `json:"idempotency_key"`
 	Fingerprint    string          `json:"fingerprint"`
 	Status         string          `json:"status"`

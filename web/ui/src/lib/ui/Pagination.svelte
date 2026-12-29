@@ -13,6 +13,8 @@
 		pageSize: number;
 		pageSizes?: number[];
 		nextDisabled?: boolean;
+		/** keyset-paged lists cannot jump to an arbitrary page */
+		hideLast?: boolean;
 		onpage: (page: number) => void;
 		onsize?: (size: number) => void;
 		dense?: boolean;
@@ -24,6 +26,7 @@
 		pageSize,
 		pageSizes = [20, 50, 100, 200],
 		nextDisabled = false,
+		hideLast = false,
 		onpage,
 		onsize,
 		dense = false,
@@ -83,7 +86,7 @@
 		>
 			{m.next_page()}
 		</button>
-		{#if pages > 0}
+		{#if pages > 0 && !hideLast}
 			<button
 				type="button"
 				class="join-item btn {btn}"

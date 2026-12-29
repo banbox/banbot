@@ -4,24 +4,12 @@ import adapter from '@sveltejs/adapter-static';
 import { sveltekit } from '@sveltejs/kit/vite';
 import { vitePreprocess } from '@sveltejs/vite-plugin-svelte';
 import { defineConfig } from 'vite';
+import { paraglideOptions } from './paraglide.config.js';
 
 export default defineConfig({
 	plugins: [
 		tailwindcss(),
-		paraglideVitePlugin({
-			project: './project.inlang',
-			outdir: './src/lib/paraglide',
-			strategy: ['url', 'cookie', 'baseLocale'],
-			urlPatterns: [
-				{
-					pattern: '/:path(.*)?',
-					localized: [
-						['zh-CN', '/zh-CN/:path(.*)?'],
-						['en-US', '/en-US/:path(.*)?']
-					]
-				}
-			]
-		}),
+		paraglideVitePlugin(paraglideOptions),
 		sveltekit({
 			adapter: adapter({ pages: 'dist', assets: 'dist' }),
 			alias: { $lib: 'src/lib' },

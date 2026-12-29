@@ -34,11 +34,11 @@
 	--color-neutral-content: #eef0f5;
 	--color-info: #0b6bcb;
 	--color-info-content: #ffffff;
-	--color-success: #0a8270;
+	--color-success: #08725f;
 	--color-success-content: #ffffff;
-	--color-warning: #a86200;
+	--color-warning: #8f5400;
 	--color-warning-content: #ffffff;
-	--color-error: #d42a36;
+	--color-error: #c4212d;
 	--color-error-content: #ffffff;
 	--radius-selector: 0.25rem;
 	--radius-field: 0.25rem;
@@ -74,7 +74,7 @@
 	--color-success-content: #04110f;
 	--color-warning: #f0a030;
 	--color-warning-content: #1a1000;
-	--color-error: #f0565b;
+	--color-error: #f56b70;
 	--color-error-content: #1a0506;
 	--radius-selector: 0.25rem;
 	--radius-field: 0.25rem;
@@ -111,8 +111,8 @@
 	--bb-subtle: #646d82;
 	--bb-hover: #eef1f6;
 	--bb-selected: #e3ebff;
-	--bb-up: #0a8270;
-	--bb-down: #d42a36;
+	--bb-up: #08725f;
+	--bb-down: #c4212d;
 	--bb-series-1: #2962ff;
 	--bb-series-2: #e8590c;
 	--bb-series-3: #0a8270;
@@ -129,7 +129,7 @@
 	--bb-z-rail: 30;
 	--bb-z-dropdown: 40;
 	--bb-z-modal: 60;
-	--bb-z-toast: 100;
+	--bb-z-toast: 1000;
 	--bb-shadow-float: 0 10px 28px -10px rgb(0 0 0 / 0.3);
 	--bb-shadow-modal: 0 16px 40px -12px rgb(0 0 0 / 0.35);
 	--bb-page-px: 1.5rem;
@@ -149,7 +149,7 @@
 	--bb-hover: #252a34;
 	--bb-selected: #22346a;
 	--bb-up: #2bb5a8;
-	--bb-down: #f0565b;
+	--bb-down: #f56b70;
 	--bb-field-border: #6b7589;
 	--bb-series-1: #5b8cff;
 	--bb-series-2: #ff922b;
@@ -207,12 +207,33 @@ input,
 textarea {
 	caret-color: var(--color-primary);
 }
+/* 用链接色：深色主题下主色在选中底色上只有 2.4:1 */
 :where(a, button, summary, [role='button'], [tabindex]):focus-visible {
-	outline: 2px solid var(--color-primary);
+	outline: 2px solid var(--bb-link);
 	outline-offset: 2px;
 }
 a {
 	text-underline-offset: 0.2em;
+}
+
+/* 指向目标：鼠标下至少 24px（根字号 15px，rem 档位不够，故用 px） */
+.btn-xs,
+.menu-sm :where(li > a, li > button) {
+	min-height: 24px;
+}
+.btn-xs.btn-square {
+	min-width: 24px;
+}
+/* 表头排序按钮 */
+.table th button {
+	min-height: 24px;
+}
+/* 手机上暂停/平仓等主操作至少 44px */
+@media (max-width: 767px) {
+	.bb-tap {
+		min-height: 44px;
+		min-width: 44px;
+	}
 }
 
 /* 主色作为文字时使用更高对比的 --bb-link */
@@ -340,6 +361,30 @@ th.num {
 .toggle,
 .radio {
 	border-color: var(--bb-field-border);
+}
+/*
+ * 表格里的勾选框：元素本身 24px 好点中，可见方块仍是 14px（透明边框留白，内描边代替边框），
+ * 负外边距抵消多出的尺寸，版面不变。
+ */
+/* 行高不足 24px 时相邻行的命中区会互相压住 */
+table tr:has(.checkbox) {
+	height: 25px;
+}
+table .checkbox[type='checkbox'] {
+	width: 24px;
+	height: 24px;
+	margin: -5px;
+	padding: 3px;
+	border: 5px solid transparent;
+	border-radius: 8px;
+	background-clip: padding-box;
+	box-shadow: inset 0 0 0 1px var(--bb-field-border);
+}
+table .checkbox[type='checkbox']:is(:checked, :indeterminate) {
+	box-shadow: inset 0 0 0 1px var(--input-color, var(--color-base-content));
+}
+table .checkbox[type='checkbox']:focus-visible {
+	outline-offset: -3px;
 }
 .input[aria-invalid='true'],
 .select[aria-invalid='true'],
@@ -551,6 +596,38 @@ input[type='date'] {
 	flex-direction: column;
 	gap: 0.75rem;
 	min-width: 0;
+}
+/* 窄屏把表格行堆成卡片：单元格用 data-label 标注列名，避免状态与撤销列需要横向滚动 */
+@media (max-width: 639px) {
+	.bb-cards,
+	.bb-cards tbody,
+	.bb-cards tr,
+	.bb-cards td {
+		display: block;
+		width: 100%;
+		max-width: none;
+		min-width: 0;
+	}
+	.bb-cards thead {
+		display: none;
+	}
+	.bb-cards tr {
+		padding: 0.5rem 0.75rem;
+	}
+	.bb-cards td {
+		padding: 0.125rem 0;
+		text-align: left;
+		white-space: normal;
+	}
+	.bb-cards td:empty {
+		display: none;
+	}
+	.bb-cards td[data-label]::before {
+		content: attr(data-label);
+		display: block;
+		font-size: 0.75rem;
+		opacity: 0.65;
+	}
 }
 .bb-row {
 	display: flex;
@@ -863,6 +940,12 @@ a.bb-kpi:hover {
 .bb-subtle {
 	color: var(--bb-subtle);
 }
+/* 选中行的底色上，次要文字用 muted 才够 4.5:1 */
+tr.is-selected,
+.bg-\(--bb-selected\),
+.bg-\[var\(--bb-selected\)\] {
+	--bb-subtle: var(--bb-muted);
+}
 
 /* 实时数值变化时闪一次 */
 @keyframes bb-flash {
@@ -928,7 +1011,8 @@ a.bb-kpi:hover {
 }
 
 /* ---------- 折叠区（原生 details） ---------- */
-.bb-disc > summary {
+.bb-disc > summary,
+.bb-disc-toggle {
 	display: flex;
 	align-items: center;
 	gap: 0.375rem;
@@ -942,7 +1026,8 @@ a.bb-kpi:hover {
 .bb-disc > summary::-webkit-details-marker {
 	display: none;
 }
-.bb-disc > summary::before {
+.bb-disc > summary::before,
+.bb-disc-toggle::before {
 	content: '';
 	flex: none;
 	width: 0.4375rem;
@@ -952,10 +1037,12 @@ a.bb-kpi:hover {
 	transform: rotate(-45deg);
 	transition: transform 150ms var(--bb-ease);
 }
-.bb-disc[open] > summary::before {
+.bb-disc[open] > summary::before,
+.bb-disc-toggle[aria-expanded='true']::before {
 	transform: rotate(45deg);
 }
-.bb-disc > summary:hover {
+.bb-disc > summary:hover,
+.bb-disc-toggle:hover {
 	color: var(--color-base-content);
 }
 .bb-disc-section {

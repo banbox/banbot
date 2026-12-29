@@ -75,7 +75,8 @@
 		const current = revision;
 		void getApi('/ping').then((response) => {
 			if (current !== revision) return;
-			if (response.code === 200) {
+			// a bot answers "pong"; the development server answers "dev"
+			if (response.code === 200 && response.status === 'pong') {
 				void goto(localizeHref('/dash'));
 				return;
 			}
@@ -129,7 +130,13 @@
 
 	{#if status?.setupOnly}
 		<p class="alert alert-info alert-soft text-sm" role="status">
-			<Icon name="info" class="size-4" />{m.onboarding_setup_only()}
+			<Icon name="info" class="size-4" />
+			<span>
+				{m.onboarding_setup_only()}
+				{#if status.setupReason}<span class="block break-words font-medium"
+						>{status.setupReason}</span
+					>{/if}
+			</span>
 		</p>
 	{/if}
 
@@ -324,9 +331,6 @@
 		flex-basis: 100%;
 		font-size: 0.8125rem;
 		color: var(--bb-muted);
-		overflow: hidden;
-		text-overflow: ellipsis;
-		white-space: nowrap;
 	}
 	.bb-chain-links {
 		display: flex;

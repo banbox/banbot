@@ -183,7 +183,7 @@ func TestPlanGateCountsDestructiveRows(t *testing.T) {
 	if len(blocking) != 1 || blocking[0].Version != 14 || blocking[0].Kind != StepDelete || *blocking[0].AffectedRows != 42 {
 		t.Fatalf("blocking = %+v", blocking)
 	}
-	if got := data.Pending; !reflect.DeepEqual(got, []int64{14, 15}) {
+	if got := data.Pending; !reflect.DeepEqual(got, []int64{14, 15, 16}) {
 		t.Fatalf("pending = %v", got)
 	}
 	if s := findStep(data, 14, StepCreate, "corp_action"); s == nil || s.RequiresMigrate {

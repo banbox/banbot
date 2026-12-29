@@ -8,6 +8,7 @@ import (
 	"github.com/banbox/banbot/biz/control"
 
 	"github.com/banbox/banbot/core"
+	"github.com/banbox/banbot/web/mcp"
 	"github.com/banbox/banbot/web/op"
 	"github.com/banbox/banexg/log"
 	"github.com/gofiber/fiber/v2"
@@ -51,9 +52,13 @@ func (h *Safeguard) StopKillSwitchPersistence() {
 	}
 }
 
-func (h *Safeguard) tripKillSwitch(reason, by, account string) core.KillSwitchState {
+func (h *Safeguard) tripKillSwitch(source, reason, by, account string) core.KillSwitchState {
+	if h.Deps.Kill.Tripped() {
+		// a repeat adds no audit row
+		return h.Deps.Kill.State()
+	}
 	st := h.Deps.Kill.Trip(reason, by)
-	h.Remote.RecordControlEvent(account, by, "kill_switch", "tripped")
+	h.Remote.RecordControlEvent(source, account, by, "kill_switch", "tripped")
 	return st
 }
 
@@ -65,6 +70,7 @@ func cleanKillReason(reason string) string {
 		}
 		return r
 	}, strings.TrimSpace(reason))
+	reason = mcp.PlainText(reason)
 	if runes := []rune(reason); len(runes) > maxKillReasonRunes {
 		reason = string(runes[:maxKillReasonRunes])
 	}
@@ -145,7 +151,7 @@ func (h *Safeguard) KillSwitchOps() []op.Op {
 					if reason == "" {
 						reason = "manual"
 					}
-					h.tripKillSwitch(reason, p.User, p.Account)
+					h.tripKillSwitch(control.RemoteSourceWeb, reason, p.User, p.Account)
 				case "reset":
 					if !admin {
 						return killSwitchStatus{}, forbiddenErr()
@@ -153,7 +159,7 @@ func (h *Safeguard) KillSwitchOps() []op.Op {
 					if in.Password == "" {
 						return killSwitchStatus{}, op.Invalid("password", "password is required to reset the kill switch")
 					}
-					if err := h.checkPassword(p.TokenExpiry, p.User, in.Password); err != nil {
+					if err := h.checkPassword(p, in.Password); err != nil {
 						return killSwitchStatus{}, err
 					}
 					if a := h.Approvals; a != nil && a.Real && a.MarkerBlocked() {
@@ -163,7 +169,7 @@ func (h *Safeguard) KillSwitchOps() []op.Op {
 					if a := h.Approvals; a != nil {
 						a.ResetFailures()
 					}
-					h.Remote.RecordControlEvent(p.Account, p.User, "kill_switch", "reset")
+					h.Remote.RecordControlEvent(control.RemoteSourceWeb, p.Account, p.User, "kill_switch", "reset")
 				}
 				return h.killSwitchView(admin, writer), nil
 			},

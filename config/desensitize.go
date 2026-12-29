@@ -2,6 +2,11 @@ package config
 
 import (
 	"strings"
+
+	"github.com/banbox/banbot/core"
+	"github.com/banbox/banbot/pkg/textx"
+	"github.com/banbox/banexg/errs"
+	"gopkg.in/yaml.v3"
 )
 
 /*
@@ -14,7 +19,7 @@ rpc_channels.*.*secret
 signal_push.secret
 api_server.jwt_secret_key
 api_server.users[*].{pwd,pwd_hash}
-llm_models.*.api_key
+llm_models.*.{api_key,base_url}
 */
 func (c *Config) Desensitize() *Config {
 	res := c.Clone()
@@ -34,7 +39,7 @@ func (c *Config) Desensitize() *Config {
 		}
 	}
 	if res.Database != nil {
-		res.Database.Url = ""
+		res.Database.Url, res.Database.SIDRegistryURL = "", ""
 	}
 	for name, channel := range res.RPCChannels {
 		redactChannel(channel)
@@ -42,7 +47,7 @@ func (c *Config) Desensitize() *Config {
 	}
 	res.Mail = nil
 	if res.SignalPush != nil {
-		res.SignalPush.Secret = ""
+		res.SignalPush.Secret, res.SignalPush.Addr = "", textx.MaskDBUrl(res.SignalPush.Addr)
 	}
 	if api := res.APIServer; api != nil {
 		api.JWTSecretKey = ""
@@ -57,10 +62,63 @@ func (c *Config) Desensitize() *Config {
 	}
 	for _, model := range res.LLMModels {
 		if model != nil {
-			model.APIKey = ""
+			model.APIKey, model.BaseURL = "", "" // the endpoint may be a private gateway
 		}
 	}
 	return res
+}
+
+// PublicYAML is the configuration as an API response may show it: Desensitize, then RedactConfigText for what has
+// no typed field to drop (producer args and other free-form maps, `user:password@` inside any value).
+func (c *Config) PublicYAML() ([]byte, error) {
+	data, err := c.Desensitize().DumpYaml()
+	if err != nil {
+		return nil, err
+	}
+	return []byte(RedactConfigText(string(data))), nil
+}
+
+// SnapshotYAML is the configuration a result directory keeps: Desensitize, then every other value the redaction
+// rules (RedactConfigText) treat as a credential is removed, such as a producer's api_key or a password inside a
+// connection string. Keys are removed rather than masked, so that replaying the file takes them from the local
+// configuration again instead of overriding it with a placeholder.
+func (c *Config) SnapshotYAML() ([]byte, *errs.Error) {
+	data, err := c.Desensitize().DumpYaml()
+	if err != nil {
+		return nil, err
+	}
+	redacted := RedactConfigText(string(data))
+	if !strings.Contains(redacted, redactedValue) {
+		return data, nil
+	}
+	out, err_ := withoutRedacted([]byte(redacted))
+	if err_ != nil {
+		return nil, errs.New(core.ErrMarshalFail, err_)
+	}
+	return out, nil
+}
+
+// dropRedacted removes the mapping entries and list items whose value holds a redaction marker.
+func dropRedacted(n *yaml.Node) {
+	marked := func(v *yaml.Node) bool { return v.Kind == yaml.ScalarNode && strings.Contains(v.Value, redactedValue) }
+	kept := n.Content[:0]
+	switch n.Kind {
+	case yaml.MappingNode:
+		for i := 0; i+1 < len(n.Content); i += 2 {
+			if !marked(n.Content[i+1]) {
+				dropRedacted(n.Content[i+1])
+				kept = append(kept, n.Content[i], n.Content[i+1])
+			}
+		}
+	default:
+		for _, child := range n.Content {
+			if !marked(child) {
+				dropRedacted(child)
+				kept = append(kept, child)
+			}
+		}
+	}
+	n.Content = kept
 }
 
 // channelSecretKey reports whether a notification channel key holds a credential or a recipient: a key that names
@@ -70,7 +128,7 @@ func channelSecretKey(key string) bool {
 	case "corp_id", "chat_id", "agent_id", "url", "proxy", "touser", "webhook", "key":
 		return true
 	}
-	return secretKeyName(key)
+	return SecretKey(key)
 }
 
 // redactChannel drops the credential and recipient keys of one notification channel (see channelSecretKey).

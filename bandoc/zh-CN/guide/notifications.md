@@ -42,7 +42,7 @@ webhook:
 | 字段 | 含义 |
 | --- | --- |
 | `disable` | 禁用该渠道 |
-| `msg_types` | 允许的消息类型，留空允许全部；包括 `status`、`exception`、`startup`、`entry`、`exit`、`market`、`script_notify`、`approval_notify` |
+| `msg_types` | 允许的消息类型，留空允许全部；包括 `status`、`exception`、`startup`、`entry`、`exit`、`market`、`script_notify`、`approval_notify`。每个新的实盘审批请求及其结果都会发送 `approval_notify`，模拟与真实账户相同（见[模拟交易审批](../advanced/mcp.md#模拟交易审批)） |
 | `accounts` | 允许的账户名，留空允许全部 |
 | `keywords` | 消息关键词筛选 |
 | `min_intv_secs` | 最小发送间隔，秒 |
@@ -79,6 +79,8 @@ accounts:
 在仪表盘「配置」页可以查看当前账户可见的通知类型、账户覆盖及启用状态。账户管理员可点击「发送测试」，向当前账户可见且启用的邮件、企业微信和自建 Telegram Bot 渠道投递固定测试消息，并在列表中查看逐渠道结果。测试独立于消息类型、关键词过滤和异步队列。成功表示服务商或 SMTP 服务器已接受消息。页面只显示脱敏后的失败原因，Telegram 官方中转会显示跳过，因为它无法确认平台已接收消息。
 
 在默认的 prod/dry-run 共享账户路径上，机器人的每个账户都有自己的通知会话。Telegram 渠道（`type: telegram`，包括账户对它的引用）只为第一个可交易账户启动（账户名最小者，排除 `no_trade` 账户；只有一个账户时即该账户），因为一个 bot token 在一个进程内只允许一个命令监听；其他账户跳过并记告警（它们的消息不经 Telegram 发出）。这个监听服务进程内的全部账户：`/account` 列出它们，`/switch <账户名>` 选择操作对象，命令由所选账户自己的运行时执行；有多个账户且尚未选择时，改变交易的命令（`/close`、`/close_all`、`/disable`、`/enable`、`/script_off`）会被拒绝并提示先选择账户，只读命令总是显示所对应的账户。企业微信和邮件渠道对每个账户都有效。消息异步发送：经容量 256 的有界队列，队列满时丢弃并告警。启动时发送状态消息，关停时发送 `bot stop` 消息并最多等待 3 秒，仍在队列中的消息会被丢弃。异常告警走同一队列。
+
+手动开单（仪表盘或 `force_enter`）最多等待 5 秒结果；之后交易所或账户才拒绝的，订单页会显示该订单未成交，打开着订单页或概览页的仪表盘会弹出提示，同时发送一条 `exception` 通知（`status: manual_entry_rejected`，含品种、策略、订单号和原因码）。需要收到它，通知渠道的 `msg_types` 要包含 `exception`（或留空）。
 
 ## 信号推送
 
@@ -130,6 +132,6 @@ Telegram 增加 `/scripts`（列出当前账户已启用脚本与最近运行状
 
 企业微信使用 `type: wework`，填写 `corp_id`、`agent_id`、`corp_secret`、`touser`。Telegram 自建机器人使用 `type: telegram`，填写 `token`、`chat_id` 等字段；全部配置形式见配置模板。
 
-Telegram 除通知外还有 `/orders`、`/close`、`/status`、`/disable`、`/enable` 等远程命令，可能影响交易。它的身份授权依赖所选 Telegram 通道，不等同于 Dashboard 的 `api_server.users` 账户角色；部署前确认通道访问范围。
+Telegram 除通知外还有 `/orders`、`/close`、`/status`、`/disable`、`/enable`、`/unfreeze`（复核账户后解除风控冻结，见[共享账户与 Hub](./execution.md)）等远程命令，可能影响交易。它的身份授权依赖所选 Telegram 通道，不等同于 Dashboard 的 `api_server.users` 账户角色；部署前确认通道访问范围。
 
 通知配置变更通常需要重启。先使用可控的测试账户核查发送结果和日志。更多字段见[配置](./configuration.md)，编程接口见 notify/channel API。

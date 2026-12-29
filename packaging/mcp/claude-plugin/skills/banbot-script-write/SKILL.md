@@ -2,7 +2,7 @@
 name: banbot-script-write
 description: "Write, validate and trial-run Banbot JavaScript scripts for research, filters and signals, then save a version."
 metadata:
-  version: "0.2.0"
+  version: "0.3.0"
 ---
 
 <!-- Generated from kb/skills. Regenerate with go run ./packaging/mcp. -->

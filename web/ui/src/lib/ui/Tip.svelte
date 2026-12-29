@@ -43,11 +43,18 @@
 		vertical-align: middle;
 		min-width: 0;
 	}
+	/* 隐藏的气泡只是透明，仍占布局宽度，窄屏会撑出横向滚动条 */
+	.bb-tip:not(:hover, :focus-within)::before,
+	.bb-tip:not(:hover, :focus-within)::after {
+		display: none;
+	}
 	.bb-tip-btn {
 		display: inline-grid;
 		place-items: center;
-		width: 1.125rem;
-		height: 1.125rem;
+		width: 24px;
+		height: 24px;
+		/* 命中区 24px，版面仍按 18px 排 */
+		margin: -3px;
 		border-radius: 50%;
 		color: var(--bb-subtle);
 		cursor: help;

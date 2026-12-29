@@ -48,7 +48,7 @@ func (h *Dashboard) RiskSummaryOp() op.Op {
 
 // botAccountOps are the operations bound to the account of the request.
 func (h *Dashboard) BotAccountOps() []op.Op {
-	return slices.Concat([]op.Op{h.RiskSummaryOp(), base.PaletteOp(h, "/palette", h.searchPalette)}, h.ApprovalOps(), h.KillSwitchOps())
+	return slices.Concat([]op.Op{h.RiskSummaryOp(), base.PaletteOp(h, "/palette", h.searchPalette)}, h.ApprovalOps(), h.KillSwitchOps(), h.RiskFreezeOps())
 }
 
 // mountBotOps registers the operation routes of the /api/bot group (and the series reads under kline).
@@ -66,11 +66,11 @@ var AccountHeader = op.Header{Name: "X-Account", Required: true,
 // dashboardOps are the account operations of the dashboard that are also MCP tools; their REST principal
 // carries the highest level and the per-account roles (see requireAccountRole).
 func (h *Dashboard) DashboardOps() []op.Op {
-	return slices.Concat(h.AccountReadOps(), h.OrderReadOps(), h.statusOps(), h.AccountWriteOps())
+	return slices.Concat(h.AccountReadOps(), h.OrderReadOps(), h.statusOps(), h.AccountWriteOps(), h.Advice.ReadOps())
 }
 
 // mountDashboardOps registers the dashboard operation routes on router.
 func (h *Dashboard) MountDashboardOps(router fiber.Router) {
 	op.Fiber(router, op.FiberOptions{Principal: h.DashboardPrincipal, Before: []fiber.Handler{common.MarketFromRequest}},
-		slices.Concat(h.DashboardOps(), h.ToolOps(), h.DashboardOnlyOps(), h.ControlOps(), h.ConfigEditOps(), []op.Op{h.NotificationTestOp()})...)
+		slices.Concat(h.DashboardOps(), h.ToolOps(), h.DashboardOnlyOps(), h.ControlOps(), h.ConfigEditOps(), []op.Op{h.NotificationTestOp(), h.MCPCallsOp()}, h.Advice.PushOps())...)
 }

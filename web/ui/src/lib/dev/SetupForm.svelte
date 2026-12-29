@@ -7,6 +7,7 @@
 	import {
 		isSecret,
 		secretDisplay,
+		failureKind,
 		setupChanges,
 		sharedDraft,
 		type SetupChanges,
@@ -115,6 +116,7 @@
 		return {
 			digest: response.digest,
 			setup_only: response.setup_only === true,
+			setup_reason: typeof response.setup_reason === 'string' ? response.setup_reason : undefined,
 			fields: fields.map((field) =>
 				isSecret(field)
 					? {
@@ -130,7 +132,8 @@
 
 	async function load(nextAccount?: string, preserveShared = false) {
 		busy = true;
-		clearPasswords();
+		// switching accounts keeps the replacements typed for shared fields (the database URL)
+		clearPasswords(preserveShared);
 		errors = {};
 		setStatus('');
 		try {
@@ -182,8 +185,15 @@
 		errors = Object.fromEntries(
 			Object.entries(remoteErrors ?? {}).filter(([key]) => Object.hasOwn(labels, key))
 		);
-		const conflict = response.code === 409 || Object.values(errors).includes('conflict');
-		setStatus(conflict ? m.setup_conflict() : fallback, true);
+		const kind = failureKind(response.code, errors);
+		setStatus(
+			kind === 'conflict'
+				? m.setup_conflict()
+				: kind === 'invalid_fields'
+					? m.setup_review_fields()
+					: [fallback, remoteErrors?.reason].filter(Boolean).join(' '),
+			true
+		);
 	}
 
 	async function submit(target?: 'database' | 'market') {
@@ -420,7 +430,13 @@
 
 {#if config?.setup_only}
 	<p class="alert alert-warning alert-soft text-sm">
-		<Icon name="alert" class="size-4" />{m.setup_only_mode()}
+		<Icon name="alert" class="size-4" />
+		<span>
+			{m.setup_only_mode()}
+			{#if config.setup_reason}<span class="block break-words font-medium"
+					>{config.setup_reason}</span
+				>{/if}
+		</span>
 	</p>
 {/if}
 {#if config}

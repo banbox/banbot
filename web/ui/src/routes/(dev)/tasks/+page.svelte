@@ -21,6 +21,7 @@
 	const modeLabels = {
 		data_download: m.wp15_download_task,
 		data_import: m.task_import,
+		data_export: m.task_export,
 		build: m.task_build,
 		backtest: m.backtest,
 		optimize: m.optimize
@@ -48,6 +49,7 @@
 		preparing: m.task_preparing,
 		downloading: m.task_downloading,
 		importing: m.task_importing,
+		exporting: m.task_exporting,
 		updating_ranges: m.task_updating_coverage,
 		cancelling: m.task_cancelling,
 		cancelled: m.opt_cancelled,
@@ -58,6 +60,8 @@
 	const maintenanceErrors: Record<string, () => string> = {
 		archive_read: m.task_archive_read,
 		archive_invalid: m.task_archive_invalid,
+		export_invalid: m.task_export_invalid,
+		archive_write: m.task_archive_write,
 		storage: m.task_storage_failed,
 		exchange: m.task_exchange_failed,
 		selection: m.task_selection_failed,
@@ -75,6 +79,13 @@
 		strats?: string;
 		periods?: string;
 		pairs?: string;
+		no_data?: boolean;
+		run_progress?: {
+			elapsed_ms?: number;
+			phase?: 'preparing' | 'replaying';
+			simulated_date?: string;
+			progress_basis?: string;
+		};
 		canCancel?: boolean;
 		error?: string;
 		log?: string;
@@ -98,6 +109,12 @@
 	const label = (task: Task) => (modeLabels[task.mode] ?? m.task_unknown)();
 	const stamp = (time: number) => fmtDateStr(time, 'YYYY-MM-DD HH:mm:ss', $displayTimezone);
 	const percent = (progress: number) => `${Math.round(Math.min(1, Math.max(0, progress)) * 100)}%`;
+	const elapsed = (ms: number) => {
+		const s = Math.floor(ms / 1000);
+		return s < 60 ? `${s}s` : `${Math.floor(s / 60)}m ${s % 60}s`;
+	};
+	// failed, cancelled and interrupted tasks store progress 1: it is not completion
+	const ended = (task: Task) => task.status >= 4;
 	// The assistant sees which task is open and can point at one.
 	const setAgentContext = getContext<SetAgentContext | undefined>(agentContext);
 	$effect(() => {
@@ -250,8 +267,21 @@
 	>
 {/snippet}
 
+{#snippet runNote(task: Task)}
+	{#if task.run_progress}
+		{@const run = task.run_progress}
+		<span class="block text-xs bb-muted" title={run.progress_basis && m.ux20_progress_basis()}>
+			{#if run.elapsed_ms !== undefined}{m.ux20_elapsed({ time: elapsed(run.elapsed_ms) })}{/if}
+			{#if run.phase === 'preparing'}· {m.ux20_preparing()}{:else if run.simulated_date}·
+				{m.ux20_replaying({ date: run.simulated_date })}{/if}
+		</span>
+	{/if}
+{/snippet}
+
 {#snippet progressBar(task: Task)}
-	{#if task.status === 2 || task.progress > 0}
+	{#if ended(task)}
+		<span class="bb-subtle">{(statusLabels[task.status] ?? m.task_unknown)()}</span>
+	{:else if task.status === 2 || task.progress > 0}
 		<span class="flex items-center justify-end gap-2">
 			<progress
 				class="progress progress-primary h-1 w-16 max-sm:hidden"
@@ -261,12 +291,16 @@
 			></progress>
 			<span class="num w-9 text-xs">{percent(task.progress)}</span>
 		</span>
+		{@render runNote(task)}
 	{:else}
 		<span class="bb-subtle">-</span>
 	{/if}
 {/snippet}
 
 <div class="bb-page">
+	<p class="sr-only" role="status">
+		{m.a11y_tasks_active({ count: tasks.filter((t) => t.status === 1 || t.status === 2).length })}
+	</p>
 	<PageHeader title={m.task_center()} description={m.dev_task_desc()}>
 		{#snippet actions()}
 			<button type="button" class="btn btn-sm" onclick={refresh}
@@ -412,6 +446,11 @@
 														aria-label={m.task_report()}>{m.dev_task_report()}</a
 													>
 												{/if}
+												{#if task.status === 4}
+													<a class="btn btn-ghost btn-xs" href={taskHref(task.id)}
+														>{m.ux19_view_error()}</a
+													>
+												{/if}
 												{#if task.canCancel}
 													<button
 														type="button"
@@ -527,7 +566,7 @@
 						{#if notice}<p role="status" class="text-[0.8125rem] bb-muted [overflow-wrap:anywhere]">
 								{notice}
 							</p>{/if}
-						{#if task.status === 2 || task.progress > 0}
+						{#if !ended(task) && (task.status === 2 || task.progress > 0)}
 							<div class="flex items-center gap-3">
 								<progress
 									class="progress progress-primary h-1 grow"
@@ -537,6 +576,7 @@
 								></progress>
 								<span class="num text-xs">{percent(task.progress)}</span>
 							</div>
+							{@render runNote(task)}
 						{/if}
 						{#if task.status === 4}
 							<p class="alert alert-error alert-soft text-sm [overflow-wrap:anywhere]" role="alert">
@@ -596,9 +636,11 @@
 									<a class="link link-primary" href={localizeHref(`/backtest/item?id=${task.id}`)}
 										>{m.task_report()}</a
 									>
-									<a class="link link-primary" href={localizeHref(paperDeployHref(task.id))}
-										>{m.research_paper_preview()}</a
-									>
+									{#if task.no_data}<span class="text-warning">{m.ux19_no_bars_title()}</span
+										>{:else}<a
+											class="link link-primary"
+											href={localizeHref(paperDeployHref(task.id))}>{m.research_paper_preview()}</a
+										>{/if}
 								</div>
 							{:else if task.build?.artifact}
 								<div class="flex flex-wrap gap-x-4 gap-y-2 text-[0.8125rem]">

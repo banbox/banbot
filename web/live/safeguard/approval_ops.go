@@ -18,10 +18,19 @@ import (
 // approvalPageMax bounds one page of approvals and operations.
 const approvalPageMax = approval.MaxListLimit
 
-// checkPassword re-verifies the logged-in user's password against a still-valid token.
-func (h *Safeguard) checkPassword(expires time.Time, user, password string) error {
-	if !time.Now().Before(expires) {
+// checkPassword re-verifies the logged-in user's password against a still-valid token. Failures are
+// counted per user and client IP with the login_guard lockout rules; a source that logged in or passed a
+// re-check recently is locked only by its own failures (access.AllowRecheck).
+func (h *Safeguard) checkPassword(p op.Principal, password string) error {
+	if !time.Now().Before(p.TokenExpiry) {
 		return &mcp.ToolError{Code: mcp.CodeUnauthorized, Stage: "authentication", Field: "password", Reason: "login expired"}
+	}
+	// The limiter keeps its keys, so they must not share the request buffer.
+	ip, user := strings.Clone(p.IP), strings.Clone(p.User)
+	guard, guardCfg := h.RecheckLimiter()
+	if wait := guard.AllowRecheck(guardCfg, ip, user); wait > 0 {
+		return &mcp.ToolError{Code: mcp.CodeRateLimited, Stage: "rate_limit", Field: "password", Reason: "too many password attempts",
+			Retryable: true, RetryAfterMS: int64(wait) * 1000}
 	}
 	slots := killPasswordSlots
 	if a := h.Approvals; a != nil {
@@ -36,11 +45,14 @@ func (h *Safeguard) checkPassword(expires time.Time, user, password string) erro
 	for _, candidate := range h.ApiUsers() {
 		if candidate != nil && candidate.Username == user {
 			if access.VerifyAPIPassword(candidate, password) {
+				guard.Success(ip, user)
+				guard.Trust(ip, user)
 				return nil
 			}
 			break
 		}
 	}
+	guard.FailRecheck(guardCfg, ip, user)
 	return &mcp.ToolError{Code: mcp.CodeUnauthorized, Stage: "authentication", Field: "password", Reason: "password is not correct"}
 }
 
@@ -97,7 +109,7 @@ func (h *Safeguard) ApprovalOps() []op.Op {
 				}
 				a := h.Approvals
 				record, err := a.Decide(p.Account, p.User, in.ID, admin, approve, func() error {
-					return h.checkPassword(p.TokenExpiry, p.User, in.Password)
+					return h.checkPassword(p, in.Password)
 				})
 				if err != nil {
 					return approval.View{}, err
@@ -171,7 +183,7 @@ func (h *Safeguard) ApprovalOps() []op.Op {
 				}
 				a := h.Approvals
 				record, err := a.Verify(p.Account, p.User, in.ID, admin, func() error {
-					return h.checkPassword(p.TokenExpiry, p.User, in.Password)
+					return h.checkPassword(p, in.Password)
 				})
 				if err != nil {
 					return approval.View{}, err
@@ -285,6 +297,7 @@ type approvalRequest struct {
 	ConfirmationRequired bool             `json:"confirmation_required"`
 	ApprovalID           string           `json:"approval_id"`
 	ApprovalURL          string           `json:"approval_url"`
+	ApprovalURLNote      string           `json:"approval_url_note,omitempty"`
 	ExpiresAtMS          int64            `json:"expires_at_ms"`
 	Preview              approval.Preview `json:"preview"`
 	Status               string           `json:"status"`
@@ -406,15 +419,20 @@ func (h *Safeguard) fileApproval(ctx context.Context, in confirmationIn, cmd con
 		if h.Deps.Kill.Tripped() {
 			return approvalRequest{}, common.LiveToolError("authorization", "kill_switch", "kill switch tripped: agent writes are stopped until an admin resets it")
 		}
-		return approvalRequest{}, common.LiveToolError("authorization", "action", "approvals are disabled or blocked for this account")
+		reason := "approvals are disabled for this account"
+		if h.ApprovalsOff != "" {
+			reason += ": " + h.ApprovalsOff
+		}
+		return approvalRequest{}, common.LiveToolError("authorization", "action", reason)
 	}
-	record, err := a.Request(approval.Identity{User: id.User, Actor: id.Actor, Account: id.Account}, in.IdempotencyKey, cmd)
+	record, err := a.Request(approval.Identity{User: id.User, Actor: id.Actor, Account: id.Account, KeyID: id.KeyID}, in.IdempotencyKey, cmd)
 	if err != nil {
 		return approvalRequest{}, err
 	}
 	status, _ := a.OperationStatus(record)
+	link, note := h.dashboardLink(ctx, approval.ApprovalPath(record.ID))
 	return approvalRequest{Account: record.Account, Node: record.Node, Action: record.Action, ConfirmationRequired: true,
-		ApprovalID: record.ID, ApprovalURL: "/dash/approvals?id=" + record.ID, ExpiresAtMS: record.ExpiresAtMS,
+		ApprovalID: record.ID, ApprovalURL: link, ApprovalURLNote: note, ExpiresAtMS: record.ExpiresAtMS,
 		Preview: record.Preview, Status: status}, nil
 }
 

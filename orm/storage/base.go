@@ -168,6 +168,12 @@ func pgConnPoolForConfig(ctx context.Context, dbCfg *config.DatabaseConfig, data
 				return nil, false, ensureErr
 			}
 		} else {
+			if isDBNotExist(err_) {
+				name := poolCfg.ConnConfig.Database
+				return nil, false, errs.NewMsg(core.ErrDbConnFail,
+					"database %q does not exist on %s:%d; create it once (createdb %s), banbot creates the tables itself: %v",
+					name, poolCfg.ConnConfig.Host, port, name, err_)
+			}
 			return nil, false, errs.New(core.ErrDbConnFail, err_) // a read-only or remote open never starts a server
 		}
 		// Retry after QuestDB is started.
@@ -600,6 +606,56 @@ func runPgMigrationsObserved(ctx context.Context, pool *pgxpool.Pool, observe fu
 	return res
 }
 
+// exSymbolCheckVersion is the migration after which the rows the exsymbol carry-over left out or changed are reported.
+const exSymbolCheckVersion = 16
+
+// orphanExSymbols lists the former exsymbol rows with recorded series whose sid now belongs to nothing or to
+// another instrument: no instrument row (their (scope, symbol) was taken by another row), or one of another symbol
+// or market type than the catalog the series were stored under.
+func orphanExSymbols(ctx context.Context, pool *pgxpool.Pool) ([]string, error) {
+	rows, err := pool.Query(ctx, `SELECT e.id, e.market, e.symbol, coalesce(i.symbol, ''),
+  CASE WHEN i.sid IS NULL THEN '' WHEN i.kind = 'option' THEN 'option'
+       WHEN i.kind = 'spot' THEN 'spot' WHEN i.inverse THEN 'inverse' ELSE 'linear' END
+FROM public.exsymbol e LEFT JOIN public.instrument i ON i.sid = e.id
+WHERE EXISTS (SELECT 1 FROM public.sranges s WHERE s.sid = e.id)
+  AND (i.sid IS NULL OR i.symbol <> e.symbol
+    OR (CASE WHEN e.market IN ('option', 'linear', 'inverse') THEN e.market ELSE 'spot' END) <>
+       (CASE WHEN i.kind = 'option' THEN 'option' WHEN i.kind = 'spot' THEN 'spot'
+             WHEN i.inverse THEN 'inverse' ELSE 'linear' END))
+ORDER BY e.id`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		var sid int32
+		var market, symbol, nowSymbol, nowMarket string
+		if err := rows.Scan(&sid, &market, &symbol, &nowSymbol, &nowMarket); err != nil {
+			return nil, err
+		}
+		line := fmt.Sprintf("%d %s %s", sid, market, symbol)
+		if nowSymbol != "" {
+			line += fmt.Sprintf(" -> now %s %s", nowMarket, nowSymbol)
+		}
+		out = append(out, line)
+	}
+	return out, rows.Err()
+}
+
+// warnOrphanExSymbols only reports: whose history it is can only be told from the stored prices.
+func warnOrphanExSymbols(ctx context.Context, pool *pgxpool.Pool) {
+	orphans, err := orphanExSymbols(ctx, pool)
+	if err != nil {
+		log.Warn("check for series without an instrument failed", zap.Error(err))
+		return
+	}
+	if len(orphans) > 0 {
+		log.Warn("stored series whose sid has no instrument or another one than in the former exsymbol catalog",
+			zap.Int("num", len(orphans)), zap.Strings("rows", orphans))
+	}
+}
+
 // runPgMigrationsLocked is the schema setup itself; the caller holds the schema lock.
 func runPgMigrationsLocked(ctx context.Context, pool *pgxpool.Pool, steps []RefSchemaStep, observe func(migrationUnit)) *errs.Error {
 	log.Info("running database migrations (timescaledb) ...")
@@ -638,6 +694,9 @@ func runPgMigrationsLocked(ctx context.Context, pool *pgxpool.Pool, steps []RefS
 	}
 	if initVersion < currentVersion {
 		log.Info("pg migration completed", zap.Int64("from", initVersion), zap.Int64("to", currentVersion))
+	}
+	if initVersion < exSymbolCheckVersion && currentVersion >= exSymbolCheckVersion {
+		warnOrphanExSymbols(ctx, pool)
 	}
 	// The bar tables of every family are generated from the family registry and ensured at every setup, after
 	// the migrations (version 13 renames the former kline tables into the default family first).

@@ -1,9 +1,20 @@
 package entry
 
 import (
+	"context"
+	"path/filepath"
+	"slices"
 	"testing"
 
 	"github.com/banbox/banbot/config"
+	"github.com/banbox/banbot/data"
+	"github.com/banbox/banbot/execution/ledger"
+	"github.com/banbox/banbot/execution/venue"
+	faccount "github.com/banbox/banbot/factor/account"
+	fcore "github.com/banbox/banbot/factor/core"
+	"github.com/banbox/banbot/factor/runner"
+	"github.com/banbox/banbot/rtenv"
+	"github.com/banbox/banexg"
 )
 
 // The configuration a multi-market managed paper deployment generates (markets of two venues, currencies and one
@@ -54,5 +65,45 @@ execution:
 	}
 	if got := configs["paper_stock"].Manifest.Currency; got != "USD" {
 		t.Fatalf("stock account settles in %q", got)
+	}
+}
+
+// A managed paper robot without a written hub_socket hosts its own Hub in-process, so the preview has no
+// running Hub to probe; with hub_socket the external Hub must be ready.
+func TestInspectManagedAccountProbesExternalHubOnly(t *testing.T) {
+	market := &banexg.Market{ID: "BTCUSDTPERP", Symbol: "BTC/USDT:USDT", Contract: true, Linear: true, Swap: true, Settle: "USDT", ContractSize: 1, Precision: &banexg.Precision{Amount: 0.001, ModeAmount: banexg.PrecModeTickSize, Price: 2, ModePrice: banexg.PrecModeDecimalPlace}, Limits: banexg.MarketLimits{Amount: banexg.LimitRange{Min: 0.001}, Cost: banexg.LimitRange{Min: 5}}}
+	currency := &banexg.Currency{Code: "USDT", Precision: 8, PrecMode: banexg.PrecModeDecimalPlace}
+	exchange := &robotPublicExchange{market: market, currency: currency}
+	unit, err := venue.InstrumentFromBanexgMarket("BTC", market, currency, banexgRules("fixture", market))
+	if err != nil {
+		t.Fatal(err)
+	}
+	markets := fakeAccountMarkets(exchange, "linear", "a")
+	dir := t.TempDir()
+	for _, tc := range []struct {
+		execution map[string]any
+		want      []string
+	}{
+		{nil, []string{"deploy_market_symbols:pass"}},
+		{map[string]any{"hub_socket": filepath.Join(dir, "missing.sock")}, []string{"deploy_market_symbols:pass", "deploy_paper_hub:fail"}},
+	} {
+		spec := config.NewSpecWithDirs(&config.Config{Env: "dry_run", Markets: config.SingleMarket("crypto", "fixture", "linear"), Execution: tc.execution, Accounts: map[string]*config.AccountConfig{"a": {}}}, dir, "")
+		c := runner.Config{
+			AccountConfig: runner.AccountConfig{AccountID: "a", Execution: faccount.ExecutionConfig{Instruments: map[int32]ledger.Instrument{1: unit.Plain()}}},
+			InputConfig:   runner.InputConfig{Snapshot: fcore.SnapshotSpec{SIDMap: map[int32]string{1: market.Symbol}}},
+		}
+		c.Manifest.Currency = "USDT"
+		var got []string
+		inspectManagedAccount(context.Background(), &data.RuntimeDeps{Env: &rtenv.Env{Markets: markets, Config: spec}}, spec, spec.View(), c, "a",
+			func(_, code string, pass bool) {
+				status := "fail"
+				if pass {
+					status = "pass"
+				}
+				got = append(got, code+":"+status)
+			})
+		if !slices.Equal(got, tc.want) {
+			t.Fatalf("execution=%v: checks = %v, want %v", tc.execution, got, tc.want)
+		}
 	}
 }

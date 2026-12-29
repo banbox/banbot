@@ -21,23 +21,24 @@ func RuleScope(venueID string, market *banexg.Market) string {
 }
 
 // BaseUnitContract reports a market whose banexg amounts are base-asset units although the venue trades it in
-// contracts: a linear crypto perpetual or future. banexg converts to and from contracts itself (banexg.SizeMul,
-// banexg.Order), so Market.ContractSize only says what one venue contract holds.
+// contracts: a linear crypto perpetual or future (Market.ContractSize only says what one venue contract holds).
 func BaseUnitContract(market *banexg.Market) bool {
 	return market != nil && market.Contract && !market.Inverse && !market.Option &&
 		(market.Asset == "" || market.Asset == banexg.AssetCrypto)
 }
 
-// UnitMultiplier is what one banexg amount unit of the market is worth: value = quantity x multiplier x price
-// (quantity x multiplier / price for an inverse contract). It is the single place where the venue's contract size
-// enters banbot. 1 for a BaseUnitContract (multiplying again would count the contract size twice);
-// Market.ContractSize otherwise: inverse contracts (face value per contract), lot-quoted instruments (units per
-// lot) and options.
-func UnitMultiplier(market *banexg.Market) float64 {
-	if BaseUnitContract(market) && market.ContractSize > 0 {
+// QtyMultiplier is rule.Spec.Multiplier, the value of one quantity unit per unit of price, of a venue contract size.
+// banexg amounts of crypto markets (asset "" or "crypto") are base-asset units unless the contract is an inverse
+// future or swap (the adapter converts from and to contracts with the contract size, see banexg.Order), so one unit
+// is worth one base asset and the contract size must not be applied again. That includes every option, coin-settled
+// ones too: the price is the premium of one base unit. Inverse futures and swaps count contracts (their size is the
+// face value) and lot-quoted markets (any other asset) count lots: both keep the contract size. An unknown size
+// stays 0.
+func QtyMultiplier(asset string, inverse, option bool, contractSize float64) float64 {
+	if contractSize > 0 && (option || !inverse) && (asset == "" || asset == banexg.AssetCrypto) {
 		return 1
 	}
-	return market.ContractSize
+	return contractSize
 }
 
 // RuleSpec builds the neutral instrument facts the rule package resolves a RuleSet from. Every field is copied
@@ -48,8 +49,7 @@ func UnitMultiplier(market *banexg.Market) float64 {
 //   - Kind: option, perp (a swap, or any other contract without expiry), future (a dated contract), else spot.
 //   - Product of derivatives: Market.Product, the product root in the listing exchange's spelling (Underlying of a
 //     listed future is the same string); Market.Underlying when the adapter does not fill Product.
-//   - Multiplier: UnitMultiplier, the value of one banexg amount unit (not always Market.ContractSize). Tick: the
-//     price precision as a step; Ticks: Market.Ticks.
+//   - Multiplier: QtyMultiplier of Market.ContractSize. Tick: the price precision as a step; Ticks: Market.Ticks.
 //   - QtyStep: the amount precision as a step. For stocks banexg reports the share step there (1, or the
 //     fractional step), never the board lot. Lot: StockSpec.LotSize, the board lot; the minimum and increment of
 //     buys are MinBuyQty/BuyQtyStep below. MinQty/MaxQty: Limits.Amount; MinNotional: Limits.Cost.Min.
@@ -74,7 +74,7 @@ func RuleSpec(venueID string, market *banexg.Market) (rule.Spec, error) {
 	spec := rule.Spec{
 		Symbol: market.Symbol, Scope: scope, Asset: market.Asset, Kind: rule.KindSpot,
 		Base: market.Base, Quote: market.Quote, Settle: market.Settle, Inverse: market.Inverse,
-		Multiplier: UnitMultiplier(market),
+		Multiplier: QtyMultiplier(market.Asset, market.Inverse, market.Option, market.ContractSize),
 		MinQty:     market.Limits.Amount.Min, MaxQty: market.Limits.Amount.Max,
 		MinNotional: market.Limits.Cost.Min, MaxLeverage: market.Limits.Leverage.Max,
 		MarginRate: market.MarginRate, Status: market.Status,

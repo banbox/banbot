@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -19,6 +20,7 @@ import (
 	"github.com/banbox/banbot/execution/ledger"
 	storepkg "github.com/banbox/banbot/execution/store"
 	exgmarket "github.com/banbox/banbot/exg/market"
+	"github.com/banbox/banbot/factor/research"
 	"github.com/banbox/banbot/factor/runner"
 	fstore "github.com/banbox/banbot/factor/store"
 	"github.com/banbox/banbot/orm"
@@ -74,11 +76,11 @@ func TestMixedStorageReplayTradesTSAssetOutsideFactorUniverse(t *testing.T) {
 	for _, separate := range []bool{false, true} {
 		t.Run(fmt.Sprintf("separate-account=%v", separate), func(t *testing.T) {
 			dir := t.TempDir()
-			account := "default"
+			account, advice := "default", ""
 			if separate {
-				account = "ts-only"
+				account, advice = "ts-only", "ai_advice: {mode: paper}\n"
 			}
-			body := "config_version: 2\ntime_start: '20240101'\ntime_end: '202401010400'\nmarkets: {crypto: {venue: binance, type: linear}}\npairs: ['ASSET1/USD:USD', 'ASSET2/USD:USD', 'ASSET3/USD:USD']\nbase_currency: USD\naccounts: {default: {}, ts-only: {}}\nexecution: {funding_policy: required-stream}\ndata: {pit_policy: static-approximation, page_rows: 32, prefetch_rows: 64, max_records: 1024}\nrun_policy:\n  - name: momentum-vol\n    engine: factor\n    factor: {funding_source: funding}\n    capital_weight: 0.5\n    pairs: ['ASSET1/USD:USD', 'ASSET2/USD:USD']\n    run_timeframes: [1h]\n    params: {window: 2, k: 1}\n  - name: outside-factor-ts\n    account: " + account + "\n    capital_weight: 0.5\n    pairs: ['ASSET3/USD:USD']\n"
+			body := advice + "config_version: 2\ntime_start: '20240101'\ntime_end: '202401010400'\nmarkets: {crypto: {venue: binance, type: linear}}\npairs: ['ASSET1/USD:USD', 'ASSET2/USD:USD', 'ASSET3/USD:USD']\nbase_currency: USD\naccounts: {default: {}, ts-only: {}}\nexecution: {funding_policy: required-stream}\ndata: {pit_policy: static-approximation, page_rows: 32, prefetch_rows: 64, max_records: 1024}\nrun_policy:\n  - name: momentum-vol\n    engine: factor\n    factor: {funding_source: funding}\n    capital_weight: 0.5\n    pairs: ['ASSET1/USD:USD', 'ASSET2/USD:USD']\n    run_timeframes: [1h]\n    params: {window: 2, k: 1}\n  - name: outside-factor-ts\n    account: " + account + "\n    capital_weight: 0.5\n    pairs: ['ASSET3/USD:USD']\n"
 			spec, loadErr := config.LoadSpec(&config.LoadOptions{NoDefault: true, DataDir: dir, ConfigData: body}, false)
 			if loadErr != nil {
 				t.Fatal(loadErr)
@@ -207,6 +209,9 @@ func TestMixedStorageReplayTradesTSAssetOutsideFactorUniverse(t *testing.T) {
 			}
 			found := false
 			for _, result := range results {
+				if noted := slices.ContainsFunc(result.Issues, func(i research.Issue) bool { return i.Code == "ADVICE_NOT_APPLIED" }); noted != (advice != "") {
+					t.Fatalf("advice %q, issues %+v", advice, result.Issues)
+				}
 				if result.AccountID != account {
 					continue
 				}

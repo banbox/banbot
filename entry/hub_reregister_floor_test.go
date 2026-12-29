@@ -3,7 +3,6 @@ package entry
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -13,7 +12,6 @@ import (
 	"github.com/banbox/banbot/execution/dnum"
 	hubpkg "github.com/banbox/banbot/execution/hub"
 	"github.com/banbox/banbot/execution/ledger"
-	"github.com/banbox/banbot/execution/store"
 	"github.com/banbox/banbot/execution/venue"
 	"github.com/banbox/banexg"
 	"github.com/banbox/banexg/errs"
@@ -79,9 +77,19 @@ func TestExistingAccountRegistersAgainBelowTheCapitalFloor(t *testing.T) {
 		t.Fatal(err)
 	}
 	// far below the floor the floor no longer refuses. Money that left the account outside the ledger is still
-	// refused, by the cash reconciliation: that check is about the books, not about entries
+	// caught by the cash reconciliation: the account starts frozen, so that nothing trades
 	balance = 10
-	if _, err := register(); !errors.Is(err, store.ErrReconciliationCashMismatch) {
+	differs, err := register()
+	if err != nil {
 		t.Fatalf("below the floor: %v", err)
+	}
+	borrow := differs.Account.Borrow()
+	snapshot, err := borrow.Snapshot(context.Background())
+	borrow.Release()
+	if err != nil || !snapshot.RiskFrozen {
+		t.Fatalf("the differing account is not frozen: %v", err)
+	}
+	if err := differs.Shutdown(); err != nil {
+		t.Fatal(err)
 	}
 }

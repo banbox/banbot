@@ -4,6 +4,7 @@ import (
 	"errors"
 	"net/http"
 	"os"
+	"path/filepath"
 	"strings"
 
 	"github.com/banbox/banbot/config"
@@ -42,7 +43,30 @@ func (p *Project) ReadText(name string) (Text, error) {
 		}
 		return Text{}, err2
 	}
-	return Text{Data: content, Digest: Digest([]byte(content))}, nil
+	return Text{Data: view(path, content), Digest: Digest([]byte(content))}, nil
+}
+
+// view masks the credentials of a configuration file (config.MaskConfigFile); other files are shown as they are.
+func view(path, content string) string {
+	if IsConfigFile(path) {
+		return config.MaskConfigFile(content)
+	}
+	return content
+}
+
+// IsConfigFile reports whether the file at path is a YAML document, which may hold credentials; a backup copy of
+// one (`config.yml.bak`, `config.yml.pre-upgrade-<time>.bak`) counts.
+func IsConfigFile(path string) bool {
+	name := strings.ToLower(filepath.Base(path))
+	ext := filepath.Ext(name)
+	if ext == ".bak" {
+		name = strings.TrimSuffix(name, ext)
+		if i := strings.Index(name, ".pre-upgrade-"); i >= 0 {
+			name = name[:i]
+		}
+		ext = filepath.Ext(name)
+	}
+	return ext == ".yml" || ext == ".yaml"
 }
 
 // ReadTexts reads several text files; paths that do not exist are left out.
@@ -60,7 +84,7 @@ func (p *Project) ReadTexts(names []string) (map[string]string, error) {
 		if readErr != nil {
 			return nil, readErr
 		}
-		files[name] = content
+		files[name] = view(real, content)
 	}
 	return files, nil
 }
@@ -92,11 +116,18 @@ func (p *Project) WriteText(args Save) (digest string, goSource bool, err error)
 	} else if create || Digest(expected) != args.Digest {
 		return "", false, &Error{http.StatusConflict, "The file changed since it was read; reload it before saving"}
 	}
-	if writeErr := config.WriteConfigAtomic(path, expected, []byte(args.Content)); writeErr != nil {
+	content, write := args.Content, config.WriteSourceAtomic
+	if IsConfigFile(path) {
+		write = config.WriteConfigAtomic
+		if content, err = config.RestoreConfigFile(content, string(expected)); err != nil {
+			return "", false, &Error{http.StatusConflict, err.Error()}
+		}
+	}
+	if writeErr := write(path, expected, []byte(content)); writeErr != nil {
 		if strings.Contains(writeErr.Error(), "conflict") {
 			return "", false, &Error{http.StatusConflict, "The file changed while saving; reload it before saving"}
 		}
 		return "", false, writeErr
 	}
-	return Digest([]byte(args.Content)), strings.HasSuffix(path, ".go"), nil
+	return Digest([]byte(content)), strings.HasSuffix(path, ".go"), nil
 }

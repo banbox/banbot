@@ -72,9 +72,10 @@ func (in *LiveReviewIn) Validate() error {
 
 // ControlIn is the agent form of starting or stopping a managed run: confirm gate and idempotency key.
 type ControlIn struct {
-	ID      string `json:"id" validate:"required,min=8,max=64,lowercase,alphanum" jsonschema:"Preview ID for start_deploy, run ID for stop_deploy"`
-	Confirm bool   `json:"confirm,omitempty" jsonschema:"False describes the action. Set true after the user approved"`
-	Key     string `json:"idempotency_key" validate:"required,max=128"`
+	ID        string `json:"id" validate:"required,min=8,max=64,lowercase,alphanum" jsonschema:"Preview ID for start_deploy, run ID for stop_deploy"`
+	Confirm   bool   `json:"confirm,omitempty" jsonschema:"Rejected from MCP clients; only the built-in assistant sets it after the user agreed"`
+	ConfirmID string `json:"confirm_id,omitempty" validate:"max=64" jsonschema:"ID of the confirmation the user approved in the Web UI"`
+	Key       string `json:"idempotency_key" validate:"required,max=128"`
 }
 
 // RunIn names one run of the MCP read tools.

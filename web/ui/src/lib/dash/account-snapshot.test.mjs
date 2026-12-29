@@ -5,6 +5,8 @@ import {
 	factsText,
 	holdings,
 	leverageText,
+	accountEntryBlocked,
+	entryBlockReasons,
 	liveAlerts,
 	readAccountSnapshot,
 	rejectRows
@@ -131,10 +133,57 @@ test('alerts: settlement degraded, order guard halted, roll failed', () => {
 	);
 });
 
+test('a frozen account or closed gate blocks entries and the freeze is alerted', () => {
+	assert.equal(accountEntryBlocked(null), false);
+	assert.equal(
+		accountEntryBlocked({ risk_frozen: false, entry_gate: { allow_open: true } }),
+		false
+	);
+	assert.equal(accountEntryBlocked({ risk_frozen: true }), true);
+	assert.equal(accountEntryBlocked({ entry_gate: { allow_open: false } }), true);
+	assert.equal(accountEntryBlocked({ order_halt: { halted: true } }), true);
+	assert.equal(liveAlerts({ risk_frozen: true })[0].kind, 'risk_frozen');
+});
+
 test('rejection counts are sorted and invalid counts dropped', () => {
 	assert.deepEqual(rejectRows({ no_short: 2, below_lot: 5, x: 0, y: 'a' }), [
 		{ code: 'below_lot', count: 5 },
 		{ code: 'no_short', count: 2 }
 	]);
 	assert.deepEqual(rejectRows(undefined), []);
+});
+
+test('an unready or read-only account is reported as blocked, with its reasons', () => {
+	assert.equal(accountEntryBlocked({ risk_frozen: false, account_ready: false }), true);
+	assert.deepEqual(entryBlockReasons({ account_ready: false, no_trade: true }), [
+		'no_trade',
+		'account_not_ready'
+	]);
+	assert.deepEqual(
+		entryBlockReasons({
+			order_halt: { halted: true },
+			entry_gate: {
+				allow_open: false,
+				reasons: [{ code: 'order_rate_halt' }, { code: 'loss_stop' }]
+			}
+		}),
+		['order_rate_halt', 'loss_stop']
+	);
+	assert.deepEqual(entryBlockReasons({ account_ready: true }), []);
+});
+
+test('lost exit orders are listed newest first', () => {
+	const alerts = liveAlerts({
+		exit_alerts: [
+			{ instrument: 'A', strategy: 's', code: 'venue_canceled', at_ms: 1 },
+			{ instrument: 'B', strategy: 's', code: 'venue_refused', at_ms: 2 }
+		]
+	});
+	assert.deepEqual(
+		alerts.map((a) => [a.kind, a.sinceMS]),
+		[
+			['exit_lost', 2],
+			['exit_lost', 1]
+		]
+	);
 });

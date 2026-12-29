@@ -409,6 +409,7 @@ func registerExecutionRobotCrons(scheduler sched.Scheduler, deps *biz.RuntimeDep
 	cronKlineDelaysWithRuntime(scheduler, dp, copied, clock, deps)
 	cronKlineSummaryWithRuntime(scheduler, deps.Core, deps.Symbols)
 	cronEquityCurve(scheduler, opts.equity, deps)
+	startAdvice(scheduler, deps)
 	if cfg := runtimeConfig(deps); cfg != nil {
 		dataDir := ""
 		if deps.Config != nil {

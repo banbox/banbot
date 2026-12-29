@@ -144,8 +144,8 @@ func advDocsRuntime() map[string]advDoc {
 			Zh: `最小可交易数量步长（正十进制数）。账本按整数步长记数量，名义金额 = 步数 × quantity_step × contract_size × 价格。`,
 		},
 		"contract_size": {
-			En: `Underlying units per contract (positive decimal; 1 for spot), the multiplier in notional and profit calculation.`,
-			Zh: `每张合约对应的标的数量（正十进制数，现货为 1），是名义金额和盈亏计算中的乘数。`,
+			En: `Value of one ledger quantity unit (positive decimal), the multiplier in notional and profit calculation. Crypto spot and linear contracts count base units, so it is 1 (not the venue's contract size, also on OKX, Gate and the like); inverse contracts take the quote-currency face value per contract; lot-quoted futures and CFDs the underlying units per lot.`,
+			Zh: `账本一个数量单位的价值（正十进制数），是名义金额和盈亏计算中的乘数。加密货币现货与线性合约的数量是基础币，填 1（不是场所的张面值，OKX、Gate 等也一样）；反向合约填每张的计价币面值；期货、CFD 等按手计价的品种填每手对应的标的数量。`,
 		},
 		"price_tick": {
 			En: `Minimum price increment (positive decimal) the instrument's prices are quoted in.`,

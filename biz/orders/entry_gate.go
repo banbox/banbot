@@ -8,6 +8,7 @@ import (
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/ormo"
 	"github.com/banbox/banbot/strat"
+	"github.com/banbox/banbot/strat/refusal"
 	"github.com/banbox/banexg/log"
 	"github.com/sasha-s/go-deadlock"
 	"go.uber.org/zap"
@@ -141,12 +142,15 @@ func rejectEntries(reject func(*strat.EnterReq, string), entries []*strat.EnterR
 func (o *EntryGate) allowOrderEnterWithCounts(exs *orm.Instrument, tf string, enters []*strat.EnterReq, openNum int, stratOdNum map[string]int, policies map[string]*config.RunPolicyConfig, barStopMS int64, reject func(*strat.EnterReq, string)) ([]*strat.EnterReq, map[string]int) {
 	curMS := o.priceNow()
 	rawNum := len(enters)
+	if rec, ok := o.refusalRecorder(); ok {
+		reject = o.recordRefusals(rec, exs, tf, curMS, reject)
+	}
 	if o.PairIsBanned(exs.ID, curMS) {
-		rejectEntries(reject, enters, "pair_banned")
+		rejectEntries(reject, enters, refusal.PairBanned)
 		return nil, map[string]int{"BanPair": rawNum}
 	}
 	if mode, ok := o.runMode(); ok && mode == core.ModeOther {
-		rejectEntries(reject, enters, "no_order_mode")
+		rejectEntries(reject, enters, refusal.NoOrderMode)
 		// Does not involve order mode, prohibit opening orders
 		// 不涉及订单模式，禁止开单
 		return nil, map[string]int{"NoOrderMode": rawNum}
@@ -154,7 +158,7 @@ func (o *EntryGate) allowOrderEnterWithCounts(exs *orm.Instrument, tf string, en
 	pairZapField := zap.String("pair", exs.Symbol)
 	stopUntil, _ := o.noEnterUntilFor(o.Account)
 	if curMS < stopUntil {
-		rejectEntries(reject, enters, "account_entry_disabled")
+		rejectEntries(reject, enters, refusal.EntryDisabled)
 		if o.live {
 			o.Logger().Warn("any enter forbid", pairZapField)
 		}
@@ -172,15 +176,11 @@ func (o *EntryGate) allowOrderEnterWithCounts(exs *orm.Instrument, tf string, en
 	maxOpenNum := o.maxOpenOrders()
 	orgNum := len(enters)
 	allowed := o.checkOrderNum(enters, openNum, maxOpenNum, "max_open_orders")
-	if reject != nil {
-		rejectEntries(reject, enters[len(allowed):], "max_open_orders")
-	}
+	rejectEntries(reject, enters[len(allowed):], refusal.MaxOpenOrders)
 	enters = allowed
 	if maxSimulOpen := o.maxSimulOpen(); len(enters) > 0 && maxSimulOpen > 0 {
 		allowed = o.checkOrderNum(enters, o.simulOpen, maxSimulOpen, "max_simul_open")
-		if reject != nil {
-			rejectEntries(reject, enters[len(allowed):], "max_simul_open")
-		}
+		rejectEntries(reject, enters[len(allowed):], refusal.MaxSimulOpen)
 		enters = allowed
 	}
 	if orgNum > len(enters) {
@@ -219,14 +219,14 @@ func (o *EntryGate) allowOrderEnterWithCounts(exs *orm.Instrument, tf string, en
 		if pol != nil {
 			if pol.MaxOpen > 0 && num >= pol.MaxOpen {
 				if reject != nil {
-					reject(req, "strategy_max_open")
+					reject(req, refusal.StrategyMaxOpen)
 				}
 				skipNum += 1
 				continue
 			}
 			if pol.MaxSimulOpen > 0 && simulNum >= pol.MaxSimulOpen {
 				if reject != nil {
-					reject(req, "strategy_max_simul_open")
+					reject(req, refusal.StrategyMaxSimulOpen)
 				}
 				skipNum += 1
 				continue
@@ -245,6 +245,28 @@ func (o *EntryGate) allowOrderEnterWithCounts(exs *orm.Instrument, tf string, en
 		tagMap["OpenTooMuch"] = numCut
 	}
 	return res, tagMap
+}
+
+func (o *EntryGate) refusalRecorder() (refusal.Recorder, bool) {
+	if o == nil || o.WalletDeps == nil || o.WalletDeps.Strategies == nil {
+		return nil, false
+	}
+	rec := refusal.Recorder(o.WalletDeps.Strategies)
+	return rec, rec.RecordsRefusals()
+}
+
+// recordRefusals adds the dashboard record to a reject callback (which may be nil).
+func (o *EntryGate) recordRefusals(rec refusal.Recorder, exs *orm.Instrument, tf string, atMS int64,
+	next func(*strat.EnterReq, string)) func(*strat.EnterReq, string) {
+	return func(req *strat.EnterReq, reason string) {
+		if next != nil {
+			next(req, reason)
+		}
+		if req.Tag != core.EnterTagUserOpen {
+			rec.NoteRefusal(refusal.Refusal{TimeMS: atMS, Account: o.Account, Pair: exs.Symbol, Strategy: req.StratName,
+				TimeFrame: tf, Short: req.Short, Tag: req.Tag, Code: reason})
+		}
+	}
 }
 
 func (o *EntryGate) addAccFailOpens(tag string, num int) {

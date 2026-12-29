@@ -26,12 +26,14 @@ import (
 const idleGroupTTL = 5 * time.Minute
 
 // InProcessBacktests runs the queued back-tests of a workspace server inside the server process (sched.Executor).
+// It is opt-in (BacktestExecutorEnv): a panic in a goroutine of a strategy takes the server down with it.
 // The runs whose venue sessions, database and data directory agree form a group: the group opens one base
 // runtime and one history cache (opt.TrialRunner) and forks it for every run, so research trials and repeated
 // back-tests do not re-sync markets or re-read the same bars. Every run owns its fork, its logger and its
 // output directory; out.log carries the run's log exactly as the child process would have written it.
 //
-// Runs this executor cannot serve (factor engines, a task without --out) return sched.ErrNotInProcess before
+// Runs this executor cannot serve (factor engines, a task without --out, any run after the executable was
+// rebuilt) return sched.ErrNotInProcess before
 // they touch anything, so the scheduler runs them as a child process.
 type InProcessBacktests struct {
 	ctx         context.Context
@@ -42,6 +44,7 @@ type InProcessBacktests struct {
 	parse       BacktestArgsParser
 	root        *Root // the process owner the runs belong to (nil: each run gets its own)
 	idle        time.Duration
+	build       buildStamp // the executable the compiled-in strategies come from
 
 	mu     sync.Mutex
 	groups map[string]*backtestGroup
@@ -55,7 +58,7 @@ func NewInProcessBacktests(dataDir, strategyDir string, logger *zap.Logger, pars
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	return &InProcessBacktests{ctx: ctx, cancel: cancel, dataDir: dataDir, strategyDir: strategyDir, logger: logger, parse: parse,
-		idle: idleGroupTTL, groups: map[string]*backtestGroup{}}
+		idle: idleGroupTTL, build: currentBuild(), groups: map[string]*backtestGroup{}}
 }
 
 // Close ends every group. Runs still in flight must have been cancelled by their contexts.
@@ -96,7 +99,8 @@ func (e *InProcessBacktests) Run(ctx context.Context, task *ormu.Task, progress 
 	if opts.Root == nil {
 		opts.Root = e.root
 	}
-	if parsed.Mode != "" || opts.Out == "" {
+	// after a build replaced the executable, only a child process runs the new strategy code
+	if parsed.Mode != "" || opts.Out == "" || e.build.rebuilt() {
 		return sched.ErrNotInProcess
 	}
 	spec, specErr := opts.loadSpec()
@@ -130,6 +134,9 @@ func (e *InProcessBacktests) Run(ctx context.Context, task *ormu.Task, progress 
 	defer e.release(group)
 	orderLifecycle := opts.OrderLifecycle
 	if opts.Separate && len(cfg.TimeSeriesPolicies()) > 1 {
+		if adviceErr := cfg.ValidateAdvicePolicies(); adviceErr != nil {
+			return errs.New(core.ErrBadConfig, adviceErr)
+		}
 		logger.Info("run backtest separately for policies", zap.Int("num", len(cfg.TimeSeriesPolicies())))
 		for i, policy := range cfg.TimeSeriesPolicies() {
 			if policy == nil {
@@ -138,6 +145,7 @@ func (e *InProcessBacktests) Run(ctx context.Context, task *ormu.Task, progress 
 			logger.Info("start backtest", zap.Int("id", i+1), zap.String("name", policy.Name))
 			policyCfg := cfg.CloneForRun()
 			policyCfg.Policies = []*config.RunPolicyConfig{policy.Clone()}
+			policyCfg.NarrowAdvice()
 			policySnapshot := config.NewSpecWithDirs(policyCfg, snapshot.DataDir(), snapshot.StrategyDir(), snapshot.Location())
 			policyOut := filepath.Join(outPath, fmt.Sprintf("policy_%d", i+1))
 			if runErr := e.runOne(ctx, group, policySnapshot, policyOut, orderLifecycle, logger, progress); runErr != nil {
@@ -245,14 +253,16 @@ func (e *InProcessBacktests) release(group *backtestGroup) {
 	})
 }
 
-// BacktestExecutorEnv selects the back-test backend of the workspace servers: "subprocess" runs every queued
-// back-test as a child process of the executable; anything else (the default) runs them in-process.
+// BacktestExecutorEnv selects the back-test backend of the workspace servers: "inprocess" (or "in-process") runs
+// the queued back-tests inside the server process; anything else (the default) runs each one as a child process of
+// the executable.
 const BacktestExecutorEnv = "BANBOT_BACKTEST_EXECUTOR"
 
 // newBacktestExecutor is the scheduler executor of a workspace server and the function that closes it. A nil
 // executor keeps the child-process backend.
 func newBacktestExecutor(root *Root, snapshot *config.Spec, logger *zap.Logger, parse BacktestArgsParser) (sched.Executor, func()) {
-	if strings.EqualFold(os.Getenv(BacktestExecutorEnv), "subprocess") || snapshot == nil || parse == nil {
+	mode := strings.ToLower(os.Getenv(BacktestExecutorEnv))
+	if (mode != "inprocess" && mode != "in-process") || snapshot == nil || parse == nil {
 		return nil, func() {}
 	}
 	executor := NewInProcessBacktests(snapshot.DataDir(), snapshot.StrategyDir(), logger, parse)

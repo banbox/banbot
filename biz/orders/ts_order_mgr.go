@@ -5,6 +5,7 @@ import (
 	"github.com/banbox/banbot/btime"
 	exacct "github.com/banbox/banbot/execution/account"
 	"github.com/banbox/banbot/internal/botstatus"
+	"github.com/banbox/banbot/strat/refusal"
 
 	"github.com/banbox/banbot/strat/engine"
 
@@ -51,8 +52,10 @@ type HubFrozenCommand struct {
 	// Rejected marks a command the owner refused before committing anything.
 	// It is finished: resending it unchanged would be refused forever.
 	Rejected bool `json:",omitempty"`
-	// Attempts counts the failed sends of an edit command (see sendLocked).
+	// Attempts counts the failed sends of an edit command (see finishEditLocked).
 	Attempts int `json:",omitempty"`
+	// Edit is what an edit command changes, so that it can be rebuilt on a newer state of its lot. Additive.
+	Edit *HubEdit `json:",omitempty"`
 	// DoneMS is when the command finished, on the committer's clock; the retention of finished commands counts
 	// from it (ts_command_retention.go). Additive: 0 in journals written before it, which start counting at
 	// their first sweep.
@@ -67,17 +70,10 @@ type HubFrozenCommand struct {
 	// when the sends started failing, and whether that was reported
 	failedSince time.Time
 	alarmed     bool
-	// the order edit (ormo.OdInfo*/OdAction*) the command carries
-	edit string
-}
-
-// editAction is the edit a set_protections command was made for; one restored from the journal, or made by the
-// manager itself, counts as a stop-loss change.
-func (c *HubFrozenCommand) editAction() string {
-	if c.edit == "" {
-		return ormo.OdInfoStopLoss
-	}
-	return c.edit
+	// requestID is the entry's CommandID while this process may still report its outcome (ts_entry_watch.go).
+	requestID string
+	// replacedBy is the command an edit was rebuilt as.
+	replacedBy *HubFrozenCommand
 }
 
 type HubOrderJournal struct {
@@ -95,10 +91,12 @@ type HubOrderJournal struct {
 	Account           ledger.AccountKey
 	WriterID, Session string
 	Serial            int64
-	Writers           map[ledger.StrategyID]*hubWriter
-	Commands          map[string]*HubFrozenCommand
-	Cursor            int64
-	Lots              map[string]*HubProjectedLot
+	// OrderSeq numbers the facade order IDs of a live journal; unlike Serial it is never given back.
+	OrderSeq int64 `json:",omitempty"`
+	Writers  map[ledger.StrategyID]*hubWriter
+	Commands map[string]*HubFrozenCommand
+	Cursor   int64
+	Lots     map[string]*HubProjectedLot
 	// Retired are the tombstones of the settled lots dropped from Lots (ts_order_retention.go): lot key to the
 	// time it was dropped. Additive: journals without it load unchanged.
 	Retired map[string]int64 `json:",omitempty"`
@@ -112,6 +110,8 @@ type HubOrderJournal struct {
 	// RollIntents are the entry legs of positions closed at a contract roll, recorded before the old leg is
 	// sent (hub_roll.go): a restart between the two legs places the missing one, once.
 	RollIntents map[string]*HubRollIntent `json:",omitempty"`
+	// EditFailures is the outbox of order edits that were given up (ts_order_edit.go). Additive.
+	EditFailures []hubEditFailure `json:",omitempty"`
 }
 
 type TSOrderMgr struct {
@@ -129,6 +129,8 @@ type TSOrderMgr struct {
 	Pending   map[string]ledger.PendingDefinition
 	Backoff   map[string]*hubBackoff    // per-lot follow-up retry state, memory only
 	unwatched map[string]*unwatchedSpan // late bars per symbol (stopsUnwatched), memory only
+	// eventExact holds, while an event is folded, the unrounded inverse notional of its ledger entries (memory only).
+	eventExact map[int64]dnum.Dec
 	// takeoverWarned dedupes takeover warnings; memory only.
 	takeoverWarned map[string]bool
 	// tombstoneSweepAt is when Journal.Retired is next swept for tombstones past their memory (memory only).
@@ -172,9 +174,12 @@ type TSOrderMgr struct {
 	sendWake        chan struct{}
 	sendDone        chan struct{}
 	sendReady       bool
+	acceptedSeq     map[ledger.StrategyID]uint64
 	unknownLots     map[int64]bool
 	UnknownSince    map[string]int64
 	UnknownNotified map[string]bool
+	// entryWatch are the callers waiting for the outcome of one entry, by CommandID (memory only).
+	entryWatch map[string]chan string
 }
 
 func hubRandomID() (string, error) {
@@ -542,14 +547,30 @@ func (m *TSOrderMgr) ResumeCommands() error {
 	if m.Config.SyncSend {
 		// The owner accepts a strategy's commands only with a strictly increasing
 		// sequence, so unsent frozen commands are resent in sequence order (several
-		// can be pending after exits were frozen without sending).
-		for _, command := range m.pendingCommandsLocked() {
-			m.logResend(command)
-			if err := m.sendLocked(command); err != nil && !errors.Is(err, errTSEntryRejected) && !errors.Is(err, errHubEditUnconfirmed) {
-				return err
+		// can be pending after exits were frozen without sending). A rebuilt edit is
+		// a new command of a later round.
+		offered := map[*HubFrozenCommand]bool{}
+		for {
+			var pending []*HubFrozenCommand
+			for _, command := range m.pendingCommandsLocked() {
+				if !offered[command] {
+					pending = append(pending, command)
+				}
+			}
+			if len(pending) == 0 {
+				return nil
+			}
+			for _, command := range pending {
+				offered[command] = true
+				if command.Done {
+					continue // superseded while an earlier one was handled
+				}
+				m.logResend(command)
+				if err := m.sendLocked(command); err != nil && !errors.Is(err, errTSEntryRejected) && !errors.Is(err, errHubEditUnconfirmed) {
+					return err
+				}
 			}
 		}
-		return nil
 	}
 	// each command once: the wait a failure schedules ends after start
 	start := m.committer().now()
@@ -565,6 +586,21 @@ func (m *TSOrderMgr) ResumeCommands() error {
 		}
 	}
 	return nil
+}
+
+// noteAcceptedLocked remembers the highest sequence the owner took from a strategy (memory only): an unsent command
+// below it can no longer be accepted as it is.
+func (m *TSOrderMgr) noteAcceptedLocked(command *HubFrozenCommand) {
+	strategy, seq := ledger.StrategyID(""), hubCommandSequence(command)
+	if command.Pending != nil {
+		strategy = command.Pending.Strategy
+	} else if command.Exit != nil {
+		strategy = command.Exit.Strategy
+	}
+	if m.acceptedSeq == nil {
+		m.acceptedSeq = map[ledger.StrategyID]uint64{}
+	}
+	m.acceptedSeq[strategy] = max(m.acceptedSeq[strategy], seq)
 }
 
 func hubCommandSequence(c *HubFrozenCommand) uint64 {
@@ -637,6 +673,7 @@ func (m *TSOrderMgr) finishSendLocked(command *HubFrozenCommand, results []exacc
 	}
 	if errors.Is(err, ledger.ErrVenueMinimum) {
 		m.finishCommandLocked(command, true)
+		m.resolveEntryLocked(command.requestID, "venue_minimum")
 		m.Deps.Logger().Warn("hub rejected a command below the venue minimum; it is dropped, not retried", zap.Int64("order_id", command.OrderID), zap.Bool("exit", command.Exit != nil))
 		m.queueCommandDropLocked(command, "venue_minimum")
 		if saveErr := m.saveLocked(); saveErr != nil {
@@ -650,6 +687,7 @@ func (m *TSOrderMgr) finishSendLocked(command *HubFrozenCommand, results []exacc
 	// fail-closed; an edit is dropped below (refusal, or hubEditAttempts failed sends).
 	if code, ok := exacct.RejectionCode(err); ok && command.Pending != nil && command.Pending.Action == exacct.PendingCreate {
 		m.finishCommandLocked(command, true)
+		m.resolveEntryLocked(command.requestID, code)
 		m.Deps.Logger().Warn("hub rejected an entry; it is dropped, not retried", zap.String("reason", code), zap.Int64("order_id", command.OrderID), zap.String("lot", string(command.Pending.Lot)))
 		m.queueCommandDropLocked(command, code)
 		if saveErr := m.saveLocked(); saveErr != nil {
@@ -658,37 +696,22 @@ func (m *TSOrderMgr) finishSendLocked(command *HubFrozenCommand, results []exacc
 		return errTSEntryRejected
 	}
 	if err != nil && command.Pending != nil && command.Pending.Action != exacct.PendingCreate && m.Ctx.Err() == nil {
-		// An edit is advisory: the owner refused it (typed rejection, or a stale
-		// revision / vanished lot that arrives as a generic failure) or could not
-		// be reached. It is never resent forever and never stops the robot; a
-		// journal failure still does.
-		code, refused := exacct.RejectionCode(err)
-		// a lost Hub did not see the edit: it waits for the registration and uses up no attempt
-		if !errors.Is(err, exacct.ErrHubUnavailable) {
-			command.Attempts++
-		}
-		if refused || command.Attempts >= hubEditAttempts {
-			m.finishCommandLocked(command, true)
-			m.Deps.Logger().Warn("hub edit dropped", zap.String("action", string(command.Pending.Action)), zap.String("reason", code), zap.Int("attempts", command.Attempts), zap.Int64("order_id", command.OrderID), zap.String("lot", string(command.Pending.Lot)), zap.Error(err))
-			if command.Pending.Action == exacct.PendingSetProtections {
-				m.editFailed(command.OrderID, command.editAction(), err)
-			}
-			if saveErr := m.saveLocked(); saveErr != nil {
-				return saveErr
-			}
-			return errTSEntryRejected
-		}
-		if saveErr := m.saveLocked(); saveErr != nil {
-			return saveErr
-		}
-		return fmt.Errorf("%w: %v", errHubEditUnconfirmed, err)
+		// An edit is never resent forever and never stops the robot; a journal
+		// failure still does.
+		return m.finishEditLocked(command, err)
 	}
 	if err != nil {
 		return err
 	}
 	m.finishCommandLocked(command, false)
+	m.noteAcceptedLocked(command)
 	if command.Pending != nil && command.Pending.Action == exacct.PendingSetProtections {
-		m.editApplied(command.OrderID, command.editAction())
+		for _, action := range editedActions(command.Pending.Action, command.Edit) {
+			m.editApplied(command.OrderID, action)
+		}
+	}
+	if command.Pending != nil && command.Pending.Action == exacct.PendingCreate {
+		m.resolveEntryLocked(command.requestID, "")
 	}
 	return m.saveLocked()
 }
@@ -814,6 +837,10 @@ func (m *TSOrderMgr) enter(exs *orm.Instrument, tf string, req *strat.EnterReq, 
 	if errors.As(err, &unread) && m.degraded(err) {
 		// without current market and account data no new entry is taken
 		err = m.refuseStaleEntryLocked(exs, tf, req, err)
+	}
+	var refusal *tsRefusal
+	if errors.As(err, &refusal) {
+		m.resolveEntryLocked(req.CommandID, refusal.code)
 	}
 	m.Mu.Unlock()
 	// Callbacks of entries dropped by this request (or by an older frozen command
@@ -1191,7 +1218,7 @@ func (m *TSOrderMgr) RelayOrders(ods []*ormo.InOutOrder) *errs.Error {
 		req.CallbackPct, req.ActivationPrice = source.GetInfoFloat64(ormo.OdInfoCallbackPct), source.GetInfoFloat64(ormo.OdInfoActivePrice)
 		info := map[string]any{}
 		for key, value := range source.Info {
-			if !strings.HasPrefix(key, "shared_") {
+			if !strings.HasPrefix(key, "shared_") && !strings.HasPrefix(key, "review_") {
 				info[key] = value
 			}
 		}
@@ -1344,6 +1371,7 @@ func (m *TSOrderMgr) ProcessOrders(job *strat.StratJob) ([]*ormo.InOutOrder, []*
 		}
 		if exs == nil {
 			// a continuous instrument without a contract in effect cannot trade; the requests are dropped
+			m.noteUnprocessed(job, job.Ins, ent)
 			return entries, exits, errs.NewMsg(core.ErrInvalidSymbol, "continuous instrument %s has no contract in effect", job.Ins.Symbol)
 		}
 		for i, r := range ent {
@@ -1380,6 +1408,27 @@ func (m *TSOrderMgr) ProcessOrders(job *strat.StratJob) ([]*ormo.InOutOrder, []*
 	return entries, exits, held
 }
 
+// noteUnprocessed records the queued entries that are dropped unsent.
+func (m *TSOrderMgr) noteUnprocessed(job *strat.StratJob, exs *orm.Instrument, ent []*strat.EnterReq) {
+	state := m.Deps.Strategies
+	if state == nil || !state.RecordsRefusals() {
+		return
+	}
+	if exs == nil {
+		exs = job.Ins
+	}
+	for _, r := range ent {
+		if r == nil {
+			continue
+		}
+		req := *r
+		if req.StratName == "" && job.Strat != nil {
+			req.StratName = job.Strat.Name
+		}
+		m.noteDroppedEntry(state, exs, job.TimeFrame, &req, refusal.NotProcessed, "an earlier request of the job failed")
+	}
+}
+
 // salvageQueued runs when ProcessOrders fails. The request that failed is
 // already journaled (or never was and is the caller's error); every other
 // request the strategy queued (the unprocessed rest of the drained batch plus
@@ -1389,10 +1438,15 @@ func (m *TSOrderMgr) ProcessOrders(job *strat.StratJob) ([]*ormo.InOutOrder, []*
 func (m *TSOrderMgr) salvageQueued(job *strat.StratJob, ent []*strat.EnterReq, ext []*strat.ExitReq) {
 	qe, qx := engine.Of(job).DrainOrderRequests()
 	ent, ext = append(ent, qe...), append(ext, qx...)
+	exs, _, _ := hubJobTarget(job)
+	m.noteUnprocessed(job, exs, ent)
 	for _, r := range ent {
 		if r == nil {
 			continue
 		}
+		m.Mu.Lock()
+		m.resolveEntryLocked(r.CommandID, "order_processing_failed")
+		m.Mu.Unlock()
 		m.Deps.Logger().Warn("hub dropped a queued entry after an order processing failure",
 			zap.String("strategy", r.StratName), zap.String("tag", r.Tag), zap.String("command_id", r.CommandID))
 	}

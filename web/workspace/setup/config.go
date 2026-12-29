@@ -138,6 +138,93 @@ func (s *Service) LoadDraft() (*Draft, error) {
 	return draft, nil
 }
 
+// loadError is why the layers of d, with base and local replaced, would not load as a runtime configuration.
+func (s *Service) loadError(d *Draft, base, local []byte, lowest ...[]byte) error {
+	var layers []layer
+	for _, raw := range lowest {
+		layers = append(layers, layer{name: "setup-essentials.yml", raw: raw})
+	}
+	layers = append(layers, layer{name: "config.yml", raw: base}, layer{name: "config.local.yml", raw: local})
+	layers = append(layers, d.overrides...)
+	raws, names := make([][]byte, 0, len(layers)), make([]string, 0, len(layers))
+	for _, l := range layers {
+		if len(l.raw) != 0 {
+			raws, names = append(raws, l.raw), append(names, l.name)
+		}
+	}
+	raw, err := config.ParseRaw(raws, names, config.EnvExpandAll())
+	if err == nil {
+		var spec *config.Spec
+		if spec, err = raw.Spec(); err == nil {
+			_, err = spec.ForRuntime()
+		}
+	}
+	if err != nil {
+		return errors.New(err.Short())
+	}
+	return nil
+}
+
+// checkLoads refuses an edit that turns a loadable configuration into one the next start rejects. An
+// incomplete configuration (first setup) may be saved step by step: it is judged with the missing essentials
+// filled in, so only a value the loader rejects is refused, never a section that is not written yet.
+func (s *Service) checkLoads(d *Draft, base, local []byte) error {
+	err := s.loadError(d, base, local)
+	if err == nil {
+		return nil
+	}
+	if s.loadError(d, d.base.raw, d.local.raw) != nil {
+		if s.loadError(d, d.base.raw, d.local.raw, essentials(d, d.base.raw, d.local.raw)) != nil {
+			// already broken for another reason: let the user edit it into shape
+			return nil
+		}
+		if err = s.loadError(d, base, local, essentials(d, base, local)); err == nil {
+			return nil
+		}
+	}
+	// the UI drops messages of setup requests; details.reason carries the loader's (secret-scrubbed) cause
+	return fail.WithFields(400, "The edited configuration does not load", map[string]string{"reason": err.Error()})
+}
+
+// essentials is a lowest layer with the keys the loader requires and base, local and the overrides do not set
+// yet: a market (and the venue and type of each declared one), the base currency and a start time.
+func essentials(d *Draft, base, local []byte) []byte {
+	present := map[string]any{}
+	markets := map[string]any{}
+	raws := [][]byte{base, local}
+	for _, l := range d.overrides {
+		raws = append(raws, l.raw)
+	}
+	for _, raw := range raws {
+		var values map[string]any
+		if yaml.Unmarshal(raw, &values) != nil {
+			continue
+		}
+		for key, value := range values {
+			present[key] = value
+		}
+		if declared, ok := values["markets"].(map[string]any); ok {
+			for label := range declared {
+				markets[label] = map[string]any{"venue": "binance", "type": "linear"}
+			}
+		}
+	}
+	if len(markets) == 0 {
+		markets["crypto"] = map[string]any{"venue": "binance", "type": "linear"}
+	}
+	fill := map[string]any{"markets": markets}
+	if _, ok := present["base_currency"]; !ok {
+		fill["base_currency"] = "USDT"
+	}
+	_, start := present["time_start"]
+	_, span := present["timerange"]
+	if !start && !span {
+		fill["time_start"] = "20200101"
+	}
+	out, _ := yaml.Marshal(fill)
+	return out
+}
+
 func (d *Draft) layers() []layer {
 	return append([]layer{d.base, d.local}, d.overrides...)
 }
@@ -312,7 +399,7 @@ func (s *Service) response(draft *Draft, account, market string) *ConfigOut {
 		}
 		field.Running = runningValue(running, field.Key, account, market)
 	}
-	return &ConfigOut{Fields: fields, Digest: draft.digest, SetupOnly: s.SetupOnly}
+	return &ConfigOut{Fields: fields, Digest: draft.digest, SetupOnly: s.SetupOnly, SetupReason: s.SetupReason}
 }
 
 func runningValue(cfg *config.Config, key, account, market string) any {
@@ -516,6 +603,8 @@ type Deps struct {
 	Args *config.LoadOptions
 	// SetupOnly marks a server started without a usable configuration.
 	SetupOnly bool
+	// SetupReason says why it could not start fully (setup-only servers).
+	SetupReason string
 	// Storage is the running database; nil when none is open (setup-only servers).
 	Storage *storage.Storage
 	// PubDBPath is the path of the shared task database.
@@ -537,6 +626,8 @@ type ConfigOut struct {
 	Fields    []Field `json:"fields"`
 	Digest    string  `json:"digest"`
 	SetupOnly bool    `json:"setup_only"`
+	// SetupReason says why a setup-only server could not start fully.
+	SetupReason string `json:"setup_reason,omitempty"`
 }
 
 // Mode reports whether the server runs in setup-only mode.
@@ -585,6 +676,9 @@ func (s *Service) SaveConfig(request ChangeRequest) (*ConfigOut, error) {
 		candidate, err := yaml.Marshal(draft.local.root)
 		if err != nil || len(candidate) > FileLimit {
 			return nil, fail.New(400, "Invalid configuration YAML")
+		}
+		if err = s.checkLoads(draft, draft.base.raw, candidate); err != nil {
+			return nil, err
 		}
 		if err = SaveFile(draft.path, draft.local.raw, candidate); err != nil {
 			return nil, writeFail(err)
@@ -654,6 +748,17 @@ func (s *Service) prepareYAML(file, content, digest string) (*yamlUpdate, error)
 	out, err := yaml.Marshal(candidate)
 	if err != nil || len(out) > FileLimit {
 		return nil, fail.New(400, "Invalid configuration YAML")
+	}
+	draft, err := s.LoadDraft()
+	if err != nil {
+		return nil, fail.New(400, err.Error())
+	}
+	base, local := draft.base.raw, out
+	if file == "base" {
+		base, local = out, draft.local.raw
+	}
+	if err := s.checkLoads(draft, base, local); err != nil {
+		return nil, err
 	}
 	return &yamlUpdate{path: path, raw: layer.raw, out: out}, nil
 }

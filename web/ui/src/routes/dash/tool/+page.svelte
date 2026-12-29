@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { tabKeys } from '$lib/ui/a11y';
 	import { displayTimezone } from '$lib/stores/timezone';
 	import * as m from '$lib/paraglide/messages';
 	import { getAccApi, postAccApi } from '$lib/netio';
@@ -104,7 +105,7 @@
 <PrivateExchangeData title={m.nav_trade_history_dl()}>
 	<div class="bb-page bb-page-narrow">
 		<PageHeader title={m.nav_trade_history_dl()} description={m.tool_desc()}>
-			<div class="tabs tabs-border" role="tablist" aria-label={menuItems[0].title}>
+			<div class="tabs tabs-border" role="tablist" use:tabKeys aria-label={menuItems[0].title}>
 				{#each menuItems[0].children as child (child.id)}
 					<button
 						type="button"

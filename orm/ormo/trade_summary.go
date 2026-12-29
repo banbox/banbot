@@ -17,6 +17,8 @@ type TradeSummary struct {
 	// FXUnavailable lists the settlement currencies without an FX rate to the base currency. Drawdowns are
 	// withheld (nil) while it is non-empty, as are they when the currencies are mixed and no conversion is given.
 	FXUnavailable []string `json:"fx_unavailable,omitempty"`
+	// HistoryShared is set by the live API when the summary of a shared dry-run history holds rows of no account.
+	HistoryShared bool `json:"history_shared_across_accounts,omitempty"`
 }
 
 // TradeDrawdown describes one excursion below a high in cumulative realized PnL.

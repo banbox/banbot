@@ -14,6 +14,8 @@ type pgCatalog struct{ *storage.PgBackend }
 
 func (b pgCatalog) InstrumentSelect() string { return orm.InstrumentColumns }
 
+func (pgCatalog) SeriesCountSQL() string { return "SELECT count(*) FROM sranges WHERE sid = $1" }
+
 func (b pgCatalog) ListScopesSQL() string {
 	return `SELECT DISTINCT scope FROM instrument ORDER BY scope`
 }

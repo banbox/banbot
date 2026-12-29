@@ -215,6 +215,10 @@ func (o *SimBroker) bookEntry(od *ormo.InOutOrder, price float64, fillMS int64, 
 			return rej, nil
 		}
 	}
+	qty, rej := o.cappedQty(od, l, li, qty, price)
+	if rej != nil {
+		return rej, nil
+	}
 	if capRate := o.RuntimeCfg.volCapRate; capRate > 0 && o.fillTurnover > 0 && price > 0 && o.IsBacktest() {
 		if maxQty := capRate * o.fillTurnover / price; qty > maxQty {
 			qty = maxQty

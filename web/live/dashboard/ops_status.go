@@ -9,6 +9,7 @@ import (
 	"github.com/banbox/banbot/biz/control"
 	"github.com/banbox/banbot/biz/orders"
 
+	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
 	accountpkg "github.com/banbox/banbot/execution/account"
 	"github.com/banbox/banbot/factor/runner"
@@ -59,8 +60,8 @@ func (h *Dashboard) statusOps() []op.Op {
 			}),
 		common.AccountOp(h.Core, op.Meta{Name: "get_private_exchange_data", Path: "/private_exchange_data", Level: op.Read, Idempotent: true,
 			Summary: "Say whether private exchange data needs the credentials of the Hub account owner"},
-			func(context.Context, string, struct{}) (*privateDataOut, error) {
-				return &privateDataOut{HubCredentialsRequired: h.HubCredentialsRequired()}, nil
+			func(ctx context.Context, _ string, _ struct{}) (*privateDataOut, error) {
+				return &privateDataOut{HubCredentialsRequired: h.PrivateDataUnavailable(ctx)}, nil
 			}),
 		common.AccountOp(h.Core, op.Meta{Name: "get_equity_curve", Path: "/equity_curve", Level: op.Read, Idempotent: true,
 			Summary: "Read the stored equity curve of the bot (strategy profit) or the exchange account over time. Use it to see how the account value evolved; points are downsampled to max_points"},
@@ -89,7 +90,7 @@ func (h *Dashboard) statusOps() []op.Op {
 			Summary: "Read factor ledger positions and pair state for the selected account"}, h.factorState),
 		common.AccountOp(h.Core, op.Meta{Name: "query_audit", Path: "/remote_audit", Level: op.Read, Idempotent: true,
 			Paging:  &op.Paging{Max: liveDiagnosticPageLimit, Default: 50},
-			Summary: "Read the latest account-scoped remote action audit records"}, h.auditRecords),
+			Summary: "Read account-scoped remote action audit records, newest first: the latest 200, or with from_ms/to_ms all of a time range"}, h.auditRecords),
 		common.AccountOp(h.Core, op.Meta{Name: "tail_log", Path: "/log", Level: op.Read, Idempotent: true,
 			Paging:  &op.Paging{Max: 1 << 20, Default: 16384},
 			Summary: "Read a bounded page of the robot's process log; limit is in bytes and the cursor walks toward the file start"}, h.tailLog),
@@ -201,7 +202,8 @@ func (h *Dashboard) orderDetail(ctx context.Context, account string, in orderDet
 // orderLifecycleOut is the recorded lifecycle of a bot order; Events is one page.
 type orderLifecycleOut struct {
 	accountpkg.OrderLifecycle
-	NextCursor string `json:"next_cursor,omitempty"`
+	NextCursor    string `json:"next_cursor,omitempty"`
+	HistoryShared bool   `json:"history_shared_across_accounts,omitempty"`
 }
 
 func (o orderLifecycleOut) Next() string { return o.NextCursor }
@@ -248,7 +250,8 @@ func (h *Dashboard) orderLifecycle(ctx context.Context, account string, in order
 	}
 	page := slicePage(result.Events, offset, in.Limit)
 	result.Events = page.Items
-	return orderLifecycleOut{OrderLifecycle: result, NextCursor: page.NextCursor}, nil
+	return orderLifecycleOut{OrderLifecycle: result, NextCursor: page.NextCursor,
+		HistoryShared: h.HistoryShared() && order.Status >= ormo.InOutStatusFullExit && ormo.ArchiveKeyAccount(archiveKey) == ""}, nil
 }
 
 // slicePage returns the window of rows that starts at offset; the cursor of the next window is the end offset.
@@ -331,7 +334,11 @@ type auditIn struct {
 	Source string `json:"source,omitempty" query:"source"`
 	Action string `json:"action,omitempty" query:"action"`
 	Actor  string `json:"actor,omitempty" query:"actor" jsonschema:"Only for interactive dashboard logins"`
+	FromMS int64  `json:"from_ms,omitempty" query:"from_ms" validate:"gte=0"`
+	ToMS   int64  `json:"to_ms,omitempty" query:"to_ms" validate:"gte=0"`
 }
+
+func (in *auditIn) Validate() error { return common.LiveRange(in.FromMS, in.ToMS) }
 
 type auditRecord struct {
 	control.RemoteAuditRecord
@@ -356,14 +363,31 @@ func (h *Dashboard) auditRecords(ctx context.Context, account string, in auditIn
 	if err != nil {
 		return auditOut{}, err
 	}
-	if offset >= liveDiagnosticPageLimit {
+	filter := control.RemoteAuditFilter{Account: account, Source: in.Source, Action: in.Action, Actor: in.Actor,
+		FromMS: in.FromMS, ToMS: in.ToMS, Limit: liveDiagnosticPageLimit}
+	// without a time range the list is the newest 200 matching records, a range is paged through
+	ranged := in.FromMS > 0 || in.ToMS > 0
+	switch {
+	case ranged && offset > control.RemoteAuditMaxOffset:
+		return auditOut{}, op.Invalid("cursor", "cursor is too far back, narrow the time range")
+	case !ranged && offset >= liveDiagnosticPageLimit:
 		return auditOut{}, op.Invalid("cursor", "cursor must be within the newest 200 matching records")
+	case ranged:
+		// one row more than the page tells whether another follows
+		filter.Offset, filter.Limit = int(offset), in.Limit+1
 	}
-	records, err := h.Remote.RemoteAudit(control.RemoteAuditFilter{Account: account, Source: in.Source, Action: in.Action, Actor: in.Actor, Limit: liveDiagnosticPageLimit})
+	records, err := h.Remote.RemoteAudit(filter)
 	if err != nil {
 		return auditOut{}, &mcp.ToolError{Code: mcp.CodeUnavailable, Stage: "execution", Field: "audit", Reason: "remote audit unavailable"}
 	}
-	page := slicePage(records, int(offset), in.Limit)
+	at := int(offset)
+	if ranged {
+		at = 0
+	}
+	page := slicePage(records, at, in.Limit)
+	if ranged && page.NextCursor != "" {
+		page.NextCursor = op.IntCursor(offset + int64(in.Limit))
+	}
 	out := auditOut{Records: make([]auditRecord, 0, len(page.Items)), Dropped: h.Remote.RemoteAuditDropped(), NextCursor: page.NextCursor}
 	for _, record := range page.Items {
 		// Approval details are scoped to the applicant and dashboard admins; the actor can hold client
@@ -400,7 +424,8 @@ func (h *Dashboard) tailLog(_ context.Context, _ string, in tailLogIn) (logPage,
 	if err != nil {
 		return logPage{}, &mcp.ToolError{Code: mcp.CodeUnavailable, Stage: "execution", Field: "log", Reason: "robot log is unavailable"}
 	}
-	page := logPage{Data: string(buf), Start: start}
+	// errors of venue and notification clients may quote a credential of the configuration
+	page := logPage{Data: config.Scrub(string(buf), h.ConfigView().SecretStrings()), Start: start}
 	if start > 0 {
 		page.NextCursor = op.IntCursor(start)
 	}

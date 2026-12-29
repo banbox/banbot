@@ -1,0 +1,44 @@
+{
+  "type": "object",
+  "properties": {
+    "action": {
+      "type": "string",
+      "enum": [
+        "hold",
+        "reduce",
+        "exit",
+        "tighten_stop"
+      ]
+    },
+    "confidence": {
+      "type": "number",
+      "description": "confidence in the decision, from 0 to 1"
+    },
+    "reason": {
+      "type": "string",
+      "description": "short plain text, at most 300 characters"
+    },
+    "ratio": {
+      "type": [
+        "null",
+        "number"
+      ],
+      "description": "with reduce: fraction to close, above 0 and at most 1; otherwise null"
+    },
+    "stop_price": {
+      "type": [
+        "null",
+        "number"
+      ],
+      "description": "with tighten_stop: the new stop; otherwise null"
+    }
+  },
+  "required": [
+    "action",
+    "confidence",
+    "reason",
+    "ratio",
+    "stop_price"
+  ],
+  "additionalProperties": false
+}

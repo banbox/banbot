@@ -6,6 +6,7 @@ import (
 	"fmt"
 
 	"sync"
+	"sync/atomic"
 	"time"
 
 	accountpkg "github.com/banbox/banbot/execution/account"
@@ -61,6 +62,24 @@ func indexMarketUnits(units []BanexgInstrument) (bySymbol map[string]ledger.Inst
 	return bySymbol, instruments, symbols, nil
 }
 
+// depthReadError keeps the venue's typed error reachable, so a rate limit or network failure stays a
+// transient read (account unready) instead of freezing the account; the text omits the venue error's stack.
+type depthReadError struct{ cause *errs.Error }
+
+func (e *depthReadError) Error() string {
+	return "execution: account depth snapshot unavailable: " + e.cause.Short()
+}
+
+// Is reports the failure as "no fresh quote": the caller waits and reads again.
+func (e *depthReadError) Is(target error) bool { return target == accountpkg.ErrAccountQuoteNotVisible }
+
+func (e *depthReadError) Unwrap() error {
+	if cause := e.cause; cause != nil {
+		return cause
+	}
+	return nil
+}
+
 // readAccountDepthQuote reads one owned REST depth snapshot as a visible quote.
 // The SDK reuses websocket book pointers and mutates their timestamp without a snapshot lock. Use them
 // only as identity wake-ups; REST returns an owned normalized snapshot. Never read mutable websocket
@@ -79,7 +98,7 @@ func readAccountDepthQuote(ctx context.Context, exchange banexg.Venue, clock *ve
 	}
 	if err != nil {
 		// the depth endpoint is public: its failure text carries no credential and is what an operator needs
-		return ledger.VisibleQuote{}, &quoteSourceError{msg: "execution: account depth snapshot unavailable: " + err.Short(), cause: err}
+		return ledger.VisibleQuote{}, &depthReadError{cause: err}
 	}
 	if book == nil || book.Symbol != symbol {
 		return ledger.VisibleQuote{}, errors.New("execution: account depth snapshot identity mismatch")
@@ -87,18 +106,6 @@ func readAccountDepthQuote(ctx context.Context, exchange banexg.Venue, clock *ve
 	hostBook, offset, measured := bookOnHostClock(readCtx, exchange, clock, book)
 	quote, quoteErr := accountBookQuote(hostBook, wallNow().UnixMilli(), ttl)
 	return quote, withClockOffset(quoteErr, offset, measured)
-}
-
-// quoteSourceError is a failed read of an account quote. It keeps the class of the venue error (errors.As finds
-// the *errs.Error) and reads as "no fresh quote" (ErrAccountQuoteNotVisible): the caller retries.
-type quoteSourceError struct {
-	msg   string
-	cause *errs.Error
-}
-
-func (e *quoteSourceError) Error() string { return e.msg }
-func (e *quoteSourceError) Unwrap() []error {
-	return []error{accountpkg.ErrAccountQuoteNotVisible, e.cause}
 }
 
 // accountQuoteProvider serves the latest per-instrument quote under mu while it is within its TTL (one failed
@@ -172,10 +179,12 @@ type marketRun struct {
 	quotes       map[string]ledger.VisibleQuote
 	sourceErrors map[string]error
 
-	clock   venueClock // the venue clock offset of this stream's exchange
-	stream  *AccountMarketStream
-	wake    map[string]chan struct{}
-	workers sync.WaitGroup
+	clock venueClock // the venue clock offset of this stream's exchange
+	// pausedUntil (host unix ms) holds every depth refresh back while the venue rate limits them.
+	pausedUntil atomic.Int64
+	stream      *AccountMarketStream
+	wake        map[string]chan struct{}
+	workers     sync.WaitGroup
 }
 
 func (r *marketRun) readQuote(symbol string) (ledger.VisibleQuote, error) {
@@ -188,9 +197,11 @@ func (r *marketRun) readQuote(symbol string) (ledger.VisibleQuote, error) {
 func (r *marketRun) start(instruments []ledger.Instrument, validate, activate func(*accountpkg.SharedAccountBorrow) error) (*AccountMarketStream, error) {
 	for _, unit := range r.units {
 		var q ledger.VisibleQuote
-		err := retryStart(r.ctx, func() (err error) {
-			q, err = r.readQuote(unit.Symbol)
-			return err
+		err := retryStart(r.ctx, func() error {
+			return accountpkg.StartupRetry.Do(r.ctx, "account depth "+unit.Symbol, func() (err error) {
+				q, err = r.readQuote(unit.Symbol)
+				return err
+			})
 		})
 		if err != nil {
 			return nil, err
@@ -207,12 +218,13 @@ func (r *marketRun) start(instruments []ledger.Instrument, validate, activate fu
 	}
 	var updates chan *banexg.OrderBook
 	err := retryStart(r.ctx, func() error {
-		var watchErr *errs.Error
-		updates, watchErr = watchAccountDepth(r.exchange, r.symbols, r.ctx)
+		watchErr := accountpkg.StartupRetry.DoVenue(r.ctx, "account depth subscription", func() (err *errs.Error) {
+			updates, err = watchAccountDepth(r.exchange, r.symbols, r.ctx)
+			return err
+		})
 		switch {
 		case watchErr != nil:
-			// a public subscription: its failure text carries no credential
-			return &quoteSourceError{msg: "execution: account depth subscription unavailable: " + watchErr.Short(), cause: watchErr}
+			return fmt.Errorf("execution: account depth subscription unavailable: %w", watchErr)
 		case updates == nil:
 			return errors.New("execution: account depth subscription unavailable")
 		}
@@ -247,12 +259,16 @@ func (r *marketRun) start(instruments []ledger.Instrument, validate, activate fu
 var startRetryDelays = []time.Duration{500 * time.Millisecond, time.Second, 2 * time.Second, 4 * time.Second}
 
 // retryStart runs call until it succeeds, waiting startRetryDelays between attempts, and returns the last error
-// once they are used up or ctx ends.
+// once they are used up or ctx ends. A rate limit is returned at once: account.StartupRetry already waited it
+// out inside call.
 func retryStart(ctx context.Context, call func() error) error {
 	for attempt := 1; ; attempt++ {
 		err := call()
 		if err == nil {
 			return nil
+		}
+		if exgvenue.RateLimitPause(err) > 0 {
+			return err
 		}
 		if ctx.Err() != nil || attempt > len(startRetryDelays) {
 			return fmt.Errorf("%w (%d attempts)", err, attempt)
@@ -303,6 +319,14 @@ func (r *marketRun) refreshLoop(symbol string) {
 		// REST snapshot loop runs as fast as the venue answers and spends
 		// request weight shared by every process on the host IP.
 		if wait := min(r.ttl/4, accountQuoteMinRefresh) - time.Since(lastRead); wait > 0 {
+			select {
+			case <-r.ctx.Done():
+				return
+			case <-time.After(wait):
+			}
+		}
+		// the limit is per host IP: the other symbols wait it out too
+		if wait := time.UnixMilli(r.pausedUntil.Load()).Sub(wallNow()); wait > 0 {
 			select {
 			case <-r.ctx.Done():
 				return
@@ -368,6 +392,9 @@ func (r *marketRun) refreshQuote(symbol string, unit ledger.Instrument) bool {
 	if err != nil {
 		if r.ctx.Err() != nil {
 			return false
+		}
+		if pause := accountpkg.RateLimitPause(err); pause > 0 {
+			r.pausedUntil.Store(wallNow().Add(pause).UnixMilli())
 		}
 		r.setFailure(unit.ID, err)
 		r.mu.RLock()
@@ -462,21 +489,34 @@ func (r *marketRun) supervise(updates <-chan *banexg.OrderBook) {
 	}
 }
 
-// resubscribe retries the depth subscription every 250ms and returns the new update channel, or nil when the
-// stream ended first.
+// resubscribe retries the depth subscription and returns the new update channel, or nil when the stream ended
+// first. The wait doubles from resubscribeMinWait to resubscribeMaxWait; a venue rate limit is waited out for its
+// Retry-After, which also pauses the REST quote reads (the limit is per host IP).
 func (r *marketRun) resubscribe() <-chan *banexg.OrderBook {
+	wait := resubscribeMinWait
 	for {
 		select {
 		case <-r.ctx.Done():
 			return nil
-		case <-time.After(250 * time.Millisecond):
+		case <-time.After(wait):
 		}
 		updates, err := watchAccountDepth(r.exchange, r.symbols, r.ctx)
 		if err == nil && updates != nil {
 			return updates
 		}
+		wait = min(2*wait, resubscribeMaxWait)
+		if pause := accountpkg.RateLimitPause(err); pause > 0 {
+			r.pausedUntil.Store(wallNow().Add(pause).UnixMilli())
+			wait = max(wait, pause)
+			log.Warn("venue rate limit on the depth subscription; waiting before retrying", zap.Duration("wait", wait), zap.Error(err))
+		}
 	}
 }
+
+const (
+	resubscribeMinWait = 250 * time.Millisecond
+	resubscribeMaxWait = 30 * time.Second
+)
 
 // accountQuoteDepthLevels is the depth requested for account quotes, both for
 // the REST snapshot and the websocket wake-up subscription. Only the best bid

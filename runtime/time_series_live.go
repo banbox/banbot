@@ -60,7 +60,7 @@ type timeSeriesLiveSink struct{ *factorsLiveSourceSink }
 func (s *timeSeriesLiveSink) EnvironmentEnded(row *orm.DataSeries) error {
 	r := s.runtime
 	if !r.EnterCallback() {
-		return errors.New("runtime: time-series environment-end intake stopped")
+		return datalive.ErrIntakeStopped
 	}
 	defer r.LeaveCallback()
 	if row == nil || row.IsWarmUp {

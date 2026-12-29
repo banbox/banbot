@@ -36,6 +36,8 @@ type MemInstrumentDB struct {
 	AliasVers []*MemAliasVersion // symbol_alias_q
 	Aliases   map[string]orm.SymbolAlias
 
+	// SeriesSids are the sids that have recorded series coverage (sranges rows).
+	SeriesSids  map[int32]bool
 	InsWrites   int // versions written (new instruments, updates, tombstones)
 	AliasWrites int
 	Statements  []string // every Exec and every writing QueryRow
@@ -240,6 +242,11 @@ func (d *MemInstrumentDB) QueryRow(_ context.Context, sql string, args ...interf
 		return FakeRow{Vals: []any{maxID}}
 	}
 	switch {
+	case strings.Contains(sql, "FROM sranges"):
+		if d.SeriesSids[args[0].(int32)] {
+			return FakeRow{Vals: []any{int64(1)}}
+		}
+		return FakeRow{Vals: []any{int64(0)}}
 	case d.Quest && sql == "SELECT max(sid) FROM instrument_q":
 		d.pollIns()
 		return maxSID()

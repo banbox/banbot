@@ -38,7 +38,7 @@ import (
 var ctxRoots = []string{"main.go", "cli/", "entry/", "cmd/", "scripts/", "internal/testutil/", "internal/testenv/", "internal/archtest/"}
 
 // excludedTrees are skipped when scanning (vendored/scratch/worktrees).
-var xc7Skip = map[string]bool{".worktrees": true, "tmp": true, ".git": true, "node_modules": true, "ui": true}
+var xc7Skip = map[string]bool{"tmp": true, "node_modules": true, "ui": true}
 
 type xc7Hit struct {
 	File string
@@ -54,7 +54,7 @@ func xc7Files(t *testing.T) []string {
 			return err
 		}
 		if d.IsDir() {
-			if xc7Skip[d.Name()] && p != root {
+			if p != root && (xc7Skip[d.Name()] || strings.HasPrefix(d.Name(), ".")) {
 				return filepath.SkipDir
 			}
 			return nil
@@ -504,6 +504,16 @@ func stamps(s *S, d time.Duration) {
 	for _, h := range got.timenow {
 		if h.Line < 15 {
 			t.Fatalf("elapsed-only read at line %d was not classified", h.Line)
+		}
+	}
+}
+
+// Agent and tool checkouts live in dot directories inside the repository (.claude/worktrees): their copies of the
+// sources must not count as ours.
+func TestSourceScanSkipsAgentWorktrees(t *testing.T) {
+	for _, file := range xc7Files(t) {
+		if strings.HasPrefix(file, ".") || strings.Contains(file, "/.") {
+			t.Fatalf("scanned a file of a hidden directory: %s", file)
 		}
 	}
 }

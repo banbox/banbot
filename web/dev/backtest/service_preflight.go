@@ -2,11 +2,10 @@ package backtest
 
 import (
 	"context"
-	"maps"
-	"slices"
 
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/web/dev/common"
+	"github.com/banbox/banbot/web/workspace/artifact"
 	wresearch "github.com/banbox/banbot/web/workspace/research"
 )
 
@@ -28,4 +27,4 @@ func (s *Handlers) BacktestPreflightInspection(ctx context.Context, args *Prefli
 	return wresearch.InspectBacktest(ctx, s.Data, s.DataDir(), s.RequestEnv, s.ProjectPath, args.Configs, args.Paths, s.inspectBacktest)
 }
 
-func DefaultConfigPaths(configs map[string]string) []string { return slices.Sorted(maps.Keys(configs)) }
+func DefaultConfigPaths(configs map[string]string) []string { return artifact.DefaultPaths(configs) }

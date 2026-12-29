@@ -264,7 +264,7 @@ func TestBanexgContractFillsAreBookedInVenueValue(t *testing.T) {
 				raw.Fee = &banexg.Fee{Currency: c.settle, Cost: 0.000025}
 			}
 			adapter := &BanexgAdapter{byID: map[string]BanexgInstrument{"BTC": {Symbol: symbol, Instrument: instrument}}}
-			result, err := adapter.orderSnapshot(raw, stored)
+			result, err := adapter.orderSnapshot(context.Background(), raw, stored)
 			if err != nil {
 				t.Fatal(err)
 			}

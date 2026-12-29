@@ -88,7 +88,7 @@ func TestPayloadGoldenStatistics(t *testing.T) {
 		DoneProfitPctMean: 0.5, DoneProfitSum: 15, DoneProfitPctSum: 5, AllProfitMean: 1.4, AllProfitPctMean: 0.45,
 		AllProfitSum: 16, AllProfitPctSum: 5.5, OrderNum: 11, DoneOrderNum: 10, FirstOdTs: 1700000000000,
 		LastOdTs: 1700086400000, AvgDuration: 3600000, BestPair: "BTC/USDT", BestProfitPct: 12, WinNum: 6, LossNum: 4,
-		ProfitFactor: 1.8, WinRate: 0.6, Expectancy: 1.5, ExpectancyRatio: 0.3, MaxDrawdownPct: 8, MaxDrawdownVal: 80,
+		ProfitFactor: new(1.8), WinRate: 0.6, Expectancy: 1.5, ExpectancyRatio: 0.3, MaxDrawdownPct: 8, MaxDrawdownVal: 80,
 		TotalCost: 3, BotStartMs: 1699990000000, RunTfs: []string{"1h"},
 		Markets: []core.MarketRef{{Label: "crypto", Profile: "crypto", DataVenue: "binance"}}, Pairs: []string{"BTC/USDT"}})
 }

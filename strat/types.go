@@ -107,6 +107,7 @@ type Handlers struct {
 	OnCheckExit         func(s *StratJob, od *ormo.InOutOrder) []Opt        // Custom exit logic: nil keeps the order, otherwise the Exit options (Tag, Rate, Limit, Force, ...) that close it 自定义订单退出逻辑：返回nil保留订单，否则返回平仓选项
 	OnOrderChange       func(s *StratJob, od *ormo.InOutOrder, chgType int) // Order update callback 订单更新回调
 	OnEvent             func(s *StratJob, evt *Event)                       // Session, day, corporate action, contract roll, suspension and rejection events (see Event) 交易日/时段/除权/换月/停复牌/拒单事件
+	OnProposal          func(s *StratJob, p *Proposal)                      // The answer to StratJob.Propose, before the next bar callback AI提议开仓的回答，在下一根K线回调之前
 	GetDrawDownExitRate CalcDDExitRate                                      // Calculate the ratio of tracking profit taking, drawdown, and exit 计算跟踪止盈回撤退出的比率
 	PickTimeFrame       PickTimeFrameFunc                                   // Choose a suitable trading cycle for the specified currency 为指定币选择适合的交易周期
 	OnPostApi           FnOnPostApi                                         // callback for post api PostAPI时的策略回调
@@ -181,6 +182,7 @@ type StratJob struct {
 	derivedSubs atomic.Pointer[derivedJobSubs]
 	exec        atomic.Pointer[ExecState]
 	ev          jobEvents // queued events and the session tracker of OnEvent
+	prop        *jobProposals
 	evt         DataEvent // reusable payload of OnData (one goroutine owns a job)
 	facts       jobFacts  // cached rule view (see Rules)
 }
@@ -335,7 +337,14 @@ type EnterReq struct {
 	StopBars        int                // If the entry limit order exceeds how many bars and is not executed, it will be cancelled 入场限价单超过多少个bar未成交则取消
 	ClientID        string             // used as suffix of ClientOrderID to exchange
 	Infos           map[string]string
-	Log             bool // 是否自动记录错误日志
+	// advised is set when the advice gate decided by a posture, capAmount and capCost when it shrank the entry, see AdviceCap
+	advised            bool
+	adviceEntry        string // see AdviceEntryID
+	adviceRecord       string // the decision record while its refusal is reported
+	proposal           string // ticket of the proposal the entry was made from, see EnterProposal
+	capAmount, capCost float64
+	refusal            string // set when OpenOrder refuses the request without queuing it, see JobEngine.Refusal
+	Log                bool   // 是否自动记录错误日志
 	// DecisionTF is the timeframe of the auxiliary (Info) callback event the request is processed in; the order manager
 	// fills it when the requests are drained, a backtest matches such an order on bars of that timeframe. Empty for requests
 	// drained from the run timeframe callback. 请求被处理时所在辅助周期回调事件的周期，由订单管理器在取出请求时填写；回测按该周期的bar撮合

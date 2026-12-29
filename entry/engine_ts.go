@@ -166,6 +166,7 @@ func (timeSeriesEngine) BindLive(ctx context.Context, env *LiveEnv, account stri
 		return err
 	}
 	st.bindings[account] = binding
+	env.noteOrderHistory(account, binding)
 	return nil
 }
 
@@ -196,6 +197,7 @@ func (st *tsLiveState) registerHub(ctx context.Context, env *LiveEnv, account st
 		return err
 	}
 	st.bindings[account], st.clients[account] = binding, client
+	env.noteOrderHistory(account, binding)
 	return nil
 }
 

@@ -6,7 +6,13 @@
 	import { acc } from '$lib/dash/store';
 	import { site } from '$lib/stores/site';
 	import { aiApi } from './api';
-	import { dismissHint, hasActiveConnection, hintDismissed, parseTokens } from './connect';
+	import {
+		dismissHint,
+		hasActiveConnection,
+		hintDismissed,
+		liveMcpOff,
+		parseTokens
+	} from './connect';
 
 	// 低调的首次使用提示：还没有任何已连接的 AI 时出现，可关闭并记住
 	let { live }: { live: boolean } = $props();
@@ -16,7 +22,8 @@
 	onMount(async () => {
 		if (hintDismissed(localStorage, scope) || (live && $acc.role !== 'admin')) return;
 		const res = await aiApi(live).tokens();
-		if (res.code === 200 && !hasActiveConnection(parseTokens(res))) visible = true;
+		if (res.code === 200 && !liveMcpOff(live, res) && !hasActiveConnection(parseTokens(res)))
+			visible = true;
 	});
 
 	function dismiss() {

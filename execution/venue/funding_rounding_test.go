@@ -76,7 +76,17 @@ func TestReconcileRepairsUnroundedModelledFunding(t *testing.T) {
 		}
 	}
 	legacy("venue-amount", false) // an amount a venue reported is never adjusted
-	if err := borrow.Reconcile("first", 30); !errors.Is(err, storepkg.ErrReconciliationCashMismatch) {
+	// The account owner books any difference within a venue's own rounding (Store.RestatePaperRounding,
+	// Store.RestateVenueRounding) before this; the store's own reconciliation is what is asserted here.
+	reconcile := func(id string, atMS int64) error {
+		venue, err := paper.Snapshot(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = store.Reconcile(ctx, storepkg.AccountReconciliation{ID: id, AccountCash: intentPrice(venue.Cash), Positions: venue.Positions, Buckets: venue.Buckets, AtMS: atMS})
+		return err
+	}
+	if err := reconcile("first", 30); !errors.Is(err, storepkg.ErrReconciliationCashMismatch) {
 		t.Fatalf("an unexplained difference must still fail: %v", err)
 	}
 	borrow2, paper2 := strategyService(t, false)
@@ -84,7 +94,7 @@ func TestReconcileRepairsUnroundedModelledFunding(t *testing.T) {
 	legacy("fund-1", true)
 	legacy("fund-2", true)
 	for _, id := range []string{"second", "third"} {
-		if err := borrow.Reconcile(id, 40); err != nil {
+		if err := reconcile(id, 40); err != nil {
 			t.Fatal(err)
 		}
 	}

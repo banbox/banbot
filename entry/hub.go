@@ -147,6 +147,10 @@ func serveHub(session *explicitEntrySession, original *config.Spec, opts hubServ
 	}
 	for _, status := range statuses {
 		fields := []zap.Field{zap.Any("account", status.Account), zap.String("environment", status.Env), zap.String("state", status.State)}
+		if status.Env == core.RunEnvDryRun { // a paper account has no credentials and nothing at a venue
+			log.Info("hub knows a dry_run account from before; it becomes active when its robot connects", fields...)
+			continue
+		}
 		if opts.Accounts != nil {
 			// The hosting run registers its accounts right after: expected on every restart.
 			log.Info("hub account of an earlier run; local protection starts once this run registers it", fields...)

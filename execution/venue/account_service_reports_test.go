@@ -5,6 +5,7 @@ import (
 	"errors"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -112,5 +113,54 @@ func TestPrivateReportCompletedWorkerCannotMasqueradeAsRegistered(t *testing.T) 
 	}
 	if err := borrow.StartReports(); err == nil {
 		t.Fatal("dead report worker reported successful registration")
+	}
+}
+
+// reopeningReports opens a new channel per subscription, the first with two reports already queued.
+type reopeningReports struct {
+	*PaperAdapter
+	opened int
+	broken atomic.Bool
+}
+
+func (a *reopeningReports) Snapshot(ctx context.Context) (ledger.VenueSnapshot, error) {
+	if a.broken.Load() {
+		return ledger.VenueSnapshot{}, errors.New("mismatch")
+	}
+	return a.PaperAdapter.Snapshot(ctx)
+}
+
+func (a *reopeningReports) Reports(ctx context.Context) (<-chan account.BanexgStreamReport, error) {
+	a.opened++
+	stream := make(chan account.BanexgStreamReport, 2)
+	if a.opened == 1 {
+		a.broken.Store(true)
+		stream <- account.BanexgStreamReport{AccountChanged: true}
+		stream <- account.BanexgStreamReport{AccountChanged: true}
+	}
+	go func() { <-ctx.Done(); close(stream) }()
+	return stream, nil
+}
+
+// A venue reports one outside trade as several events: the hints queued behind the one that froze the account are
+// covered by the reconciliation that lifts the freeze, which must then restart the reports without a process restart.
+func TestUnfreezeRestartsReportsAfterQueuedHints(t *testing.T) {
+	borrow, venue := strategyService(t, true)
+	source := &reopeningReports{PaperAdapter: venue}
+	borrow.Service().Opts.Adapter = source
+	if err := borrow.StartReports(); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-borrow.Service().ReportDone:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the worker did not stop on the failed reconciliation")
+	}
+	source.broken.Store(false)
+	if err := borrow.Unfreeze(context.Background(), "admin"); err != nil {
+		t.Fatal(err)
+	}
+	if source.opened != 2 {
+		t.Fatalf("reports opened %d times", source.opened)
 	}
 }

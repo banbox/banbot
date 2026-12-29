@@ -316,7 +316,7 @@ func (d *Paper) Build(ctx context.Context, request Request) (Preview, error) {
 		if redactErr != nil {
 			return Preview{}, fail.New(422, "deploy_source_unavailable")
 		}
-		draft.Config = string(visible)
+		draft.Config = config.RedactConfigText(string(visible))
 		draft.Checks = append(draft.Checks, PortCheck(request.Port))
 		draft.Checks = append(draft.Checks, d.Inspect(ctx, draft.spec, draft.plan.Accounts)...)
 	}

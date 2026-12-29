@@ -9,9 +9,15 @@
 	import { site } from '$lib/stores/site';
 	import { locales, localizeHref } from '$lib/paraglide/runtime';
 	import { initTheme } from '$lib/stores/theme';
+	import { keepFocusWhenBusy, keepScrollersFocusable, toastFocus } from '$lib/ui/a11y';
+	import { onMount } from 'svelte';
 	import '../style.css';
 
 	let { children } = $props();
+	onMount(() => {
+		const stops = [keepFocusWhenBusy(), keepScrollersFocusable(m.a11y2_scroll_region())];
+		return () => stops.forEach((stop) => stop());
+	});
 	initTimezone();
 	initTheme();
 </script>
@@ -26,7 +32,13 @@
 	</div>
 {/if}
 <!-- 全局唯一的 toast 区域：纵向堆叠，样式见 style.css 的 .bb-toasts -->
-<div class="bb-toasts" role="region" aria-label={m.ui_notifications()}>
+<div
+	class="bb-toasts"
+	role="region"
+	aria-label={m.ui_notifications()}
+	aria-live="polite"
+	use:toastFocus
+>
 	{#each $alerts as alert (alert.id)}
 		<Alert
 			type={alert.type}

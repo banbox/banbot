@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"html"
+	"math"
 	"regexp"
 	"strconv"
 	"strings"
@@ -163,6 +164,7 @@ func (t *Telegram) commandTable() []botCommand {
 		text("/wallet", matchTypeExact, t.handleWalletCommand),
 		text("/disable", matchTypePrefix, t.handleDisableCommand),
 		text("/enable", matchTypeExact, t.handleEnableCommand),
+		text("/unfreeze", matchTypeExact, t.handleUnfreezeCommand),
 		text("/account", matchTypeExact, t.handleAccountCommand),
 		text("/switch", matchTypePrefix, t.handleSwitchCommand),
 		text("/help", matchTypeExact, t.handleHelpCommand),
@@ -277,6 +279,29 @@ func (t *Telegram) handleEnableCommand(ctx context.Context, b *bot.Bot, update *
 
 	response := t.enableTrading()
 	t.sendResponse(update, response)
+}
+
+// handleUnfreezeCommand handles /unfreeze: lift the account's risk freeze after re-verifying it.
+func (t *Telegram) handleUnfreezeCommand(ctx context.Context, b *bot.Bot, update *models.Update) {
+	if !t.isAuthorized(update) {
+		return
+	}
+	t.sendResponse(update, t.unfreezeRisk())
+}
+
+func (t *Telegram) unfreezeRisk() string {
+	errorLabel := t.langMsg("error_label", "❌ 错误")
+	if t.orders() == nil {
+		return fmt.Sprintf("%s: %s", errorLabel, t.langMsg("order_manager_not_initialized", "订单管理器未初始化"))
+	}
+	if refusal := t.chosenAccountNeeded(); refusal != "" {
+		return refusal
+	}
+	account := t.activeAccountSnapshot()
+	if err := t.orders().UnfreezeRisk(account); err != nil {
+		return fmt.Sprintf("%s: %s", errorLabel, html.EscapeString(err.Error()))
+	}
+	return fmt.Sprintf(t.langMsg("risk_unfrozen_message", "✅ <b>风控冻结已解除</b>\n\n🎯 <b>账户:</b> <code>%s</code>"), account)
 }
 
 // handleHelpCommand 处理 /help 命令 - 显示帮助信息
@@ -751,6 +776,14 @@ func (t *Telegram) handleWalletCommand(ctx context.Context, b *bot.Bot, update *
 	t.sendResponse(update, response)
 }
 
+// walletFigure renders an amount of the wallet summary, "-" for one that cannot be valued.
+func walletFigure(v float64) string {
+	if math.IsNaN(v) {
+		return "-"
+	}
+	return fmt.Sprintf("%.2f", v)
+}
+
 // getWalletSummary 获取钱包汇总信息
 func (t *Telegram) getWalletSummary() string {
 	account := t.activeAccountSnapshot()
@@ -773,9 +806,9 @@ func (t *Telegram) getWalletSummary() string {
 	var total, ava, upol float64
 	if t.wallets() != nil {
 		total, ava, upol = t.wallets().GetSummary(account)
-		bld.WriteString(fmt.Sprintf("<b>%s</b> <code>%.2f</code>\n", totalAmount, total))
-		bld.WriteString(fmt.Sprintf("<b>%s</b> <code>%.2f</code>\n", availableAmount, ava))
-		bld.WriteString(fmt.Sprintf("<b>%s</b> <code>%.2f</code>\n", unrealizedPnl, upol))
+		bld.WriteString(fmt.Sprintf("<b>%s</b> <code>%s</code>\n", totalAmount, walletFigure(total)))
+		bld.WriteString(fmt.Sprintf("<b>%s</b> <code>%s</code>\n", availableAmount, walletFigure(ava)))
+		bld.WriteString(fmt.Sprintf("<b>%s</b> <code>%s</code>\n", unrealizedPnl, walletFigure(upol)))
 	} else {
 		bld.WriteString(fmt.Sprintf("%s\n", notInitialized))
 	}

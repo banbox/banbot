@@ -217,8 +217,10 @@ func multiAccountServer(t *testing.T, env string, edit func(*config.APIServerCon
 	accounts := map[string]*config.AccountConfig{"alpha": {}, "beta": {}}
 	root := &config.Config{Name: "multi", APIServer: apiCfg, Accounts: accounts}
 	process := runtime.NewProcess()
-	t.Cleanup(process.Close)
+	// Cleanups run last-in first-out and the first TempDir call registers the removal of every temp dir of the
+	// test, so it comes before process.Close: the runtimes stop writing their ledgers before the removal.
 	dataDir := t.TempDir() // the robots of one run share the data directory
+	t.Cleanup(process.Close)
 	alpha := newAccountRuntime(t, process, "alpha", env, dataDir, apiCfg, accounts)
 	beta := newAccountRuntime(t, process, "beta", env, dataDir, apiCfg, accounts)
 	server := NewServer(root)

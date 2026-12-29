@@ -20,6 +20,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/banbox/banbot/core"
 	accountpkg "github.com/banbox/banbot/execution/account"
 	"github.com/banbox/banbot/execution/ledger"
 	"github.com/banbox/banbot/execution/store"
@@ -27,6 +28,8 @@ import (
 
 	"github.com/banbox/banbot/internal/goroutine"
 	"github.com/banbox/banbot/internal/lifecycle"
+	"github.com/banbox/banexg/log"
+	"go.uber.org/zap"
 )
 
 const HubMaxRequestBytes = 4 << 20
@@ -174,6 +177,10 @@ type HubClient struct {
 	// projections keeps the last projection page per account and consumer, to reuse while the Hub says it is
 	// unchanged.
 	projections sync.Map // hubProjectionKey -> *hubProjection
+	// noRiskLifts: the Hub of the current connection does not take PendingCommand.RiskLifts; a new connection
+	// asks again. oldHubWarned limits the warning about it to one per client.
+	noRiskLifts  atomic.Bool
+	oldHubWarned atomic.Bool
 }
 
 type hubProjectionKey struct {
@@ -191,13 +198,16 @@ var cloneProjectionPage = HubCloner[accountpkg.TimeSeriesProjectionPage]()
 // NewHubClient returns a client of the Hub socket. It owns one keep-alive transport: calls from any number of
 // goroutines reuse its connections.
 func NewHubClient(socketPath string) *HubClient {
+	client := &HubClient{}
 	transport := &http.Transport{
 		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+			client.noRiskLifts.Store(false)
 			return (&net.Dialer{}).DialContext(ctx, "unix", socketPath)
 		},
 		MaxIdleConns: 16, MaxIdleConnsPerHost: 16, IdleConnTimeout: 25 * time.Second,
 	}
-	return &HubClient{Client: &http.Client{Transport: transport, Timeout: hubClientTimeout}, Transport: transport}
+	client.Client, client.Transport = &http.Client{Transport: transport, Timeout: hubClientTimeout}, transport
+	return client
 }
 
 // Close only releases client connections. Accepted hub accounts remain active.
@@ -351,7 +361,26 @@ func (c *HubClient) ApplyPendingCommand(ctx context.Context, account ledger.Acco
 			return 0, ledger.RejectedAt(accountpkg.RejectEntriesClosed, "execution: "+botlease.PausedText+" (lease_expired)", ledger.RejectionScope{Strategy: command.Strategy, Lot: command.Lot, Kind: ledger.EntryIntent})
 		}
 	}
-	return CallHub(ctx, c, RoutePendingCommand, HubAccountCmd[accountpkg.PendingCommand]{account, command})
+	if c.noRiskLifts.Load() {
+		command.RiskLifts = nil
+	}
+	revision, err := CallHub(ctx, c, RoutePendingCommand, HubAccountCmd[accountpkg.PendingCommand]{account, command})
+	if command.RiskLifts == nil || command.Action != accountpkg.PendingCreate || !errors.Is(err, errHubStatusUnknownRoute) {
+		return revision, err
+	}
+	// A Hub older than the field refuses the whole request, and the robot sends its commands in order: resend
+	// without the count, or this create holds up every command behind it, exits included.
+	command.RiskLifts = nil
+	revision, err = CallHub(ctx, c, RoutePendingCommand, HubAccountCmd[accountpkg.PendingCommand]{account, command})
+	if errors.Is(err, errHubStatusUnknownRoute) || errors.Is(err, ErrHubRequestFailed) {
+		return revision, err // not shown to be the field
+	}
+	c.noRiskLifts.Store(true)
+	if c.oldHubWarned.CompareAndSwap(false, true) {
+		log.Warn("execution: the hub does not take the freeze counter; entries submitted during a freeze can be sent after the unfreeze, upgrade the hub",
+			zap.String("account", account.Account), zap.String("venue", account.VenueSessionIdentity))
+	}
+	return revision, err
 }
 
 func (c *HubClient) PendingOrders(ctx context.Context, account ledger.AccountKey) ([]ledger.PendingDefinition, error) {
@@ -436,6 +465,33 @@ func (c *HubClient) LossStopStatus(ctx context.Context, account ledger.AccountKe
 // OrderHaltStatus reads the order-rate halt of the Hub account.
 func (c *HubClient) OrderHaltStatus(ctx context.Context, account ledger.AccountKey) (store.OrderHalt, error) {
 	return CallHub(ctx, c, routeOrderHalt, hubAccountReq{account})
+}
+
+// UnfreezeRisk re-verifies the Hub account and lifts its risk freeze; by names the operator.
+func (c *HubClient) UnfreezeRisk(ctx context.Context, account ledger.AccountKey, by string) error {
+	reply, err := CallHub(ctx, c, routeUnfreezeRisk, hubResetHaltReq{account, by})
+	if err == nil && reply.Refused != "" {
+		err = errors.New(reply.Refused)
+	}
+	return err
+}
+
+// AlignExchange previews or applies the alignment of the Hub account's ledger with the exchange.
+func (c *HubClient) AlignExchange(ctx context.Context, key ledger.AccountKey, apply bool, digest, by string) (accountpkg.Alignment, error) {
+	reply, err := CallHub(ctx, c, routeAlignExchange, hubAlignReq{key, apply, digest, by})
+	if err == nil && reply.Refused != "" {
+		err = errors.New(reply.Refused)
+	}
+	return reply.Alignment, err
+}
+
+// ReadExchangeData reads what the exchange holds about the Hub account through the Hub's venue session.
+func (c *HubClient) ReadExchangeData(ctx context.Context, key ledger.AccountKey, request core.ExchangeDataRequest) (json.RawMessage, error) {
+	reply, err := CallHub(ctx, c, routeExchangeData, hubExchangeDataReq{key, request})
+	if err == nil && reply.Refused != "" {
+		err = errors.New(reply.Refused)
+	}
+	return reply.Data, err
 }
 
 // ResetOrderHalt clears the order-rate halt of the Hub account; by names the operator.

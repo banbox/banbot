@@ -14,6 +14,9 @@ type IncompleteStream struct {
 	fcore.StreamKey
 	Missing, Invalid            int
 	FirstGridTime, LastGridTime int64
+	// FoundEventTime and WantEventTime are the first rejected row (InvalidRow): the bar end that arrived and the
+	// decision time it had to carry. Zero when the stream was only missing.
+	FoundEventTime, WantEventTime int64 `json:",omitempty"`
 }
 
 func recordIncompleteStreams(result *Result, indexes map[fcore.StreamKey]int, status fcore.SnapshotStatus, grid int64) {
@@ -24,6 +27,10 @@ func recordIncompleteStreams(result *Result, indexes map[fcore.StreamKey]int, st
 	invalid := make(map[fcore.StreamKey]bool, len(status.Invalid))
 	for _, key := range status.Invalid {
 		invalid[key] = true
+	}
+	rows := make(map[fcore.StreamKey]fcore.InvalidRow, len(status.InvalidRows))
+	for _, row := range status.InvalidRows {
+		rows[row.StreamKey] = row
 	}
 	for _, key := range status.Expected {
 		if arrived[key] && !invalid[key] {
@@ -42,6 +49,9 @@ func recordIncompleteStreams(result *Result, indexes map[fcore.StreamKey]int, st
 			issue.Missing++
 		} else {
 			issue.Invalid++
+			if row, ok := rows[key]; ok && issue.WantEventTime == 0 {
+				issue.FoundEventTime, issue.WantEventTime = row.Found, row.Want
+			}
 		}
 	}
 }

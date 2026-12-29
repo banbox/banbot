@@ -2,6 +2,7 @@ package safeguard
 
 import (
 	"context"
+	"github.com/banbox/banbot/biz/control"
 
 	"github.com/banbox/banbot/web/live/access"
 	"github.com/banbox/banbot/web/live/common"
@@ -42,7 +43,7 @@ func (h *Safeguard) RegisterKillSwitchTools(r *mcp.Registry) {
 				if reason == "" {
 					return killStateOut{}, op.Invalid("reason", "provide a short reason")
 				}
-				h.tripKillSwitch(reason, p.Actor, account)
+				h.tripKillSwitch(control.RemoteSourceMCP, reason, p.Actor, account)
 				return h.killStateView(), nil
 			}),
 	}...)

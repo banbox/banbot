@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { page } from '$app/state';
-	import { onMount, setContext } from 'svelte';
+	import { onMount, setContext, untrack } from 'svelte';
 	import * as kc from 'klinecharts';
 	import { type Nullable } from 'klinecharts';
 	import { persisted } from 'svelte-persisted-store';
@@ -18,6 +18,7 @@
 		parseInputTime
 	} from '../dateutil';
 	import type { BarArr, Period, SymbolInfo } from './types';
+	import { barToKLine } from './bar';
 	import DrawBar from './DrawBar.svelte';
 	import { getApi } from '../netio';
 	import { makeCloudInds } from './indicators/cloudInds';
@@ -33,6 +34,7 @@
 	import type { Writable } from 'svelte/store';
 	import { derived, writable } from 'svelte/store';
 	import MenuBar from './MenuBar.svelte';
+	import ChartSummary from './ChartSummary.svelte';
 	import _ from 'lodash';
 	import { get } from 'svelte/store';
 	import { registerUIHandler, UI_OPS, type UIOutcome } from '../agent/uibus';
@@ -48,6 +50,7 @@
 		findSymbol,
 		finite
 	} from './agentui';
+	import { resolveRange, settledDate } from './autoload';
 
 	import { displayTimezone } from '$lib/stores/timezone';
 	import * as m from '$lib/paraglide/messages';
@@ -71,30 +74,46 @@
 	});
 
 	let {
-		ctx = writable<ChartCtx>(new ChartCtx()),
-		save = persisted('chart', new ChartSave()),
+		ctx: ctxProp = writable<ChartCtx>(new ChartCtx()),
+		save: saveProp = persisted('chart', new ChartSave()),
 		class: className = '',
-		customLoad = false,
+		autoLoad = false,
+		deepLink = undefined,
 		homeLink = false
 	}: {
 		ctx: Writable<ChartCtx>;
 		save: Writable<ChartSave>;
 		class?: string;
-		customLoad?: boolean;
+		/** load the saved instrument as soon as the chart is ready */
+		autoLoad?: boolean;
+		/** instrument, period and range named by the page address; applied before the first load */
+		deepLink?: { pair?: string; tf?: string; start_ms?: number; end_ms?: number };
 		/** 独立 /kline 页没有外壳，工具条最左侧显示回研究端首页的 Logo 链接 */
 		homeLink?: boolean;
 	} = $props();
+	// the stores are fixed for the life of the chart: its context, subscriptions and children capture them once
+	const ctx = untrack(() => ctxProp);
+	const save = untrack(() => saveProp);
 
 	const maxBarNum = 5000;
 	if ($save.key) {
 		$save.key = 'chart';
 	}
+	// state saved before empty dates meant "latest" holds the dates of the first visit
+	if (!$save.rangeVersion) {
+		save.update((c) => ({ ...c, dateStart: '', dateEnd: '', rangeVersion: 2 }) as ChartSave);
+	}
 
 	let chartRef: HTMLElement;
+	const summaryId = $props.id();
+	// what the bars on the canvas belong to, for the chart's text alternative
+	let shown = $state.raw<{ symbol: string; period: string }>();
+	let showTable = $state(false);
 	let drawBarRef = $state<DrawBar>();
 	const chart: Writable<Nullable<kc.Chart>> = writable(null);
 	const batchNum = 500;
-	let loadBump = $state(0);
+	const autoLoadDelay = 250;
+	const typingDelay = 700;
 
 	setContext('ctx', ctx);
 	setContext('save', save);
@@ -148,6 +167,8 @@
 				}
 			})
 		);
+		// klinecharts 用 tabindex="1"，会把图表排到整页 Tab 序列最前
+		for (const node of element.querySelectorAll<HTMLElement>('[tabindex]')) node.tabIndex = 0;
 		const resize = () => {
 			$chart?.resize();
 		};
@@ -157,19 +178,24 @@
 		sizeWatch.observe(element);
 		let chartObj = $chart!;
 		chartObj.setLoadMoreDataCallback(({ type, data, callback }) => {
-			if ($ctx.loadingKLine) return;
+			// between a new selection and its load, older bars still belong to the previous one
+			if ($ctx.loadingKLine || loadKey() !== shownKey) {
+				callback([], true);
+				return;
+			}
 			const request = historyRequest;
 			$ctx.loadingKLine = true;
+			// newer bars come from the live subscription
+			if (type !== 'forward') {
+				$ctx.loadingKLine = false;
+				callback([], false);
+				return;
+			}
 			let from = 0,
 				to = 0;
 			if (data) {
-				if (type === 'forward') {
-					to = data.timestamp;
-					from = adjustFromTo($save.period, to, batchNum)[0];
-				} else {
-					from = data.timestamp + $save.period.secs * 1000;
-					to = getUTCStamp();
-				}
+				to = data.timestamp;
+				from = adjustFromTo($save.period, to, batchNum)[0];
 			}
 			const strategy = page.url.searchParams.get('strategy');
 			datafeed
@@ -203,22 +229,25 @@
 			attributeFilter: ['data-theme']
 		});
 		$ctx.initDone += 1;
-		if (!customLoad) {
-			loadSymbolPeriod();
+		if ($ctx.timeStart && $ctx.timeEnd) {
+			// asked for before the chart existed
+			void loadExplicit();
 		}
-		loadSymbols();
+		void loadSymbols().then(autoStart);
 		const stopAgentUI = registerUIHandler({ ops: UI_OPS, run: runAgentCmd });
 		return () => {
 			stopAgentUI();
+			// the shell may remount the page: nothing pending may load for this instance afterwards
+			disposed = true;
 			historyRequest++;
 			datafeed.unsubscribe();
-			stopPeriod();
-			stopSymbol();
+			stopSelection();
 			themeWatch.disconnect();
 			sizeWatch.disconnect();
 			stopOhlcv();
+			stopCommits();
 			stopResize();
-			clearTimeout(loadBumpTimer);
+			clearTimeout(loadTimer);
 			window.removeEventListener('resize', resize);
 			kc.dispose(element);
 		};
@@ -229,11 +258,13 @@
 		$ctx.loadingPairs = true;
 		const symbols = await datafeed.getSymbols();
 		$save.allSymbols = symbols;
-		// the built-in default symbol may not exist in this runtime (e.g. no crypto market): start from its first instrument
+		// the built-in default symbol may not exist in this runtime (e.g. no crypto market): start from its first
+		// instrument. A symbol that was chosen is kept; only the untouched default is replaced.
 		const cur = $save.symbol;
 		if (
 			symbols.length &&
-			!customLoad &&
+			!cur.sid &&
+			!cur.market &&
 			!symbols.some((s) =>
 				cur.sid
 					? s.sid === cur.sid
@@ -269,6 +300,8 @@
 		if (!chartObj) return;
 		const request = ++historyRequest;
 		datafeed.unsubscribe();
+		shownKey = loadKey();
+		$ctx.rangeError = '';
 		$ctx.loadingKLine = true;
 		const strategy = page.url.searchParams.get('strategy');
 		console.debug('loadKlineRange', { symbol, period, start_ms, stop_ms, strategy });
@@ -280,6 +313,11 @@
 			strategy
 		});
 		if (request !== historyRequest) return;
+		if (kdata.error) {
+			// let the same selection be requested again
+			shownKey = '';
+			alerts.error(kdata.error);
+		}
 		const klines = kdata.data;
 		if (klines.length > 0) {
 			const pricePrec =
@@ -288,6 +326,7 @@
 		}
 		const hasMore = loadMore && klines.length > 0;
 		chartObj.applyNewData(klines, hasMore);
+		shown = { symbol: symbol.shortName || symbol.ticker, period: period.timeframe };
 		avoidLegend();
 		if (kdata.lays && kdata.lays.length > 0 && !!drawBarRef) {
 			kdata.lays.forEach((o) => {
@@ -311,71 +350,140 @@
 							? [last.timestamp, last.open, last.high, last.low, last.close, last.volume ?? 0]
 							: null;
 					const ohlcvArr = build_ohlcvs(result.bars, result.secs * 1000, tf_msecs, lastBar);
-					// eslint-disable-next-line @typescript-eslint/no-explicit-any -- klinecharts overlay/indicator/event payloads are untyped at this boundary
-					const store = (chartObj as any).getChartStore();
-					store.addData(ohlcvArr, 'backward', { forward: true, backward: false });
+					// updateData appends a newer bar and replaces the bar of the same time
+					ohlcvArr.forEach((bar) => chartObj.updateData(barToKLine(bar)));
 				});
 			}
 		}
 	}
 
-	async function customLoadKline() {
-		const start_ms = parseInputTime($save.dateStart);
-		let stop_ms = parseInputTime($save.dateEnd);
-		if (!start_ms || !stop_ms || start_ms >= stop_ms) {
-			alerts.error(m.invalid_input_time());
+	function loadKey() {
+		const { symbol, period, dateStart, dateEnd } = get(save);
+		return [symbol.exchange, symbol.market, symbol.ticker, symbol.sid, period.timeframe]
+			.concat(dateStart.trim(), dateEnd.trim())
+			.join('|');
+	}
+
+	/** Loads the range in the date inputs. `explicit` is the load button or Enter, which may repeat a load. */
+	async function loadSaved(explicit: boolean) {
+		clearTimeout(loadTimer);
+		if (!$chart || disposed) return;
+		// Leaving a changed input for the load button commits and clicks: one request is enough.
+		if (loadKey() === shownKey && (!explicit || $ctx.loadingKLine)) {
+			clearRangeError();
 			return;
 		}
-		const tf_msecs = TFToSecs($save.period.timeframe) * 1000;
-		const totalNum = (stop_ms - start_ms) / tf_msecs;
-		if (totalNum > maxBarNum) {
-			stop_ms = start_ms + tf_msecs * maxBarNum;
-			const stop_str = fmtDateStr(stop_ms, undefined, $displayTimezone);
-			alerts.warning(`too long:${totalNum}, cut ${maxBarNum} to ${stop_str}`);
-		}
-		await loadKlineRange($save.symbol, $save.period, start_ms, stop_ms, false);
-	}
-
-	function loadSymbolPeriod() {
-		const s = $save.symbol;
-		const p = $save.period;
-		const curTime = new Date().getTime();
-		const [from] = adjustFromTo(p, curTime, batchNum);
-		loadKlineRange(s, p, from, curTime, !customLoad);
-	}
-
-	let loadBumpTimer: ReturnType<typeof setTimeout>;
-	function fireLoadBump() {
-		if ($ctx.clickSymbolPeriod > $ctx.lastSymbolPeriod) {
-			clearTimeout(loadBumpTimer);
-			loadBumpTimer = setTimeout(() => {
-				loadBump += 1;
-			}, 500);
-			$ctx.lastSymbolPeriod = $ctx.clickSymbolPeriod;
-		}
-	}
-
-	// 监听周期变化
-	const period = derived(save, ($save) => $save.period.timeframe);
-	const stopPeriod = period.subscribe(() => {
-		if ($ctx.loadingKLine) return;
-		if (customLoad) {
-			fireLoadBump();
+		const range = resolveRange({
+			startText: $save.dateStart,
+			endText: $save.dateEnd,
+			now: getUTCStamp(),
+			tfMs: TFToSecs($save.period.timeframe) * 1000,
+			maxBars: maxBarNum,
+			parse: (text) => parseInputTime(text),
+			defaultStart: (end) => adjustFromTo($save.period, end, batchNum)[0]
+		});
+		if (!range.ok) {
+			$ctx.rangeError =
+				range.error === 'reversed' ? m.kline_end_before_start() : m.kline_date_incomplete();
+			if (explicit) alerts.error($ctx.rangeError);
 			return;
 		}
-		loadSymbolPeriod();
+		if (range.cut) {
+			alerts.warning(
+				m.kline_range_cut({
+					count: maxBarNum,
+					end: fmtDateStr(range.end, undefined, $displayTimezone)
+				})
+			);
+		}
+		await loadKlineRange($save.symbol, $save.period, range.start, range.end, range.latest);
+	}
+
+	function clearRangeError() {
+		ctx.update((c) => {
+			c.rangeError = '';
+			return c;
+		});
+	}
+
+	/** An explicit request: the range set by a program in ctx, otherwise the date inputs. */
+	async function loadExplicit() {
+		clearTimeout(loadTimer);
+		if (!$chart) return;
+		const { timeStart, timeEnd } = $ctx;
+		if (timeStart && timeEnd) {
+			$ctx.timeStart = 0;
+			$ctx.timeEnd = 0;
+			await loadKlineRange($save.symbol, $save.period, timeStart, timeEnd);
+		} else {
+			await loadSaved(true);
+		}
+	}
+
+	// A new instrument, period or date range reloads the chart. Switches in quick succession collapse
+	// into one request, and the newest request supersedes a running one.
+	let loadTimer: ReturnType<typeof setTimeout> | undefined;
+	let shownKey = '';
+	let disposed = false;
+	let selected: { key: string; dates: string } | undefined;
+	const selection = derived(save, () => loadKey());
+	const stopSelection = selection.subscribe((key) => {
+		const dates = `${get(save).dateStart}|${get(save).dateEnd}`;
+		const previous = selected;
+		selected = { key, dates };
+		if (!previous || previous.key === key) return;
+		clearTimeout(loadTimer);
+		const typing = previous.dates !== dates;
+		// a half-typed date leaves the chart and its live updates alone
+		if (typing && !(settledDate(get(save).dateStart) && settledDate(get(save).dateEnd))) {
+			clearRangeError();
+			return;
+		}
+		loadTimer = setTimeout(() => void loadSaved(false), typing ? typingDelay : autoLoadDelay);
 	});
 
-	// 监听币种变化
-	const symbol = derived(save, ($save) => $save.symbol.ticker);
-	const stopSymbol = symbol.subscribe(() => {
-		if ($ctx.loadingKLine) return;
-		if (customLoad) {
-			fireLoadBump();
-			return;
+	/** Drops pending and running loads, for bars that come from somewhere else (an opened file). */
+	function holdLoads(name: string) {
+		shown = { symbol: name, period: get(save).period.timeframe };
+		clearTimeout(loadTimer);
+		historyRequest++;
+		datafeed.unsubscribe();
+		shownKey = loadKey();
+		$ctx.loadingKLine = false;
+		$ctx.rangeError = '';
+	}
+	setContext('holdLoads', holdLoads);
+
+	// First load of the page. The address wins over the saved state.
+	async function autoStart() {
+		// something else (a deep link of the page, the assistant) has already asked for data
+		if (disposed || !autoLoad || historyRequest > 0) return;
+		const { pair, tf, start_ms, end_ms } = deepLink ?? {};
+		let symbol = $save.symbol;
+		if (pair) {
+			const found = findSymbol($save.allSymbols, pair, $save.symbol);
+			if (!found) {
+				alerts.error(`${m.bt_symbol_not_found()}: ${pair}`);
+				return;
+			}
+			symbol = found;
 		}
-		loadSymbolPeriod();
-	});
+		if (pair || tf || start_ms || end_ms) {
+			save.update((c) => {
+				c.symbol = symbol;
+				if (tf && TIMEFRAME_PATTERN.test(tf)) c.period = makePeriod(tf);
+				if (start_ms || end_ms) {
+					c.dateStart = start_ms ? fmtDateStr(start_ms, 'YYYYMMDD', $displayTimezone) : '';
+					c.dateEnd = end_ms ? fmtDateStr(end_ms + 86400000, 'YYYYMMDD', $displayTimezone) : '';
+				}
+				return c;
+			});
+		}
+		// Scheduled rather than called: the dashboard shell remounts the page once while the account
+		// settles, and the discarded chart must not send a request of its own.
+		clearTimeout(loadTimer);
+		loadTimer = setTimeout(() => void loadSaved(false), autoLoadDelay);
+	}
 
 	// 套用当前界面主题的图表配色，用户在设置里保存的样式覆盖其上
 	function applyTheme() {
@@ -440,15 +548,20 @@
 	// 监听数据加载动作
 	const fireOhlcv = derived(ctx, ($ctx) => $ctx.fireOhlcv);
 	let historyRequest = 0;
-	const stopOhlcv = fireOhlcv.subscribe(async () => {
-		if ($ctx.timeStart && $ctx.timeEnd) {
-			const { timeStart, timeEnd } = $ctx;
-			$ctx.timeStart = 0;
-			$ctx.timeEnd = 0;
-			await loadKlineRange($save.symbol, $save.period, timeStart, timeEnd);
-		} else {
-			await customLoadKline();
+	let subscribed = false;
+	const stopOhlcv = fireOhlcv.subscribe(() => {
+		if (!subscribed) {
+			subscribed = true;
+			return;
 		}
+		void loadExplicit();
+	});
+
+	const commits = derived(ctx, ($ctx) => $ctx.commitDates);
+	let committed: number | undefined;
+	const stopCommits = commits.subscribe((count) => {
+		if (committed !== undefined && count !== committed) void loadSaved(false);
+		committed = count;
 	});
 
 	const fireResize = derived(ctx, ($ctx) => $ctx.fireResize);
@@ -601,7 +714,6 @@
 	}
 
 	function pickWatch(item: SymbolInfo) {
-		$ctx.clickSymbolPeriod += 1;
 		$save.symbol = item;
 	}
 
@@ -611,7 +723,7 @@
 </script>
 
 <div class="kline-main {className}" onclick={() => ($ctx.clickChart += 1)}>
-	<MenuBar {customLoad} {loadBump} {homeLink} />
+	<MenuBar {homeLink} onTable={() => (showTable = true)} />
 	{#if $save.curSymbols?.length}
 		<div class="agent-watch" role="group" aria-label={m.sc_watchlist()}>
 			{#each $save.curSymbols as item (`${item.exchange}/${item.market}/${item.ticker}`)}
@@ -642,9 +754,17 @@
 			class="kline-widget"
 			role="application"
 			aria-label={m.kline()}
+			aria-describedby={summaryId}
 			onkeydown={(e) => e.key === 'Delete' && drawBarRef?.clickRemove()}
 		></div>
 	</div>
+	<ChartSummary
+		id={summaryId}
+		chart={$chart}
+		symbol={shown?.symbol ?? ($save.symbol.shortName || $save.symbol.ticker)}
+		period={shown?.period ?? $save.period.timeframe}
+		bind:show={showTable}
+	/>
 </div>
 
 <style>

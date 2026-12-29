@@ -38,9 +38,16 @@ func (h *Core) LookupLifecycleOrder(ctx context.Context, account string, id int6
 	if err != nil {
 		return ormo.IOrder{}, "", "", fiber.NewError(fiber.StatusServiceUnavailable, "order history unavailable")
 	}
-	if order.TaskID != taskID || order.Status != ormo.InOutStatusFullExit {
+	archived := ormo.InOutOrder{IOrder: order}
+	owner := ormo.ArchiveKeyAccount(archived.GetInfoString(ormo.OdInfoArchiveKey))
+	// the account's own orders of the task it did not get (ormo.TaskOwner.EarlierTask) are part of its history
+	earlier := h.Deps.Orders.GetTask(account).Owner().EarlierTask
+	inHistory := order.TaskID == taskID || earlier > 0 && order.TaskID == earlier && owner == account
+	if !inHistory || order.Status != ormo.InOutStatusFullExit {
 		return ormo.IOrder{}, "", "", fiber.ErrNotFound
 	}
-	archived := ormo.InOutOrder{IOrder: order}
+	if h.HistoryShared() && owner != "" && owner != account {
+		return ormo.IOrder{}, "", "", fiber.ErrNotFound
+	}
 	return *order, archived.GetInfoString("shared_lot"), archived.GetInfoString(ormo.OdInfoArchiveKey), nil
 }

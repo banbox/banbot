@@ -11,6 +11,8 @@ import { chartToken } from './kline/auth';
 // eslint-disable-next-line @typescript-eslint/no-explicit-any -- untyped JSON / server payload boundary
 export type ApiResult = Record<string, any> & {
 	code: number;
+	/** the refusal of a failed request; not a body key, so it cannot collide with a reply member */
+	serverMessage?: string;
 	msg?: string;
 };
 
@@ -93,7 +95,14 @@ const requestApi = async function (
 		}
 		// a typed refusal names its reason (error.details.reason); callers localize it
 		const reason = err.data?.error?.details?.reason;
-		return { code: err.status ?? 400, msg, ...(typeof reason === 'string' ? { reason } : {}) };
+		// `serverMessage` is the message of the error envelope, never the text of a transport failure
+		const serverMessage = err.data?.error?.message;
+		return {
+			code: err.status ?? 400,
+			msg,
+			...(typeof reason === 'string' ? { reason } : {}),
+			...(typeof serverMessage === 'string' ? { serverMessage } : {})
+		};
 	}
 };
 

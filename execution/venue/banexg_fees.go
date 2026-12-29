@@ -141,7 +141,8 @@ func (a *BanexgAdapter) CompleteFees(ctx context.Context) ([]ledger.FillReport, 
 			continue
 		}
 		reads++
-		fee, atMS, err := a.fillFees(ctx, order, list[id])
+		charged, atMS, err := a.fillFees(ctx, order, list[id])
+		fee := charged.total
 		if err == nil && fee.Equal(order.ReportedFee) {
 			if ended {
 				delete(list, id)
@@ -158,7 +159,7 @@ func (a *BanexgAdapter) CompleteFees(ctx context.Context) ([]ledger.FillReport, 
 			failures = append(failures, fmt.Errorf("order %s: %w", id, err))
 		} else if !fee.Equal(order.ReportedFee) {
 			reports = append(reports, ledger.FillReport{EventID: "fee-" + storepkg.SnapshotHashID(list[id].ExchangeID, "/", order.FilledSteps, "/", fee),
-				OrderID: id, Steps: order.FilledSteps, Price: order.Intent.Observation.Price, Cost: order.ReportedCost, Fee: fee,
+				OrderID: id, Steps: order.FilledSteps, Price: order.Intent.Observation.Price, Cost: order.ReportedCost, Fee: fee, FeeOffCash: ledger.OffCashFee(charged.offCash),
 				Cumulative: true, AuthoritativeSnapshot: true, AtMS: atMS})
 			// booked now; the next pass confirms it and drops the order
 			continue
@@ -246,13 +247,13 @@ func (a *BanexgAdapter) LateFees(ctx context.Context) account.LateFees {
 }
 
 // fillFees sums the fees of the order's fills, which must cover the whole booked quantity.
-func (a *BanexgAdapter) fillFees(ctx context.Context, order ledger.StoredOrder, pending pendingFee) (dnum.Dec, int64, error) {
+func (a *BanexgAdapter) fillFees(ctx context.Context, order ledger.StoredOrder, pending pendingFee) (settledFee, int64, error) {
 	instrument := order.Intent.Instrument
 	entry, ok := a.byID[instrument.ID]
 	if !ok {
-		return dnum.Zero, 0, errors.New("execution: unmapped banexg fee instrument")
+		return settledFee{}, 0, errors.New("execution: unmapped banexg fee instrument")
 	}
-	fee, steps, lastMS := dnum.Zero, int64(0), int64(0)
+	fee, steps, lastMS := settledFee{}, int64(0), int64(0)
 	seen := map[string]bool{}
 	nowMS := feeNow().UnixMilli()
 	since := max(pending.SinceMS-int64(time.Minute/time.Millisecond), 0)
@@ -278,7 +279,7 @@ func (a *BanexgAdapter) fillFees(ctx context.Context, order ledger.StoredOrder, 
 			return nil
 		})
 		if err != nil {
-			return dnum.Zero, 0, err
+			return settledFee{}, 0, err
 		}
 		for _, trade := range trades {
 			if trade == nil || trade.Order != pending.ExchangeID || trade.ID != "" && seen[trade.ID] {
@@ -287,20 +288,18 @@ func (a *BanexgAdapter) fillFees(ctx context.Context, order ledger.StoredOrder, 
 			seen[trade.ID] = true
 			n, err := quantitySteps(trade.Amount, instrument)
 			if err != nil {
-				return dnum.Zero, 0, err
+				return settledFee{}, 0, err
 			}
 			steps += n
 			lastMS = max(lastMS, trade.Timestamp)
 			// banexg leaves the fee of a free fill unset
-			if trade.Fee != nil {
-				if trade.Fee.Currency != instrument.SettlementCurrency {
-					return dnum.Zero, 0, errors.New("execution: banexg fee lacks settlement currency normalization")
-				}
-				part, err := ledger.DecimalBoundary(trade.Fee.Cost)
+			if trade.Fee != nil && trade.Fee.Cost != 0 {
+				// a fee charged in another asset is valued at its price when charged (banexg_fee.go)
+				part, err := a.settleFee(ctx, trade.Fee, instrument, trade.Timestamp)
 				if err != nil {
-					return dnum.Zero, 0, err
+					return settledFee{}, 0, err
 				}
-				fee = fee.Add(part)
+				fee.add(part)
 			}
 		}
 		if since <= 0 || until >= nowMS {
@@ -309,7 +308,7 @@ func (a *BanexgAdapter) fillFees(ctx context.Context, order ledger.StoredOrder, 
 		since = until
 	}
 	if steps != order.FilledSteps {
-		return dnum.Zero, 0, fmt.Errorf("execution: the fills read cover %d of %d filled units", steps, order.FilledSteps)
+		return settledFee{}, 0, fmt.Errorf("execution: the fills read cover %d of %d filled units", steps, order.FilledSteps)
 	}
 	return fee, lastMS, nil
 }

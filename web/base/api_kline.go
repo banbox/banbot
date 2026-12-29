@@ -38,14 +38,14 @@ func (h klineHandlers) queriesWithContext(ctx context.Context, ins *orm.Instrume
 	if err != nil {
 		return nil, nil, err
 	}
-	q = catalog.On(q).WithSeriesCatalog(h.deps.Symbols).WithExchange(h.deps.For(ins).Exchange).WithKlineRuntimeOptions(h.deps.KlineOptions())
+	q = catalog.On(q).WithSeriesCatalog(h.deps.Symbols).WithExchange(h.deps.For(ins).Venue()).WithKlineRuntimeOptions(h.deps.KlineOptions())
 	return q, conn.Release, nil
 }
 
 // exchange returns the data venue of the market an instrument belongs to; an instrument outside the runtime's
 // markets has none.
 func (h klineHandlers) exchange(ins *orm.Instrument) (banexg.Venue, *errs.Error) {
-	if exchange := h.deps.For(ins).Exchange; exchange != nil {
+	if exchange := h.deps.For(ins).Venue(); exchange != nil {
 		return exchange, nil
 	}
 	return nil, errs.NewMsg(errs.CodeParamInvalid, "instrument %s belongs to no market of this runtime", ins.Key())

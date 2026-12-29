@@ -20,6 +20,7 @@ import (
 	"github.com/banbox/banbot/core"
 	"github.com/banbox/banbot/data"
 	datasource "github.com/banbox/banbot/data/source"
+	exgmarket "github.com/banbox/banbot/exg/market"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/catalog"
 	"github.com/banbox/banbot/orm/storage"
@@ -353,4 +354,17 @@ func TestRuntimeKlineHTTPMissingDataUsesRuntimeAdapter(t *testing.T) {
 			}
 		})
 	}
+}
+
+// A live robot binds its venue through a market, not RuntimeDeps.Exchange: with one market the per-instrument view
+// is the runtime itself, so the K-line reads must take the venue from Venue().
+func TestRuntimeKlineHTTPSingleMarketWithoutExchangeField(t *testing.T) {
+	deps := runtimeKlineDeps(t, 100)
+	markets := exgmarket.MarketsOf(deps.Exchange)
+	deps.Exchange, deps.Markets = nil, markets
+	deps.Symbols.BindMarkets(markets)
+	app := fiber.New()
+	RegApiKline(app.Group("/api/kline"), deps, op.FiberOptions{})
+	runtimeKlineResponse(t, app, fmt.Sprintf("/api/kline/hist?symbol=%s&timeframe=5m&from=%d&to=%d", url.QueryEscape("BTC/USDT:USDT"), runtimeKlineStartMS, runtimeKlineStartMS+600000))
+	runtimeKlineResponse(t, app, fmt.Sprintf("/api/kline/series?source=kline&sid=1&timeframe=5m&fields=close&start=%d&end=%d", runtimeKlineStartMS, runtimeKlineStartMS+600000))
 }

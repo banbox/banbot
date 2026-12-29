@@ -268,3 +268,29 @@ func TestTypeScriptContainsOperations(t *testing.T) {
 }
 
 var _ = http.MethodGet
+
+// A route refuses a compressed body and one above its limit by itself, whatever the server mounts ahead of it.
+func TestFiberBodyLimits(t *testing.T) {
+	limited := Operation[testDeps, setIn, struct{}]{
+		Meta:   Meta{Name: "limited", Summary: "Limited", Method: http.MethodPost, Path: "/limited", MaxBody: 64},
+		Handle: func(context.Context, testDeps, setIn) (struct{}, error) { return struct{}{}, nil },
+	}
+	app := fiber.New(fiber.Config{ErrorHandler: ErrHandler})
+	Fiber(app, FiberOptions{}, limited.Bind(testDeps{}))
+	for _, tc := range []struct {
+		body, encoding string
+		status         int
+	}{{"", "", 0}, {strings.Repeat(" ", 64), "", 0}, {strings.Repeat(" ", 65), "", 413}, {"x", "gzip", 415}, {"", "identity", 0}} {
+		req := httptest.NewRequest(http.MethodPost, "/limited", strings.NewReader(tc.body))
+		if tc.encoding != "" {
+			req.Header.Set("Content-Encoding", tc.encoding)
+		}
+		resp, err := app.Test(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if refused := resp.StatusCode == 413 || resp.StatusCode == 415; refused != (tc.status != 0) || refused && resp.StatusCode != tc.status {
+			t.Errorf("%d bytes, %q: %d, want %d", len(tc.body), tc.encoding, resp.StatusCode, tc.status)
+		}
+	}
+}

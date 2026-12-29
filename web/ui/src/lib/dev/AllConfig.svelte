@@ -139,7 +139,7 @@ accounts:
       - name: wx_bot
         to_user: ChannelUserID
     api_server:  # ${m.cfg_acc_api_server()}
-      pwd: abc
+      pwd_hash: "<bcrypt hash>"
       role: admin
 venues:
   binance:  # ${m.cfg_exg_options()}
@@ -180,7 +180,7 @@ api_server:  # ${m.cfg_api_server()}
   jwt_secret_key: fn234njkcu89234nbf
   users:
     - user: ban
-      pwd: 123
+      pwd_hash: "<bcrypt hash>"
       allow_ips: []
       acc_roles: {user1: admin}
 `;
@@ -207,14 +207,15 @@ api_server:  # ${m.cfg_api_server()}
 	>
 		{m.doc_config()}<Icon name="external" class="size-3.5" />
 	</a>
-	<label
-		for="config-drawer"
+	<button
+		type="button"
 		class="btn btn-ghost btn-sm btn-square"
 		aria-label={m.close()}
 		title={m.close()}
+		onclick={() => document.getElementById('config-drawer')?.click()}
 	>
 		<Icon name="x" class="size-4" />
-	</label>
+	</button>
 </div>
 <div class="h-[calc(100dvh-5.5rem)] overflow-hidden rounded border border-base-300">
 	<CodeMirror bind:this={editor} editable={false} />

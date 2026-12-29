@@ -172,16 +172,24 @@ func dayBounds(cal *calendar.Calendar, date int32) (openMS, closeMS int64, ok bo
 // BeforeBar is the delivery point before the job's main bar callback (OnData / OnBar). The runtime calls it
 // for every main bar of the job, warm-up bars included: those only advance the tracker. It delivers, in
 // order, the rejections queued since the last bar, EvtDayRoll and EvtSessionOpen when the bar starts a new
-// trading day, and EvtSuspend / EvtResume when the instrument status of the bar changed.
+// trading day, EvtSuspend / EvtResume when the instrument status of the bar changed, and the answer to a
+// waiting AI proposal (OnProposal).
 func (e JobEngine) BeforeBar(bar *orm.DataSeries) {
 	s := e.job
 	if s == nil || bar == nil {
 		return
 	}
 	s.ev.factor = bar.AdjFactor()
-	if !s.wantsEvents() {
-		return
+	if s.wantsEvents() {
+		s.deliverBarEvents(bar)
 	}
+	// after the events, so that a waiting proposal is the last thing before the bar callback
+	if s.Strat != nil && s.Strat.OnProposal != nil {
+		s.proposalBar(bar.TimeMS, s.ev.factor, bar.IsWarmUp)
+	}
+}
+
+func (s *StratJob) deliverBarEvents(bar *orm.DataSeries) {
 	deliver := !bar.IsWarmUp
 	if deliver {
 		s.flushEvents()
@@ -263,6 +271,8 @@ func (s *StratJob) rejectEntry(req *EnterReq, reason string, qty, price float64,
 	if s.IsWarmUp() {
 		return // a warm-up places no orders: nothing is refused, nothing is delivered
 	}
+	req.refusal = reason
+	s.noteRefusal(req, reason, msg)
 	if h := s.host(); h != nil {
 		h.CountReject(s.Ins.Symbol, reason)
 	}

@@ -19,9 +19,12 @@ import (
 	"github.com/banbox/banbot/pkg/sysx"
 	"github.com/banbox/banbot/web/approval"
 	"github.com/banbox/banbot/web/base"
+	"github.com/banbox/banbot/web/credential"
+	"github.com/banbox/banbot/web/live/advice"
 	"github.com/banbox/banbot/web/live/common"
 	"github.com/banbox/banbot/web/live/dashboard"
 	"github.com/banbox/banbot/web/live/gwlink"
+	"github.com/banbox/banbot/web/op"
 	"github.com/banbox/banbot/web/ui"
 	"github.com/banbox/banexg/errs"
 	"github.com/banbox/banexg/log"
@@ -280,6 +283,8 @@ func (s *apiServer) Attach(lifecycle ServerLifecycle, deps *biz.RuntimeDeps) (*A
 func (s *apiServer) newMember(lifecycle ServerLifecycle, cfg *config.APIServerConfig, deps *biz.RuntimeDeps) *member {
 	h := newAPIHandlers(deps)
 	h.Core.Fleet = s.fleet
+	// refused entries are listed by the dashboard from the start of the account's runtime
+	deps.Strategies.EnableRefusalLog()
 	s.fleet.Add(deps.DefaultAccount, deps)
 	if s.front != nil {
 		h.Core.ConnectSvc = s.front.ConnectService()
@@ -287,23 +292,44 @@ func (s *apiServer) newMember(lifecycle ServerLifecycle, cfg *config.APIServerCo
 	h.InitApprovals(cfg.MCP)
 	h.Lifecycle, _ = lifecycle.(common.DashboardLifecycle)
 	s.plainLog.Do(func() {
+		warnExposedPasswords(cfg.BindIPAddr, h.ApiUsers())
 		for _, user := range h.ApiUsers() {
 			if user != nil && user.Password != "" && user.PasswordHash == "" {
 				log.Warn("api_server uses plaintext passwords. Migrate pwd credentials to bcrypt pwd_hash", zap.String("user", user.Username))
 			}
 		}
 	})
-	inner := fiber.New(fiber.Config{AppName: "banbot-account", ErrorHandler: base.ErrHandler, JSONEncoder: utils.Marshal})
+	inner := fiber.New(fiber.Config{AppName: "banbot-account", Immutable: true, ErrorHandler: base.ErrHandler, JSONEncoder: utils.Marshal})
 	m := &member{account: deps.DefaultAccount, deps: deps, handlers: h, inner: inner}
 	m.market = h.mountAccount(inner, cfg, deps)
 	m.serve = inner.Handler()
 	return m
 }
 
+// warnExposedPasswords warns about logins anyone on the network can guess: the template password or none on a
+// non-loopback bind. The server still starts, so existing deployments keep running.
+func warnExposedPasswords(bind string, users []*config.UserConfig) {
+	if base.IsLoopbackHost(bind) {
+		return
+	}
+	for _, user := range users {
+		if user == nil {
+			continue
+		}
+		reason := credential.WeakPassword(user.Username, user.Password, user.PasswordHash)
+		if reason == credential.PasswordIsEmpty || reason == credential.PasswordIsTemplate {
+			log.Warn("SECURITY: the dashboard listens beyond this machine and a login password "+reason+
+				": set api_server.users[].pwd_hash or bind api_server.bind_ip to 127.0.0.1",
+				zap.String("user", user.Username), zap.String("bind_ip", bind))
+		}
+	}
+}
+
 // start mounts the shared routes on a new app built around the first account and starts listening.
 func (s *apiServer) start(first *member, cfg *config.APIServerConfig, deps *biz.RuntimeDeps) *errs.Error {
 	app := fiber.New(fiber.Config{
 		AppName:      "banbot",
+		Immutable:    true, // handlers keep request strings; see op.CloneStrings
 		ErrorHandler: base.ErrHandler,
 		JSONEncoder:  utils.Marshal,
 	})
@@ -427,6 +453,13 @@ func (a *Attachment) PublishSeries(msg *dataspider.SeriesMsg) {
 	}
 }
 
+// BindAdvice gives the dashboard and MCP reads of the account the advice service of its runtime.
+func (a *Attachment) BindAdvice(svc advice.Service) {
+	if a != nil {
+		a.member.handlers.Advice.Bind(svc)
+	}
+}
+
 // detach unbinds the account when its runtime shuts down; the last account stops the server.
 func (a *Attachment) detach() {
 	a.last.Store(a.server.detach(a.member))
@@ -478,6 +511,7 @@ func (m *member) closeApprovals() { m.approvalClose.Do(m.handlers.Approvals.Clos
 // mountShared registers the routes that name no account on app: the chart data and series socket, the public
 // operations (ping, login options, login, the strategy callback) and the public pairing exchange.
 func (h *apiHandlers) mountShared(app *fiber.App, cfg *config.APIServerConfig) *base.WsHub {
+	app.Use(op.PlainBody) // first, so that it covers the account routes as well
 	auth := h.AuthMiddleware(cfg.JWTSecretKey)
 	hub := h.RegChartAPI(app, auth, cfg)
 	// the browser's account and bearer arrive as WebSocket sub-protocols: translate them before the dispatcher reads X-Account

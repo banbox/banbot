@@ -18,6 +18,7 @@ import (
 	"github.com/banbox/banbot/orm/ormu"
 	"github.com/banbox/banbot/orm/series"
 	"github.com/banbox/banbot/strat"
+	"github.com/banbox/banbot/web/workspace/report"
 )
 
 type OnboardingState string
@@ -38,6 +39,8 @@ type OnboardingStatus struct {
 	Strategy    OnboardingState `json:"strategy"`
 	Backtest    OnboardingState `json:"backtest"`
 	SetupOnly   bool            `json:"setup_only,omitempty"`
+	// SetupReason says why a setup-only server could not start fully.
+	SetupReason string `json:"setup_reason,omitempty"`
 	// Markets are the configured markets (label, profile, data venue, trading venue, venue market type).
 	Markets          []core.MarketRef `json:"markets,omitempty"`
 	LatestBacktestID int64            `json:"latest_backtest_id,omitempty"`
@@ -65,7 +68,7 @@ func (s *Service) Onboarding(ctx context.Context) OnboardingStatus {
 	dir := s.DataDir()
 	workspace := sha256.Sum256([]byte(filepath.Clean(dir)))
 	status := OnboardingStatus{
-		Code: 200, WorkspaceID: hex.EncodeToString(workspace[:]), SetupOnly: s.SetupOnly,
+		Code: 200, WorkspaceID: hex.EncodeToString(workspace[:]), SetupOnly: s.SetupOnly, SetupReason: s.SetupReason,
 		DataDir: OnboardingMissing, Database: OnboardingError, MarketData: OnboardingBlocked,
 		Strategy: OnboardingMissing, Backtest: OnboardingBlocked,
 	}
@@ -183,12 +186,18 @@ func (s *Service) inspectOnboardingBacktest(ctx context.Context) (OnboardingStat
 		return OnboardingError, 0
 	}
 	defer conn.Close()
-	tasks, err := ormu.New(conn).FindTasks(ctx, ormu.FindTasksParams{Mode: "backtest", Limit: 1})
+	tasks, err := ormu.New(conn).FindTasks(ctx, ormu.FindTasksParams{Mode: "backtest", Limit: onboardingBacktestScan})
 	if err != nil {
 		return OnboardingError, 0
 	}
-	if len(tasks) == 0 {
-		return OnboardingMissing, 0
+	for _, task := range tasks {
+		// a run that processed no candle is not a backtest to build on
+		if report.NoDataOf(task) == nil {
+			return OnboardingReady, task.ID
+		}
 	}
-	return OnboardingReady, tasks[0].ID
+	return OnboardingMissing, 0
 }
+
+// onboardingBacktestScan bounds the newest tasks searched for a usable backtest.
+const onboardingBacktestScan = 50

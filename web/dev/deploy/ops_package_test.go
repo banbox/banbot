@@ -342,3 +342,45 @@ func zipText(t *testing.T, f *zip.File) string {
 	}
 	return string(data)
 }
+
+// A reloaded page continues the build with its credentials until they are released.
+func TestDeployPackageResume(t *testing.T) {
+	s, app, _ := newPackageTestServer(t)
+	s.packages.Build = fakeBuild
+	call := func(path, body string, out any) {
+		t.Helper()
+		req := httptest.NewRequest(http.MethodPost, "/api/dev/"+path, strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		rsp, err := app.Test(req, -1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer rsp.Body.Close()
+		raw, _ := io.ReadAll(rsp.Body)
+		if rsp.StatusCode != 200 {
+			t.Fatalf("%s: %d %s", path, rsp.StatusCode, raw)
+		}
+		if err = json.Unmarshal(raw, out); err != nil {
+			t.Fatal(err)
+		}
+	}
+	resume := func() (out pkg.ResumeOut) {
+		call("deploy_package_resume", `{}`, &out)
+		return
+	}
+	var created pkg.CreateOut
+	call("deploy_package", `{"os":"linux","arch":"amd64"}`, &created)
+	waitPackage(t, app, created.TaskID, "ready")
+	if got := resume(); got.TaskID != created.TaskID || got.Access == nil || *got.Access != created.Access {
+		t.Fatalf("resume = %+v", got)
+	}
+	var released pkg.ReleaseOut
+	call("deploy_package_release", `{"id":"`+created.TaskID+`","dismiss":false}`, &released)
+	if got := resume(); got.TaskID != created.TaskID || got.Access != nil {
+		t.Fatalf("released key came back: %+v", got)
+	}
+	call("deploy_package_release", `{"id":"`+created.TaskID+`","dismiss":true}`, &released)
+	if got := resume(); got.TaskID != "" || got.Access != nil {
+		t.Fatalf("dismissed task resumed: %+v", got)
+	}
+}

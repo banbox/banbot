@@ -158,6 +158,10 @@
 		if (!active || version !== queryVersion) return;
 		loading = false;
 		if (rsp.code !== 200) {
+			// the previous query's table and columns do not describe this one
+			rows = [];
+			metadata = [];
+			table = '';
 			failure =
 				rsp.code === 401 || rsp.code === 403
 					? m.diag_permission()

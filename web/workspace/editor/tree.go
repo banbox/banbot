@@ -21,7 +21,7 @@ func (p *Project) Tree() ([]FileNode, error) {
 		return nil, err
 	}
 
-	var files []FileNode
+	files := []FileNode{} // an empty project is an empty list, not null
 	// 遍历目录
 	err = filepath.Walk(baseDir, func(path string, info os.FileInfo, err error) error {
 		if err != nil {

@@ -99,3 +99,15 @@ func TestInstallAtDownloadsOnceAndWebDownloads(t *testing.T) {
 		t.Fatalf("download serve = %v, hits=%d", err, hits.Load())
 	}
 }
+
+// A version.txt written by hand (`echo vX > uidist/version.txt`) ends with a newline; the local build must not be
+// replaced by the downloaded release for that.
+func TestServeStaticAtAcceptsTrailingNewlineInVersion(t *testing.T) {
+	dataDir := t.TempDir()
+	writeAssets(t, dataDir, core.UIVersion+"\n")
+	opts := offline(t)
+	opts.Download = true
+	if err := ServeStaticAt(fiber.New(), dataDir, "en-US", opts); err != nil {
+		t.Fatal(err)
+	}
+}

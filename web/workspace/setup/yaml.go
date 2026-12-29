@@ -13,7 +13,7 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-const Mask = "••••••••"
+const Mask = config.MaskedValue
 const FileLimit = 1 << 20
 
 var EnvRef = regexp.MustCompile(`^\$(?:[A-Za-z_][A-Za-z0-9_]*|\{[A-Za-z_][A-Za-z0-9_]*\})$`)
@@ -127,13 +127,8 @@ func SetValue(root *yaml.Node, path []string, value any) error {
 	return nil
 }
 
-func SensitiveKey(key string) bool {
-	key = strings.NewReplacer("_", "", "-", "", ".", "").Replace(strings.ToLower(key))
-	return strings.Contains(key, "secret") || strings.Contains(key, "token") ||
-		strings.Contains(key, "password") || strings.Contains(key, "credential") || strings.Contains(key, "apikey") ||
-		strings.HasSuffix(key, "privatekey") || strings.HasSuffix(key, "passphrase") ||
-		key == "pwd" || key == "pwdhash" || key == "authorization" || key == "cookie" || key == "accesskey"
-}
+// SensitiveKey is config.SecretKey, the one credential key rule.
+func SensitiveKey(key string) bool { return config.SecretKey(key) }
 
 // CredentialExtra reports a value under accounts.<name>.(prod|test).extra: venue-specific account options,
 // secret whatever their key.
@@ -182,7 +177,8 @@ func ProjectYAML(node *yaml.Node, parent string) error {
 		*node = yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: value}
 		return nil
 	}
-	if node.Kind == yaml.ScalarNode && SensitiveValue(node.Value) {
+	if node.Kind == yaml.ScalarNode && (SensitiveValue(node.Value) ||
+		config.SecretScalar(strings.Split(strings.TrimPrefix(parent, "/"), "/"), node.Value)) {
 		node.Value, node.Tag, node.Style = Mask, "!!str", 0
 	}
 	if node.Kind == yaml.MappingNode {

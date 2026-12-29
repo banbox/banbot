@@ -99,6 +99,13 @@ export default [
         "slug": "guide/backtest"
       },
       {
+        "label": "AI 建议（实验）",
+        "translations": {
+          "en-US": "AI Advice (experimental)"
+        },
+        "slug": "guide/ai_advice"
+      },
+      {
         "label": "品种管理器",
         "translations": {
           "en-US": "Symbol Manager"
@@ -281,6 +288,13 @@ export default [
           "en-US": "Operate Banbot with AI"
         },
         "slug": "advanced/ai_operate"
+      },
+      {
+        "label": "五分钟接入 AI 客户端",
+        "translations": {
+          "en-US": "Connect an AI client in five minutes"
+        },
+        "slug": "advanced/ai_connect"
       },
       {
         "label": "MCP 研究工具",

@@ -8,6 +8,7 @@ import (
 
 	"github.com/banbox/banbot/config"
 	"github.com/banbox/banbot/core"
+	exacct "github.com/banbox/banbot/execution/account"
 	"github.com/banbox/banbot/market/calendar"
 	"github.com/banbox/banbot/orm"
 	"github.com/banbox/banbot/orm/download"
@@ -50,8 +51,12 @@ func (d *FilterContext) loadBars(symbols []string, tf string, num int, endMS int
 		storage = d.Symbols.Storage()
 	}
 	options := ormStorage.NewKlineRuntimeOptions(d.Core, d.ConfigView(), runtimeFilterNow(d, endMS), storage)
-	return download.FastBulkOHLCVWithSymbolStateAndOptions(d.Symbols, d.Exchange, symbols, tf, 0, endMS, num,
-		func(symbol, _ string, klines []*banexg.Kline, _ []*orm.AdjInfo) { handle(symbol, klines) }, options)
+	// the bars are handed out only after the whole download succeeded, so waiting out a venue rate limit and
+	// downloading again is safe
+	return exacct.StartupRetry.DoVenue(d.context(), "pair filter bars "+tf, func() *errs.Error {
+		return download.FastBulkOHLCVWithSymbolStateAndOptions(d.Symbols, d.Exchange, symbols, tf, 0, endMS, num,
+			func(symbol, _ string, klines []*banexg.Kline, _ []*orm.AdjInfo) { handle(symbol, klines) }, options)
+	})
 }
 
 // barValue is the ranking value of one bar. top_by amount / quote use the turnover column the bar family

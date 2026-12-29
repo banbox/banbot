@@ -35,7 +35,7 @@ func (p *freezePolicy) fail(id string, cause error, now int64) {
 	}
 	// The cause otherwise only reaches reportErrors, which nobody may read.
 	log.Error("account frozen by the private report worker", zap.String("reason", id), zap.Error(cause))
-	freezeErr := p.borrow.FreezeFailure(id, now)
+	freezeErr := p.borrow.freezeFailure(id, cause, now)
 	select {
 	case p.service.reportErrors <- errors.Join(cause, freezeErr):
 	default:
@@ -180,9 +180,10 @@ func (r *reconciler) reconcile(reason string) bool {
 // handled is false when the account is not reconciled and a full reconciliation is due; stop is true when a
 // failure froze the account.
 func (r *reconciler) advanceOnly() (handled, stop bool) {
-	reconciled := false
+	reconciled, held := false, false
 	err := r.borrow.WithState(func(s *SharedAccount) error {
 		if reconciled = s.Reconciled(); !reconciled {
+			held = s.stickyHeld.Load()
 			return nil
 		}
 		return s.AdvancePendingExecution(r.ctx, r.timing.Clock.NowMS())
@@ -194,7 +195,8 @@ func (r *reconciler) advanceOnly() (handled, stop bool) {
 		r.freeze.fail("private-periodic-pending-execution", err, r.timing.Clock.NowMS())
 		return true, true
 	}
-	return false, false
+	// A sticky freeze outlasts reconciliations: keep their normal interval instead of retrying on every tick.
+	return held, false
 }
 
 // afterOrderReport reconciles after a recovered order and advances pending execution.
@@ -352,7 +354,7 @@ func (w *reportWorker) onExternalReport(report BanexgStreamReport, now int64) {
 func (w *reportWorker) onOrderReport(report BanexgStreamReport, now int64) {
 	defer w.service.beginReconcileCycle()()
 	if err := w.borrow.Recover(report.OrderID); err != nil {
-		// transient: the order stays as it is and the next periodic reconciliation recovers it
+		// A transient read leaves the account unready; the next periodic cycle reads the working order again.
 		if !w.outage.transient("private-recovery/"+report.OrderID, err) {
 			w.freeze.fail("private-recovery/"+report.OrderID, err, now)
 		}

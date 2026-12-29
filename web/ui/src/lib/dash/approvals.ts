@@ -17,6 +17,8 @@ export type Approval = {
 	account: string;
 	action: string;
 	applicant: string;
+	/** Set when an AI client filed the request with a paired key. */
+	key?: { id: string; label?: string; owner?: string };
 	approver?: string;
 	status:
 		| 'pending'

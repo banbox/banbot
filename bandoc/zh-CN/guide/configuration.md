@@ -79,13 +79,17 @@ bot backtest --datadir /path/to/data --no-default --config experiment.yml
 
 **用户级守卫。** `tool validate-config --user-level` 把所有 `--config` 文件和 `--config-data` 视为用户级（数据目录的 `config.yml`/`config.local.yml` 不算），其中的字面凭据产生警告 `secret_in_user_config`：键名含 secret、password、token、api_key、access_key、private_key 等，`accounts.*.prod/test` 下除 `uid` 外的值，以及内嵌口令的 URL。来自 `${VAR}` 的值、`*_env` 与 `*_file` 键不报。警告不使 `ok` 为 false，字段是配置路径，消息不含值，见 [CLI JSON 契约](./cli_json.md)。
 
-**快照脱敏。** 回测、优化与组合结果目录里的 `config.yml` 是脱敏副本：丢弃账户的 `prod`/`test` 与账户级 `api_server`、`venues`、市场的 `options`、`database.url`、`mail`，以及通知渠道（含账户级渠道）里名含 secret、token、password、key 的键和 `url`、`proxy`、`corp_id`、`chat_id`、`agent_id`、`touser`、`webhook`，`signal_push.secret`，`api_server` 的 `jwt_secret_key`、Turnstile 密钥、MCP 网关条目与用户口令/哈希，`llm_models.*.api_key`。
+**快照脱敏。** 回测、优化与组合结果目录里的 `config.yml` 是脱敏副本：丢弃账户的 `prod`/`test` 与账户级 `api_server`、`venues`、市场的 `options`、`database.url`、`mail`，以及通知渠道（含账户级渠道）里名含 secret、token、password、key 的键和 `url`、`proxy`、`corp_id`、`chat_id`、`agent_id`、`touser`、`webhook`，`signal_push.secret`，`api_server` 的 `jwt_secret_key`、Turnstile 密钥、MCP 网关条目与用户口令/哈希，`llm_models.*.api_key`。任何位置、键名像凭据的项（含 cookie、authorization、credential，以及 `universe.args` 里的 `api_key` 等自由参数），和内嵌口令的值（`user:password@`、连接串里的 `password=`、URL 的 `token=`）也会连键一起删除；重放该文件时这些值由本地配置或环境提供。
+
+开发端提交的回测与优化，从提交那一刻起写入结果目录和任务库的配置就不含凭据（失败、取消的任务也一样）。运行时凭据来自提交时的内存副本或数据目录的 `config.yml`/`config.local.yml`，经仅本人可读、任务结束即删的临时文件传给任务。因此只写在编辑器里的凭据在服务重启或事后重跑时不可用，请把它放进本地配置。开发服务启动时会自动清理旧版本遗留在结果目录和任务库里的明文凭据。
 
 ## 展示时区
 
 服务端默认用运行机器的本地时区显示日志、报告和通知。可在 YAML 顶层设置 `display_timezone: Asia/Shanghai`，或通过 `--tz America/New_York` 为单次命令指定时区。使用 `UTC` 可固定为 UTC。Banexg 与 Banta 的诊断日志也使用这个时区。
 
 Web 默认使用浏览器所在设备的本地时区，可在设置或 K 线图表中切换。浏览器会把输入的本地时间转成绝对时间再发起查询。命令行的时间范围参数按服务端展示时区解释无偏移时间。YAML 中没有偏移的时间按 UTC 读取，含偏移的 RFC3339 时间可明确指定所需时刻。
+
+K 线页（研究端 `/kline` 与仪表盘 K 线）打开后即加载上次的品种和周期，切换品种、周期或日期后自动刷新，「加载」按钮用于手动刷新。开始日期留空表示最近 500 根，结束日期留空或填当天表示到当前时刻并实时更新；日期未输完整或开始不早于结束时不会请求数据。研究端支持用地址参数直接打开，例如 `/kline?pair=ETH/USDT:USDT&tf=1h`。
 
 ## 完整Yaml配置
 > 您可使用环境变量替换配置中的敏感内容，比如`${bnb_user1_key}`
@@ -189,6 +193,8 @@ run_policy:  # 运行的策略，可以多个策略同时运行；也可以一�
       enable: false
 strat_perf:
   enable: false # 是否启用策略币对效果追踪，自动降低亏损较多的币种开单金额
+  # 评分按机器人名、环境和账户分别保存在 <数据目录>/strat_perfs/，模拟盘不会改写实盘的评分。
+  # 数据目录里旧版本的 strat_perfs.yml 仍会读取（用于还没有自己评分的任务），实盘不再改写它。
   min_od_num: 5 # 最小5，默认5，少于5个不计算性能
   max_od_num: 30 # 最大job订单数，最小8，默认30
   min_job_num: 10 # 最小标的数量，默认10，最小7
@@ -264,7 +270,7 @@ accounts:
       - name: wx_bot
         to_user: ChannelUserID
     api_server:  # 通过Dashboard访问的密码和角色
-      pwd: abc
+      pwd_hash: "<bcrypt hash>"
       role: admin  # 可选admin/guest
 database:  # 数据库配置，支持 QuestDB 和 TimescaleDB
   max_pool_size: 50  # 连接池最大大小
@@ -349,7 +355,7 @@ api_server:  # 供外部通过api控制机器人
   CORS_origins: []  # 通过 banweb 访问时，需在此加入其来源地址
   users:
     - user: ban
-      pwd: "123"
+      pwd_hash: "<bcrypt hash>"  # htpasswd -nBC 12 ban 输出中冒号后的内容
       allow_ips: []
       exp_hours: 168  # token 过期小时数，默认168
       acc_roles:
@@ -368,7 +374,7 @@ llm_models:  # LLM 模型配置，键为模型名；需由策略项目或工具�
 
 ```
 
-上方是字段参考，不是可启动的实时配置：`env: test` 不受默认 Hub 实时入口支持。普通 `trade`（含纯时序）默认共享 Hub，只接受 `prod` / `dry_run` 及完整账户执行声明；现货、股票、线性与反向合约按品种注册，期权与实物交割合约按品种拒绝。切勿仅改 `env: prod` 就执行模板。先按[共享账户与 Hub](./execution.md)准备 instrument、资金费、风险、store、发送租约及账户配置，并先启动 Hub。
+上方是字段参考，不是可启动的实时配置。普通 `trade`（含纯时序）默认共享 Hub，接受 `prod`、`test`、`dry_run`，需要完整账户执行声明（能从普通配置推导的自动推导）；现货、股票、线性与反向合约按品种注册；单腿期权与债券受支持（见[期权与债券](./options_bonds.md)）；多腿期权、反向期权与实物交割期货被拒绝。切勿仅改 `env: prod` 就执行模板。先按[共享账户与 Hub](./execution.md)准备 instrument、资金费、风险、store、发送租约及账户配置，并先启动 Hub。
 
 
 ## 市场、场所与账户
@@ -779,7 +785,7 @@ accounts:
 
 | 键 | 类型 | 默认值 | 约束 | 说明 |
 | --- | --- | --- | --- | --- |
-| `name` | string |  |  | 机器人名称，用于在消息通知中区分不同机器人 |
+| `name` | string |  |  | 机器人名称，用于在消息通知与 ai_advice 记录中区分不同机器人；ai_advice 的 paper 模式必填 |
 | `env` | string | dry_run | `prod` / `test` / `dry_run` | 运行环境：prod 生产网络，test 交易场所的测试网/沙盒/模拟交易（订单真实发往测试环境，使用 accounts.&lt;name>.test 凭据；K 线仍取自生产），dry_run 模拟实盘交易 |
 | `leverage` | number |  | >= 0 | 杠杆倍数，仅合约市场有效 |
 | `margin_mode` | string |  |  | 合约保证金模式 cross(全仓,默认)/isolated(逐仓)；可被 accounts.&lt;名>.margin_mode、markets.&lt;标签>.margin_mode 覆盖；现货忽略 |
@@ -868,6 +874,7 @@ accounts:
 | `entry_gate` | map |  |  | 每个执行账户的开仓闸门启动状态（见 POST /api/bot/open_gate） |
 | `signal_push` | map |  |  | 实盘订单成交后推送到 bansite 信号，供跟单使用 |
 | `llm_models` | map |  |  | LLM 模型定义 |
+| `ai_advice` | map |  |  | 实验功能：模型可放行、缩小或拦截模拟盘的新开仓，其决策录制可在回测中回放。省略即关闭 |
 
 #### `markets.<label>`
 
@@ -938,9 +945,9 @@ accounts:
 | --- | --- | --- | --- | --- |
 | `url` | string |  |  | 数据库连接 URL |
 | `max_pool_size` | integer |  | >= 0 | 数据库连接池最大连接数；0 即 max(40, 4 倍 CPU 核数)；低于 30 会告警，批量下载时可能耗尽连接 |
-| `auto_create` | bool |  |  | 不存在时自动创建数据库 |
+| `auto_create` | bool |  |  | 缺失时自动建 schema 与表；数据库本身须已存在 |
 | `migrate` | bool |  |  | 允许删除/丢弃/重命名既有数据的升级步骤；未开启时遇到此类步骤会中止启动（先用 tool db-migrate --plan 查看） |
-| `db_type` | string |  | `questdb` / `timescale` | questdb 或 timescale；省略时按端口判定（8812 为 questdb、5432 为 timescale，其他端口先假定 questdb）。请始终设置，未设置时 tool validate-config 会告警。无论取值，banbot 都不会自行安装任何软件 |
+| `db_type` | string |  | `questdb` / `timescale` | questdb 或 timescale；省略时按端口判定（8812 为 questdb、5432 为 timescale，其他端口先假定 questdb）。端口不是这两个时请设置，此时 tool validate-config 会告警。无论取值，banbot 都不会自行安装任何软件 |
 | `sid_registry_url` | string |  |  | QuestDB 多写入方 SID 分配用的 PostgreSQL 注册库 |
 | `qdb_mem_pct` | number |  | >= 0, <= 1 | QuestDB 内存占比，默认 0.3 |
 | `qdb_max_mem_mb` | integer |  | >= 0 | QuestDB 最大内存 MB，默认 16384 |
@@ -967,6 +974,7 @@ accounts:
 | `strat_perf` | map |  |  | 仅对本策略生效的按表现调整仓位，优先于顶层 strat_perf，参数含义见 strat_perf |
 | `pairs` | list |  |  | 本策略交易的品种，如 BTC/USDT；设置后不再使用市场 universe、pairlists 与顶层 pairs；为空则回退到顶层 pairs 或 universe |
 | `roll` | string |  | `auto` / `manual` / `close_only` | 合约换月时的持仓策略 |
+| `no_review_apply` | bool |  |  | 本策略不接受 ai_advice.review.apply：仍复核并记录，但复核结果不改动其订单 |
 | `params` | map |  |  | 策略参数，名称 -> 数值，策略通过参数接口读取；策略未声明的名称也会原样传入 |
 | `pair_params` | map |  |  | 按品种覆盖参数，键为 market@symbol（market 为市场标签，如 spot@BTC/USDT）或纯 symbol，前者优先；命中的条目整体替换该品种的 params，不与 params 合并 |
 | `engine` | string |  | `time_series` / `factor` | 运行引擎：time_series（默认）、factor，或运行的二进制注册的引擎名；其他值会被拒绝（该键保留，策略参数写在 params 下） |
@@ -1125,7 +1133,7 @@ accounts:
 | `instrument` | `bond` | 债券条款（面值、年票息率、付息频率、发行与到期时间、计息规则、数量单位、报价方式），只能与 spot 估值一起使用。 |
 | `instrument` | `settlement_currency` | 该品种的盈亏、手续费和保证金的结算币种（非空、首尾无空白）。 |
 | `instrument` | `quantity_step` | 最小可交易数量步长（正十进制数）。账本按整数步长记数量，名义金额 = 步数 × quantity_step × contract_size × 价格。 |
-| `instrument` | `contract_size` | 每张合约对应的标的数量（正十进制数，现货为 1），是名义金额和盈亏计算中的乘数。 |
+| `instrument` | `contract_size` | 账本一个数量单位的价值（正十进制数），是名义金额和盈亏计算中的乘数。加密货币现货与线性合约的数量是基础币，填 1（不是场所的张面值，OKX、Gate 等也一样）；反向合约填每张的计价币面值；期货、CFD 等按手计价的品种填每手对应的标的数量。 |
 | `instrument` | `price_tick` | 品种报价的最小价格变动单位（正十进制数）。 |
 | `instrument` | `money_scale` | 金额取整的小数位数（0 到 18），用于结果不是有限小数的场景，例如反向合约名义金额（四舍五入）。 |
 | `instrument` | `min_steps` | 最小下单量，以数量步长数计（非负整数），小于它的订单会被拒绝。绑定了带日期的规则版本时不再使用，改按当时的规则集。 |

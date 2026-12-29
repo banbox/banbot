@@ -39,6 +39,11 @@ func TestTransientAccountReadErrorTable(t *testing.T) {
 	if account.TransientAccountReadError(context.Canceled) || account.TransientAccountReadError(fmt.Errorf("w: %w", context.Canceled)) {
 		t.Error("cancel must not be transient")
 	}
+	// a stopping market feed cancels the quote read; the joined stale quote must not freeze the account
+	stopping := errors.Join(context.Canceled, ledger.ErrQuoteExpired("pending order quote stale or unavailable: X"))
+	if !account.TransientAccountReadError(stopping) {
+		t.Fatal("a canceled quote read with a stale quote must be transient")
+	}
 	if account.TransientAccountReadError(nil) {
 		t.Error("nil must not be transient")
 	}
@@ -69,9 +74,9 @@ type reportFake struct {
 	mu           sync.Mutex
 	snapErr      error
 	recoverErr   error
+	queryErr     error
 	recoverCalls int
 	snapCalls    int
-	queryErr     error
 	onRecover    func(context.Context, *account.SharedAccountBorrow) error
 	feesDue      bool
 }
@@ -523,6 +528,55 @@ func TestReportWorkerOrderReportCommitsRecoveredFillDespiteTransientReconcileFai
 	}
 }
 
+// A transient failure reading the reported order (the network, or the price of a fee paid in another asset) leaves
+// the account unready; the next periodic reconciliation reads the order again. It must not freeze the account.
+func TestReportWorkerTransientOrderQueryDoesNotFreeze(t *testing.T) {
+	rig := newReportRig(t)
+	rig.wake()
+	now := int64(10)
+	update := strategyRequest("a", "fill", now, account.StrategyTargetsFull, ledger.ExecutableTarget{Lot: "lot-fill", SignedSteps: 3})
+	input := &update.Requests[0]
+	input.Quote = ledger.VisibleQuote{Bid: intentPrice("100"), Ask: intentPrice("100"), AtMS: now, ReceivedMS: now, ValidUntilMS: 1000, Bar: now}
+	constraint := contributor(rig.b.Service().AccountStore, "a", "lot-fill", ledger.Buy, 3, "99", "0")
+	constraint.Conditions.PostOnly = true
+	constraint.Conditions.ExpiresAtMS = 900
+	input.IntentConstraints = []ledger.EligibleIntent{constraint}
+	if err := rig.b.RebalanceStrategy(update, now); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := rig.fake.AdvanceQuote(context.Background(), "BTC", ledger.VisibleQuote{Bid: intentPrice("98"), Ask: intentPrice("98"), AtMS: now + 1, ReceivedMS: now + 1, ValidUntilMS: 1000, Bar: now + 1}, now+1); err != nil {
+		t.Fatal(err)
+	}
+	snapshot, err := rig.b.Snapshot(context.Background())
+	if err != nil || len(snapshot.Orders) == 0 {
+		t.Fatal("no order to report", snapshot.Orders, err)
+	}
+	rig.drain()
+	rig.b.Service().Executor.Adapter = rig.fake // order queries of the executor go through the fake too
+	rig.fake.Set(func() { rig.fake.queryErr = error(errs.NewMsg(errs.CodeSystemBusy, "no price yet")) })
+	rig.fake.reports <- account.BanexgStreamReport{OrderID: snapshot.Orders[0].Intent.ID}
+	rig.drain()
+	if rig.frozen() || !rig.alive() {
+		t.Fatal("a transient order query froze the account or stopped the worker")
+	}
+	rig.fake.Set(func() { rig.fake.queryErr = nil })
+	rig.wake()
+	rig.assertHealthy("after the order can be read again")
+	after, err := rig.b.Snapshot(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var filled int64
+	for _, lot := range after.Lots {
+		if lot.ID == "lot-fill" {
+			filled = lot.SignedSteps
+		}
+	}
+	if filled != 3 || !rig.ready() {
+		t.Fatal("fill not recovered", filled, rig.ready())
+	}
+}
+
 // waitUntil polls cond until it holds or the limit passes.
 func waitUntil(t *testing.T, what string, limit time.Duration, cond func() bool) {
 	t.Helper()
@@ -619,7 +673,7 @@ func TestReportWorkerQuoteExpiringInsideATickDoesNotFreeze(t *testing.T) {
 }
 
 // A report whose order cannot be queried because of the network neither freezes the account nor ends the worker.
-func TestReportWorkerTransientOrderQueryDoesNotFreeze(t *testing.T) {
+func TestReportWorkerNetworkFailureOnOrderQueryKeepsRunning(t *testing.T) {
 	rig := newReportRig(t)
 	rig.wake()
 	now := int64(10) // the fixture's account quote is valid until 1000

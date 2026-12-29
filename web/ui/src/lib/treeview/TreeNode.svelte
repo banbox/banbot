@@ -1,6 +1,8 @@
 <script lang="ts">
+	import { untrack } from 'svelte';
 	import type { Node, Tree, MenuItem, MenuClickEvent } from './types';
 	import Self from './TreeNode.svelte';
+	import { menuKeys } from '$lib/ui/a11y';
 	import Icon from '$lib/Icon.svelte';
 
 	let {
@@ -28,7 +30,8 @@
 		onMenuClick?: (event: MenuClickEvent) => void;
 	} = $props();
 
-	let collapsed = $state(!node || !!node.collapsed);
+	// the initial state only: the user toggles it from here (a controlling parent syncs it below)
+	let collapsed = $state(untrack(() => !node || !!node.collapsed));
 
 	let menuItems: MenuItem[] = $state([]);
 	let showMenu = $state(false);
@@ -95,6 +98,22 @@
 		}
 	}
 
+	// Mac 浏览器不把 Shift+F10 转成 contextmenu 事件，这里补上
+	function menuKey(event: KeyboardEvent) {
+		if (event.key !== 'ContextMenu' && !(event.shiftKey && event.key === 'F10')) return;
+		event.preventDefault();
+		const target = event.currentTarget as HTMLElement;
+		const box = target.getBoundingClientRect();
+		target.dispatchEvent(
+			new MouseEvent('contextmenu', {
+				bubbles: true,
+				cancelable: true,
+				clientX: box.left + 24,
+				clientY: box.bottom
+			})
+		);
+	}
+
 	function handleMenuClick(event: MouseEvent, key: string) {
 		event.stopPropagation();
 		showMenu = false;
@@ -109,8 +128,15 @@
 <svelte:window onclick={handleWindowClick} />
 
 <div class={nodeClz} onclick={handleClick} oncontextmenu={handleContextMenu}>
-	<div class="tree-view_content" class:active={node.id == active}>
-		<div class={arrowClz}>
+	<button
+		type="button"
+		class="tree-view_content"
+		class:active={node.id == active}
+		aria-current={node.id == active ? 'true' : undefined}
+		aria-expanded={node.type === 'container' ? !collapsed : undefined}
+		onkeydown={menuKey}
+	>
+		<span class={arrowClz}>
 			{#if node.type === 'container' && collapsed}
 				<Icon name="chevron-right" class="h-4 w-4" />
 			{:else if node.type === 'container' && !collapsed}
@@ -122,9 +148,9 @@
 					<Icon name="document" class="h-4 w-4" />
 				{/if}
 			{/if}
-		</div>
-		<div class="tree-view_name">{node.name}</div>
-	</div>
+		</span>
+		<span class="tree-view_name">{node.name}</span>
+	</button>
 	{#if !collapsed && node.type === 'container' && node.children?.length}
 		<ul class={'tree-view_children ' + childrenContainerClass}>
 			{#each node.children as childId (childId)}
@@ -149,7 +175,13 @@
 </div>
 
 {#if showMenu}
-	<div class="context-menu" role="menu" style="left: {menuX}px; top: {menuY}px">
+	<div
+		class="context-menu"
+		role="menu"
+		tabindex="-1"
+		style="left: {menuX}px; top: {menuY}px"
+		use:menuKeys={() => (showMenu = false)}
+	>
 		{#each menuItems as item, _i (_i)}
 			<div
 				class="menu-item"

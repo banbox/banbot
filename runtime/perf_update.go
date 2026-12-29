@@ -153,6 +153,15 @@ func (t *perfTracker) safeHandle(od *ormo.InOutOrder) {
 	t.handle(od)
 }
 
+// perfScope is whose score file the runtime uses: its bot, environment and account.
+func perfScope(deps *biz.RuntimeDeps) core.PerfScope {
+	scope := core.PerfScope{Env: deps.Core.EnvKind().String(), Account: deps.DefaultAccount}
+	if cfg := deps.ConfigView(); cfg != nil {
+		scope.Bot = cfg.Name
+	}
+	return scope
+}
+
 // perfOrderKey is the stable identity of a closed lot within its job: the lot
 // ID shared by both managers' views (and the suffix of the Hub archive key).
 func perfOrderKey(od *ormo.InOutOrder) string {
@@ -174,7 +183,7 @@ func perfWithRate(od *ormo.InOutOrder) {
 		} else if od.Enter.Price > 0 {
 			price = od.Enter.Price
 		}
-		if notional := price * od.Enter.Filled; notional > 0 {
+		if notional := od.Notional(price, od.Enter.Filled); notional > 0 {
 			od.ProfitRate = od.Profit / notional
 		}
 	}
@@ -225,10 +234,9 @@ func (t *perfTracker) handle(od *ormo.InOutOrder) {
 		return
 	}
 	t.calcs.Add(1)
-	// Same persistence as the process-global in-process path: strat_perfs.yml is
-	// what bindLiveHooks loads at the next start.
+	// bindLiveHooks loads this file at the next start.
 	if deps.Core.IsLive() && deps.Config != nil && deps.Config.DataDir() != "" {
-		deps.Core.DumpPerfs(deps.Config.DataDir())
+		deps.Core.DumpScopedPerfs(deps.Config.DataDir(), perfScope(deps))
 	}
 }
 
@@ -246,6 +254,11 @@ func (j *perfJobHist) add(key string, od *ormo.InOutOrder, limit int) {
 // by the Hub archive) so a restart continues from the previous history. It runs
 // once per job; a missing task or database leaves the ring to fill from
 // callbacks only (Shared does not archive).
+//
+// A task the dry-run accounts once shared holds rows of several, so a dry run
+// skips the rows archived for another account (GetOrdersArgs.Account). Only the account
+// name is compared: a venue or settlement change keeps the history. Rows
+// without an archive key are kept.
 func (t *perfTracker) seed(deps *biz.RuntimeDeps, job *perfJobHist, od *ormo.InOutOrder, limit int) {
 	taskID := deps.Orders.GetTaskID(deps.DefaultAccount)
 	if taskID <= 0 {
@@ -258,10 +271,14 @@ func (t *perfTracker) seed(deps *biz.RuntimeDeps, job *perfJobHist, od *ormo.InO
 		return
 	}
 	defer conn.Close()
-	rows, err := sess.GetOrders(ctx, ormo.GetOrdersArgs{
+	args := ormo.GetOrdersArgs{
 		TaskID: taskID, Status: 2, Strategy: od.Strategy, Pairs: []string{od.Symbol},
 		TimeFrame: od.Timeframe, Limit: limit, OrderBy: "id desc",
-	})
+	}
+	if owner, ok := deps.OwnerAccount(); ok && !deps.Core.IsReal() {
+		args.Account = owner.Account
+	}
+	rows, err := sess.GetOrders(ctx, args)
 	if err != nil {
 		deps.Logger().Warn("strat_perf history load failed", zap.Error(err))
 		return

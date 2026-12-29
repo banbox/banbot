@@ -3,7 +3,7 @@ title: "快速开始"
 ---
 
 ## docker一键启动
-推荐使用 Docker 版 [runbanbot](https://github.com/banbox/runbanbot)，并交给 AI 智能体操作：让智能体克隆它并按其中的 `AGENTS.md` 执行。智能体会生成随机 Web 密码，把宿主机的 `./strats` 与 `./data` 挂载进容器（重建容器不会丢失策略和数据），以独立服务运行 QuestDB，并通过 `docker exec` 的 MCP 自行连接（容器内 MCP 端口仅监听回环地址，不适用“连接 AI”配对语句）。
+推荐使用 Docker 版 [runbanbot](https://github.com/banbox/runbanbot)，并交给 AI 智能体操作：让智能体克隆它并按其中的 `AGENTS.md` 执行。智能体会生成随机 Web 密码，把宿主机的 `./strats` 与 `./data` 挂载进容器（重建容器时它们保留在宿主机上），以独立服务运行 QuestDB，并通过 `docker exec` 的 MCP 自行连接（容器内 MCP 端口仅监听回环地址，不适用“连接 AI”配对语句）。
 
 启动成功后，浏览器访问[127.0.0.1:8000/zh-CN](http://127.0.0.1:8000/zh-CN)即可打开Web UI；
 
@@ -14,12 +14,12 @@ title: "快速开始"
 如果希望本地安装启动，您可按照下面步骤快速在本地配置并运行banbot：
 
 ## Step 1. 本地安装
-当前源码的 `go.mod` 要求 Go 1.26.0，并声明 Go 1.26.8 工具链；请安装匹配的工具链，或允许 Go 自动下载项目声明的版本。banbot 支持 QuestDB 和 TimescaleDB 存储 K 线及其他时序数据：`bot init` 生成的默认配置使用 QuestDB，banbot 从不自行下载或安装软件：首次使用先执行一次 `bot tool install-questdb`（需要网络；也可自行安装 QuestDB），之后本机未运行时 banbot 会启动已安装的 QuestDB，未安装时以 `storage_backend_missing` 报错并给出该命令；使用 TimescaleDB 时请先自行部署 PostgreSQL 和 TimescaleDB 扩展，并在配置中切换数据库。详细配置请参阅[数据库](./database.md)。
+当前源码的 `go.mod` 要求 Go 1.26.0，并声明 Go 1.26.8 工具链；请安装匹配的工具链，或允许 Go 自动下载项目声明的版本。banbot 支持 QuestDB 和 TimescaleDB 存储 K 线及其他时序数据：`bot init` 生成的默认配置使用 QuestDB，banbot 不会自行安装数据库：首次使用先执行一次 `bot tool install-questdb`（需要网络；也可自行安装 QuestDB），之后本机未运行时 banbot 会启动已安装的 QuestDB，未安装时以 `storage_backend_missing` 报错并给出该命令；使用 TimescaleDB 时请先自行部署 PostgreSQL 和 TimescaleDB 扩展，并在配置中切换数据库。详细配置请参阅[数据库](./database.md)。
 
 您也可以查看B站的[安装教程视频](https://www.bilibili.com/video/BV1QuLozqEzg/)
 
 :::tip[通用二进制与策略二进制]
-每个 Release 会附带通用预编译二进制（`banbot_<tag>_<os>_<arch>.tar.gz`，Windows 为 `.zip`，另有 `checksums.txt`），可用 `scripts/install/install.sh`（Windows 用 `install.ps1`）安装，足以运行 `bot mcp connect`、`bot mcp doctor`、`bot mcp skills`，让 AI 助手接入已有服务。策略研究（编辑、回测自己的策略）仍需在策略项目中自行编译包含策略的 `bot`，即下面 Step 2。详见 [MCP 接入指南](../advanced/mcp.md)。
+Release 会附带通用预编译二进制（`banbot_<tag>_<os>_<arch>.tar.gz`，Windows 为 `.zip`，另有 `checksums.txt`），可用 `scripts/install/install.sh`（Windows 用 `install.ps1`）安装，足以运行 `bot mcp connect`、`bot mcp doctor`、`bot mcp skills`，让 AI 助手接入已有服务。策略研究（编辑、回测自己的策略）仍需在策略项目中自行编译包含策略的 `bot`，即下面 Step 2。详见 [MCP 接入指南](../advanced/mcp.md)。
 :::
 
 ### 安装golang
@@ -89,6 +89,8 @@ BanStratDir=E:\quant\banstrats
 
 ## Step 4. 修改配置文件
 在策略项目下，Linux/macOS 执行 `./bot init`，Windows PowerShell 执行 `.\bot.exe init`，即可在 `BanDataDir` 下初始化 `config.yml` 和 `config.local.yml`。未设置环境变量时，可用 `./bot init --datadir /path/to/bandata`
+
+`init` 会打印下一步命令。想立即验证，可执行 `./bot backtest --datadir /path/to/bandata`：它会下载本次回测所需的公开 K 线（无需 API 密钥），打印报告并保存到 `BanDataDir/backtest`，Web UI 的「回测」页面可查看。如果报错无法连接交易所，请检查网络，或设置 `venues.binance.proxy`。
 <img style="width:780px;margin-top:10px" src="/img/init_config.jpg"/>
 
 生成的 `config.local.yml` 不需要任何环境变量：`init` 和之后的 `backtest` 等命令都可直接运行。实盘用的交易所凭据块（`accounts.user1.prod`，值为 `${BNB_API_KEY}`、`${BNB_API_SECRET}`）以注释形式附在文件末尾；做实盘时取消注释并在启动前导出这两个变量，变量未设置时实盘命令会以 `env_var_missing` 拒绝启动（见[凭据与环境变量](./configuration.md#凭据与环境变量)）。
@@ -120,9 +122,10 @@ database:
   url: postgresql://banbot:your-password@127.0.0.1:5432/banbot?sslmode=disable
   auto_create: true  # 首次运行任意命令时自动建表
 ```
+请先创建数据库本身（`createdb banbot`），banbot 只负责建表。
 
 ## Step 5. 启动WebUI
-在策略项目下，Linux/macOS 执行 `./bot web --datadir /path/to/bandata`，Windows PowerShell 执行 `.\bot.exe web --datadir E:\quant\bandata`。默认监听 `127.0.0.1:8000`；不带子命令也会进入 WebUI。监听回环地址且有桌面环境时，启动后会自动在默认浏览器打开 WebUI（容器内不会），`--open=false` 可关闭。
+在策略项目下，Linux/macOS 执行 `./bot web --datadir /path/to/bandata`，Windows PowerShell 执行 `.\bot.exe web --datadir E:\quant\bandata`。默认监听 `127.0.0.1:8000`；不带子命令也会进入 WebUI。监听回环地址且有桌面环境时，启动后会自动在默认浏览器打开 WebUI（容器内不会），`--open=false` 可关闭。首次启动会把 WebUI 文件下载到数据目录（需要网络；也可单独执行 `bot tool install-ui`）。
 
 您也可以访问`http://127.0.0.1:8000/zh-CN` 体验。
 
@@ -133,6 +136,10 @@ database:
 若当前二进制已编入时序示例且工作区尚无策略配置，可在「首次回测策略」选择示例，并填写交易对、K 线周期、默认下单本金和起始余额。到「数据」下载对应交易对和时段的 K 线，再打开「新建回测」预检并提交。首页可续接当前浏览器中最近查看且经工作区验证的下载或回测。
 
 扩展配置可在「高级 YAML」编辑。已有掩码请留在原位置，新凭据可使用环境变量引用。YAML 预览省略注释，使用锚点、别名或合并键的文件在主机侧编辑。
+
+开发端不返回明文凭据：编辑器里的密钥、数据库连接串、通知令牌与收件人显示为 `<secret:…>` 占位符，保存或提交回测时从磁盘文件还原。请让占位符留在原键上；服务重启后需重新打开文件。表单和 YAML 保存前会检查合并后的配置，会让原本可加载的配置无法加载时拒绝保存并给出原因。首次配置时可以分多次填写，缺少的部分不会阻止保存，但写错的值（如不存在的交易所、无效的 `env`）同样会被拒绝。
+
+「策略」页新建、重命名、复制、移动文件时不会覆盖同名条目（提示目标已存在）；「编译」在 `BanStratDir`（未设置时为启动目录）执行。
 
 `bot web` 同时在 `127.0.0.1:8001/api/mcp` 启动开发端 MCP（默认开启，`--mcp=false` 关闭，`--mcp-port` 改端口）。本机 AI 客户端可据此读取数据、提交回测，并默认可编辑策略源码和触发构建（`--mcp-write=false` 改为只读/运行）。在 Web 中点击「连接 AI」即可一句话接入，见[用 AI 操作 Banbot](../advanced/ai_operate.md)。完整流程见[典型使用流程](./workflow.md)。
 

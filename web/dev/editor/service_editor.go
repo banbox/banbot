@@ -60,6 +60,11 @@ func (s *Handlers) buildStrategy(ctx context.Context, args *editor.BuildIn) (int
 	if err != nil {
 		return 0, err
 	}
+	// BanStratDir may differ from the working directory of the server
+	projectDir, err := s.Project().RootDir()
+	if err != nil {
+		return 0, err
+	}
 	info := common.BuildTaskInfo{
 		BuildSummary: tasks.BuildSummary{OS: targetOS, Arch: targetArch, Name: filepath.Base(outputPath)},
 		Target:       args.Path,
@@ -68,7 +73,7 @@ func (s *Handlers) buildStrategy(ctx context.Context, args *editor.BuildIn) (int
 	if err != nil {
 		return 0, err
 	}
-	output, err := editor.GoBuild(ctx, outputPath, targetOS, targetArch)
+	output, err := editor.GoBuild(ctx, projectDir, outputPath, targetOS, targetArch)
 	s.FinishBuildTask(task.ID, &info, output, outputPath, err)
 	if err != nil {
 		s.Logger().Warn("Build failed", zap.Error(err), zap.String("output", string(output)))

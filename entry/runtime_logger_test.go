@@ -11,6 +11,7 @@ import (
 	rpc "github.com/banbox/banbot/notify/channel"
 	"github.com/banbox/banexg/log"
 	"github.com/banbox/banta"
+	"go.uber.org/zap"
 	"go.uber.org/zap/zapcore"
 )
 
@@ -142,5 +143,36 @@ func TestCommandDisplayTimezoneAppliesToExistingGlobalLogger(t *testing.T) {
 	}
 	if time.Local != time.UTC {
 		t.Fatalf("internal timezone changed to %s", time.Local)
+	}
+}
+
+// A live command that owns its process writes the library logs (spider, trader, order managers) to its run log
+// file too, which is what the dashboard log page reads; an embedding host keeps its own logger.
+func TestLiveRunCapturesGlobalLog(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "run.log")
+	logger, closeLogger, err := openEntryLogger(config.LogOptions{File: file}, time.UTC)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer closeLogger()
+	previous := log.L()
+	t.Cleanup(func() {
+		log.ReplaceGlobals(previous, &log.ZapProperties{Core: previous.Core(), Level: zap.NewAtomicLevel()})
+	})
+	for name, own := range map[string]bool{"embedded": false, "command line": true} {
+		root := NewRoot()
+		if own {
+			root.OwnProcessDisplay()
+		}
+		session := &explicitEntrySession{root: root, logger: logger, logOptions: config.LogOptions{File: file}}
+		restore := session.captureGlobalLog()
+		log.Info("from a library " + name)
+		restore()
+		log.Info("after " + name)
+	}
+	data, readErr := os.ReadFile(file)
+	if readErr != nil || !strings.Contains(string(data), "from a library command line") ||
+		strings.Contains(string(data), "embedded") || strings.Contains(string(data), "after ") {
+		t.Fatalf("run log = %q, %v", data, readErr)
 	}
 }

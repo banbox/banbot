@@ -1040,12 +1040,18 @@ func (o *SimBroker) enterOrder(exs *orm.Instrument, tf string, req *strat.EnterR
 	for k, v := range req.Infos {
 		od.SetInfo(k, v)
 	}
+	o.capEntry(od, req)
 	if o.reservePendingEntry(exs, tf, req, od) {
+		o.dropAdviceCap(od)
 		return nil, nil
 	}
 	err = od.Save(o.ctx())
 	if err != nil {
 		return od, err
+	}
+	// a trading process is told by its order manager, after the command is journaled
+	if id := req.AdviceEntryID(); id != "" && o.IsBacktest() && o.WalletDeps.Strategies != nil {
+		o.WalletDeps.Strategies.NoteAdviceOrder(id, od.ID, "")
 	}
 	o.WalletDeps.Trading.DashboardStreamFor(o.Account).Order(od, strat.OdChgEnter, "", false)
 	if o.AfterEnter != nil {
@@ -1219,7 +1225,8 @@ func (o *SimBroker) applyEntryInfo(od *ormo.InOutOrder, req *strat.EnterReq) {
 }
 
 func applyEntryExitTriggers(od *ormo.InOutOrder, req *strat.EnterReq, enterPrice float64) *errs.Error {
-	if req.StopLoss > 0 {
+	// a review that moved the stop of the waiting entry closer replaced the entry's own
+	if req.StopLoss > 0 && od.GetInfoFloat64(ormo.OdInfoReviewStop) == 0 {
 		err := od.SetExitTrigger(ormo.OdInfoStopLoss, &ormo.ExitTrigger{
 			Price: req.StopLoss,
 			Limit: req.StopLossLimit,
@@ -1312,7 +1319,7 @@ func (o *SimBroker) ExitOpenOrders(pairs string, req *strat.ExitReq) ([]*ormo.In
 		return nil, err
 	}
 	slices.SortFunc(matches, func(a, b *ormo.InOutOrder) int {
-		return CompareExitOpenOrders(a, b, isTakeProfit || req.FilledOnly)
+		return compareExitOrders(a, b, isTakeProfit || req.FilledOnly, o.exitValue)
 	})
 	var result []*ormo.InOutOrder
 	for i, od := range matches {
@@ -1484,22 +1491,60 @@ func (o *SimBroker) exitMatchedOrder(od *ormo.InOutOrder, req *strat.ExitReq, ex
 	return part, q.ExitRate, err
 }
 
+// CompareExitOpenOrders orders two open orders for closing by the value they hold and leave unfilled at their
+// entry reference price: contracts x face / price in the settlement coin for an inverse order, else quantity x price.
 func CompareExitOpenOrders(a, b *ormo.InOutOrder, preferFilled bool) int {
-	fillA := a.Enter.Filled * a.InitPrice
-	fillB := b.Enter.Filled * b.InitPrice
-	fillChg := cmp.Compare(math.Round(fillA*100), math.Round(fillB*100))
+	return compareExitOrders(a, b, preferFilled, ledgerExitValue)
+}
+
+// exitValueFn values qty of an order at its InitPrice; inverse reports a value in the settlement coin.
+type exitValueFn func(od *ormo.InOutOrder, qty float64) (value float64, inverse bool)
+
+func ledgerExitValue(od *ormo.InOutOrder, qty float64) (float64, bool) {
+	if l := od.Ledger(); l != nil && l.Inverse {
+		return od.Notional(od.InitPrice, qty), true
+	}
+	return qty * od.InitPrice, false
+}
+
+// exitValue is ledgerExitValue for this broker: an order that never filled has no ledger terms yet, so an inverse
+// one is valued with its market's contract size.
+func (o *SimBroker) exitValue(od *ormo.InOutOrder, qty float64) (float64, bool) {
+	if od.Ledger() == nil {
+		if ins := o.instrument(od); ins != nil && ins.Inverse && od.InitPrice > 0 {
+			face := 1.0
+			if venue := o.ExchangeFor(ins); venue != nil {
+				if market, err := venue.GetMarket(ins.Symbol); err == nil && market != nil && market.ContractSize > 0 {
+					face = market.ContractSize
+				}
+			}
+			return qty * face / od.InitPrice, true
+		}
+	}
+	return ledgerExitValue(od, qty)
+}
+
+func compareExitOrders(a, b *ormo.InOutOrder, preferFilled bool, value exitValueFn) int {
+	fillA, invA := value(a, a.Enter.Filled)
+	fillB, invB := value(b, b.Enter.Filled)
+	// values are compared to the cent, coin values to 1e-8
+	scale := 100.0
+	if invA || invB {
+		scale = 1e8
+	}
+	fillChg := cmp.Compare(math.Round(fillA*scale), math.Round(fillB*scale))
 	// For profit taking or filled only, descending order by filled amount.
 	// 对于止盈或退出已入场的，优先按已入场金额降序
 	if preferFilled && fillChg != 0 {
 		// 止盈单，优先按入场金额倒序
 		return -fillChg
 	}
-	costA := a.Enter.Amount * a.InitPrice
+	costA, _ := value(a, a.Enter.Amount)
 	unfillA := costA - fillA
-	costB := b.Enter.Amount * b.InitPrice
+	costB, _ := value(b, b.Enter.Amount)
 	unfillB := costB - fillB
 	// First, in descending order by unsold amount. 首先按未成交金额倒序
-	res := cmp.Compare(math.Round(unfillB*100), math.Round(unfillA*100))
+	res := cmp.Compare(math.Round(unfillB*scale), math.Round(unfillA*scale))
 	if res != 0 {
 		return res
 	}
@@ -1715,6 +1760,9 @@ It will be saved internally to the database during the actual trading.
 实盘时内部会保存到数据库。
 */
 func (o *SimBroker) finishOrder(od *ormo.InOutOrder) *errs.Error {
+	if o != nil {
+		o.dropAdviceCap(od)
+	}
 	od.UpdateProfits(0)
 	err := od.Save(o.ctx())
 	if o != nil {

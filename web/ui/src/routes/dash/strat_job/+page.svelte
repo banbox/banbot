@@ -286,6 +286,53 @@
 	{/if}
 </Modal>
 
+{#snippet jobState(control: (typeof controls)[string] | undefined)}
+	{#if control}
+		<span class="badge badge-soft badge-sm {control.enabled ? 'badge-success' : 'badge-warning'}">
+			{control.enabled ? m.live_entry_enabled() : m.live_entry_paused()}
+		</span>
+	{:else}
+		<span class="bb-subtle">-</span>
+	{/if}
+{/snippet}
+
+{#snippet jobActions(
+	item: (typeof visibleJobs)[number],
+	control: (typeof controls)[string] | undefined
+)}
+	{#if canWrite && control}
+		<div class="flex justify-end gap-1 whitespace-nowrap">
+			{#if control.can_edit}
+				<button class="btn btn-ghost btn-xs" disabled={busy} onclick={() => editJobArgs(control)}
+					>{m.edit()}</button
+				>
+			{/if}
+			{#if control.can_toggle}
+				<button
+					class="btn btn-ghost btn-xs {control.enabled ? 'text-warning' : 'text-success'}"
+					disabled={busy}
+					onclick={() => toggleJob(control)}
+				>
+					{control.enabled ? m.live_pause_entry() : m.live_resume_entry()}
+				</button>
+			{/if}
+		</div>
+	{/if}
+	{#if (!showJobEdit || !activeJob || jobKey(activeJob) !== jobKey(item)) && jobReceipt?.key === jobKey(item)}
+		<div class="min-w-48 text-left">
+			<OperationReceiptView
+				receipt={jobReceipt?.result}
+				action={receiptAction}
+				success={jobReceipt?.action === 'params'
+					? m.save_success()
+					: jobReceipt?.action === 'pause'
+						? m.live_entry_paused()
+						: m.live_entry_enabled()}
+			/>
+		</div>
+	{/if}
+{/snippet}
+
 <div class="bb-page">
 	<PageHeader title={m.strat_job()}>
 		{#snippet meta()}
@@ -356,9 +403,9 @@
 						<th class="num">{m.price()}</th>
 						<th class="num">{m.order_num()}</th>
 						<th title={$displayTimezone}>{m.recent_time()}</th>
-						<th>{m.status()}</th>
+						<th class="max-md:hidden">{m.status()}</th>
 						<th>{m.live_job_parameters()}</th>
-						<th class="w-0"><span class="sr-only">{m.actions()}</span></th>
+						<th class="w-0 max-md:hidden"><span class="sr-only">{m.actions()}</span></th>
 					</tr>
 				</thead>
 				{#each groups as group (group.name)}
@@ -389,6 +436,10 @@
 							<tr class="group">
 								<td>
 									<div class="font-medium">{item.pair}</div>
+									<div class="md:hidden flex flex-col items-start gap-1 py-1">
+										{@render jobState(control)}
+										{@render jobActions(item, control)}
+									</div>
 									<div
 										class="opacity-0 transition-opacity group-focus-within:opacity-100 group-hover:opacity-100 max-md:opacity-100"
 									>
@@ -412,18 +463,8 @@
 								<td class="whitespace-nowrap">
 									{item.lastBarMS ? fmtTime(item.lastBarMS, $displayTimezone) : '-'}
 								</td>
-								<td>
-									{#if control}
-										<span
-											class="badge badge-soft badge-sm {control.enabled
-												? 'badge-success'
-												: 'badge-warning'}"
-										>
-											{control.enabled ? m.live_entry_enabled() : m.live_entry_paused()}
-										</span>
-									{:else}
-										<span class="bb-subtle">-</span>
-									{/if}
+								<td class="max-md:hidden">
+									{@render jobState(control)}
 								</td>
 								<td class="max-w-[22rem]">
 									{#if control?.params.length}
@@ -441,42 +482,8 @@
 										<span class="bb-subtle">-</span>
 									{/if}
 								</td>
-								<td class="text-right">
-									{#if canWrite && control}
-										<div class="flex justify-end gap-1 whitespace-nowrap">
-											{#if control.can_edit}
-												<button
-													class="btn btn-ghost btn-xs"
-													disabled={busy}
-													onclick={() => editJobArgs(control)}>{m.edit()}</button
-												>
-											{/if}
-											{#if control.can_toggle}
-												<button
-													class="btn btn-ghost btn-xs {control.enabled
-														? 'text-warning'
-														: 'text-success'}"
-													disabled={busy}
-													onclick={() => toggleJob(control)}
-												>
-													{control.enabled ? m.live_pause_entry() : m.live_resume_entry()}
-												</button>
-											{/if}
-										</div>
-									{/if}
-									{#if (!showJobEdit || !activeJob || jobKey(activeJob) !== jobKey(item)) && jobReceipt?.key === jobKey(item)}
-										<div class="min-w-48 text-left">
-											<OperationReceiptView
-												receipt={jobReceipt?.result}
-												action={receiptAction}
-												success={jobReceipt?.action === 'params'
-													? m.save_success()
-													: jobReceipt?.action === 'pause'
-														? m.live_entry_paused()
-														: m.live_entry_enabled()}
-											/>
-										</div>
-									{/if}
+								<td class="text-right max-md:hidden">
+									{@render jobActions(item, control)}
 								</td>
 							</tr>
 						{/each}

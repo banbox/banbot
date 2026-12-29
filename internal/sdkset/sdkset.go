@@ -155,6 +155,8 @@ func EngineOnly() map[string][]string {
 			"NewJob", "NewPlanJob", "NewDataHub", "InvokeFactory", "LookupFactory", "PrepareStratPolicy", "CloneTradeStrat",
 			"SnapshotStrategyFactories", "CheckCustomExits", "CheckJobInOutNum", "GetJobInOutNum", "CollectDataSubs",
 			"CollectDataSubsWithSymbolState", "CollectFinSubs", "CollectWsSubs",
+			// the host side of AI-proposed entries; a strategy uses Propose, Proposal and EnterProposal
+			"ProposalAsk", "ProposalAnswer", "ProposalHost",
 			// the entry funnel is the engine's own counter set for the site's zero-order diagnosis (BtSummary.EntryFunnel), not a strategy API
 			"EntryFunnel", "FunnelHost", "FunnelKind", "FunnelKinds", "FunnelFromCounts", "FunnelMainBar", "FunnelWarmBar",
 			"FunnelDataEvent", "FunnelRefMiss", "FunnelEnterCall", "FunnelEnterErr", "FunnelEnterWarm", "FunnelEnterBadOpts", "FunnelAuxDropped",

@@ -1,5 +1,8 @@
 <script lang="ts">
-	import { onMount } from 'svelte';
+	import ClientKeyNotice from '$lib/dash/ClientKeyNotice.svelte';
+	import ScriptSource from '$lib/dash/ScriptSource.svelte';
+	import { escapeCancels, noEnterSubmit } from '$lib/ui/a11y';
+	import { onMount, tick } from 'svelte';
 	import Icon from '$lib/Icon.svelte';
 	import { PageHeader, EmptyState, Kpi, Notice, Tip } from '$lib/ui';
 	import { localizeHref, getLocale } from '$lib/paraglide/runtime';
@@ -43,6 +46,7 @@
 		restatement,
 		ruleRestatement,
 		ruleStatus,
+		visibleText,
 		mergeTodos,
 		realAccountState,
 		approvalRuleStatus,
@@ -151,6 +155,32 @@
 		other: m.ais_err_other()
 	});
 
+	let stopButton = $state<HTMLButtonElement>();
+	let resumeButton = $state<HTMLButtonElement>();
+
+	async function cancelTrip() {
+		if (tripBusy) return;
+		tripOpen = false;
+		tripError = '';
+		await tick();
+		stopButton?.focus();
+	}
+
+	async function cancelReset() {
+		if (resetBusy) return;
+		resetOpen = false;
+		resetPassword = '';
+		resetError = '';
+		await tick();
+		resumeButton?.focus();
+	}
+
+	/** the form and its button go away with the state change: hand focus to the opposite control */
+	async function focusIfLost(target: () => HTMLElement | undefined) {
+		await tick();
+		if (document.activeElement === document.body) target()?.focus();
+	}
+
 	async function trip() {
 		if (tripBusy) return;
 		tripBusy = true;
@@ -161,6 +191,7 @@
 			tripOpen = false;
 			tripReason = '';
 			resetNote = false;
+			await focusIfLost(() => resumeButton);
 		} else {
 			tripError = killErrors[killErrorKey(r.code)];
 		}
@@ -177,6 +208,7 @@
 		if (r.code === 200) {
 			resetOpen = false;
 			resetNote = true;
+			await focusIfLost(() => stopButton);
 			void loadAll();
 		} else {
 			resetError = killErrors[killErrorKey(r.code)];
@@ -198,6 +230,8 @@
 		set_job_params: m.approvals_action_params,
 		enable_job: m.approvals_action_enable_job,
 		disable_job: m.approvals_action_disable_job,
+		script_preauth: m.approvals_action_script_preauth,
+		script_change: m.approvals_action_script_change,
 		pause_entries: m.approvals_action_pause,
 		resume_entries: m.approvals_action_resume
 	};
@@ -207,6 +241,16 @@
 		rollback: m.ais_kind_rollback,
 		disable: m.ais_kind_disable
 	};
+	const capabilityLabels: Record<string, () => string> = {
+		trade: m.sm_tag_trade,
+		net: m.sm_tag_net,
+		notify: m.sm_tag_notify,
+		'data.read': m.sm_tag_data_read,
+		query: m.sm_tag_query,
+		ui: m.sm_tag_ui,
+		kv: m.sm_tag_kv
+	};
+	const capabilityName = (cap: string) => capabilityLabels[cap]?.() ?? cap;
 	const scriptKindHelp: Record<string, () => string> = {
 		activate: m.ais_kind_activate_help,
 		rollback: m.ais_kind_rollback_help,
@@ -278,6 +322,8 @@
 	// ---- limit rules (read-only) -------------------------------------------------------------
 	const ruleList = $derived(limitRules?.data?.rules ?? []);
 	const ruleNow = $derived(ruleList.filter((r) => approvalRuleStatus(r, now) === 'active').length);
+	// Rules bind AI write requests on paper accounts too, so list them whenever they exist.
+	const rulesApply = $derived(!!limitRules?.data?.real_account || ruleList.length > 0);
 	let openRules = $state<Record<string, boolean>>({});
 	const ruleStates = $derived<Record<string, () => string>>({
 		active: m.ais_rule_active,
@@ -403,6 +449,16 @@
 	let resumePassword = $state('');
 	let resumeBusy = $state(false);
 	let resumeError = $state('');
+	let scriptResumeButton = $state<HTMLButtonElement>();
+
+	async function cancelScriptResume() {
+		if (resumeBusy) return;
+		resumeOpen = false;
+		resumePassword = '';
+		resumeError = '';
+		await tick();
+		scriptResumeButton?.focus();
+	}
 
 	async function resumeScripts() {
 		if (resumeBusy || !resumePassword) return;
@@ -464,6 +520,11 @@
 					? m.ais_unit_d({ n: r.validValue })
 					: m.ais_unit_h({ n: r.validValue })
 		})}
+	{/if}
+	{#if r.carrier}
+		<span>{m.ais_restate_carrier({ carrier: r.carrier })}</span>
+	{:else}
+		<span class="font-semibold text-error">{m.ais_restate_any_carrier()}</span>
 	{/if}
 {/snippet}
 
@@ -585,7 +646,7 @@
 				hint={view.on ? undefined : m.ais_kill_off_desc()}
 			/>
 			<Kpi label={m.ais_todo_title()} value={todoOpen} tone={todoOpen > 0 ? 'warn' : 'neutral'} />
-			<Kpi label={m.ais_rules_title()} value={limitRules?.data?.real_account ? ruleNow : null} />
+			<Kpi label={m.ais_rules_title()} value={rulesApply ? ruleNow : null} />
 			<Kpi label={m.ais_pre_title()} value={pre?.data ? activeRules : null} />
 		</div>
 		{#if view.on}
@@ -626,7 +687,8 @@
 							>{/if}
 						<button
 							type="button"
-							class="btn btn-error btn-sm"
+							class="btn btn-error btn-sm bb-tap"
+							bind:this={stopButton}
 							disabled={!canWrite}
 							onclick={() => {
 								tripOpen = true;
@@ -639,6 +701,7 @@
 						<button
 							type="button"
 							class="btn btn-primary btn-sm"
+							bind:this={resumeButton}
 							onclick={() => {
 								resetOpen = true;
 								resetError = '';
@@ -656,6 +719,7 @@
 						{#if tripOpen}
 							<form
 								class="mt-3 flex flex-col gap-3 border-t border-base-300 pt-3"
+								use:escapeCancels={cancelTrip}
 								onsubmit={(e) => {
 									e.preventDefault();
 									void trip();
@@ -673,13 +737,14 @@
 										bind:value={tripReason}
 										disabled={tripBusy}
 										use:focusMe
+										use:noEnterSubmit
 									/>
 								</label>
 								{#if tripError}<p class="text-[0.8125rem] text-error" role="alert">
 										{tripError}
 									</p>{/if}
 								<div class="flex flex-wrap gap-2">
-									<button type="submit" class="btn btn-error" disabled={tripBusy}>
+									<button type="submit" class="btn btn-error bb-tap" disabled={tripBusy}>
 										{#if tripBusy}<span
 												class="loading loading-spinner loading-xs"
 												aria-hidden="true"
@@ -689,10 +754,7 @@
 										type="button"
 										class="btn btn-ghost"
 										disabled={tripBusy}
-										onclick={() => {
-											tripOpen = false;
-											tripError = '';
-										}}>{m.cancel()}</button
+										onclick={cancelTrip}>{m.cancel()}</button
 									>
 								</div>
 							</form>
@@ -702,6 +764,7 @@
 					{:else if resetOpen}
 						<form
 							class="mt-3 flex flex-col gap-3 border-t border-base-300 pt-3"
+							use:escapeCancels={cancelReset}
 							onsubmit={(e) => {
 								e.preventDefault();
 								void reset();
@@ -735,11 +798,7 @@
 									type="button"
 									class="btn btn-ghost"
 									disabled={resetBusy}
-									onclick={() => {
-										resetOpen = false;
-										resetPassword = '';
-										resetError = '';
-									}}>{m.cancel()}</button
+									onclick={cancelReset}>{m.cancel()}</button
 								>
 							</div>
 						</form>
@@ -856,7 +915,46 @@
 									{:else if scriptKindHelp[item.kind]}
 										<p class="font-medium">{scriptKindHelp[item.kind]()}</p>
 									{/if}
-									{#if item.note}<p class="bb-muted">{item.note}</p>{/if}
+									{#if item.key}<ClientKeyNotice
+											key={item.key}
+											effect={item.rule ? 'grant' : 'change'}
+										/>{/if}
+									{#if item.note}
+										<div>
+											<p class="text-xs bb-subtle">{m.ais_client_note_label()}</p>
+											<p class="bb-muted wrap-anywhere">{visibleText(item.note)}</p>
+										</div>
+									{/if}
+									{#if item.version}
+										<ScriptSource name={item.script} version={item.version} />
+									{/if}
+									{#if !item.rule}
+										<!-- what the change may trade: always shown, loudly when nothing bounds it -->
+										{#if item.slot && item.slot !== 'signal'}
+											<p class="font-semibold text-error">{m.ais_slot_no_symbol_limit()}</p>
+										{:else if item.symbols?.length}
+											<p class="wrap-anywhere">
+												<span class="bb-subtle">{m.ais_f_symbols()}</span>
+												{visibleText(item.symbols.join(', '))}
+											</p>
+										{:else}
+											<p class="font-semibold text-error">{m.ais_no_symbol_limit()}</p>
+										{/if}
+										{#if item.timeframes?.length || item.cron}
+											<p class="wrap-anywhere">
+												<span class="bb-subtle">{m.ais_triggers()}</span>
+												{visibleText(
+													[item.timeframes?.join(', '), item.cron].filter(Boolean).join(' · ')
+												)}
+											</p>
+										{/if}
+									{/if}
+									{#if item.capabilities?.length}
+										<p>
+											<span class="bb-subtle">{m.ais_capabilities()}</span>
+											{item.capabilities.map(capabilityName).join(', ')}
+										</p>
+									{/if}
 									{#if item.reasons?.length}
 										<div>
 											<p class="mb-1 text-xs bb-subtle">{m.ais_why()}</p>
@@ -940,14 +1038,12 @@
 		<section class="bb-panel" aria-labelledby="ais-rules-h">
 			<div class="bb-panel-head">
 				<h2 class="bb-panel-title" id="ais-rules-h">
-					{m.ais_rules_title()}<Tip
-						text={m.ais_rules_desc()}
-					/>{#if limitRules?.data?.real_account}<span
+					{m.ais_rules_title()}<Tip text={m.ais_rules_desc()} />{#if rulesApply}<span
 							class="ml-2 font-normal tabular-nums bb-subtle">{ruleNow}</span
 						>{/if}
 				</h2>
 			</div>
-			{#if limitRules?.data?.real_account && ruleList.length}
+			{#if limitRules?.data && ruleList.length}
 				{#if limitRules.data.kill_switch}
 					<p class="px-4 pb-2 text-[0.8125rem] text-warning" role="status">{m.ais_rules_kill()}</p>
 				{:else if !limitRules.data.approvals_enabled}
@@ -979,7 +1075,7 @@
 							>{/if}
 					</EmptyState>
 				</div>
-			{:else if !limitRules.data.real_account}
+			{:else if !limitRules.data.real_account && !ruleList.length}
 				<div class="border-t border-base-300"><EmptyState title={m.ais_rules_paper()} /></div>
 			{:else if ruleList.length === 0}
 				<div class="border-t border-base-300">
@@ -1000,10 +1096,10 @@
 				</div>
 			{:else}
 				<div class="bb-scroll-x border-t border-base-300">
-					<table class="table table-sm">
+					<table class="table table-sm bb-cards">
 						<thead>
 							<tr>
-								<th class="w-8 pl-4"></th>
+								<th class="w-8 pl-4"><span class="sr-only">{m.details()}</span></th>
 								<th>{m.ais_rcol_principal()}</th><th>{m.ais_rcol_actions()}</th>
 								<th class="num">{m.ais_col_today_amount()}</th><th class="num"
 									>{m.ais_col_today_count()}</th
@@ -1036,18 +1132,27 @@
 									</td>
 									<td class="min-w-32">
 										<span class="font-medium wrap-anywhere">{rule.principal}</span>
+										{#if rule.principal === 'agent:*'}
+											<span class="block text-xs font-medium text-warning"
+												>{m.ais_rule_all_keys()}</span
+											>
+										{/if}
 										<span class="block text-xs bb-subtle"
 											>{rule.account}{#if rule.reduce_only}{DOT_SEP}{m.ais_reduce_tag()}{/if}</span
 										>
 									</td>
-									<td class="max-w-56" title={actionList(rule.actions)}>
+									<td
+										data-label={m.ais_rcol_actions()}
+										class="max-w-56"
+										title={actionList(rule.actions)}
+									>
 										<span class="flex flex-wrap gap-1">
 											{#each rule.actions as act (act)}<span class="badge badge-ghost badge-sm"
 													>{orderActions[act]?.() ?? act}</span
 												>{:else}{m.ais_rd_none()}{/each}
 										</span>
 									</td>
-									<td class="num">
+									<td data-label={m.ais_col_today_amount()} class="num">
 										{#if amounts.length}
 											<div class="flex flex-col items-end gap-2">
 												{#each amounts as use (use.currency)}{@render useBar(
@@ -1057,11 +1162,13 @@
 											</div>
 										{:else}-{/if}
 									</td>
-									<td class="num"
+									<td data-label={m.ais_col_today_count()} class="num"
 										>{#if calls}{@render callsBar(calls, m.ais_col_today_count())}{:else}-{/if}</td
 									>
-									<td class="num whitespace-nowrap">{validityText(rule)}</td>
-									<td class="pr-4">
+									<td data-label={m.ais_rcol_valid()} class="num whitespace-nowrap"
+										>{validityText(rule)}</td
+									>
+									<td data-label={m.status()} class="pr-4">
 										<span
 											class="badge badge-sm whitespace-nowrap {st === 'active'
 												? 'badge-soft badge-success'
@@ -1179,6 +1286,7 @@
 							type="button"
 							class="btn btn-sm mt-2"
 							disabled={view.on}
+							bind:this={scriptResumeButton}
 							onclick={() => {
 								resumeOpen = true;
 								resumeError = '';
@@ -1187,6 +1295,7 @@
 					{:else}
 						<form
 							class="mt-2 flex flex-wrap items-end gap-3"
+							use:escapeCancels={cancelScriptResume}
 							onsubmit={(e) => {
 								e.preventDefault();
 								void resumeScripts();
@@ -1219,11 +1328,7 @@
 								type="button"
 								class="btn btn-sm btn-ghost"
 								disabled={resumeBusy}
-								onclick={() => {
-									resumeOpen = false;
-									resumePassword = '';
-									resumeError = '';
-								}}>{m.cancel()}</button
+								onclick={cancelScriptResume}>{m.cancel()}</button
 							>
 						</form>
 						{#if resumeError}<p class="mt-2 text-[0.8125rem] text-error" role="alert">
@@ -1438,7 +1543,7 @@
 						{revokeError}
 					</p>{/if}
 				<div class="bb-scroll-x border-t border-base-300">
-					<table class="table table-sm">
+					<table class="table table-sm bb-cards">
 						<thead>
 							<tr>
 								<th class="pl-4">{m.ais_f_script()}</th><th>{m.ais_f_symbols()}</th>
@@ -1463,7 +1568,11 @@
 											)}{#if rule.reduce_only}{DOT_SEP}{m.ais_reduce_tag()}{/if}</span
 										>
 									</td>
-									<td class="min-w-36 max-w-56 text-[0.8125rem]" title={rule.symbols.join(', ')}>
+									<td
+										data-label={m.ais_f_symbols()}
+										class="min-w-36 max-w-56 text-[0.8125rem]"
+										title={rule.symbols.join(', ')}
+									>
 										{#each rule.symbols.slice(0, 3) as sym, i (i)}<span class="whitespace-nowrap"
 												>{sym}{i < Math.min(rule.symbols.length, 3) - 1 ? ',' : ''}</span
 											>{SPACE}{/each}{#if rule.symbols.length > 3}<span
@@ -1471,28 +1580,28 @@
 												>{m.ais_more_n({ n: rule.symbols.length - 3 })}</span
 											>{/if}
 									</td>
-									<td class="num whitespace-nowrap"
+									<td data-label={m.ais_col_per_order()} class="num whitespace-nowrap"
 										>{rule.reduce_only ? '-' : amount(rule.max_cost)}</td
 									>
-									<td class="num"
+									<td data-label={m.ais_col_today_amount()} class="num"
 										>{#if rule.reduce_only}-{:else}{@render meter(
 												rule.used_notional_today,
 												rule.daily_max_notional,
 												m.ais_col_today_amount()
 											)}{/if}</td
 									>
-									<td class="num"
+									<td data-label={m.ais_col_today_count()} class="num"
 										>{#if rule.reduce_only}-{:else}{@render meter(
 												rule.used_count_today,
 												rule.daily_max_count,
 												m.ais_col_today_count()
 											)}{/if}</td
 									>
-									<td class="num whitespace-nowrap">
+									<td data-label={m.ais_col_left()} class="num whitespace-nowrap">
 										{#if st === 'active'}{duration(remainingMs(rule.valid_until_ms, now)) ||
 												'-'}{:else}-{/if}
 									</td>
-									<td>
+									<td data-label={m.status()}>
 										<span
 											class="badge badge-sm whitespace-nowrap {st === 'active'
 												? 'badge-soft badge-success'

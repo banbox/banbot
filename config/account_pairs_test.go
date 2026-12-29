@@ -18,6 +18,7 @@ func TestMarketMayHold(t *testing.T) {
 		{spotUSDT, "AAPL.US", false},
 		{spotUSDT, "BTC", true},
 		{perp, "BTC/USDT:USDT", true},
+		{perp, "BTC", true}, // a short name says nothing about the market type
 		{perp, "BTC/USDT", false},
 		{perp, "BTC/USDT:USDT-241227", false},
 		{perp, "600519.SH", false},

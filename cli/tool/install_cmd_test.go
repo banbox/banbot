@@ -105,9 +105,9 @@ func TestValidateConfigReportsStorageBackend(t *testing.T) {
 		db, backend, source string
 		warn                []string
 	}{
-		{"{url: 'postgresql://u:p@127.0.0.1:5432/d'}", "timescale", storage.BackendSourcePort, []string{storage.IssueDbTypeUnset}},
+		{"{url: 'postgresql://u:p@127.0.0.1:5432/d'}", "timescale", storage.BackendSourcePort, nil},
 		{"{url: 'postgresql://u:p@127.0.0.1:5432/d', db_type: timescale}", "timescale", storage.BackendSourceExplicit, nil},
-		{"{url: 'postgresql://u:p@db.example.com:8812/d'}", "questdb", storage.BackendSourcePort, []string{storage.IssueDbTypeUnset}},
+		{"{url: 'postgresql://u:p@db.example.com:8812/d'}", "questdb", storage.BackendSourcePort, nil},
 	}
 	for _, purpose := range []string{ValidateForLive, ValidateForBacktest} {
 		for _, tc := range cases {

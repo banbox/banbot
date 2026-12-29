@@ -57,8 +57,9 @@ func (s *Store) takeoverSource(ctx context.Context, external ledger.VirtualLot) 
 			break
 		}
 		for _, event := range page {
-			if event.Kind == "ExternalAttribution" {
-				var attribution ExternalAttribution
+			if event.Kind == "ExternalAttribution" || event.Kind == ExternalReductionKind {
+				// both events start a new external book for the instrument
+				var attribution struct{ Instrument ledger.Instrument }
 				if err := json.Unmarshal(event.Payload, &attribution); err != nil {
 					return "", false, err
 				}

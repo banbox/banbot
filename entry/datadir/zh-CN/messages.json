@@ -88,6 +88,7 @@
 	"default_1hour": "默认1小时",
 	"skip_default_account": "跳过已经尝试过的默认账户",
 	"trading_disabled_format": "🚫 <b>开单已禁用</b>\n\n⏰ <b>禁用时长:</b> %d 小时\n📅 <b>恢复时间:</b> %s\n\n使用 <code>/enable</code> 可提前恢复开单",
+	"risk_unfrozen_message": "✅ <b>风控冻结已解除</b>\n\n🎯 <b>账户:</b> <code>%s</code>",
 	"trading_enabled_message": "✅ <b>开单已恢复</b>\n\n所有账户的交易功能已重新启用",
 	"hours_format": "%d小时%d分钟",
 	"minutes_format": "%d分钟",

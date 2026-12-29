@@ -87,6 +87,9 @@ func (m *TSOrderMgr) MoveStop(orderID int64, symbol, strategy, lot string, trigg
 	}
 	for deadline := time.Now().Add(hubStopWait); ; {
 		m.Mu.LockClean()
+		for sent.replacedBy != nil {
+			sent = sent.replacedBy
+		}
 		done, rejected := sent.Done, sent.Rejected
 		m.Mu.Unlock()
 		if rejected {
