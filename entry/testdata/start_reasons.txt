@@ -176,6 +176,7 @@ var pkg/banio.ErrShortFrame -
 var pkg/stats.ErrNoNegativeResults -
 var pkg/stats.errNegativeValueOutOfRange -
 var pkg/stats.errZeroValue -
+var script.ErrHostUnavailable -
 var script.ErrNoPrevious -
 var script.ErrNotFound -
 var script/sandbox.ErrMemory -
