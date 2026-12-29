@@ -121,7 +121,8 @@ func ExclusiveOrderLot(snapshot AccountSnapshot, instrument string, targets []Ex
 			add(intent.Strategy, intent.Lot)
 		}
 	}
-	for _, order := range snapshot.Orders {
+	for n := range snapshot.Orders { // by index: an account keeps thousands of finished orders
+		order := &snapshot.Orders[n]
 		if order.Intent.Instrument.ID != instrument || order.State == OrderFilled || order.State == OrderCanceled || order.State == OrderRejected {
 			continue
 		}

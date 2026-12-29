@@ -36,6 +36,8 @@ type hostState struct {
 	Killed   bool              `json:"killed,omitempty"`
 	KilledBy string            `json:"killed_by,omitempty"`
 	Disabled map[string]string `json:"disabled,omitempty"` // rule id -> auto-disabled hash
+	// Suspended keeps the rules an outage holds, rule id -> hash, so that a restart does not tell of it again.
+	Suspended map[string]string `json:"suspended,omitempty"`
 	// Fallback keeps, for a rule whose new version was rejected, the version that goes on closing and protecting.
 	Fallback map[string]RuleSpec `json:"fallback,omitempty"`
 }
@@ -55,6 +57,9 @@ type RuleHost struct {
 	st       hostState
 	errs     map[string]string // rule id -> why it is not running
 	failures map[string]int
+
+	unavailable func() bool      // Options.Unavailable
+	lastOutage  map[string]int64 // suspended rule id -> time of its last failure
 
 	// the heartbeat of the run before this one and whether its restart still has to be reported
 	prev      aliveState
@@ -77,7 +82,8 @@ func OpenRuleHost(account, dir string, base Options) (*RuleHost, error) {
 		return nil, err
 	}
 	h := &RuleHost{account: account, dir: dir, journal: journal, clock: base.Clock, failures: map[string]int{},
-		errs: map[string]string{}, st: hostState{Account: account}}
+		errs: map[string]string{}, st: hostState{Account: account},
+		unavailable: base.Unavailable, lastOutage: map[string]int64{}}
 	raw, err := os.ReadFile(filepath.Join(dir, hostFile))
 	switch {
 	case errors.Is(err, os.ErrNotExist):
@@ -99,6 +105,9 @@ func OpenRuleHost(account, dir string, base Options) (*RuleHost, error) {
 	opt.CatchUp, opt.OnTick = h.catchUp, h.beat
 	h.prev, h.openedMS = h.readAlive(), base.Clock()
 	h.restarted = h.prev.MS > 0
+	for id := range h.st.Suspended {
+		h.lastOutage[id] = h.openedMS
+	}
 	h.reportDue.Store(h.restarted)
 	limits := accountLimits(h.st.Desired.AccountLimits)
 	opt.AccountLimits = &limits
@@ -246,6 +255,9 @@ func (h *RuleHost) apply(set DesiredSet, previous []RuleSpec) {
 			delete(h.failures, rule.ID)
 			disabled = ""
 		}
+		if h.st.Suspended[rule.ID] != rule.Hash {
+			delete(h.st.Suspended, rule.ID)
+		}
 		h.mu.Unlock()
 		if disabled != "" {
 			errs[rule.ID] = autoDisabledText
@@ -274,9 +286,17 @@ func (h *RuleHost) apply(set DesiredSet, previous []RuleSpec) {
 	}
 	h.mu.Lock()
 	maps.DeleteFunc(h.st.Fallback, func(id string, _ RuleSpec) bool { return !seen[id] })
+	// a rule taken out of the set starts over when it comes back
+	gone := func(id, _ string) bool { return !seen[id] }
+	maps.DeleteFunc(h.st.Disabled, gone)
+	maps.DeleteFunc(h.st.Suspended, gone)
+	maps.DeleteFunc(h.failures, func(id string, _ int) bool { return !seen[id] })
 	h.errs = errs
 	h.mu.Unlock()
 }
+
+// SuspendedText is the RuleStatus.Error of a rule held by EventSuspended.
+const SuspendedText = "suspended: the account's order service is unavailable; the rule resumes by itself"
 
 const autoDisabledText = "auto-disabled after 5 consecutive failures; publish a new version"
 
@@ -343,6 +363,8 @@ func (h *RuleHost) State() RulesState {
 			st.SyncState, st.Error = SyncError, autoDisabledText
 		case h.errs[rule.ID] != "":
 			st.SyncState, st.Error = SyncError, h.errs[rule.ID]
+		case h.st.Suspended[rule.ID] == rule.Hash && rule.Hash != "":
+			st.SyncState, st.Error = SyncError, SuspendedText
 		case rule.Activation.ExpiresMS > 0 && now >= rule.Activation.ExpiresMS:
 			st.SyncState, st.Error = SyncError, "expired"
 		}

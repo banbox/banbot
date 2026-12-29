@@ -106,6 +106,9 @@ func TestKeptClientRegistersAgainAfterAHubRestart(t *testing.T) {
 	if !errors.Is(err, ErrHubRequestFailed) || !errors.Is(err, accountpkg.ErrHubUnavailable) {
 		t.Fatalf("a call to a stopped Hub: %v", err)
 	}
+	if !client.Lost() {
+		t.Fatal("the client does not say its Hub is lost")
+	}
 	var first *botstatus.Condition
 	waitFor(t, 5*time.Second, "a stopped Hub is not reported", func() bool { first = hubUnavailable(); return first != nil })
 	time.Sleep(300 * time.Millisecond)
@@ -125,7 +128,7 @@ func TestKeptClientRegistersAgainAfterAHubRestart(t *testing.T) {
 	calls.Wait()
 	waitFor(t, 30*time.Second, "the account was not registered again", func() bool {
 		_, err := client.Snapshot(ctx, request.Account)
-		return err == nil && hubUnavailable() == nil
+		return err == nil && hubUnavailable() == nil && !client.Lost()
 	})
 	if got := accounts.Load(); got != 2 {
 		t.Fatalf("%d account owners built, want one per Hub", got)

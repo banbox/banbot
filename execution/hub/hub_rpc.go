@@ -2,6 +2,7 @@ package hub
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -378,6 +379,11 @@ func (c *HubClient) TimeSeriesProjection(ctx context.Context, account ledger.Acc
 		held = value.(*hubProjection)
 	}
 	request.Since = ""
+	// a consumer may list its lots in any order: the same set is the same request
+	request.Lots = slices.Clone(request.Lots)
+	slices.SortFunc(request.Lots, func(a, b accountpkg.TimeSeriesLotKey) int {
+		return cmp.Or(cmp.Compare(a.Strategy, b.Strategy), cmp.Compare(a.Lot, b.Lot))
+	})
 	if held != nil && reflect.DeepEqual(held.request, request) {
 		request.Since = held.page.Token
 	}
@@ -390,7 +396,7 @@ func (c *HubClient) TimeSeriesProjection(ctx context.Context, account ledger.Acc
 		page = held.page
 	} else if page.Token != "" {
 		request.Since = ""
-		request.Lots, request.Takeovers = slices.Clone(request.Lots), slices.Clone(request.Takeovers)
+		request.Takeovers = slices.Clone(request.Takeovers)
 		c.projections.Store(key, &hubProjection{request: request, page: page})
 	}
 	page = cloneProjectionPage(page)

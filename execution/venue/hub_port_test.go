@@ -22,6 +22,7 @@ type portHub struct {
 	recorder *hubErrorRecorder
 	key      ledger.AccountKey
 	hub      *hubpkg.Hub
+	path     string // the Hub socket
 }
 
 func newPortHub(t testing.TB, mutate func(*ledger.Instrument)) *portHub {
@@ -66,7 +67,7 @@ func newPortHubOn(t testing.TB, memory bool, mutate func(*ledger.Instrument)) *p
 	if _, err := local.ClaimStrategyWriter(ctx, key, account.StrategyWriterClaim{Strategy: "a", WriterID: "session-a"}); err != nil {
 		t.Fatal(err)
 	}
-	return &portHub{socket: socket, local: local, recorder: recorder, key: key, hub: hub}
+	return &portHub{socket: socket, local: local, recorder: recorder, key: key, hub: hub, path: path}
 }
 
 func (h *portHub) ports() map[string]hubpkg.HubPort {

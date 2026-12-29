@@ -84,3 +84,10 @@ func (o *hubOutage) recovered(logger *zap.Logger) {
 		*o = hubOutage{}
 	}
 }
+
+// HubLost reports that the account's Hub is away: nothing about the account can be read or changed until the
+// registration is taken again.
+func (m *TSOrderMgr) HubLost() bool {
+	hub, ok := m.Config.Client.(interface{ Lost() bool })
+	return ok && hub.Lost()
+}

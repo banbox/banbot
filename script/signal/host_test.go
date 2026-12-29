@@ -177,6 +177,7 @@ type env struct {
 	bars    csvBars
 	testEnv signal.Env
 	preAuth atomic.Bool
+	down    atomic.Bool // the account's order service is away
 	tick    time.Duration
 	timeout time.Duration // budget of one call; 0: the default
 }
@@ -202,6 +203,7 @@ func (e *env) open() {
 		EnvFor:  func(signal.Activation) signal.Env { return e.testEnv },
 		Confirm: script.Confirm, PreAuth: func(signal.Spec) (bool, string) { return e.preAuth.Load(), "rule" },
 		DataWait: 20 * time.Millisecond, DataRetry: time.Millisecond, Scheduler: nil,
+		Unavailable: e.down.Load,
 	})
 	if err != nil {
 		e.t.Fatal(err)

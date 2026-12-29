@@ -12,6 +12,7 @@ package script
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	"github.com/dop251/goja"
@@ -319,6 +320,10 @@ func (p Position) Map() map[string]any {
 }
 
 // ScriptError is a structured, Agent-friendly error.
+// ErrHostUnavailable marks a failure of a host read or action that says nothing about the script: a service it needs
+// is away. Providers wrap it into their errors.
+var ErrHostUnavailable = errors.New("a service of the host is unavailable")
+
 type ScriptError struct {
 	Kind    string `json:"kind"` // syntax|meta|capability|timeout|runtime|output|data_missing|limit
 	Message string `json:"message"`
@@ -329,6 +334,8 @@ type ScriptError struct {
 	// Starved marks a timeout in which the script used less than half its budget on the CPU: the host was too busy
 	// or a read too slow. It says nothing against the script.
 	Starved bool `json:"starved,omitempty"`
+	// Unavailable marks a failure caused by ErrHostUnavailable.
+	Unavailable bool `json:"-"`
 	// CPU is what a timed-out call used on its thread and Budget what it was allowed; a host bounds the Starved
 	// exemption with them.
 	CPU    time.Duration `json:"-"`

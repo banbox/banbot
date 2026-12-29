@@ -9,6 +9,7 @@ import (
 	"slices"
 
 	"github.com/banbox/banbot/biz"
+	exacct "github.com/banbox/banbot/execution/account"
 	"github.com/banbox/banbot/orm/ormo"
 	"github.com/banbox/banbot/script"
 	"github.com/banbox/banbot/script/hosts"
@@ -79,6 +80,9 @@ func (a scriptAccount) Positions(_ context.Context, account string) ([]map[strin
 		// the stop an order holds is the owner's, not the robot's view of it
 		stops, err := owner.ProtectedStops()
 		if err != nil {
+			if exacct.DegradedError(err) || errors.Is(err, exacct.ErrHubUnavailable) || errors.Is(err, exacct.ErrHubAccountNotRegistered) {
+				err = fmt.Errorf("%w (%w)", err, script.ErrHostUnavailable)
+			}
 			return nil, fmt.Errorf("positions are unavailable: cannot read the orders' stops: %w", err)
 		}
 		for i, p := range list {

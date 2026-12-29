@@ -273,7 +273,7 @@ dnum ← ledger ← store ← account ← {hub, venue}        sim、testkit（�
 - **factor/runner/**：`account_sink.go`、`live_policy.go`、`policy_run.go`、`policy_scope.go` 使用政策接受与账户 sink。
 - **banexg（外部 SDK）**：只能经 `venue/banexg_adapter.go`、`banexg_*.go`、`venue/fenced_sender.go` 访问；`venue/banexg_transport.go` 规定 SDK 调用必须在 owner 上下文中同步执行。
 - **orm（`DataSeries` / `SeriesOHLCV`）**：仅 `execution/sim` 在回测撮合中读取 OHLC 兼容视图；执行核心不依赖 OHLC 字段，符合 AGENTS.md 中"DataSeries.Values 为统一模型"的约束。
-- **时序投影**：策略通过 `TimeSeriesProjectionPort` 获得投影，三种实现（借用者、Hub 本地、Hub RPC）语义一致（`account/time_series_projection.go`）。机器人空闲时每 100ms 读一次投影，而页面大小随账户历史增长（已结束 lot 的挂单定义仍在账本里），所以 Hub 按状态标识应答：`Hub.TimeSeriesProjection` 给页面带 `Token`（账户库版本 `Store.Version`、就绪状态、账户快照与请求），请求带回同一 `Since` 且状态未变时只回 `Unchanged`；`HubClient` 按账户与消费者保留上一页并返回其副本，只向回过 `Token` 的 Hub 发 `Since`（新旧两端可混跑）。内存账户库没有版本，页面总是完整发送。挂单簿另按持久化字节缓存解码结果（`Store.LoadPendingBook`，每次返回副本），行情 tick 与 feed 轮询不重复解码。
+- **时序投影**：策略通过 `TimeSeriesProjectionPort` 获得投影，三种实现（借用者、Hub 本地、Hub RPC）语义一致（`account/time_series_projection.go`）。机器人空闲时每 100ms 读一次投影，而页面大小随账户历史增长（已结束 lot 的挂单定义仍在账本里），所以 Hub 按状态标识应答：`Hub.TimeSeriesProjection` 给页面带 `Token`（账户库版本 `Store.Version`、就绪状态、账户快照与请求；版本只在改动过行的提交上递增，什么都没写的事务不算，`HubClient` 按策略与 lot 排序请求里的 lot 清单，使同一批 lot 总是同一请求），请求带回同一 `Since` 且状态未变时只回 `Unchanged`；`HubClient` 按账户与消费者保留上一页并返回其副本，只向回过 `Token` 的 Hub 发 `Since`（新旧两端可混跑）。内存账户库没有版本，页面总是完整发送。挂单簿另按持久化字节缓存解码结果（`Store.LoadPendingBook`，每次返回副本），行情 tick 与 feed 轮询不重复解码。
 
 ## 扩展与修改指南
 

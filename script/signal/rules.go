@@ -77,6 +77,10 @@ const (
 	// EventStopEditFailed says a stop or take-profit change of an order a rule owns was finally not applied: the
 	// protection held before stays in force. detail.reason is why.
 	EventStopEditFailed = "stop_edit_failed"
+	// EventSuspended says a rule cannot run because a service of its host is away. It is not counted against the
+	// rule, and EventResumed follows by itself.
+	EventSuspended = "suspended"
+	EventResumed   = "resumed"
 )
 
 // Event is one firing, intent result or state change of a rule.

@@ -80,6 +80,7 @@ func (h *RuleHost) catchUp(spec Spec) bool {
 
 // beat keeps the heartbeat and writes the pending restart report. The runner calls it after every trigger check.
 func (h *RuleHost) beat(now int64) {
+	h.resume(now)
 	if h.reportDue.Load() {
 		if h.reporting.CompareAndSwap(false, true) {
 			h.runner.spawn(func() {

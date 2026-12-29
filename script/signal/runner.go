@@ -49,7 +49,9 @@ type Options struct {
 	// Intents receives authorized trade intents. Nil drops them (counted as blocked).
 	Intents  IntentSink
 	Failures FailureReporter
-	State    StateStore
+	// Unavailable, when set, reports that a service the rules' account needs is known to be away.
+	Unavailable func() bool
+	State       StateStore
 	// Scheduler runs cron triggers. Its callbacks only enqueue a job; the
 	// script itself runs on the entry worker, never inside the cron goroutine.
 	Scheduler sched.Scheduler
@@ -1098,6 +1100,11 @@ func (r *Runner) loadBars(ctx context.Context, j job, n int) ([]map[string]any, 
 	}
 }
 
+// suspender is the part of a FailureReporter that keeps failures of an outage from counting.
+type suspender interface {
+	Suspend(id, hash string, cause error) bool
+}
+
 func (r *Runner) handleFailure(e *entry, spec *Spec, j job, err error) {
 	var se *script.ScriptError
 	if errors.As(err, &se) && se.Kind == "data_missing" {
@@ -1111,6 +1118,10 @@ func (r *Runner) handleFailure(e *entry, spec *Spec, j job, err error) {
 	}
 	if se != nil && se.Starved && !r.runaway(e, se) {
 		r.noteStarved(e, spec, j, se)
+		return
+	}
+	if s, ok := r.opt.Failures.(suspender); ok && s.Suspend(spec.ID, spec.Hash, err) {
+		e.skipped.Add(1) // a service is away: not the script's fault
 		return
 	}
 	e.failures.Add(1)

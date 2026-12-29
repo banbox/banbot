@@ -193,7 +193,11 @@ func (s *SharedAccount) AdvancePendingEntries(ctx context.Context, requests []Pe
 	// affected venue reservation has an authoritative terminal snapshot.
 	var exits []pendingExitUpdate
 	for _, request := range requests {
-		exclusive := ledger.ExclusiveOrderLot(adv.snapshot, request.Instrument.ID, adv.targets, intents)
+		// Exclusivity scans every order and intent of the account and only a live entry or exit asks for it: the
+		// book also keeps every finished lot, on every quote tick.
+		entryOpen := !request.Order.Canceled && request.Order.Entry.State != ledger.Filled
+		exitOpen := request.Order.Exit != nil && request.Order.Exit.State != ledger.Filled && request.Order.Exit.State != ledger.Canceled && request.Order.Exit.State != ledger.Expired
+		exclusive := (entryOpen || exitOpen) && ledger.ExclusiveOrderLot(adv.snapshot, request.Instrument.ID, adv.targets, intents)
 		q, price, err := PendingQuote(quotes, request.Instrument.ID, now)
 		if err != nil {
 			return err

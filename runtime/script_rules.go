@@ -8,6 +8,7 @@ import (
 	"regexp"
 	"sync/atomic"
 
+	"github.com/banbox/banbot/biz"
 	"github.com/banbox/banbot/biz/control"
 	"github.com/banbox/banbot/orm/ormo"
 	"github.com/banbox/banbot/script"
@@ -46,6 +47,13 @@ func (s *ScriptSignal) startRules(dir string, base scriptsignal.Options, p scrip
 		name = "_"
 	}
 	opt.History = p.history
+	if opt.Unavailable == nil {
+		// a rule that fails while the account's Hub is away is suspended, not switched off
+		opt.Unavailable = func() bool {
+			hub, ok := biz.GetOdMgr(s.deps.Trading, s.account).(interface{ HubLost() bool })
+			return ok && hub.HubLost()
+		}
+	}
 	host, err := scriptsignal.OpenRuleHost(s.account, filepath.Join(dir, "rules", name), opt)
 	if err != nil {
 		return err

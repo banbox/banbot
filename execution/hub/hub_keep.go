@@ -151,3 +151,10 @@ func (c *HubClient) keep(ctx context.Context, k *hubKeeper, account ledger.Accou
 		wait, backoff = backoff, min(backoff*2, hubKeepMaxWait)
 	}
 }
+
+// Lost reports that a kept client's Hub did not answer, or no longer holds the account, and the registration has not
+// been taken again.
+func (c *HubClient) Lost() bool {
+	k := c.keeper.Load()
+	return k != nil && k.lost.Load()
+}

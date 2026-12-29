@@ -903,7 +903,8 @@ func dispatch(ctx context.Context, cs *callState, p *Program) error {
 	var first error
 	keep := func(e error) {
 		if e != nil && first == nil {
-			first = &ScriptError{Kind: "runtime", Message: "effect dispatch failed: " + e.Error(), Retry: true}
+			first = &ScriptError{Kind: "runtime", Message: "effect dispatch failed: " + e.Error(), Retry: true,
+				Unavailable: errors.Is(e, ErrHostUnavailable)}
 		}
 	}
 	if pv.KV != nil {
@@ -950,7 +951,7 @@ func convertErr(err error, impl *programImpl, cs *callState) *ScriptError {
 		if ex.Value() != nil {
 			msg = ex.Value().String()
 		}
-		out := &ScriptError{Kind: "runtime", Message: msg, Line: line, Col: col,
+		out := &ScriptError{Kind: "runtime", Message: msg, Line: line, Col: col, Unavailable: errors.Is(err, ErrHostUnavailable),
 			Hint: "检查脚本逻辑；错误位置见 line/col，ctx 字段可能为 null（缺失值），访问前先判断"}
 		return out
 	}

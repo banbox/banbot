@@ -34,6 +34,7 @@ type Store struct {
 	policyOpened atomic.Bool   // this open of the store registered a policy already (RegisterAccountPolicy)
 	commits      atomic.Uint64 // durable write transactions committed (one WAL fsync each)
 	opened       string        // random identity of this open of the store (Version)
+	changes      atomic.Uint64 // committed write transactions that changed a row
 	decodedBook  atomic.Pointer[decodedPendingBook]
 	Memory       *memoryState      `json:"-"`
 	Key          ledger.AccountKey `json:"-"`
@@ -178,13 +179,13 @@ func (s *Store) Account() ledger.AccountKey { return s.Key }
 // DurableCommits counts the write transactions this durable store has committed; each is one WAL sync.
 func (s *Store) DurableCommits() uint64 { return s.commits.Load() }
 
-// Version changes whenever the durable records may have: after every committed write and on every new open. It
-// is "" for a store that cannot tell.
+// Version changes whenever the durable records may have: after every commit that wrote a row and on every new
+// open. It is "" for a store that cannot tell.
 func (s *Store) Version() string {
 	if s.Memory != nil || s.opened == "" {
 		return ""
 	}
-	return s.opened + "." + strconv.FormatUint(s.commits.Load(), 10)
+	return s.opened + "." + strconv.FormatUint(s.changes.Load(), 10)
 }
 
 // LatestPlanSequence is account wide; a strategy's own sequence must not be
@@ -270,8 +271,17 @@ func (s *Store) Transaction(ctx context.Context, fn func(*sql.Tx) error) error {
 		return err
 	}
 	defer tx.Rollback()
+	// Many reads of the account run as write transactions; only those that change a row move Version.
+	const written = "SELECT total_changes()"
+	var before, after int64
+	if err := tx.QueryRowContext(ctx, written).Scan(&before); err != nil {
+		return canceledRead(ctx, err)
+	}
 	if err := fn(tx); err != nil {
 		return err
+	}
+	if err := tx.QueryRowContext(ctx, written).Scan(&after); err != nil {
+		return canceledRead(ctx, err)
 	}
 	// database/sql rolls a transaction back asynchronously once its context is
 	// cancelled, so Commit can race that rollback and report ErrTxDone; either way
@@ -283,6 +293,9 @@ func (s *Store) Transaction(ctx context.Context, fn func(*sql.Tx) error) error {
 		return canceledRead(ctx, err)
 	}
 	s.commits.Add(1)
+	if after != before {
+		s.changes.Add(1)
+	}
 	return nil // committed: a cancellation arriving afterwards does not undo it
 }
 
