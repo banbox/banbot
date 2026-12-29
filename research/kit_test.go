@@ -121,6 +121,31 @@ func TestGuideReferences(t *testing.T) {
 	}
 }
 
+func TestSkillLanguages(t *testing.T) {
+	heading := map[string]string{"en": "# Fill and delivery verification", "cn": "# 成交与交付核查"}
+	for lang, want := range heading {
+		if guide, err := GuideIn(lang, "audit.md"); err != nil || !strings.HasPrefix(guide, want) {
+			t.Errorf("GuideIn(%q) = %.60q, %v", lang, guide, err)
+		}
+		dir := t.TempDir()
+		if err := InstallIn(lang, dir); err != nil {
+			t.Fatal(err)
+		}
+		data, err := os.ReadFile(filepath.Join(dir, Skill, "references", "audit.md"))
+		if err != nil || !strings.HasPrefix(string(data), want) {
+			t.Errorf("installed %s audit.md: %.60q, %v", lang, data, err)
+		}
+		if found, _ := filepath.Glob(filepath.Join(dir, Skill, "*", "*_cn.md")); len(found) > 0 {
+			t.Errorf("%s install carries suffixed files: %v", lang, found)
+		}
+	}
+	for _, args := range [][2]string{{"fr", ""}, {"cn", "audit_cn.md"}} {
+		if _, err := GuideIn(args[0], args[1]); err == nil {
+			t.Errorf("GuideIn(%q, %q) accepted", args[0], args[1])
+		}
+	}
+}
+
 func TestPythonTools(t *testing.T) {
 	python, err := exec.LookPath("python3")
 	if err != nil {

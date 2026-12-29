@@ -86,10 +86,15 @@ func TestSkillsNameExistingTools(t *testing.T) {
 	}
 	quoted := regexp.MustCompile("`([a-z]+(?:_[a-z0-9]+)+)`")
 	for _, skill := range kb.ListSkills() {
-		md, err := kb.GetSkill(skill)
+		en, err := kb.GetSkillIn(kb.LangEN, skill)
 		if err != nil {
 			t.Fatal(err)
 		}
+		cn, err := kb.GetSkillIn(kb.LangCN, skill)
+		if err != nil {
+			t.Fatal(err)
+		}
+		md := en + cn
 		for _, m := range quoted.FindAllStringSubmatch(md, -1) {
 			if !tools[m[1]] && !slices.Contains(notTools, m[1]) {
 				t.Errorf("skill %s names unknown tool %s", skill, m[1])
@@ -104,10 +109,15 @@ func TestChecklistSkillsNameOnlyReadTools(t *testing.T) {
 		"close_order|close_all_orders|force_enter|set_[a-z_]+|trip_kill_switch|apply_setup_config|save_strategy_source|" +
 		"run_data_maintenance|delete_bt_reports|cancel_task|build|research_advance)`")
 	for _, skill := range []string{"banbot-challenge", "banbot-paper-graduation"} {
-		md, err := kb.GetSkill(skill)
+		en, err := kb.GetSkillIn(kb.LangEN, skill)
 		if err != nil {
 			t.Fatal(err)
 		}
+		cn, err := kb.GetSkillIn(kb.LangCN, skill)
+		if err != nil {
+			t.Fatal(err)
+		}
+		md := en + cn
 		if found := writes.FindAllString(md, -1); len(found) > 0 {
 			t.Errorf("skill %s names write tools: %v", skill, found)
 		}

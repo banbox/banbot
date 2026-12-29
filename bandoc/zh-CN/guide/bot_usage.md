@@ -173,7 +173,7 @@ bot tool bt-result --datadir /path/to/data --config report-config.yml --in /path
 | `mcp token create` / `list` / `revoke <id>` | 管理本机研究 API 令牌，仅限本人操作；`create` 只打印一次令牌，`--ttl`（读权限默认 7 天，操作权限 24 小时） |
 | `mcp doctor` | 检查策略程序、研究路径、MCP 握手与权限；`--timeout`（默认 `20s`）、`--token-file` |
 | `mcp install` | 预览、安装或移除受管 MCP 条目；远程 HTTP 条目用 `--token-file` 提供令牌 |
-| `mcp connect <code\|URL>` | 用一次性配对码连接本机 Agent 客户端；`--no-doctor` 跳过连接检查，`--skills` 同时安装 Banbot 技能 |
+| `mcp connect <code\|URL>` | 用一次性配对码连接本机 Agent 客户端；`--no-doctor` 跳过连接检查，`--skills` 同时安装 Banbot 技能，`--lang cn` 指定中文版 |
 | `mcp gateway pair` | 为 fleet 客户端创建一次性配对码；`--lang zh\|en`、`--ttl-hours`（0 为默认） |
 | `mcp gateway node-token issue` / `revoke` | 签发绑定节点 ID 与账户的节点令牌（令牌只显示一次，`--dashboard-url` 指定审批链接使用的 Dashboard 源）/ 撤销节点的全部令牌，已连接节点数秒内断开 |
 | `research status` / `protocol` / `advance` / `revalidate` | 读取阶段状态与历史 / 读取协议、偏差与修订历史 / 用工作区二进制跑完一次矩阵试验 / 保存冻结计划或运行一次冻结试验（`RUN_DIR [PLAN.json]`） |

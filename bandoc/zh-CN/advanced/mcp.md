@@ -45,12 +45,14 @@ claude plugin install banbot --marketplace banbox/banbot
 不用插件时，在策略项目目录执行一条命令写入 MCP 配置并安装 skills（Codex 换成 `--client codex`，skills 写入用户级目录；Claude Code 写入项目的 `.claude/skills`）：
 
 ```sh
-./bot mcp install --client claude-code --datadir /path/to/research-data --skills --apply
+./bot mcp install --client claude-code --datadir /path/to/research-data --skills --apply --lang cn
 ```
 
 路径缺省时的探测（`mcp install`、`config`、`doctor`，以及收到空 `--project-dir` 的 `bot mcp`）：项目目录依次取 `BanStratDir`、当前目录、可执行文件所在目录，后两者须同时有 `main.go` 和引用 `github.com/banbox/banbot` 的 `go.mod`；数据目录取 `BanDataDir`。探测不到会报错并给出补法，不猜其它位置。Claude Code 的 `.mcp.json` 只写进当前目录或 `--project-dir` 指定的目录。
 
 更多打包细节见 [packaging/mcp](https://github.com/banbox/banbot/blob/main/packaging/mcp/README.md)；独立 skills 可装入支持 `SKILL.md` 的客户端。
+
+skills 有英文（默认）和中文两种版本，名称相同。插件内置英文版。`get_skill` 与 `get_strategy_research_guide` 传 `lang: "cn"` 返回中文。`bot mcp skills install`、`banbot research install`、`banbot research init` 支持 `--lang en|cn`；`mcp install`、`mcp connect` 带 `--skills` 时同样接受 `--lang`。不传时，`LC_ALL`/`LC_MESSAGES`/`LANG` 或 macOS 界面语言为中文则安装中文版，否则英文版。其中六个 skill（实盘操作、策略迁移、优化、研究和两个脚本 skill）只有英文版。
 
 需要项目指南和只读示例时，可在项目根目录执行以下命令，也可以在「新建策略」时勾选「添加 Agent 指南和只读 MCP 示例」。
 
@@ -96,7 +98,7 @@ Agent 执行的命令：
 bot mcp connect <配对码> --client auto --from <服务地址>            # 预览，不消耗配对码
 bot mcp connect <配对码> --client auto --from <服务地址> --apply    # 换取令牌并写入配置，随后自检
 bot mcp doctor --name banbot-research [--client codex]               # 再次检查：握手、服务名、工具集与级别、令牌有效期；加 --client 会同时确认该 AI 客户端的配置里确实有这个连接
-bot mcp skills install --client claude-code                          # 安装 skills（codex 同理，其它客户端用 --dir）
+bot mcp skills install --client claude-code --lang cn                # 安装 skills（codex 同理，其它客户端用 --dir）
 ```
 
 `--from` 是提供 MCP 的地址：`bot web` 的 MCP 端口（默认 `http://127.0.0.1:8001`，不是 Web 界面的 8000 端口），或实盘机器人的仪表盘地址。指向别处时，`connect` 会说明那里是什么、该用哪个地址，配对码不会被消耗。
@@ -260,7 +262,7 @@ api_server:
 准备本地只读历史行情、同市场的 Banbot JSON 规则快照和 Go 工具链。用 CLI 或 `research_init` 生成 schema 3 的私有 Go 工作区。使用本地 Banbot checkout 时，在初始化命令加 `--banbot-source /abs/banbot`。
 
 ```sh
-banbot research init ./external.pine ./research-run --config ./research.yml --markets ./markets.json --protocol default
+banbot research init ./external.pine ./research-run --config ./research.yml --markets ./markets.json --protocol default --lang cn
 ./research-run/workspace/build.sh
 cd ./research-run/workspace
 ```
@@ -274,7 +276,7 @@ cwd = "/abs/research-run/workspace"
 args = ["mcp", "--datadir", "/abs/research-run/workspace/data", "--project-dir", "/abs/research-run/workspace", "--mcp-write"]
 ```
 
-Claude Code 从工作区运行 `banbot research install .claude/skills`，将以下条目合并至项目 `.mcp.json`。
+Claude Code 从工作区运行 `banbot research install .claude/skills --lang cn`，将以下条目合并至项目 `.mcp.json`。
 
 ```json
 {
@@ -289,7 +291,7 @@ Claude Code 从工作区运行 `banbot research install .claude/skills`，将以
 
 > 用 Banbot 的 strategy-research skill，把 ../source.md 实现并完整研究，输出通过 check 的 UPI 报告。
 
-也可在常用项目执行 `banbot research install .agents/skills`。用 `get_strategy_research_guide` 读取技能和参考。MCP 从策略项目父目录访问 run。初次用 `research_init` 创建目录时，启动参数须给出允许位置 `--research-root /abs/research-runs`。回测从新工作区连接，使用私有任务库。构建后重新连接工作区二进制。
+也可在常用项目执行 `banbot research install .agents/skills --lang cn`。用 `get_strategy_research_guide`（传 `lang: "cn"`）读取技能和参考。MCP 从策略项目父目录访问 run。初次用 `research_init` 创建目录时，启动参数须给出允许位置 `--research-root /abs/research-runs`。回测从新工作区连接，使用私有任务库。构建后重新连接工作区二进制。
 
 默认路径依次做转换、编译、短跑、跨周期筛选、调参、冻结留出与报告。`smoke` 减少试验预算，`light` 只做转换、编译、短跑和报告。用 `research_set_protocol` 或 CLI `research set-protocol` 带理由调整。偏离记录进指标和报告，并影响评级与置信度。`timeframes_changed` 表示候选周期列表变化，`screen_minimum_reduced` 表示筛选下限低于默认值。
 
@@ -483,7 +485,7 @@ api_server:
 ## Banbot Agent 接入
 
 - 连接 MCP 服务 banbot，使用本机命令 banbot mcp --datadir <数据目录> 或 Streamable HTTP 地址 http://127.0.0.1:8001/api/mcp。
-- 调用 list_skills 并用 get_skill 读取 banbot-research、banbot-optimize 或 banbot-live-ops。回测结论引用任务 ID。
+- 调用 list_skills 并用 get_skill（lang: "cn"）读取 banbot-research、banbot-optimize 或 banbot-live-ops。回测结论引用任务 ID。
 - 提交后轮询 get_task。重试时复用同一个 idempotency_key 和参数。
 - 实盘巡检使用只读工具。模拟交易写操作先发起审批，引导审批人打开仪表盘链接，再通过 get_operation 按 ID 查询结果。
 - 配置文件原文、API key 和账户凭据应留在服务器上。

@@ -28,6 +28,7 @@ type kbIn struct {
 
 type skillIn struct {
 	Name string `json:"name" validate:"required" jsonschema:"Skill name from list_skills"`
+	Lang string `json:"lang,omitempty" validate:"omitempty,oneof=en cn" jsonschema:"Language: en (default) or cn"`
 }
 
 // KnowledgeOps are the read-only tools over the embedded knowledge: strategy knowledge, built-in workflows and the
@@ -54,7 +55,7 @@ func KnowledgeOps() []op.Op {
 			func(context.Context, struct{}) (any, error) { return kb.ListSkills(), nil }),
 		Pure(meta("get_skill", "Read a built-in Banbot workflow"),
 			func(_ context.Context, in skillIn) (string, error) {
-				content, err := kb.GetSkill(in.Name)
+				content, err := kb.GetSkillIn(in.Lang, in.Name)
 				if err != nil {
 					return "", McpError("lookup", "name", err.Error())
 				}
@@ -65,6 +66,7 @@ func KnowledgeOps() []op.Op {
 
 type strategyResearchGuideArgs struct {
 	Reference string `json:"reference,omitempty" jsonschema:"Reference filename: conversion.md, banbot-api.md, replay.md, lookahead.md, audit.md, or report-template.md; omit for SKILL.md"`
+	Lang      string `json:"lang,omitempty" validate:"omitempty,oneof=en cn" jsonschema:"Language: en (default) or cn"`
 }
 
 type strategyResearchGuide struct {
@@ -79,7 +81,7 @@ func StrategyResearchGuideOp() op.Op {
 		Summary: "Read the Banbot schema 3 strategy research guide or one reference"},
 		func(_ context.Context, args strategyResearchGuideArgs) (strategyResearchGuide, error) {
 			references := research.References()
-			content, err := research.Guide(args.Reference)
+			content, err := research.GuideIn(args.Lang, args.Reference)
 			if err != nil {
 				return strategyResearchGuide{}, &mcp.ToolError{Code: mcp.CodeNotFound, Stage: "lookup", Field: "reference",
 					Reason: "unknown strategy research reference; available: " + strings.Join(references, ", ")}

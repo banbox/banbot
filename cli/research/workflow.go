@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"github.com/banbox/banbot/entry"
+	"github.com/banbox/banbot/kb"
+	"github.com/banbox/banbot/pkg/sysx"
 	"maps"
 	"os"
 	"path/filepath"
@@ -16,14 +18,26 @@ import (
 	"github.com/spf13/cobra"
 )
 
+const skillLangUsage = "skill language: en or cn (default: cn on a Chinese system locale, else en)"
+
+// skillLang resolves an empty --lang from the system locale.
+func skillLang(flag string) string {
+	if flag != "" {
+		return flag
+	}
+	return kb.UserLang(sysx.PrefersChinese())
+}
+
 func addWorkflowCommands(parent *cobra.Command) {
+	var installLang string
 	install := &cobra.Command{
 		Use: "install SKILLS_DIR", Short: "export the strategy-research skill, references and tools",
 		Args: cobra.ExactArgs(1),
 		RunE: func(_ *cobra.Command, args []string) error {
-			return research.Install(args[0])
+			return research.InstallIn(skillLang(installLang), args[0])
 		},
 	}
+	install.Flags().StringVar(&installLang, "lang", "", skillLangUsage)
 	var opts research.InitOptions
 	var spec string
 	initRun := &cobra.Command{
@@ -38,6 +52,7 @@ func addWorkflowCommands(parent *cobra.Command) {
 				}
 				opts.Protocol = &p
 			}
+			opts.Lang = skillLang(opts.Lang)
 			if err := research.Init(opts); err != nil {
 				return err
 			}
@@ -49,6 +64,7 @@ func addWorkflowCommands(parent *cobra.Command) {
 	flags.StringVar(&opts.Config, "config", "", "self-contained YAML pointing to local research data")
 	flags.StringVar(&opts.Markets, "markets", "", "Banbot JSON market snapshot")
 	flags.StringVar(&opts.BanbotSource, "banbot-source", "", "optional local Banbot source checkout")
+	flags.StringVar(&opts.Lang, "lang", "", skillLangUsage)
 	flags.StringVar(&opts.ID, "id", "", "run ID (defaults to the run directory name)")
 	flags.StringVar(&spec, "protocol", "", "preset (default, smoke, light) or complete protocol JSON file")
 	_ = initRun.MarkFlagRequired("config")

@@ -391,6 +391,22 @@ func TestVSCodePromptKeepsTokenOutOfTheProject(t *testing.T) {
 	}
 }
 
+// A Chinese prompt asks for Chinese skills explicitly; an English one leaves the default.
+func TestPromptStatesTheSkillLanguage(t *testing.T) {
+	for _, client := range []string{ClientClaudeCode, ClientCodex, ClientCursor} {
+		spec := PromptSpec{Role: AudienceResearch, ServerName: "banbot-research", URL: "u/api/mcp", Code: "C", Client: client}
+		skills := client != ClientCursor
+		zh := BuildPrompt(spec)
+		if strings.Contains(zh, "--skills --lang cn") != skills || !strings.Contains(zh, `lang: "cn"`) {
+			t.Errorf("%s zh:\n%s", client, zh)
+		}
+		spec.Lang = "en"
+		if en := BuildPrompt(spec); strings.Contains(en, "--lang") || strings.Contains(en, "lang:") {
+			t.Errorf("%s en:\n%s", client, en)
+		}
+	}
+}
+
 // The closing example and the safety rule fit the surface being connected.
 func TestPromptWordingFollowsTheSurface(t *testing.T) {
 	for _, tc := range []struct {

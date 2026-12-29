@@ -9,14 +9,14 @@ metadata:
 
 Banbot live tools come from a `banbot-live-<name>` server and fleet tools from `banbot-fleet`. If they are not available, follow the banbot-onboarding and banbot-connect skills. Every write follows banbot-risk-confirm; real-account approvals are made by the human in the dashboard.
 
-# Banbot 复盘
+# Banbot review
 
-目标：回答“这段时间赚了还是亏了，为什么，和回测差多少”。先给结论，再给证据。
+Goal: answer "did we make or lose money over this period, why, and how far is it from the backtest". Conclusion first, then evidence.
 
-1. 确定范围：哪台机器人/账户、哪个时间段（Unix 毫秒，向用户展示时说明时区）。范围不清先问。
-2. 绩效：`get_performance`（按品种或按日/周/月分组）得到盈亏、胜率、回撤；`list_orders` 取明细，引用订单号。
-3. 归因：按品种、方向、时段、策略任务（`list_strat_jobs`）拆分，指出贡献最大和拖累最大的两三项；亏损订单用 `get_trade_diagnostics`、`get_order_lifecycle` 看是信号、滑点、手续费还是止损触发。
-4. 与回测对比：研究端 `list_backtests`、`get_backtest_summary` 取同策略同周期回测；用相同口径的成本与周期比较，差异按“手续费/滑点、成交价、样本数、行情阶段”逐项说明。不要把短样本差异说成策略失效。
-5. 输出：结论（赚/亏多少，一句话）；三个主要原因；一个建议（继续观察/调参另做回测/暂停需用户决定）。任何建议性的写操作都走 `banbot-risk-confirm`，参数优化走 `banbot-optimize`。
-6. 缺失数据、样本不足明确写出，不外推。
-7. 回测侧按 `banbot-research` 的结果核对规则读运行卡片（`get_backtest_summary` 的 `run_card`）；结论写明什么会推翻它。
+1. Set the scope: which bot/account and which time period (Unix milliseconds; state the timezone when showing it to the user). Ask first if the scope is unclear.
+2. Performance: `get_performance` (grouped by symbol or by day/week/month) for profit and loss, win rate and drawdown; `list_orders` for details, citing order numbers.
+3. Attribution: split by symbol, direction, time of day and strategy job (`list_strat_jobs`), and point out the two or three biggest contributors and drags; for losing orders use `get_trade_diagnostics` and `get_order_lifecycle` to see whether it was signal, slippage, fees or a stop-loss trigger.
+4. Compare with the backtest: on the research server `list_backtests`, `get_backtest_summary` for the same strategy and timeframe backtest; compare with costs and periods on the same basis, and explain differences item by item as "fees/slippage, fill price, sample size, market phase". Do not call a short-sample difference a strategy failure.
+5. Output: conclusion (how much made or lost, one sentence); three main causes; one suggestion (keep watching / tune and backtest separately / pausing needs the user's decision). Any suggested write operation goes through `banbot-risk-confirm`, and parameter optimization goes through `banbot-optimize`.
+6. State missing data and insufficient samples clearly; do not extrapolate.
+7. On the backtest side, read the run card (`run_card` of `get_backtest_summary`) per the result checks of `banbot-research`; state in the conclusion what would overturn it.

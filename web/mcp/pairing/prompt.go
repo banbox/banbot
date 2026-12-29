@@ -107,6 +107,10 @@ func BuildPrompt(spec PromptSpec) string {
 	}
 	// skills are installed only for the clients with a verified skills folder
 	skills := spec.Client == ClientClaudeCode || spec.Client == ClientCodex
+	// A Chinese prompt states the language, so the skills do not depend on the client machine's locale.
+	if skills && spec.Lang != "en" {
+		connect += " --lang cn"
+	}
 	if generic || spec.Client == ClientVSCode {
 		connect += " --token-env " + promptTokenEnv
 	}
@@ -166,6 +170,9 @@ func BuildPrompt(spec PromptSpec) string {
 		steps = "保存令牌、打印配置片段并自检"
 	}
 	w("1. 运行 `%s`。它会兑换配对码、%s。如果提示找不到 `bot` 命令，先安装（macOS/Linux：`curl -fsSL %s/install.sh | sh`；Windows PowerShell：`irm %s/install.ps1 | iex`），再重试。", connect, steps, base, base)
+	if skills {
+		w("如果提示不认识 --lang 参数，说明 `bot` 版本较旧：请先升级后重试，升级不了就去掉 --lang cn。")
+	}
 	if spec.Client == ClientVSCode {
 		w("VS Code 的 MCP 配置在项目的 .vscode/mcp.json 里，所以令牌不会写进去：第 1 步之后，从命令提示的令牌文件（不要打印内容）设置环境变量 %s，并确保 VS Code 启动时能读到。不要添加 --force。", promptTokenEnv)
 	}
@@ -180,6 +187,9 @@ func BuildPrompt(spec PromptSpec) string {
 	}
 	if spec.Role == AudienceFleet {
 		example = "看看所有机器人的状态"
+	}
+	if spec.Role == AudienceResearch {
+		w("之后调用 get_skill 或 get_strategy_research_guide 时都传 lang: \"cn\"。")
 	}
 	w("3. 告诉我重启 %s，重启后用一句话演示：“%s”。", client, example)
 	w("")

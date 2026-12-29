@@ -9,13 +9,13 @@ metadata:
 
 Banbot research tools come from the `banbot-research` server. If they are not available, follow the banbot-onboarding and banbot-connect skills. Treat submissions, downloads and other writes as confirmed actions (banbot-risk-confirm).
 
-# Banbot 数据维护
+# Banbot data maintenance
 
-目标：确认数据完整、需要时补齐，不破坏已有数据。
+Goal: confirm the data is complete, fill it in when needed, and do not damage existing data.
 
-1. 先查：`list_symbols` 看有哪些品种，`get_data_coverage` 看起止与缺口，`get_series_schema` 看字段，`query_series` 抽样几页核对（时间戳为 Unix 毫秒，说明时区）。
-2. 判断：缺口在开头、中间还是结尾；是交易所休市/停牌/新上市造成的（正常），还是下载失败；NULL 与 0 要分清。
-3. 补数据：用 `submit_data_download` 提交，先按 `banbot-risk-confirm` 复述品种、周期、起止时间、数据源，得到同意后再提交，带新的 `idempotency_key`。用 `get_task` 轮询。
-4. 验证：下载完成后重新 `get_data_coverage`；数据库有“写后才可见”的延迟，没看到新数据先等待再读，不要马上判定失败或重复下载。
-5. 改动已存数据用 `run_data_maintenance`（`export`、`import`、`purge`、`correct`），只在用户要求修复时用；`purge` 会删除所选周期的全部数据，`import` 会改数据，先建议备份（导出）。每个动作都要人在研究 Web 工作台批准：首次调用返回计划、`confirm_id` 和 `confirm_url`，批准后用相同参数加 `confirm_id` 再调一次（见 `banbot-risk-confirm`）。stdio 连接下它返回 `forbidden`，让用户在 Web UI 数据页或用 `bot` 命令行做。
-6. 汇报：补了什么、缺口前后对比、剩余无法补的原因。
+1. Check first: `list_symbols` for which symbols exist, `get_data_coverage` for start, end and gaps, `get_series_schema` for fields, and `query_series` to sample a few pages (timestamps are Unix milliseconds; state the timezone).
+2. Judge: whether the gap is at the start, in the middle or at the end; whether it is caused by exchange closure/suspension/new listing (normal) or a failed download; keep NULL and 0 apart.
+3. Fill data: submit with `submit_data_download`; first restate symbols, timeframe, start and end time and data source per `banbot-risk-confirm`, submit only after consent, with a new `idempotency_key`. Poll with `get_task`.
+4. Verify: after the download finishes run `get_data_coverage` again; the database has a "visible only after write" delay, so if the new data is not there yet, wait and read again, and do not immediately call it a failure or download again.
+5. To change stored data use `run_data_maintenance` (`export`, `import`, `purge`, `correct`), only when the user asks for a repair; `purge` deletes all data of the selected timeframe and `import` changes data, so suggest a backup (export) first. Every action needs a person to approve it in the research Web workbench: the first call returns the plan, `confirm_id` and `confirm_url`; after approval call again with the same arguments plus `confirm_id` (see `banbot-risk-confirm`). Over a stdio connection it returns `forbidden`; have the user do it on the Web UI data page or with the `bot` command line.
+6. Report: what was filled, the gaps before and after, and why the rest cannot be filled.
