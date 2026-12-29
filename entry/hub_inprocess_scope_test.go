@@ -41,7 +41,7 @@ func TestInProcessHubNamesOnlyItsOwnRecoveryAccounts(t *testing.T) {
 		if strings.Contains(line, "otherbot") {
 			t.Fatalf("the run log names another run's account: %s", line)
 		}
-		own = own || strings.HasPrefix(entry.Message, "hub account ") && strings.Contains(line, "default")
+		own = own || strings.HasPrefix(entry.Message, "hub knows a dry_run account ") && strings.Contains(line, "default")
 	}
 	if !own {
 		t.Fatal("the run's own recovery record was not reported")
