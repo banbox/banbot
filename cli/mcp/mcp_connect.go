@@ -567,7 +567,7 @@ func notExchange(ctx context.Context, client *http.Client, base string, res *htt
 }
 
 func newMCPConnectCommand() *cobra.Command {
-	var client, from, scope, tokenEnv, projectDir string
+	var client, from, scope, tokenEnv, projectDir, lang string
 	var apply, yes, force, insecure, noDoctor, skills bool
 	cmd := &cobra.Command{
 		Use:   "connect <code|URL>",
@@ -578,6 +578,10 @@ func newMCPConnectCommand() *cobra.Command {
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			apply = apply || yes
+			lang, err := skillLang(lang)
+			if err != nil {
+				return err
+			}
 			base, code, err := parseConnectArg(args[0], from)
 			if err != nil {
 				return err
@@ -681,7 +685,7 @@ func newMCPConnectCommand() *cobra.Command {
 			fmt.Fprintf(out, "Token saved to %s (owner-only). It expires %s.\n", tokenFile, got.ExpiresAt.Local().Format("2006-01-02 15:04"))
 			if skills {
 				for _, c := range clients {
-					if err := installSkills(out, c, "", scope, project, systemSkillLang(), false); err != nil {
+					if err := installSkills(out, c, "", scope, project, lang, false); err != nil {
 						fmt.Fprintf(out, "skills: %v\n", err)
 					}
 				}
@@ -705,6 +709,7 @@ func newMCPConnectCommand() *cobra.Command {
 	f.BoolVar(&insecure, "allow-insecure-http", false, "allow sending the code over plain http to a non-local host")
 	f.BoolVar(&noDoctor, "no-doctor", false, "skip the connection check after applying")
 	f.BoolVar(&skills, "skills", false, "also install the Banbot skills for the client")
+	f.StringVar(&lang, "lang", "", skillLangUsage)
 	return cmd
 }
 

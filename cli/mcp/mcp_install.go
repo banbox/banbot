@@ -60,11 +60,15 @@ func newMCPInstallCommand() *cobra.Command {
 	var opts mcpLaunchOptions
 	var client string
 	var dryRun, apply, uninstall, yes, force, skills bool
-	var role, name, mcpURL, tokenEnv, tokenFile, scope, account string
+	var role, name, mcpURL, tokenEnv, tokenFile, scope, account, lang string
 	cmd := &cobra.Command{
 		Use: "install", Short: "preview, install or remove the managed Banbot MCP entry", Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			apply = apply || yes
+			lang, err := skillLang(lang)
+			if err != nil {
+				return err
+			}
 			if skills && (role != "" || mcpURL != "" || name != "" || (client != "claude-code" && client != "codex")) {
 				return fmt.Errorf("--skills needs --client claude-code or codex without --role, --name or --url; use 'bot mcp skills install' otherwise")
 			}
@@ -138,7 +142,7 @@ func newMCPInstallCommand() *cobra.Command {
 						_, err = fmt.Fprintf(out, "Dry run: would %s the Banbot skills in %s\n", operation, dir)
 					}
 				} else {
-					err = installSkills(out, client, "", scope, project, systemSkillLang(), uninstall)
+					err = installSkills(out, client, "", scope, project, lang, uninstall)
 				}
 			}
 			if err == nil && preview && snippet != nil {
@@ -162,6 +166,7 @@ func newMCPInstallCommand() *cobra.Command {
 	flags.BoolVar(&dryRun, "dry-run", true, "preview without modifying files")
 	flags.BoolVar(&apply, "apply", false, "apply changes after backing up any existing config")
 	flags.BoolVar(&uninstall, "uninstall", false, "remove the managed Banbot entry")
+	flags.StringVar(&lang, "lang", "", skillLangUsage)
 	flags.BoolVar(&skills, "skills", false, "also install the Banbot Agent Skills (claude-code: into the project; codex: into the user directory)")
 	return cmd
 }

@@ -69,9 +69,10 @@ are `kb/skills/<name>_en.md` and `<name>_cn.md`; `banbot-live-ops`,
 `banbot-migrate-strategy`, `banbot-optimize`, `banbot-research`,
 `banbot-script-ops` and `banbot-script-write` exist in English only, which is
 served for both. The MCP tool `get_skill` takes `lang` (`en` or `cn`).
-`bot mcp skills install` takes `--lang en|cn`; without it, and for
-`--skills` on `mcp install` and `mcp connect`, a Chinese system locale installs
-Chinese and any other installs English.
+`bot mcp skills install`, and `mcp install`/`mcp connect` with `--skills`, take
+`--lang en|cn`. Without it, Chinese is installed for a Chinese `LC_ALL` or
+`LC_MESSAGES`, or, when neither is set, a Chinese `LANG` or macOS UI language;
+otherwise English. The Chinese connect prompt passes `--lang cn`.
 
 ## Regenerate and verify
 

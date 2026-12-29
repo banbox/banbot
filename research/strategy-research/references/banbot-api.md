@@ -1,6 +1,6 @@
 # Banbot low-level API
 
-Go by the Banbot version resolved by the workspace `go.mod`. Look first at `kb/kb_ts_cn.md`, `strat/types.go`, `strat/data_access.go`, `strat/kit/session.go` and `doc/project/04_strategy_runtime.md`. For indicator interfaces check the banta `core.go`, indicator implementations and tests of the corresponding dependency version. The stable import set of a strategy project follows `banbot tool sdk-imports --json`; `strat/engine` is not in it, so wherever `engine.*` is used below it is only for research observation, and prefer the author surface of `strat` and `strat/kit` (`Orders()/Feeds()/Facts()/Wallet()`). Banstrats' `examples/tsfeatures/` has ORB, staged take-profit, equity sizing and rebalancing examples.
+Go by the Banbot version resolved by the workspace `go.mod`. Look first at `kb/kb_ts_en.md`, `strat/types.go`, `strat/data_access.go`, `strat/kit/session.go` and `doc/project/04_strategy_runtime.md`. For indicator interfaces check the banta `core.go`, indicator implementations and tests of the corresponding dependency version. The stable import set of a strategy project follows `banbot tool sdk-imports --json`; `strat/engine` is not in it, so wherever `engine.*` is used below it is only for research observation, and prefer the author surface of `strat` and `strat/kit` (`Orders()/Feeds()/Facts()/Wallet()`). Banstrats' `examples/tsfeatures/` has ORB, staged take-profit, equity sizing and rebalancing examples.
 
 ## State and events
 

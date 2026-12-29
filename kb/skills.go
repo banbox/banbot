@@ -56,10 +56,9 @@ func HasSkillText(lang, name string) bool {
 	return true
 }
 
-// LangOf maps a system locale such as "zh-CN" or "en_US.UTF-8" to a knowledge language: Chinese locales give
-// LangCN, everything else LangEN.
-func LangOf(locale string) string {
-	if strings.HasPrefix(strings.ToLower(locale), "zh") {
+// UserLang is LangCN for a user who reads Chinese and LangEN otherwise.
+func UserLang(chinese bool) string {
+	if chinese {
 		return LangCN
 	}
 	return LangEN

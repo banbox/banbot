@@ -25,7 +25,7 @@ func skillLang(flag string) string {
 	if flag != "" {
 		return flag
 	}
-	return kb.LangOf(sysx.GetSystemLanguage())
+	return kb.UserLang(sysx.PrefersChinese())
 }
 
 func addWorkflowCommands(parent *cobra.Command) {

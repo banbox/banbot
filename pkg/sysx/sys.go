@@ -90,16 +90,8 @@ func detectLangCode() string {
 			return strings.Replace(strings.ToLower(lang), "_", "-", -1)
 		}
 	case "darwin":
-		cmd := exec.Command("defaults", "read", ".GlobalPreferences", "AppleLanguages")
-		output, err := cmd.Output()
-		if err == nil {
-			// 解析输出的第一个语言
-			lines := strings.Split(string(output), "\n")
-			if len(lines) > 1 {
-				// 提取第一个语言代码
-				lang := strings.Trim(lines[1], " \t(\")")
-				return strings.Replace(strings.ToLower(lang), "_", "-", -1)
-			}
+		if lang := appleLanguage(); lang != "" {
+			return lang
 		}
 	case "linux":
 		// 尝试从环境变量获取
@@ -115,6 +107,42 @@ func detectLangCode() string {
 	}
 
 	return "en-US"
+}
+
+// appleLanguage returns the first macOS UI language, lower-cased, or "" elsewhere or when it cannot be read.
+func appleLanguage() string {
+	if runtime.GOOS != "darwin" {
+		return ""
+	}
+	output, err := exec.Command("defaults", "read", ".GlobalPreferences", "AppleLanguages").Output()
+	if err != nil {
+		return ""
+	}
+	// 解析输出的第一个语言
+	lines := strings.Split(string(output), "\n")
+	if len(lines) <= 1 {
+		return ""
+	}
+	// 提取第一个语言代码
+	lang := strings.Trim(lines[1], " \t(\")")
+	return strings.Replace(strings.ToLower(lang), "_", "-", -1)
+}
+
+// PrefersChinese reports whether the user reads Chinese: LC_ALL or LC_MESSAGES decide when they name a
+// locale; otherwise a Chinese LANG or a Chinese macOS UI language does (terminals often export an English LANG
+// on a Chinese system).
+func PrefersChinese() bool { return prefersChinese(os.Getenv, appleLanguage) }
+
+func prefersChinese(getenv func(string) string, appleLang func() string) bool {
+	chinese := func(code string) bool { return strings.HasPrefix(strings.ToLower(code), "zh") }
+	for _, key := range []string{"LC_ALL", "LC_MESSAGES"} {
+		value := getenv(key)
+		name, _, _ := strings.Cut(value, ".")
+		if value != "" && name != "C" && name != "POSIX" {
+			return chinese(value)
+		}
+	}
+	return chinese(getenv("LANG")) || chinese(appleLang())
 }
 
 func normalizeLanguageCode(code string) string {

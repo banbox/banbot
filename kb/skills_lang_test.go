@@ -19,6 +19,14 @@ var englishOnly = []string{
 	"../research/strategy-research/references/report-template",
 }
 
+// cnToEn rewrites the references that legitimately differ by language: paired repository files and the flag that
+// asks for Chinese. Nothing else in code spans or link targets may differ.
+var cnToEn = strings.NewReplacer(
+	"kb/kb_ts_cn.md", "kb/kb_ts_en.md",
+	"bandoc/zh-CN/", "bandoc/en-US/",
+	" --lang cn", "",
+)
+
 type skillPair struct{ en, cn string }
 
 // skillPairs lists the two language files of every skill document. kb/skills uses <name>_en.md and <name>_cn.md,
@@ -167,13 +175,16 @@ func TestSkillLanguagesAgree(t *testing.T) {
 			t.Errorf("%s: fenced code blocks differ", id)
 		}
 		// A Chinese span with Chinese text in it (a placeholder, an example reason) pairs with any English one.
+		for i := range cn.spans {
+			cn.spans[i] = cnToEn.Replace(cn.spans[i])
+		}
 		plain := slices.DeleteFunc(slices.Clone(cn.spans), hasHan)
 		onlyEn, onlyCn := missing(en.spans, plain), missing(plain, en.spans)
 		if len(onlyCn) > 0 || len(onlyEn) != len(cn.spans)-len(plain) || slices.ContainsFunc(en.spans, hasHan) {
 			t.Errorf("%s: inline code differs: only en %v, only cn %v", id, onlyEn, onlyCn)
 		}
 		file := func(link string) string { target, _, _ := strings.Cut(link, "#"); return target }
-		if !slices.EqualFunc(en.links, cn.links, func(e, c string) bool { return file(e) == file(c) }) {
+		if !slices.EqualFunc(en.links, cn.links, func(e, c string) bool { return file(e) == file(cnToEn.Replace(c)) }) {
 			t.Errorf("%s: link targets en %v, cn %v", id, en.links, cn.links)
 		}
 	}

@@ -52,8 +52,18 @@ func skillDescription(body string) string {
 	return "Banbot workflow"
 }
 
-// systemSkillLang is the language skills are installed in when none is asked for: the system locale.
-func systemSkillLang() string { return kb.LangOf(sysx.GetSystemLanguage()) }
+const skillLangUsage = "skill language: en or cn (default: cn on a Chinese system locale, else en)"
+
+// skillLang validates a --lang value; empty means the system locale's language.
+func skillLang(flag string) (string, error) {
+	switch flag {
+	case "":
+		return kb.UserLang(sysx.PrefersChinese()), nil
+	case kb.LangCN, kb.LangEN:
+		return flag, nil
+	}
+	return "", fmt.Errorf("--lang must be en or cn, got %q", flag)
+}
 
 // installSkills writes the embedded workflows as <dir>/<name>/SKILL.md. Folders
 // not created by this command are never overwritten.
@@ -124,8 +134,9 @@ func newMCPSkillsCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if lang == "" {
-				lang = systemSkillLang()
+			lang, err = skillLang(lang)
+			if err != nil {
+				return err
 			}
 			return installSkills(cmd.ErrOrStderr(), c, dir, scope, abs, lang, uninstall)
 		}}
@@ -134,7 +145,7 @@ func newMCPSkillsCommand() *cobra.Command {
 	f.StringVar(&dir, "dir", "", "skills directory to write")
 	f.StringVar(&scope, "scope", "user", "user or project (claude-code)")
 	f.StringVar(&project, "project-dir", "", "project directory for project scope")
-	f.StringVar(&lang, "lang", "", "skill language: en or cn (default: cn on a Chinese system locale, else en)")
+	f.StringVar(&lang, "lang", "", skillLangUsage)
 	f.BoolVar(&uninstall, "uninstall", false, "remove skills installed by this command")
 	root.AddCommand(install)
 	return root

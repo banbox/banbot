@@ -52,7 +52,7 @@ Detection of unset paths (`mcp install`, `config`, `doctor`, and `bot mcp` given
 
 See [packaging/mcp](https://github.com/banbox/banbot/blob/main/packaging/mcp/README.md) for packaging details. The standalone skills work in any client that supports `SKILL.md`.
 
-Skills are available in English (default) and Chinese under the same names. The plugin ships the English text. `get_skill` and `get_strategy_research_guide` take `lang: "cn"` for Chinese. `bot mcp skills install`, `banbot research install` and `banbot research init` take `--lang en|cn`; without it, and for `--skills`, a Chinese system locale selects Chinese. Six skills (live operations, strategy migration, optimization, research and the two script skills) exist in English only.
+Skills are available in English (default) and Chinese under the same names. The plugin ships the English text. `get_skill` and `get_strategy_research_guide` take `lang: "cn"` for Chinese. `bot mcp skills install`, `banbot research install` and `banbot research init` take `--lang en|cn`; `mcp install` and `mcp connect` accept it with `--skills`. Without it, a Chinese `LC_ALL`/`LC_MESSAGES`/`LANG` or macOS UI language selects Chinese. Six skills (live operations, strategy migration, optimization, research and the two script skills) exist in English only.
 
 For optional project guidance and a read-only example, run the scaffold command from the strategy project or select **Add agent guide and read-only MCP example** in **New Strategy**.
 
