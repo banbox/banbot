@@ -28,7 +28,8 @@ type editOwner struct {
 	creates chan struct{} // non-nil: an entry waits here
 	fail    error         // non-nil: every edit fails with it
 
-	sent            atomic.Int64 // edits offered
+	refuse          func(exacct.PendingCommand) error // non-nil: the owner refuses what it returns an error for
+	sent            atomic.Int64                      // edits offered
 	holdDefinitions atomic.Bool
 }
 
@@ -68,6 +69,14 @@ func (o *editOwner) ApplyPendingCommand(ctx context.Context, key ledger.AccountK
 	o.mu.Unlock()
 	if fail != nil {
 		return 0, fail
+	}
+	o.mu.Lock()
+	refuse := o.refuse
+	o.mu.Unlock()
+	if refuse != nil {
+		if err := refuse(c); err != nil {
+			return 0, err
+		}
 	}
 	return o.HubPort.ApplyPendingCommand(ctx, key, c)
 }
@@ -444,5 +453,70 @@ func TestHubProtectionEditsConcurrentWithSender(t *testing.T) {
 	r.check(t, 93.9, 126.1)
 	if got := r.rejected(); len(got) != 0 {
 		t.Fatal(got)
+	}
+}
+
+// A later edit that cannot be applied leaves the earlier unsent stop to be applied, and only it is reported.
+func TestHubBadLaterEditKeepsEarlierStop(t *testing.T) {
+	refusal := ledger.Rejected(ledger.RejectLimitOffTick, "refused by the test")
+	cases := map[string]struct {
+		rate   float64
+		refuse error
+		want   string
+	}{
+		"fails the protection check": {rate: 1.5, want: "take_profit=111"},
+		"hub refuses, typed":         {refuse: refusal, want: "take_profit=111"},
+		"hub refuses, generic":       {refuse: exacct.ErrHubRequestFailed, want: "take_profit=111"},
+	}
+	for name, c := range cases {
+		t.Run(name, func(t *testing.T) {
+			r := newEditRig(t, false, nil)
+			other, err := r.f.manager.EnterOrder(&orm.Instrument{ID: 1, Symbol: "BTC"}, "ws", &strat.EnterReq{CommandID: "b", Tag: "r", Amount: 1, OrderType: core.OrderTypeLimit, Limit: 90, StopLoss: 80})
+			if err != nil {
+				t.Fatal(err)
+			}
+			r.flush(t)
+			od := r.order(t)
+			other.BindState(r.f.rt.Orders)
+			if c.refuse != nil {
+				r.owner.mu.Lock()
+				r.owner.refuse = func(cmd exacct.PendingCommand) error {
+					for _, s := range cmd.Protections {
+						if s.Kind == ledger.TakeProfitProtection && s.Level.InexactFloat64() == 111 {
+							return c.refuse
+						}
+					}
+					return nil
+				}
+				r.owner.mu.Unlock()
+			}
+			release := r.owner.hold()
+			sent := r.owner.sent.Load()
+			setStop(t, other, 81) // keeps the sender busy, so the stop below stays unsent
+			waitFor(t, "the other edit on the wire", 30*time.Second, func() bool { return r.owner.sent.Load() > sent })
+			setStop(t, od, 95)
+			if err := od.SetTakeProfit(&ormo.ExitTrigger{Price: 111, Rate: c.rate}); err != nil {
+				t.Fatal(err)
+			}
+			release()
+			waitFor(t, "everything settled", 60*time.Second, func() bool {
+				r.order(t)
+				return len(r.rejected()) > 0 && r.f.manager.FlushSends(time.Millisecond)
+			})
+			d := hubPendingOf(t, r.f, r.order(t))
+			if stop := hubSpec(d, ledger.StopLossProtection).Level.InexactFloat64(); stop != 95 {
+				t.Fatalf("account stop_loss = %g, want 95", stop)
+			}
+			if tp := hubSpec(d, ledger.TakeProfitProtection).Level.InexactFloat64(); tp == 111 {
+				t.Fatal("the refused take-profit is in force")
+			}
+			if got := r.rejected(); len(got) != 1 || got[0] != exacct.RejectProtectionNotApplied {
+				t.Fatalf("rejections = %v", got)
+			}
+			logs := r.logs.FilterField(zap.String("not_in_force", c.want)).Len()
+			if logs != 1 {
+				t.Fatalf("not_in_force %q logged %d times: %v", c.want, logs, r.logs.FilterMessageSnippet("NOT applied").All())
+			}
+		})
 	}
 }

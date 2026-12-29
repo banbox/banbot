@@ -15,6 +15,7 @@ import (
 	"github.com/banbox/banbot/execution/ledger"
 	"github.com/banbox/banbot/notify"
 	"github.com/banbox/banbot/orm/ormo"
+	"github.com/banbox/banbot/strat"
 	"go.uber.org/zap"
 )
 
@@ -55,6 +56,9 @@ type HubEdit struct {
 	Trailing   *HubEditTrailing `json:",omitempty"`
 	Limit      float64          `json:",omitempty"` // entry or exit limit, by the command's action
 	Rebuilds   int              `json:",omitempty"`
+	// Prior is what the older unaccepted edits asked for without the newest one, kept so that a refusal of the
+	// newest does not take them down with it.
+	Prior *HubEdit `json:",omitempty"`
 }
 
 // HubEditTrigger is a stop-loss or take-profit as edited; all zero removes it.
@@ -82,6 +86,49 @@ func (e HubEdit) then(newer HubEdit) HubEdit {
 	}
 	e.Rebuilds = newer.Rebuilds
 	return e
+}
+
+// beyond is what e asks for that older does not: the part given up when older is sent instead.
+func (e HubEdit) beyond(older HubEdit) HubEdit {
+	var out HubEdit
+	if e.StopLoss != nil && (older.StopLoss == nil || *older.StopLoss != *e.StopLoss) {
+		out.StopLoss = e.StopLoss
+	}
+	if e.TakeProfit != nil && (older.TakeProfit == nil || *older.TakeProfit != *e.TakeProfit) {
+		out.TakeProfit = e.TakeProfit
+	}
+	if e.Trailing != nil && (older.Trailing == nil || *older.Trailing != *e.Trailing) {
+		out.Trailing = e.Trailing
+	}
+	if e.Limit != older.Limit {
+		out.Limit = e.Limit
+	}
+	return out
+}
+
+// checkHubEdit applies the owner's protection check to what one edit sets, so that a bad edit is refused on its own
+// before it is merged with earlier ones.
+func checkHubEdit(e HubEdit) error {
+	var req strat.EnterReq
+	if t := e.StopLoss; t != nil {
+		req.StopLoss, req.StopLossLimit, req.StopLossRate = t.Price, t.Limit, t.Rate
+	}
+	if t := e.TakeProfit; t != nil {
+		req.TakeProfit, req.TakeProfitLimit, req.TakeProfitRate = t.Price, t.Limit, t.Rate
+	}
+	if t := e.Trailing; t != nil {
+		req.CallbackPct, req.ActivationPrice = t.CallbackPct, t.ActivationPrice
+	}
+	if err := validateRequestNumbers(&req); err != nil {
+		return err
+	}
+	template := ledger.EligibleIntent{ID: "check-edit", Account: ledger.AccountKey{VenueSessionIdentity: "check", Account: "check", SettlementDomain: "check"}, Strategy: "check", Lot: "check", Instrument: "check", Kind: ledger.ExitIntent, Side: ledger.Sell}
+	for _, spec := range protectionSpecs(req) {
+		if _, _, _, err := ledger.PreparePositionProtection(template, spec, 1, dnum.NewFromInt(1), 0); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // EditOrder freezes and sends the change a strategy made to od. Edits of one lot are never lost to each other: a
@@ -162,15 +209,21 @@ func (m *TSOrderMgr) editLocked(od *ormo.InOutOrder, action string) error {
 	default:
 		return hubEditSkip(fmt.Errorf("biz: unsupported Hub edit %s", action))
 	}
+	if kind == exacct.PendingSetProtections {
+		if err := checkHubEdit(edit); err != nil {
+			// Only this edit is refused; earlier unsent ones stay queued as they are.
+			m.editFailedLocked(lot, od.ID, "", kind, &edit, nil, err)
+			return m.rejectedSaveLocked()
+		}
+	}
 	// Changes of this kind that the owner has not accepted yet travel with the new command.
 	prior := m.unsentEditsLocked(key, kind)
-	var merged HubEdit
-	attempts := 0
-	for _, c := range prior {
-		merged = merged.then(*c.Edit)
-		attempts = max(attempts, c.Attempts)
+	merged := edit
+	if n := len(prior); n > 0 {
+		older := *prior[n-1].Edit // it carries every older one
+		merged = older.then(edit)
+		merged.Prior = &older
 	}
-	merged = merged.then(edit)
 	p, found, err := m.editDefinitionLocked(key)
 	if err != nil {
 		// The last fetched definition lets the edit be journaled and retried; an outdated one is refused and rebuilt.
@@ -201,8 +254,8 @@ func (m *TSOrderMgr) editLocked(od *ormo.InOutOrder, action string) error {
 			m.finishCommandLocked(c, false) // superseded: the new command carries its change
 		}
 	}
-	// An edit keeps the failed sends of the ones it replaces, but is offered at least once.
-	frozen := &HubFrozenCommand{Pending: command, OrderID: od.ID, Edit: &merged, Attempts: min(attempts, hubEditAttempts-1)}
+	// A new change has its own send attempts; those of the commands it replaces are not inherited.
+	frozen := &HubFrozenCommand{Pending: command, OrderID: od.ID, Edit: &merged}
 	m.Journal.Commands[string(b.ID)+"/edit/"+command.ID] = frozen
 	if err = m.saveLocked(); err != nil {
 		return err
@@ -385,22 +438,8 @@ func (m *TSOrderMgr) finishEditLocked(command *HubFrozenCommand, cause error) er
 		edit.Rebuilds++
 		next, err := m.editCommandLocked(lot, p, c.Action, edit)
 		if err == nil {
-			id, epoch, seq, err := m.nextSeqLocked(c.Strategy, false)
-			if err != nil {
-				return err
-			}
-			next.ID, next.StrategyEpoch, next.StrategySequence = id+hubFollowupEdit, epoch, seq
-			m.finishCommandLocked(command, true)
-			frozen := &HubFrozenCommand{Pending: next, OrderID: command.OrderID, Edit: &edit}
-			m.Journal.Commands[string(c.Strategy)+"/edit/"+next.ID] = frozen
 			m.Deps.Logger().Info("hub order edit rebuilt on the current state", zap.Int64("order_id", command.OrderID), zap.String("lot", string(c.Lot)), zap.Int("rebuild", edit.Rebuilds))
-			if err = m.saveLocked(); err != nil {
-				return err
-			}
-			if !m.sendReady {
-				return errTSEntryRejected // ResumeCommands offers it in sequence order
-			}
-			return m.submitLocked(frozen)
+			return m.replaceEditLocked(command, next, &edit)
 		}
 		cause = err
 		outdated = false
@@ -412,13 +451,51 @@ func (m *TSOrderMgr) finishEditLocked(command *HubFrozenCommand, cause error) er
 		if readErr == nil {
 			held = &p
 		}
-		m.editFailedLocked(lot, command.OrderID, c.ID, c.Action, command.Edit, held, fmt.Errorf("%s after %d attempts: %w", cmp.Or(code, "not accepted"), command.Attempts, cause))
+		failure := fmt.Errorf("%s after %d attempts: %w", cmp.Or(code, "not accepted"), command.Attempts, cause)
+		if e := command.Edit; e != nil && e.Prior != nil && lot != nil {
+			base, ok := p, readErr == nil
+			if !ok {
+				base, ok = m.Pending[key]
+			}
+			if ok {
+				// Give up only the newest change and send the older ones without it.
+				older := *e.Prior
+				older.Rebuilds = 0
+				if next, err := m.editCommandLocked(lot, base, c.Action, older); err == nil {
+					if dropped := e.beyond(older); dropped != (HubEdit{}) {
+						m.editFailedLocked(lot, command.OrderID, c.ID, c.Action, &dropped, held, failure)
+					}
+					return m.replaceEditLocked(command, next, &older)
+				}
+			}
+		}
+		m.editFailedLocked(lot, command.OrderID, c.ID, c.Action, command.Edit, held, failure)
 		return m.rejectedSaveLocked()
 	}
 	if err := m.saveLocked(); err != nil {
 		return err
 	}
 	return fmt.Errorf("%w: %v", errHubEditUnconfirmed, cause)
+}
+
+// replaceEditLocked finishes an edit command and freezes and sends next in its place (m.mu held).
+func (m *TSOrderMgr) replaceEditLocked(command *HubFrozenCommand, next *exacct.PendingCommand, edit *HubEdit) error {
+	strategy := command.Pending.Strategy
+	id, epoch, seq, err := m.nextSeqLocked(strategy, false)
+	if err != nil {
+		return err
+	}
+	next.ID, next.StrategyEpoch, next.StrategySequence = id+hubFollowupEdit, epoch, seq
+	m.finishCommandLocked(command, true)
+	frozen := &HubFrozenCommand{Pending: next, OrderID: command.OrderID, Edit: edit}
+	m.Journal.Commands[string(strategy)+"/edit/"+next.ID] = frozen
+	if err = m.saveLocked(); err != nil {
+		return err
+	}
+	if !m.sendReady {
+		return errTSEntryRejected // ResumeCommands offers it in sequence order
+	}
+	return m.submitLocked(frozen)
 }
 
 // hubEditFailure is an edit that was given up, waiting to be reported to the strategy.
@@ -436,10 +513,10 @@ func (m *TSOrderMgr) editFailedLocked(lot *HubProjectedLot, orderID int64, comma
 	}
 	var wanted []string
 	if edit != nil {
-		if t := edit.StopLoss; t != nil {
+		if t := edit.StopLoss; t != nil && !holdsTrigger(p, ledger.StopLossProtection, *t) {
 			wanted = append(wanted, fmt.Sprintf("stop_loss=%g", t.Price))
 		}
-		if t := edit.TakeProfit; t != nil {
+		if t := edit.TakeProfit; t != nil && !holdsTrigger(p, ledger.TakeProfitProtection, *t) {
 			wanted = append(wanted, fmt.Sprintf("take_profit=%g", t.Price))
 		}
 		if t := edit.Trailing; t != nil {
@@ -474,6 +551,18 @@ func (m *TSOrderMgr) editFailedLocked(lot *HubProjectedLot, orderID int64, comma
 	}
 	m.Deps.Logger().Error("hub: an order edit was NOT applied; the change is not in force at the account", fields...)
 	m.Journal.EditFailures = append(m.Journal.EditFailures, hubEditFailure{orderID, code})
+}
+
+// holdsTrigger reports whether the account is known to hold t already.
+func holdsTrigger(p *ledger.PendingDefinition, kind ledger.ProtectionKind, t HubEditTrigger) bool {
+	if p == nil {
+		return false
+	}
+	var held ledger.PositionProtection
+	if i := slices.IndexFunc(p.Specs, func(s ledger.PositionProtection) bool { return s.Kind == kind }); i >= 0 {
+		held = p.Specs[i]
+	}
+	return held.Distance.IsZero() && held.Level.InexactFloat64() == t.Price && held.Limit.InexactFloat64() == t.Limit && held.Rate.InexactFloat64() == t.Rate
 }
 
 // reportEditFailures tells the strategies which edits were given up. It runs after a projection, outside m.mu, so
