@@ -41,6 +41,11 @@ func QtyMultiplier(asset string, inverse, option bool, contractSize float64) flo
 	return contractSize
 }
 
+// UnitMultiplier is QtyMultiplier of a market: what one banexg amount unit of it is worth.
+func UnitMultiplier(market *banexg.Market) float64 {
+	return QtyMultiplier(market.Asset, market.Inverse, market.Option, market.ContractSize)
+}
+
 // RuleSpec builds the neutral instrument facts the rule package resolves a RuleSet from. Every field is copied
 // or derived from what banexg reports about the market; nothing is decided from venue or market names. A fact
 // banexg does not report stays unknown (the zero value), which makes the rule profile supply it.

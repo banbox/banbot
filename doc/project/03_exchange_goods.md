@@ -56,7 +56,7 @@ banexg 日历到 `calendar.Calendar` 的转换、持久化接口与同步/装载
 |------|------|
 | `rulespec.go` | `RuleSpec`/`RuleScope`：由 `banexg.Market` 构建 `rule.Spec`；`UnitMultiplier`/`BaseUnitContract`：数量单位到价值的换算 |
 
-**合约数量单位**（全仓唯一换算点）：名义价值 = 数量 × 乘数 × 价格（反向合约为 数量 × 乘数 / 价格）。线性加密合约（`BaseUnitContract`：合约、非反向、非期权、`Asset` 为空或 `crypto`）的 banexg 数量已是标的币，适配器在下单与解析时按 `ContractSize` 换算张数，所以乘数为 1，`Market.ContractSize` 只说明场所一张是多少。反向合约（数量是张数，乘数为面值）、手/股计价品种（乘数为每手单位数）与期权沿用 `Market.ContractSize`。账本描述符、品种主表、策略 `Facts().Rules().Multiplier` 与 Dashboard 平仓影响都取这一值；`execution/venue/banexg_contract_units_test.go` 用录制的公开市场元数据守卫 banexg 的单位。
+**合约数量单位**（全仓唯一换算点）：名义价值 = 数量 × 乘数 × 价格（反向合约为 数量 × 乘数 / 价格）。线性加密合约（`BaseUnitContract`：合约、非反向、非期权、`Asset` 为空或 `crypto`）的 banexg 数量已是标的币，适配器在下单与解析时按 `ContractSize` 换算张数，所以乘数为 1，`Market.ContractSize` 只说明场所一张是多少。反向合约（数量是张数，乘数为面值）、手/股计价品种（乘数为每手单位数）与期权沿用 `Market.ContractSize`。账本描述符、品种主表、策略 `Facts().Rules().Multiplier` 与 Dashboard 平仓影响都取这一值；持有 `*banexg.Market` 的嵌入方用 `rulemap.UnitMultiplier(market)`（同一规则）；`execution/venue/banexg_contract_units_test.go` 用录制的公开市场元数据守卫 banexg 的单位。
 
 各子包的 `*_test.go` 为行为佐证（venue：symbol、order_events、account_download、capability、last_prices；market：market、market_creds、biz_runtime；calendarsync：calendar、calendar_sync；rulemap：rulespec）。
 
