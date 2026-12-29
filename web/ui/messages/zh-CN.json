@@ -4033,6 +4033,11 @@
 	"ux20_drop_opted_out": "策略已退出生效",
 	"ux20_drop_refused": "订单系统拒绝了改动",
 	"ux20_drop_nothing_to_apply": "没有可降低的风险",
+	"ux20_reject_advice_cooldown": "复核刚平掉过同方向订单",
+	"ux20_act_held": "拦下了放宽的止损",
+	"ux20_drop_expired_stale": "回答已过时",
+	"ux20_drop_limit_reached": "已达动作次数上限",
+	"ux20_effect_stop_held": "放宽的止损被拦下",
 	"ux20_score_applied": "{applied} 条复核改动了订单，不参与打分：无法得知订单原本的结果。这些订单的其他 {altered} 条复核也未计入。",
 	"ux20_review_score_note_apply": "打分只描述过去的模拟决策，不能作为未来收益的证据；只包含没有改动订单的复核。开仓限制仅在订单亏损时算命中。持仓复核在“按回答时报价离场优于实际离场”时算命中。成交或离场之后才到的回答不计分。样本达到 {min} 个才显示比率。"
 }

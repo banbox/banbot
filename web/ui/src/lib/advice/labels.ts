@@ -44,6 +44,7 @@ const effects: Record<Effect, () => string> = {
 	exited: m.advice_effect_exited,
 	stop_moved: m.advice_effect_stop_moved,
 	dropped: m.advice_effect_dropped,
+	stop_held: m.ux20_effect_stop_held,
 	none: m.advice_effect_none
 };
 const errors: Record<Exclude<PushError, 'ttl'>, () => string> = {
@@ -150,7 +151,8 @@ const APPLIED: Record<string, () => string> = {
 	close: m.ux20_act_close,
 	shrink: m.ux20_act_shrink,
 	reduce: m.ux20_act_reduce,
-	stop: m.ux20_act_stop
+	stop: m.ux20_act_stop,
+	held: m.ux20_act_held
 };
 export const appliedLabel = (name: string): string => APPLIED[name]?.() ?? name;
 
@@ -158,6 +160,8 @@ export const appliedLabel = (name: string): string => APPLIED[name]?.() ?? name;
 const DROPPED: Record<string, () => string> = {
 	expired_order_closed: m.ux20_drop_expired_order_closed,
 	expired_stop: m.ux20_drop_expired_stop,
+	expired_stale: m.ux20_drop_expired_stale,
+	limit_reached: m.ux20_drop_limit_reached,
 	expired_queue_full: m.ux20_drop_expired_queue_full,
 	expired_no_bar: m.ux20_drop_expired_no_bar,
 	expired_run_ended: m.ux20_drop_expired_run_ended,

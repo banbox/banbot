@@ -4033,6 +4033,11 @@
 	"ux20_drop_opted_out": "Strategy opted out",
 	"ux20_drop_refused": "The order system refused the change",
 	"ux20_drop_nothing_to_apply": "Nothing left to lower",
+	"ux20_reject_advice_cooldown": "A review closed an order of this side lately",
+	"ux20_act_held": "Looser stop held back",
+	"ux20_drop_expired_stale": "Answer too old",
+	"ux20_drop_limit_reached": "Action limit reached",
+	"ux20_effect_stop_held": "looser stop held back",
 	"ux20_score_applied": "{applied} reviews changed an order and are not scored: what the order would have done cannot be known here. {altered} other reviews of those orders are left out.",
 	"ux20_review_score_note_apply": "Scores describe past paper decisions and are not evidence of future benefit; they cover only reviews that changed no order. An entry restriction is a hit only when the order lost. An exit review is a hit when leaving at the quoted price would have beaten the real exit. Answers that arrived after the fill or the exit are unscored. Rates appear from {min} samples on."
 }

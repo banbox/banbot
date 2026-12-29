@@ -8,7 +8,8 @@
 		'advice_direction',
 		'advice_scale_zero',
 		'advice_invalid',
-		'advice_miss'
+		'advice_miss',
+		'advice_cooldown'
 	];
 </script>
 

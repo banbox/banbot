@@ -355,6 +355,7 @@ export const rejectCodes = [
 	'advice_scale_zero',
 	'advice_miss',
 	'advice_invalid',
+	'advice_cooldown',
 	'insufficient_funds_pending',
 	'pair_banned',
 	'no_order_mode',

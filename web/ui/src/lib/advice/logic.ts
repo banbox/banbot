@@ -106,12 +106,12 @@ export function postureState(p: Posture, nowMs: number): string {
 }
 
 export type Effect =
-	'not_enforced' | 'passed' | 'reduced' | 'blocked' | 'exited' | 'stop_moved' | 'dropped' | 'none';
+	'not_enforced' | 'passed' | 'reduced' | 'blocked' | 'exited' | 'stop_moved' | 'stop_held' | 'dropped' | 'none';
 
 /** What a decision did to trading. A shadow decision was never applied, whatever it says. */
 export function effectOf(d: Pick<Decision, 'hypothetical' | 'effect'>): Effect {
 	if (d.hypothetical) return 'not_enforced';
-	const known = ['passed', 'reduced', 'blocked', 'exited', 'stop_moved', 'dropped'];
+	const known = ['passed', 'reduced', 'blocked', 'exited', 'stop_moved', 'stop_held', 'dropped'];
 	return known.includes(d.effect) ? (d.effect as Effect) : 'none';
 }
 

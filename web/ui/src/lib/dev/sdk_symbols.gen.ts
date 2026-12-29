@@ -792,6 +792,7 @@ export const sdkSymbols: Record<string, SdkSymbol[]> = {
 		{ label: 'RefineSplit', type: 'function' },
 		{ label: 'RefineTo', type: 'function' },
 		{ label: 'RegisterStrategy', type: 'function' },
+		{ label: 'RejectAdviceCooldown', type: 'variable' },
 		{ label: 'RejectAdviceDirection', type: 'variable' },
 		{ label: 'RejectAdviceInvalid', type: 'variable' },
 		{ label: 'RejectAdviceMiss', type: 'variable' },

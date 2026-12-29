@@ -53,6 +53,7 @@ const labels: Record<(typeof rejectCodes)[number], () => string> = {
 	advice_scale_zero: m.advice_reject_scale_zero,
 	advice_miss: m.advice_reject_miss,
 	advice_invalid: m.advice_reject_invalid,
+	advice_cooldown: m.ux20_reject_advice_cooldown,
 	insufficient_funds_pending: m.ux24_reject_insufficient_funds_pending,
 	pair_banned: m.ux24_reject_pair_banned,
 	no_order_mode: m.ux24_reject_no_order_mode,
