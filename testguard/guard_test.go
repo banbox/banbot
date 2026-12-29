@@ -15,14 +15,14 @@ import (
 )
 
 func TestProviderEnvNames(t *testing.T) {
-	for _, name := range []string{"PERPLEXITY_API_KEY", "BBX_LLM_URL", "BBX_CLAUDE_KEY", "ALI_AYJ_ID", "BNB_AYJ_SECRET",
+	for _, name := range []string{"PERPLEXITY_API_KEY", "MY_LLM_URL", "LLM_CLAUDE_KEY", "ALI_ACCESS_ID", "BNB_API_SECRET",
 		"EXA_API_KEY", "X_KEY", "OPENAI_API_KEY", "SMTP_HOST", "GH_TOKEN", "SSH_AUTH_SOCK", "https_proxy",
-		"BANSITE_PAYMENT_API_KEY", "BANBOT_PLAIN_TOKEN"} {
+		"SITE_PAYMENT_API_KEY", "BANBOT_PLAIN_TOKEN"} {
 		if !testguard.IsProviderEnv(name) {
 			t.Errorf("%s is kept", name)
 		}
 	}
-	for _, name := range []string{"PATH", "HOME", "GOCACHE", "PGPASSWORD", "BANSITE_TEST_DATABASE_URL",
+	for _, name := range []string{"PATH", "HOME", "GOCACHE", "PGPASSWORD", "SITE_TEST_DATABASE_URL",
 		"BANBOT_TEST_PG_URL", "BB_E2E_PG", "MONKEY"} {
 		if testguard.IsProviderEnv(name) {
 			t.Errorf("%s is removed", name)

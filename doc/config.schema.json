@@ -5591,7 +5591,7 @@
             "string",
             "null"
           ],
-          "description": "Base URL of the bansite that issues BanConn keys, default https://www.banbot.site; set it together with addr."
+          "description": "Base URL of the signal site that issues BanConn keys, default https://www.banbot.site; set it together with addr."
         },
         "enable": {
           "type": [

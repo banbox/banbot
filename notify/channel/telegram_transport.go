@@ -47,13 +47,13 @@ type BotSecret struct {
 }
 
 const (
-	// defaultDashAPIURL is the bansite whose HTTP API issues BanConn keys when a config names none.
+	// defaultDashAPIURL is the site whose HTTP API issues BanConn keys when a config names none.
 	defaultDashAPIURL = "https://www.banbot.site"
-	// defaultDashAddr is that bansite's BanConn address.
+	// defaultDashAddr is that site's BanConn address.
 	defaultDashAddr = "www.banbot.site:6788"
 )
 
-// dashEndpoints resolves the bansite a dashboard bot talks to. With neither value set it is the official site. A config
+// dashEndpoints resolves the site a dashboard bot talks to. With neither value set it is the official site. A config
 // that names one of them must name both: filling the other in with the official site would send the bot's name and
 // secret to a deployment the config did not ask for.
 func dashEndpoints(apiURL, addr string) (string, string, *errs.Error) {
@@ -187,7 +187,7 @@ func newDashboardClientIO(session *Session, addr, aesKey string) (*banio.ClientI
 	return banio.NewClientIOWithState(state, addr, aesKey)
 }
 
-// getSessionSecret asks the bansite at apiURL for the BanConn key of the connection name.
+// getSessionSecret asks the site at apiURL for the BanConn key of the connection name.
 func getSessionSecret(apiURL, proxy, name string) (string, *errs.Error) {
 	genUrl := apiURL + "/api/banconn/token"
 

@@ -248,7 +248,7 @@ func SignalPushName(botName string) string {
 }
 
 // signalTokenFetcher asks for BanConn keys at cfg.api_url. Without it the official site is asked, whatever the address
-// is; with it the address must be set too, so that a self-hosted bansite is never paired with the official BanConn.
+// is; with it the address must be set too, so that a self-hosted site is never paired with the official BanConn.
 func signalTokenFetcher(cfg *config.SignalPushConfig) SignalTokenFetcher {
 	return func(proxy, name string) (string, *errs.Error) {
 		apiURL := ""

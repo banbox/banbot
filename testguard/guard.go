@@ -48,9 +48,9 @@ const (
 
 var (
 	// providerName matches variables that hold, or point to, a provider credential.
-	providerName = regexp.MustCompile(`(?i)(^(BBX|PERPLEXITY|OPENAI|ANTHROPIC|ZAI|GLM|DEEPSEEK|GEMINI|NUVA|EXA|CLOUDFLARE|OSS|ALI|ALIBABA|AWS|SMTP|TELEGRAM|TG|BNB|VIDU|XMAX|ZZY|ORCA|CLAUDE)_)|((_|^)(KEY|SECRET|TOKEN|PASSWORD|PASSWD|CREDENTIALS)$)`)
+	providerName = regexp.MustCompile(`(?i)(^(PERPLEXITY|OPENAI|ANTHROPIC|ZAI|GLM|DEEPSEEK|GEMINI|EXA|CLOUDFLARE|OSS|ALI|ALIBABA|AWS|SMTP|TELEGRAM|TG|BNB|CLAUDE)_)|(_LLM_URL$)|((_|^)(KEY|SECRET|TOKEN|PASSWORD|PASSWD|CREDENTIALS)$)`)
 	// testOwned are variables of the test setup itself, never provider credentials.
-	testOwned = regexp.MustCompile(`^(BANBOT_TEST_|BANSITE_TEST_|BB_E2E_|PG)`)
+	testOwned = regexp.MustCompile(`^(BANBOT_TEST_|BB_E2E_|PG)`)
 	proxyName = regexp.MustCompile(`(?i)^(https?|all|ftp|ws|wss|socks)_proxy$`)
 )
 
