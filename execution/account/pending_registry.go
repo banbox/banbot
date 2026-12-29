@@ -30,6 +30,13 @@ func (b *SharedAccountBorrow) AdvancePendingExecution(callerCtx context.Context,
 
 // AdvancePendingExecution runs inside WithState; it must not reenter a borrow.
 func (s *SharedAccount) AdvancePendingExecution(ctx context.Context, now int64) error {
+	// A frozen account plans nothing. That is not a failure of the tick: a freeze another goroutine raised, or
+	// one a reconciliation keeps, must not end the report worker.
+	if !s.Ready {
+		if frozen, err := s.AccountStore.RiskFrozen(ctx); err != nil || frozen {
+			return err
+		}
+	}
 	definitions, err := s.AccountStore.LoadPendingBook(ctx)
 	if err != nil || len(definitions) == 0 {
 		return err

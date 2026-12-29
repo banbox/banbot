@@ -42,7 +42,8 @@ func FailureText(err error) string {
 // Unfreeze lifts a risk freeze by running what a restart runs: recover the durable orders, fetch settlements and
 // reconcile against the venue. The freeze is cleared only by that reconciliation succeeding, so a freeze whose
 // cause still holds (cash or position mismatch, unmatched order, unattributed position, unreachable venue) stays
-// and its cause is returned. A report worker stopped by the freeze is then started again. by names the operator.
+// and its cause is returned. Being an explicit act it also lifts the sticky causes, so the operator has to have
+// fixed them. A report worker stopped by the freeze is then started again. by names the operator.
 func (b *SharedAccountBorrow) Unfreeze(ctx context.Context, by string) error {
 	snapshot, err := b.Snapshot(ctx)
 	if err != nil {
@@ -90,7 +91,7 @@ func (b *SharedAccountBorrow) reverify(ctx context.Context) error {
 			return err
 		}
 	}
-	return b.Reconcile(fmt.Sprintf("operator-unfreeze/%d", now), now)
+	return b.reconcile(fmt.Sprintf("operator-unfreeze/%d", now), now, nil, true)
 }
 
 // restartReports starts a new report worker in place of a stopped one. An account without a worker, or with a
@@ -118,4 +119,16 @@ func (b *SharedAccountBorrow) restartReports(ctx context.Context) error {
 		s.launchReportWorker(stream, s.reportJournal)
 		return nil
 	})
+}
+
+// publishReconciled publishes the result of a successful reconciliation, under the owner. An account that stays
+// frozen behind a sticky cause remains unready, exactly as under any other freeze: nothing is planned or sent.
+func (s *SharedAccount) publishReconciled(ctx context.Context) error {
+	frozen, err := s.AccountStore.RiskFrozen(ctx)
+	if err != nil {
+		return err
+	}
+	s.Ready = !frozen
+	s.stickyHeld.Store(frozen)
+	return nil
 }

@@ -228,6 +228,7 @@ func (s *SharedAccount) alignLocked(ctx context.Context, source ExternalFillSour
 		return out, err
 	}
 	out.Applied, s.Ready = true, true
+	s.stickyHeld.Store(false)
 	return out, nil
 }
 
@@ -418,7 +419,7 @@ func (s *SharedAccount) bookAlignment(ctx context.Context, facts alignFacts, now
 		Positions map[string]int64
 		AtMS      int64
 	}{facts.venue.Positions, now})
-	if _, err := s.AccountStore.Reconcile(ctx, store.AccountReconciliation{ID: fmt.Sprintf("operator-align/%x", sha256.Sum256(revision)),
+	if _, err := s.AccountStore.Reconcile(ctx, store.AccountReconciliation{LiftSticky: true, ID: fmt.Sprintf("operator-align/%x", sha256.Sum256(revision)),
 		AccountCash: facts.cash, Positions: facts.venue.Positions, Buckets: facts.venue.Buckets, AtMS: now}); err != nil {
 		out.Blockers = append(out.Blockers, FailureText(err))
 		return errAlignDryRun

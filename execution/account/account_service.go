@@ -134,6 +134,7 @@ type SharedAccount struct {
 	cycleWasReady        bool              // the account was ready when that cycle began
 	exchangeReads        exchangeReads     // throttle of the dashboard's reads of the exchange (exchange_data.go)
 	uncountedWarnedMS    atomic.Int64      // last warning about an entry without a lift count (warnUncountedEntry)
+	stickyHeld           atomic.Bool       // a reconciliation left the account frozen behind a sticky cause
 }
 
 func NewSharedAccount(owner *AccountHandle, opts SharedExecutionOptions) (*SharedAccount, error) {
@@ -349,11 +350,14 @@ func (b *SharedAccountBorrow) StrategyTotals(ctx context.Context, strategy ledge
 // Reconcile checks open-order identity in addition to cash and positions. Any
 // unmatched/manual order persists a risk freeze before returning. A failed or
 // incomplete snapshot never publishes ready and never clears a prior freeze.
+// It is the routine reconciliation: it succeeds but leaves the account frozen
+// and unready while a sticky freeze cause is active (store.FreezeSticky).
 func (b *SharedAccountBorrow) Reconcile(id string, nowMS int64) error {
-	return b.reconcile(id, nowMS, nil)
+	return b.reconcile(id, nowMS, nil, false)
 }
 
-func (b *SharedAccountBorrow) reconcile(id string, nowMS int64, finality *string) error {
+// liftSticky marks an explicit reconciliation (start-up, operator unfreeze).
+func (b *SharedAccountBorrow) reconcile(id string, nowMS int64, finality *string, liftSticky bool) error {
 	adopted := false
 	err := b.Use(func(s *SharedAccount) error {
 		s.Ready = false
@@ -440,16 +444,16 @@ func (b *SharedAccountBorrow) reconcile(id string, nowMS int64, finality *string
 			// identify its revision. Repeated startup prefixes never alias a new
 			// authoritative snapshot; identical revisions remain idempotent.
 			revision, _ := json.Marshal(struct {
-				Cash      string
-				Positions map[string]int64
-				AtMS      int64
-			}{cash.String(), venue.Positions, nowMS})
+				Cash       string
+				Positions  map[string]int64
+				AtMS       int64
+				LiftSticky bool `json:",omitempty"`
+			}{cash.String(), venue.Positions, nowMS, liftSticky})
 			snapshotID := fmt.Sprintf("%s/%x", id, sha256.Sum256(revision))
-			_, err = s.AccountStore.Reconcile(ctx, storepkg.AccountReconciliation{ID: snapshotID, AccountCash: cash, Positions: venue.Positions, Buckets: venue.Buckets, AtMS: nowMS})
-			if err == nil {
-				s.Ready = true
+			if _, err = s.AccountStore.Reconcile(ctx, storepkg.AccountReconciliation{ID: snapshotID, AccountCash: cash, Positions: venue.Positions, Buckets: venue.Buckets, AtMS: nowMS, LiftSticky: liftSticky}); err != nil {
+				return err
 			}
-			return err
+			return s.publishReconciled(ctx)
 		})
 	})
 	if adopted {
