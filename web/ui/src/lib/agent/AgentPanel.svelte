@@ -744,9 +744,7 @@
 						>
 							{#each models as item (item.name)}
 								<option value={item.name} disabled={!item.available}
-									>{item.name}{item.available
-										? ''
-										: ` (${unavailable(item.reason)})`}</option
+									>{item.name}{item.available ? '' : ` (${unavailable(item.reason)})`}</option
 								>
 							{/each}
 						</select>

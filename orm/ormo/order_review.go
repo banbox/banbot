@@ -39,6 +39,18 @@ func (i *InOutOrder) HeldReviewStop() (wanted, kept float64, recordID string, ok
 	return i.GetInfoFloat64(OdInfoReviewWanted), i.GetInfoFloat64(OdInfoReviewStop), i.GetInfoString(OdInfoReviewRecord), true
 }
 
+// LooserThanReview reports whether next (nil = no stop) protects less than a review's stop at floor that closes
+// held of the order (0 = all).
+func LooserThanReview(short bool, floor, held float64, next *ExitTrigger) bool {
+	partial := func(rate float64) bool { return rate > 0 && rate < 1 }
+	return next == nil || next.Price <= 0 || beyondFloor(short, floor, next.Price) ||
+		partial(next.Rate) && !(partial(held) && next.Rate >= held)
+}
+
+func beyondFloor(short bool, floor, price float64) bool {
+	return short && price > floor || !short && price < floor
+}
+
 // keepReviewStop applies the hold of a review to a requested stop: keep means the stop in force stays as it is,
 // otherwise the returned trigger is the one to set, which is args unless that would be looser than the hold.
 func (i *InOutOrder) keepReviewStop(args *ExitTrigger) (next *ExitTrigger, keep bool) {
@@ -46,10 +58,8 @@ func (i *InOutOrder) keepReviewStop(args *ExitTrigger) (next *ExitTrigger, keep 
 	if floor <= 0 {
 		return args, false
 	}
-	partial := func(rate float64) bool { return rate > 0 && rate < 1 }
-	looser := func(price float64) bool { return i.Short && price > floor || !i.Short && price < floor }
 	held := i.GetInfoFloat64(OdInfoReviewRate)
-	if args != nil && args.Price > 0 && !looser(args.Price) && (!partial(args.Rate) || partial(held) && args.Rate >= held) {
+	if !LooserThanReview(i.Short, floor, held, args) {
 		return args, false
 	}
 	if i.GetInfoFloat64(OdInfoReviewHeld) == 0 {
@@ -60,7 +70,7 @@ func (i *InOutOrder) keepReviewStop(args *ExitTrigger) (next *ExitTrigger, keep 
 		i.SetInfo(OdInfoReviewWanted, wanted)
 		i.SetInfo(OdInfoReviewHeld, 2)
 	}
-	if now := i.GetStopLoss(); now != nil && now.ExitTrigger != nil && now.Price > 0 && !looser(now.Price) {
+	if now := i.GetStopLoss(); now != nil && now.ExitTrigger != nil && now.Price > 0 && !beyondFloor(i.Short, floor, now.Price) {
 		return nil, true
 	}
 	return &ExitTrigger{Price: floor, Rate: held, Tag: ReviewExitTag}, false

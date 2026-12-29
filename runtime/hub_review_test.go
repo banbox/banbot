@@ -102,19 +102,38 @@ func TestHubReviewStopWithStrategyEdit(t *testing.T) {
 	}
 }
 
-// Known defect, without any review: two protection edits of one order on one bar are both frozen at the same owner
-// revision, and the owner refuses the second as stale.
-func TestHubTwoProtectionEditsOnOneBar(t *testing.T) {
-	_, current := hubReviewRun(t)
-	od := current()
-	if err := od.SetStopLoss(&ormo.ExitTrigger{Price: 95}); err != nil {
-		t.Fatal(err)
-	}
-	if err := od.SetTakeProfit(&ormo.ExitTrigger{Price: 110}); err != nil {
-		t.Fatal(err)
-	}
-	od = current()
-	if sl, tp := od.GetStopLoss(), od.GetTakeProfit(); sl.Price != 95 || tp.Price != 110 {
-		t.Skipf("known defect: one of two edits of a bar is dropped (stop %v want 95, take profit %v want 110)", sl.Price, tp.Price)
+// A stop of a review the owner does not take is reported as an error, is not sent again later, and leaves the
+// strategy's edit of the same bar in force.
+func TestHubReviewStopNotTaken(t *testing.T) {
+	for name, c := range map[string]struct {
+		sync   bool
+		refuse error
+	}{
+		"refused":     {refuse: ledger.Rejected(ledger.RejectLimitOffTick, "refused by the test")},
+		"unconfirmed": {sync: true, refuse: exacct.ErrHubOperationFailed},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := newEditRig(t, c.sync, nil)
+			od := r.order(t)
+			r.owner.mu.Lock()
+			r.owner.refuse = func(cmd exacct.PendingCommand) error {
+				for _, s := range cmd.Protections {
+					if s.Kind == ledger.StopLossProtection && s.Level.InexactFloat64() == 96 {
+						return c.refuse
+					}
+				}
+				return nil
+			}
+			r.owner.mu.Unlock()
+			setProfit(t, od, 110)
+			if err := r.f.manager.SetReviewStop(od, &ormo.ExitTrigger{Price: 96, Tag: "ai_review"}, 100); err == nil {
+				t.Fatal("a stop the owner does not hold was confirmed")
+			}
+			r.owner.mu.Lock()
+			r.owner.refuse = nil
+			r.owner.mu.Unlock()
+			setProfit(t, r.order(t), 115)
+			r.check(t, 90, 115)
+		})
 	}
 }

@@ -85,6 +85,8 @@ type Status struct {
 	USDPerRun      float64          `json:"usd_per_run"`
 	RunCalls       int              `json:"run_calls"`
 	RunUSD         float64          `json:"run_usd"`
+	// StoreFailed counts the decisions that could not be stored; none of their verdicts was used.
+	StoreFailed int64 `json:"store_failed,omitempty"`
 }
 
 type proposal struct {
@@ -160,6 +162,7 @@ func (p *Proposer) Status() Status {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	s := p.status
+	s.StoreFailed = p.o.Engine.StoreFailures()
 	if p.o.Clock() >= s.BreakerUntilMS {
 		s.Breaker, s.BreakerUntilMS = "", 0
 	}

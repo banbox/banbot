@@ -210,7 +210,7 @@ func (b *RollBook) strategies() *engine.State {
 // observeReject remembers why the venue refused the close of an old leg (the strategy hears of it too). It runs
 // inside the manager's projection, so it takes no store lock.
 func (b *RollBook) observeReject(account string, od *ormo.InOutOrder, code string, enter bool) {
-	if enter || od == nil || od.IOrder == nil || account != b.env.Account || (od.ExitTag != "" && od.ExitTag != core.ExitTagRoll) {
+	if enter || code == exacct.RejectProtectionNotApplied || code == exacct.RejectOrderEditNotApplied || od == nil || od.IOrder == nil || account != b.env.Account || (od.ExitTag != "" && od.ExitTag != core.ExitTagRoll) {
 		return
 	}
 	b.rmu.Lock()

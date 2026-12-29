@@ -89,7 +89,8 @@ type fvVenue struct {
 	hedged   map[string]bool // two-sided instruments: long and short are kept apart
 	// acctMode is the position mode of the margined account (banexg.PosModeHedge / PosModeOneWay, "" = not
 	// simulated): see checkAccountModeLocked. In hedge mode the long and short maps hold the two sides.
-	acctMode string
+	acctMode     string
+	balanceReads atomic.Int64 // calls of FetchBalance: every reconciliation makes one
 	// denyModeSwitch makes SetPositionMode answer as a key without the permission.
 	denyModeSwitch bool
 	// onCancel runs after the venue answered a cancel, outside the venue lock.
@@ -536,6 +537,7 @@ func (v *fvVenue) CancelOrder(id, symbol string, _ map[string]any) (*banexg.Orde
 }
 
 func (v *fvVenue) FetchBalance(map[string]any) (*banexg.Balances, *errs.Error) {
+	v.balanceReads.Add(1)
 	v.mu.Lock()
 	defer v.mu.Unlock()
 	bal := &banexg.Balances{Total: map[string]float64{v.currency: v.cash}}

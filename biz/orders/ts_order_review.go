@@ -6,6 +6,7 @@ import (
 	"math"
 	"time"
 
+	exacct "github.com/banbox/banbot/execution/account"
 	"github.com/banbox/banbot/execution/ledger"
 	"github.com/banbox/banbot/orm/ormo"
 	"github.com/banbox/banbot/strat"
@@ -15,8 +16,8 @@ import (
 // What ai_advice.review.apply asks the Hub order manager that the order views do not tell (engine.ReviewBook). All of
 // it runs on the trading goroutine, and only for a paper run at a bar that has a review to apply.
 
-// reviewFlushWait bounds the wait for the frozen commands before a stop of a review is sent.
-const reviewFlushWait = 2 * time.Second
+// reviewSettleWait bounds the wait for the outcome of a stop of a review, resends included.
+const reviewSettleWait = 10 * time.Second
 
 var _ engine.ReviewBook = (*TSOrderMgr)(nil)
 
@@ -101,24 +102,25 @@ func (m *TSOrderMgr) LatestPrice(od *ormo.InOutOrder) float64 {
 	return quote.Bid.InexactFloat64()
 }
 
-// SetReviewStop sends the stop of a review and waits for the owner: nil means the owner holds it. The frozen commands
-// go first, the strategy's own protection edits of the bar among them, and this edit is built on top of their result:
-// sent beside them, one of the two would be refused as stale and dropped.
+// SetReviewStop sends the stop of a review as any edit of the order, merged with those not yet accepted and rebuilt
+// or retried like them, and waits for the outcome: nil means the owner holds it. A stop still unsent after the wait
+// is taken back, so that it does not arrive after it was recorded as refused.
 func (m *TSOrderMgr) SetReviewStop(od *ormo.InOutOrder, stop *ormo.ExitTrigger, _ float64) error {
-	if !m.Config.SyncSend && !m.FlushSends(reviewFlushWait) {
-		return errors.New("biz: the order layer still has commands to send")
+	m.Mu.Lock()
+	m.started = true
+	frozen, err := m.freezeEditLocked(od, ormo.OdInfoStopLoss, stop)
+	if err == nil {
+		err = m.submitLocked(frozen)
 	}
-	var err error
-	for attempt := 1; attempt <= hubEditAttempts; attempt++ {
-		if err = m.Poll(false); err != nil {
+	m.Mu.Unlock()
+	// refused or unconfirmed: the edit path goes on with it, and what the owner holds tells the outcome
+	if err != nil && !errors.Is(err, errTSEntryRejected) && !errors.Is(err, errHubEditUnconfirmed) {
+		return err
+	}
+	if m.Config.SyncSend || !m.FlushSends(reviewSettleWait) { // without a sender nothing is retried
+		if err = m.withdrawReviewStop(od, stop.Price); err != nil {
 			return err
 		}
-		if err = m.sendReviewStop(od, stop); err == nil {
-			break
-		}
-	}
-	if err != nil {
-		return err
 	}
 	if err = m.Poll(false); err != nil {
 		return err
@@ -137,20 +139,37 @@ func (m *TSOrderMgr) SetReviewStop(od *ormo.InOutOrder, stop *ormo.ExitTrigger, 
 	return nil
 }
 
-// sendReviewStop freezes the stop edit at the owner's current revision and sends it at once.
-func (m *TSOrderMgr) sendReviewStop(od *ormo.InOutOrder, stop *ormo.ExitTrigger) error {
+// withdrawReviewStop takes the stop of a review out of the edits of the order that are not on the wire; what else
+// they change is still sent.
+func (m *TSOrderMgr) withdrawReviewStop(od *ormo.InOutOrder, price float64) error {
 	m.Mu.Lock()
 	defer m.Mu.Unlock()
-	m.started = true
-	command, err := m.freezeEditLocked(od, ormo.OdInfoStopLoss, stop)
+	p, err := m.reviewDefinition(od)
 	if err != nil {
 		return err
 	}
-	// advisory: one send, never left for the sender to repeat
-	_, sent := m.Config.Client.ApplyPendingCommand(m.Ctx, m.Config.Account, *command.Pending)
-	if sent == nil {
-		return m.finishSendLocked(command, nil, nil)
+	key := hubLotKey(p.Order.Strategy, p.Order.Lot)
+	for _, c := range m.unsentEditsLocked(key, exacct.PendingSetProtections) {
+		if t := c.Edit.StopLoss; c.inflight || t == nil || t.Floor != price {
+			continue
+		}
+		edit := *c.Edit
+		edit.StopLoss, edit.Prior = nil, nil
+		if older := c.Edit.Prior; older != nil && older.StopLoss != nil && older.StopLoss.Floor != price {
+			edit.StopLoss = older.StopLoss
+		}
+		lot := m.Journal.Lots[key]
+		if lot == nil || edit.StopLoss == nil && edit.TakeProfit == nil && edit.Trailing == nil {
+			m.finishCommandLocked(c, true)
+			continue
+		}
+		next, err := m.editCommandLocked(lot, *p, c.Pending.Action, edit)
+		if err != nil {
+			return err
+		}
+		if err = m.replaceEditLocked(c, next, &edit); err != nil && !errors.Is(err, errTSEntryRejected) && !errors.Is(err, errHubEditUnconfirmed) {
+			return err
+		}
 	}
-	m.finishCommandLocked(command, true)
-	return errors.Join(sent, m.saveLocked())
+	return m.saveLocked()
 }

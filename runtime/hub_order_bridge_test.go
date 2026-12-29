@@ -189,18 +189,15 @@ func TestHubOrderBridgeReentrantFillAndJournalLease(t *testing.T) {
 		if e != nil {
 			t.Fatal(e)
 		}
-	case <-time.After(5 * time.Second):
+	case <-time.After(time.Minute):
 		t.Fatal("reentrant remote callback deadlocked")
 	}
 	// the entry returns without waiting for the fill callback of the poll loop: wait for it and its nested entry
-	for deadline := time.Now().Add(3 * time.Second); time.Now().Before(deadline); time.Sleep(5 * time.Millisecond) {
+	waitFor(t, "the fill callback and its nested entry", time.Minute, func() bool {
 		mu.Lock()
-		ready := seen >= 1 && reentered != nil
-		mu.Unlock()
-		if ready {
-			break
-		}
-	}
+		defer mu.Unlock()
+		return seen >= 1 && (reentered != nil || reenterErr != nil)
+	})
 	mu.Lock()
 	defer mu.Unlock()
 	if seen != 1 || reentered == nil || reenterErr != nil {

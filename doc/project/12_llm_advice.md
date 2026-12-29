@@ -42,13 +42,13 @@
 
 ## 调用、记录与预算
 
-`Engine.Ask(ctx, point, prompt, snapshot, bounds, deadline)` 返回 `(Record, Verdict)`，不 panic、不重试，在截止时间前返回（失败记录另有 2s 的写入宽限）：
+`Engine.Ask(ctx, point, prompt, snapshot, bounds, deadline)` 返回 `(Record, Verdict)`，不 panic、不重试，在截止时间前返回（失败记录另有两次各 2s 的写入宽限）：
 
 1. 交叉检查输入：policy、instrument 非空且为合法 UTF-8；提示的 `ID` 等于 `Kind`；复核要求 `point.Side == bounds.Side` 且为 long/short。不符记 `error`，不调用模型。
 2. `Snapshot.Freeze` 生成规范化 JSON（叶子只能是 nil、布尔、字符串、有限数；nil 与空 map/slice 相同；≤256 KiB）。`MarketHash` 覆盖时间与行情，`AccountHash` 覆盖账户与上限。用户消息是 `{decision, bounds, data}`，整条是数据；账户名与 policy 不发给模型，复核与提议的 `tag` 只进记录、不进消息。
 3. `ctx` 已取消记 `abandoned`、截止已过记 `expired`，均不计费。`Store.Reserve` 检查预算并写 `pending`；写不进就不调用模型。占用完成后重新计算剩余时间。
 4. 调用 `Backend`，到截止停止等待（即使后端不理会 ctx）。只有 `StopReason=="stop"` 的回答才解析：`refusal`→`refused`，其他→`invalid`。
-5. `Store.Finish` 在写事务内取 `visible_at_ms`。裁决只有在 `visible_at_ms < 截止` 时有效；事务内或提交后发现迟了，返回零裁决并把记录置为 `expired`。写不进则丢弃裁决（记录停在 `pending`）。
+5. `Store.Finish` 在写事务内取 `visible_at_ms`。裁决只有在 `visible_at_ms < 截止` 时有效；事务内或提交后发现迟了，返回零裁决并把记录置为 `expired`。写不进则重试一次（`Decline` 等不提问的记录同样重试）；仍失败则丢弃裁决、记一条错误日志、计入 `Engine.StoreFailures()`，并经 `Store.KeepUnstored` 保留记录的最终状态（原为 `ok` 的改为 `error`，理由 `not stored: …`），库恢复可写后补写。
 
 **计费规则**：提问前按最大可能用量占用预算（`Charge`）。得到用量后改为实际值；`Backend` 返回 `CallError{Free: true}`（没有建立连接，或 4xx 拒绝且未报告用量）时全部释放并记 `cost_usd=0`；超时、连接中断、5xx 与其余情况可能已被处理，保留占用。费用未知的记录 `cost_usd` 为空，其 `charge.usd` 是估算；合计中 `Usage.EstimatedUSD`（`estimated_usd`）是 `USD` 里没有对应已知费用的部分。`Record.Error` 以 `CallError.Code` 开头，`ErrorCode` 只存在于 `Ask` 返回的记录中，不落库。
 
@@ -89,11 +89,12 @@
 - 改提示文字必须改该种类的 `promptVersions` 项并换版本文件，`TestPrompts` 固定文本哈希。
 - 答案 Schema 由 `schema_test.go` 的结构生成：`UPDATE_ADVICE_SCHEMA=1 go test ./llm/advice/ -run TestSchema`。Schema 不含数值与长度约束（并非所有提供方支持），由 `Validate` 执行。
 - 放宽任何校验前确认 `FuzzValidate` 的不变量仍成立。
-- 自定义 `Store` 必须在 ctx 结束时放弃、让读不阻塞写，并在写事务内执行 `Finish` 的 `stamp` 与 `Reserve` 的预算检查。
+- 自定义 `Store` 必须在 ctx 结束时放弃、让读不阻塞写，并在写事务内执行 `Finish` 的 `stamp` 与 `Reserve` 的预算检查；`KeepUnstored` 不得阻塞，保留的记录须在 `List`/`Export` 之前尽力写入。
 
 ## 已知限制与设计取舍
 
 - 同一决策点不去重；调用方用 `Seq` 区分同键的多次提问。
 - 忽略 ctx 的后端在超时后其 goroutine 继续运行，直到自行返回。
+- `KeepUnstored` 的记录只在内存（最多 256 条），在下一次成功的 `Finish`、`List` 或 `Export` 时补写（读最多多等 200ms）；进程结束前一直写不进，库里仍是 `pending`，下次启动改为 `abandoned`。
 - 提交本身跨过截止、且随后的置 `expired` 写入也失败时，库中会留下调用方未采用的 `ok` 记录（写错误日志）；记录内的时间都早于截止，回放无法识别它。
 - `Export` 与 `Limit=0` 的 `List` 把匹配记录全部读入内存；决策记录不自动清理；`outcomes` 按 `ai_advice.outcome_days` 清理，更早的姿态在打分中计为 `pruned`。

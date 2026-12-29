@@ -167,6 +167,7 @@ var internal/registry.ErrFrozen internal
 var internal/trial.ErrUnterminated internal
 var llm/advice.ErrNoAction internal
 var llm/advice.errClockWentBack internal
+var llm/advice.errNoDecision internal
 var market/pricing.ErrExpired internal
 var market/pricing.ErrNoConvergence internal
 var market/pricing.ErrPriceOutOfBounds internal

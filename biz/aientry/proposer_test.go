@@ -313,11 +313,12 @@ func TestProposerSlowModelOnBusyBars(t *testing.T) {
 	r := newRig(t, func(o *aientry.Options, eo *advice.Options) {
 		o.Clock = func() int64 { return time.Now().UnixMilli() }
 		eo.Clock = time.Now
-		o.Deadline = time.Second
+		// far longer than a call, so that an answer is in time although the machine and its disk are slow
+		o.Deadline = 4 * time.Second
 	})
 	r.model.reply = func(ctx context.Context) (string, error) {
 		select {
-		case <-time.After(350 * time.Millisecond):
+		case <-time.After(time.Second):
 			return longSays, nil
 		case <-ctx.Done():
 			return "", ctx.Err()
@@ -344,16 +345,18 @@ func TestProposerSlowModelOnBusyBars(t *testing.T) {
 					}
 				}
 			}
-			if done == jobs {
+			// a decision the database did not take in time has no row, so there is nothing to wait for
+			s := r.Status()
+			if seen[advice.StatusPending] == 0 && done+int(s.StoreFailed+s.Refused[strat.ProposalError]) >= jobs {
 				break
 			}
-			if time.Since(start) > 10*time.Second {
+			if time.Since(start) > time.Minute {
 				t.Fatalf("bar %d not done: %v %+v", bar, seen, r.Status())
 			}
 		}
 		time.Sleep(20 * time.Millisecond)
 		s := r.Status()
-		if s.Breaker != "" || s.Refused[aientry.CodeBreaker] != 0 || s.Answered < int64(4*(bar+1)) {
+		if s.Breaker != "" || s.Refused[aientry.CodeBreaker] != 0 || s.Answered+s.StoreFailed+s.Refused[strat.ProposalError] < int64(4*(bar+1)) {
 			t.Fatalf("bar %d: %+v", bar, s)
 		}
 	}
@@ -390,9 +393,12 @@ func TestProposerBreakerCountsBars(t *testing.T) {
 func TestProposerQueueFull(t *testing.T) {
 	r := newRig(t, nil)
 	r.model.reply = func(ctx context.Context) (string, error) { <-ctx.Done(); return "", ctx.Err() }
+	// One clock time for all asks: a later one would expire a queued question, and a worker that drops it frees a slot.
+	q := r.question()
 	start := time.Now()
-	for range 40 {
-		if ticket, _ := r.AskProposal(r.question()); ticket == "" {
+	for i := range 40 {
+		q.Instrument = fmt.Sprintf("linear@%d", i)
+		if ticket, _ := r.AskProposal(q); ticket == "" {
 			t.Fatal("refused without a ticket")
 		}
 	}

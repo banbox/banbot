@@ -43,7 +43,15 @@ func (v *fvVenue) manual(symbol, side string, amount, pnl, fee float64, rest boo
 // alignRig is a robot holding one BTC long opened at 100, and the price then at 90.
 func alignRig(t *testing.T, policy ...ledger.OrderPolicy) (*fvWorld, *fvRuntime, *fvVenue, *fvAccountRT) {
 	t.Helper()
+	return alignRigReports(t, true, policy...)
+}
+
+// alignRigReports is alignRig with or without the accounts' private report workers. Without them nothing
+// reconciles an account unless the test does.
+func alignRigReports(t *testing.T, reports bool, policy ...ledger.OrderPolicy) (*fvWorld, *fvRuntime, *fvVenue, *fvAccountRT) {
+	t.Helper()
 	w := newFVWorld(t, fvSpecs())
+	w.manualRecovery = !reports
 	w.setPrice(alignSym, 100)
 	if len(policy) > 0 {
 		w.policy = policy[0]
@@ -54,11 +62,19 @@ func alignRig(t *testing.T, policy ...ledger.OrderPolicy) (*fvWorld, *fvRuntime,
 	a := rt.account(fvAccCrypt)
 	fvBar(rt, alignSym, "2030-03-06 08:00", 100, nil)
 	fvBar(rt, alignSym, "2030-03-06 09:00", 100, fvOpenLong(t, "btc", 1))
-	fvEventually(t, "the filled entry", func() bool {
-		s := fvFrozenSnapshot(t, a)
+	filled := func(s ledger.AccountSnapshot) bool {
 		return len(s.ActualPositions) == 1 && s.ActualPositions[0].SignedSteps == 10
-	})
-	fvEventually(t, "the entry reports", v.reportsSettled)
+	}
+	if reports {
+		fvEventually(t, "the filled entry", func() bool { return filled(fvFrozenSnapshot(t, a)) })
+		fvEventually(t, "the entry reports", v.reportsSettled)
+	} else {
+		fvEventually(t, "the entry at the venue", func() bool { return v.position(alignSym) != 0 })
+		fvWaitSnapshot(t, a, filled)
+		if err := a.borrow.Reconcile("align", w.nowMS()); err != nil {
+			t.Fatal(err)
+		}
+	}
 	fvReady(t, a)
 	w.setPrice(alignSym, 90)
 	return w, rt, v, a

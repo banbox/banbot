@@ -177,6 +177,7 @@ The keys of `rejectCounts` are part of the version 1 contract of `detail.json` a
 | `price_off_tick` | The limit price is not a multiple of the tick |
 | `no_margin_model`, `underlying_unavailable` | Opening a short option: no source declares its margin, or the underlying price the margin needs is unknown |
 | `roll_close_failed`, `roll_close_deferred` | Contract roll: the old leg could not be closed live (the position stays on the old contract), or in a back-test within the retry bound, so it was closed at its last known price |
+| `protection_not_applied`, `order_edit_not_applied` | A live order change that could not be applied: stop-loss, take-profit or trailing stop, or an entry/exit limit price; the order keeps what the account holds |
 
 A strategy receives the same codes at run time through `EvtOrderRejected` in `OnEvent`, see [custom strategies](./strat_custom.md#multi_market). Where each market's rules come from is described in [trading rules](./trading_rules.md).
 

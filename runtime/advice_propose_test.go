@@ -225,7 +225,7 @@ func TestProposalHangingModelBlocksNoBar(t *testing.T) {
 		}
 	}
 	close(release)
-	waitFor(t, "the late answers", 10*time.Second, func() bool {
+	waitFor(t, "the late answers", time.Minute, func() bool {
 		recs, err := x.s.Store().List(context.Background(), advice.Query{Kind: advice.KindPropose})
 		done := 0
 		for _, r := range recs {

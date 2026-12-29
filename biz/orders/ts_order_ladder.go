@@ -364,6 +364,7 @@ func (m *TSOrderMgr) finishFollowupLocked(k string, plan *HubLotPlan, f *HubFoll
 func (m *TSOrderMgr) SendFollowupLocked(k string, plan *HubLotPlan, f *HubFollowup, now time.Time) error {
 	_, err := m.Config.Client.ApplyPendingCommand(m.Ctx, m.Config.Account, *f.Pending)
 	if err == nil {
+		m.noteAcceptedLocked(&HubFrozenCommand{Pending: f.Pending})
 		return m.finishFollowupLocked(k, plan, f)
 	}
 	if m.Ctx.Err() != nil {
