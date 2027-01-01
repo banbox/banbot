@@ -96,7 +96,19 @@ func ServeStaticAt(app *fiber.App, dataDir, sysLang string, opts Options) error 
 			}
 		}
 	}
-	app.Static("/", uiDistDir)
+	app.Static("/", uiDistDir, fiber.Static{ModifyResponse: setCachePolicy})
+	return nil
+}
+
+// setCachePolicy makes browsers revalidate every UI file except the content-hashed build output. Without it a
+// browser keeps a page by heuristic freshness after `uidist` is replaced, and the stale page runs the previous
+// UI version (or asks for chunks that no longer exist) against the new server.
+func setCachePolicy(c *fiber.Ctx) error {
+	if strings.HasPrefix(c.Path(), "/_app/immutable/") {
+		c.Set(fiber.HeaderCacheControl, "public, max-age=31536000, immutable")
+	} else {
+		c.Set(fiber.HeaderCacheControl, "no-cache")
+	}
 	return nil
 }
 

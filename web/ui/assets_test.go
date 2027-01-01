@@ -111,3 +111,46 @@ func TestServeStaticAtAcceptsTrailingNewlineInVersion(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// Pages must be revalidated on every load, so a replaced uidist is not hidden by a browser-cached page; only the
+// content-hashed build output may be kept.
+func TestServeStaticAtCachePolicy(t *testing.T) {
+	dataDir := t.TempDir()
+	writeAssets(t, dataDir, core.UIVersion)
+	hashed := filepath.Join(dataDir, "uidist", "_app", "immutable", "chunks")
+	if err := os.MkdirAll(hashed, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	_ = os.WriteFile(filepath.Join(hashed, "a.js"), []byte("1"), 0o644)
+	app := fiber.New()
+	if err := ServeStaticAt(app, dataDir, "en-US", offline(t)); err != nil {
+		t.Fatal(err)
+	}
+	for path, want := range map[string]string{
+		"/":                           "no-cache",
+		"/index.html":                 "no-cache",
+		"/version.txt":                "no-cache",
+		"/_app/immutable/chunks/a.js": "public, max-age=31536000, immutable",
+	} {
+		resp, err := app.Test(httptest.NewRequest(http.MethodGet, path, nil))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("%s: status %d", path, resp.StatusCode)
+		}
+		if got := resp.Header.Get("Cache-Control"); got != want {
+			t.Errorf("%s: Cache-Control = %q, want %q", path, got, want)
+		}
+	}
+	// a conditional request of a page still carries the policy on its 304
+	req := httptest.NewRequest(http.MethodGet, "/index.html", nil)
+	req.Header.Set("If-Modified-Since", "Fri, 01 Jan 2100 00:00:00 GMT")
+	resp, err := app.Test(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resp.StatusCode != http.StatusNotModified || resp.Header.Get("Cache-Control") != "no-cache" {
+		t.Errorf("conditional page request: status %d, Cache-Control %q", resp.StatusCode, resp.Header.Get("Cache-Control"))
+	}
+}
