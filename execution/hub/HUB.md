@@ -122,6 +122,10 @@ not stop it, Hub shutdown cancels and joins account work and closes store and ex
 - `ObservePendingFeed`: durable, deduplicated feed-clock observations.
 - `RecoveryStatuses`, `DashboardStatus`, `DashboardTargets`, `OrderHaltStatus`, `ResetOrderHalt`, `AccountRisk`,
   `StrategyTotals`, `InstrumentSettled`: lifecycle, dashboard and risk reads and the order-halt reset.
+- `bind-lease`, `unbind-lease` (`HubClient.BindLease`): bind (and, by the holding run, remove) a robot's placement lease to its strategies,
+  enforced by the owner across Hub restarts; protocol in `doc/project/06_execution.md`.
+- `unfreeze-risk`, `align-exchange` (`Hub.UnfreezeRisk`, `Hub.AlignExchange`): operator recovery of a frozen account;
+  `exchange-data`: the Dashboard's private exchange reads through the owner.
 - `order-reopen` (`Hub.ReopenRejectedOrder`): audited reopening of a rejected order, see
   `execution/account/RECOVERY.md`.
 - `settle-event` and `settle-market` (`execution/hub/settle_remote.go`): remote delivery of ledger time events and
@@ -174,7 +178,7 @@ and inspect the book; unknown venue outcomes need authoritative recovery, never 
 
 Preparing a plan is one local transaction, so a refusal leaves no receipt, revision, plan or pending definition. A
 closed code set (`limit_off_tick`, `risk_limit`, `spot_short`, `self_cross`, `admission_limit`, `account_not_ready`,
-`stale_entry`, `entries_closed`, `order_halted`, plus `venue_minimum`) is classified by `RejectedError` (`execution/ledger/hub_rejection.go`); the RPC
+`entry_before_unfreeze`, `stale_entry`, `entries_closed`, `order_halted`, plus `venue_minimum`) is classified by `RejectedError` (`execution/ledger/hub_rejection.go`); the RPC
 returns the fixed code, never error text, and the client restores `ErrVenueMinimum` or `*RejectedError`.
 `venue_minimum` is reported for any operation and `order_halted` for any new command while the order-rate guard is tripped; the others only for `create`, because refusing an exit, edit or
 protection change can stem from another lot of the same plan and dropping it would leave a position unmanaged. Do not

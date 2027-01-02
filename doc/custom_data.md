@@ -177,7 +177,7 @@ type Subscription struct {
 ### 3.5 回测与实盘的接入
 
 - 回测：`opt.BackTest` 经 `source.SeriesRuntime`（`NewSeriesRuntimeWithCatalog`）规划并 `Ensure` 补齐历史：从已加载的 `StratJob` 收集非 `kline` 订阅，按 `(source, sid, timeframe)` 去重（重复订阅保留最大 `WarmupNum`），按最大预热需求计算统一起点；基本面时点视图在 `Ensure` 里同步加载，不占数据源。独立时序表由通用历史 feeder 读取，与 K 线 feeder 按事件结束时间排序回放。
-- 实盘与回放：`DataSourceCatalog.CompileSubscriptionPlan` 把各消费者的订阅编译成不可变的 `SubscriptionPlan`（先做观测预热预检），`data/live.LiveProvider.PrepareSubscriptionPlan` → `Activate` 安装并管理 live 订阅的 Stop/Join；交易对刷新后重新编译计划并补齐新增订阅。计划与安装状态机见 [project/02_data_storage.md](project/02_data_storage.md)。
+- 实盘与回放：`DataSourceCatalog.CompileSubscriptionPlan` 把各消费者的订阅编译成不可变的 `SubscriptionPlan`（先做观测预热预检），`data/live.LiveProvider.PrepareSubscriptionPlan` → `Activate` 安装并管理 live 订阅的 Stop/Join；交易对刷新后重新编译计划并补齐新增订阅。可选数据源失败后退避重订阅，缺失行不补发。计划与安装状态机见 [project/02_data_storage.md](project/02_data_storage.md)。
 
 ### 3.6 QuestDB 删除语义
 

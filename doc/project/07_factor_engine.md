@@ -139,6 +139,7 @@
 | 文件 | 作用 |
 |---|---|
 | `analysis.go` | 单因子分析结果 `Analysis`/`StrategyAnalysis`（`BuildStrategyAnalysis`、`AnalysisSchemaVersion`，见「核心类型与接口」；`Analysis.Issues` 为运行问题列表，`Analysis.Incomplete` 为各策略输入快照不完整的决策汇总）；`AnalysisQuantiles`（默认 5）与 `MaxAnalysisQuantiles`（50） |
+| `analysis_events.go` | `AnalyzeEvaluationEvents`：从运行目录事件流（`evaluation`、`run-completed`）构建 `Analysis` |
 | `icstats.go` | `ICStats`：每个标签的 IC / Rank IC 序列的 HAC（Newey-West，Bartlett 权重）显著性、有效样本数、偏度峰度，以及 `adjustICStats` 的 Benjamini-Hochberg 校正 |
 | `layered.go` | 分层分位组合回测：`LayerBook`（评估间保存各列各标签的漂移持仓）、`LayerSection`（每次调仓一条，写入报告）、`LayeredBacktest`/`LayerStats`（`buildLayers` 汇总净值与绩效） |
 | `decay.go` | 延迟衰减：`LaggedColumns`/`LagIC`、`lagICs`/`lagAutocorrelations`（逐决策）、`DecayAnalysis`（`buildDecay`）与指数拟合 `fitHalfLife` |

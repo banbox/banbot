@@ -697,9 +697,9 @@ func (s CrossVenueSnapshot) Equity(mark decimal.Decimal) (decimal.Decimal, error
 
 | 项 | 回测 / paper | 实盘 |
 | --- | --- | --- |
-| 合约 | `linear_perpetual`、`spot`（同所期现套利：`markets` 下另声明现货市场，现货腿只做多、零资金费）及 Events 纸面 cash 欧式期权 | 仅线性永续（`Contract/Linear/Swap`、结算币一致）；现货/反向/交割/期权拒绝；hedge 持仓拒绝 |
-| 做空 | 线性永续双向开仓 | 同左 |
-| 资金费 | `explicit-zero` 或 `required-stream` | 缺省/`banexg`/`hub` 走 Hub 模式：策略侧接受 `explicit-zero` 与 `required-stream`（需 `funding_source`），须显式声明；`dry_run` Hub 强制 `explicit-zero`；**仅嵌入式 banexg 绑定（非 Hub）必须 `required-stream` 且有权威资金费现金能力** |
+| 合约 | `linear_perpetual`/`linear_future`、`inverse_perpetual`/`inverse_future`（基础币结算）、`spot`（同所期现套利：`markets` 下另声明现货市场，现货腿只做多、零资金费）及 Events 纸面 cash 欧式期权 | 合约（线性或反向、永续或交割），以账户币种结算；现货/期权/实物交割拒绝；双向持仓账户须设 `position_mode: hedge`/`auto`（缺省 `oneway` 拒绝启动） |
+| 做空 | 合约双向开仓 | 同左 |
+| 资金费 | `explicit-zero` 或 `required-stream` | 缺省/`banexg`/`hub` 走 Hub 模式：策略侧接受 `explicit-zero` 与 `required-stream`（需 `funding_source`），须显式声明；`dry_run` Hub 强制 `explicit-zero`；**仅嵌入式 banexg 绑定（非 Hub）有永续时必须 `required-stream` 且有权威资金费现金能力** |
 | 价格 | Events：tick 或 1m 流；spread 类成交模型需 bid/ask | 实时订阅，需启动对账 |
 | 精度 | `QuantityStep/PriceTick/MinSteps/MinNotional` 来自规范化元数据，缺失则拒绝 | 同左 |
 | 成交 | 无队列优先级/部分成交/网络失败；限价单等后续报价穿越 | 真实成交，不回退 paper |

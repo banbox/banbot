@@ -1,6 +1,6 @@
 # banbot 时序策略引擎参考（AI 版）
 
-banbot 时序策略（`engine: time_series`，默认）：接口、回调、下单/仓位 API、配置、回测实盘差异、坑、示例。基准 banbot v1.0.0-beta.2，banta v0.5.1，banexg v1.0.0；v0.9 及更早的代码先看 §10.1 迁移表。截面因子、统计套利是另外的引擎。
+banbot 时序策略（`engine: time_series`，默认）：接口、回调、下单/仓位 API、配置、回测实盘差异、坑、示例。基准 banbot v1.1.1，banta v0.5.2，banexg v1.0.6；v0.9 及更早的代码先看 §10.1 迁移表。截面因子、统计套利是另外的引擎。
 每个 `(run_policy, 周期, 品种)` 对应一个 `*strat.StratJob`，每根K线（或自定义数据事件）触发一次回调。
 
 ## 0. 快速上手
@@ -43,6 +43,7 @@ func init() { strat.AddStratGroup("demo", map[string]strat.FuncMakeStrat{"ma": M
 - 距离类：选项 `StopLossDist`/`TakeProfitDist` 是**价格距离**（绝对值，非倍率），如 `atr*2`；`StopLoss`/`TakeProfit` 与 `Trail` 激活价是**价格**。
 - `InOutOrder.ProfitRate` **不含杠杆**（盈亏/入场名义价值）；`Profit` 为扣费后计价货币金额。
 - `core.AmtDust=1e-8`。没有全局最小开单金额：最小单由品种规则集决定（`s.Facts().Rules().Lot/MinQty/MinNotional`，§3.5）。`Notional` 为账户基础货币（`base_currency`）金额，`Amount` 标的数量。
+- 数量单位：现货、线性加密合约、加密期权的 `Amount` 为标的币数（`Multiplier=1`）；币本位（反向）合约按张，`Multiplier`=每张面值，盈亏=面值×张数×(1/入场价−1/出场价)（结算币，做空取反），持仓均价为调和均价；此时 `base_currency` 必须是结算币（一份配置仅一个）。
 
 ### 1.4 banexg 公共类型
 - `banexg.Kline`：`Time int64`(ms) `Open High Low Close Volume Quote BuyVolume float64` `TradeNum int64`（同 `ta.Kline`）；`PairTFKline`=Kline+`Symbol TimeFrame`
@@ -83,6 +84,7 @@ func init() { strat.AddStratGroup("demo", map[string]strat.FuncMakeStrat{"ma": M
 - `accounts.<acc>`：`stake_rate stake_pct leverage max_stake_amt max_pair max_open_orders no_trade`；下单场所 `venue`（全部市场只有一个下单场所时可省略）；密钥 `prod`/`test: {api_key, api_secret}`
 - `database`：`url`、`db_type: questdb/timescale`（空则自动识别）、`auto_create`、`max_pool_size` 等
 - `api_server`、`rpc_channels`、`webhook`、`mail`：服务与通知
+- `ai_advice`：省略即关闭；`mode: off|shadow|paper|replay`、`policies`、`posture`、`review`、`propose.enabled`；`env: prod/test` 只接受 off（§3.11）
 
 `run_policy[]` 键：
 - `name`：注册名 `组:策略名`；`engine` 默认 `time_series`
@@ -97,6 +99,7 @@ func init() { strat.AddStratGroup("demo", map[string]strat.FuncMakeStrat{"ma": M
 - `dirt`：`any/long/short`（方向限制）
 - `universe`：覆盖所属市场的品种池
 - `roll`：合约换月持仓策略 `auto`（默认）/`manual`/`close_only`
+- `capital_weight`：账户资金占比 `[0,1]`；`no_review_apply`：本策略订单不接受 AI 复核改单
 - `params`：标量超参 `{name: float}`，由 `pol.Def/DefInt` 读取
 - `pair_params`：`{pair: {name: value}}` 品种专属超参；存在时对该品种**重新调用工厂**，闭包变量按品种独立
 - `strat_perf`：策略-品种绩效自动降权：`enable min_od_num max_od_num min_job_num mid_weight bad_weight`
@@ -352,6 +355,7 @@ return &strat.TradeStrat{
 - `GetDrawDownExitRate`（`func(*StratJob,*ormo.InOutOrder,maxChg float64) float64`）：回撤比例 r；`>0` 采用，`0` 不设置，`<0`/未设回调用默认表
 - `OnOrderChange`（`func(*StratJob,*ormo.InOutOrder,chgType int)`）：§3.7
 - `OnEvent`（`func(*StratJob, *Event)`）：交易日/时段/除权/换月/停复牌/拒单事件，§3.7
+- `OnProposal`（`func(*StratJob, *strat.Proposal)`）：`s.Propose` 的回答（§3.11）
 - `OnBatchJobs`（`func([]*StratJob)`）：同一时间戳所有主周期 job（设置即开启主周期批量模式，各 job 自己的入场/出场保留到回调执行之后；确定性回测下按 `strat.BarPriority(barMS, symbol, bt_bar_order_seed)` 中性哈希序排列，不偏向字母靠前品种）
 - `OnBatchInfos`（`func(tf string, jobs map[int32]*JobEnv)`）：同一时间戳所有辅助 job（设置即开启辅助周期批量处理）；键为 sid，`JobEnv{Job, Env, Sid, Symbol, Data}`
 - `PickTimeFrame`（`func(symbol string, tfScores []*core.TfScore) string`）：为品种选周期（默认取第一个 Score≥MinTfScore 的）
@@ -370,7 +374,7 @@ return &strat.TradeStrat{
 7. 实盘 Ws 推送（`DataRoleTrades/Depth/Live`）独立于 bar 驱动，同样进入 `OnData`。
 8. 停止：`OnShutDown(job)`，每个 job 停止时调用一次。
 
-- 请求只在**触发它的事件内**有效：入队后本事件末处理，未处理的下一根 `InitBar` 丢弃（实盘 WARN `ignore unhandle Entry/Exit`）。
+- 请求只在**触发它的事件内**有效：入队后本事件末处理，未处理的下一根 `InitBar` 丢弃（实盘 WARN `ignore unhandle Entry/Exit`）。 `Info`/`Custom`/`Derived`/推送回调与 `OnBatchInfos` 里的请求不会自动处理：须在回调内调 `orders.ProcessJobOrders(s)`（`github.com/banbox/banbot/biz/orders`，稳定 import 集合之外），否则丢弃（回测报 `AUX_CALLBACK_ORDER_DROPPED`）；首选回调只存状态、在主周期下单。
 - 预热期：OnData 照常调用，下单/平仓入队被忽略且返回 nil。
 - 同一根K线可多次调用 `Enter` 产生多个请求，需自行去重（`s.Orders().Count(strat.Both)` 只计已有订单，不含本回调内已入队的请求）。
 
@@ -386,23 +390,28 @@ return &strat.TradeStrat{
 方法：
 - `Enter(side strat.Side, opts ...strat.Opt) *errs.Error` / `Exit(opts ...strat.Opt) *errs.Error`：入队开单/平仓，§3.5/§3.6；`IsWarmUp() bool`：是否预热
 - `Orders().List(side strat.Side) []*ormo.InOutOrder`：`strat.Long`、`strat.Short`、`strat.Both`（全部，空单在前）；快照；`Orders().Lists()` 返回 (多, 空)
-- `Orders().Count(side strat.Side) int`：该方向未完成订单数（`strat.Both` 含排队中的请求）
+- `Orders().Count(side strat.Side) int`：该方向未完成订单数（`strat.Both` 为多空合计）；不含已入队未处理的请求，其数量见 `Orders().PendingEntries()/PendingExits()`
 - `Position(side strat.Side, enterTag string) float64`：持仓占用成本 ÷ 单笔基准金额（倍数，非数量）；`enterTag` 空不过滤
 - `Orders().AvgPrice(side strat.Side, enterTag string) float64`：持仓均价；side 为 `strat.Both` 时 **panic**，必须多或空
 - `Orders().AvgCost(ods ...*ormo.InOutOrder) float64`：指定订单加权入场均价
 - `Orders().CanOpen(short bool) bool`：按 `Spec.EachMaxLong/Short` 与规则集（`Facts().Rules().ShortAllowed=false` 的品种不能开空）判断
 - `Orders().SetStopLoss(side strat.Side, args *ormo.ExitTrigger) *errs.Error` / `Orders().SetTakeProfit(...)`：对方向内订单设置止损/止盈触发；`args=nil` 取消；仅作用于状态在部分入场~部分出场间的订单；`args.Rate∈(0,1)` 时按总持仓×Rate 在订单间分配；`side=strat.Both` 且多空并存时 panic
+- `Orders().On(symbol)`：位于该合约上的订单；`Orders().RollEntry(od, qty, priceRatio)`：换月时在新合约续开旧订单（止损止盈按 `priceRatio`=新价/旧价换算），用于 `run_policy.roll: manual`
 - `Data(sub *DataSub) *DataFields`：取订阅视图；`sub.Ins==nil` 为当前品种
 - `Feeds().Ref(symbol, timeframe string, warmupNum ...int) *DataSub`（或 `strat.NewRefKlineSub(s, symbol, tf, warmupNum...)`）：构造只读跨周期/跨品种 K 线订阅（用于 `OnDataSubs`）。`symbol==""` 或 `"_cur_"` 表示当前 `s.Ins` 的辅助周期；非空如 `"BTC"` 或 `"BTC/USDT:USDT"` 先在当前任务所属市场解析（简写按该市场 `quote` 展开），再查其他市场（`标签@品种` 指定市场；多个市场同名且不带标签会报歧义），在 `orm/catalog` 的 `Catalog` 解析/登记只读 `*orm.Instrument`（即使不在交易 `pairs` 池内也会预热并推送，且**不创建交易任务、不下单**）；省略 `warmupNum` 时默认取 `s.Strat.WarmupNum`
 - `Feeds().Ws(kind strat.WsKind, pair string) *DataSub`：声明 Ws 推送（`WsTrade/WsDepth/WsKline`，用于 `OnDataSubs`）；推送以 `DataRoleTrades/Depth/Live` 进入 `OnData`
 - `Feeds().Env(symbol, timeframe string) *ta.BarEnv`：直接从 `s.DataHub` 读取对应辅助周期或参考品种 K 线的完整 `*ta.BarEnv`；尚未收到首根 bar 时返回 `nil`，非 `nil` 时 `Open/High/Low/Close/Volume/Quote/BuyVolume/TradeNum` 均已就绪，可直接传给 `ta.SMA(env.Close, ...)`、`ta.ATR(env.High, env.Low, env.Close, ...)`、`ta.MFI(env, 14)`、`ta.WillR(env, 14)`、`ta.HeikinAshi(env)`
-- `Wallet().Equity() float64`：当前账户实时总权益（账户基础货币，现金余额+未实现盈亏）；预热期或尚未初始化钱包时回退初始配置资金或 `GetStakeAmount(s)` 有限正值，不会除零
+- `Wallet().Equity() float64`：当前账户实时总权益（账户基础货币，现金余额+未实现盈亏）；预热期或尚未初始化钱包时回退初始配置资金或 `GetStakeAmount(s)` 有限正值，不会除零；实盘账户无法按当前价估值时返回 `core.AmtDust`（风险定仓随之拒单），`Available()/Drawdown()` 返回 0
 - `Wallet().Available() float64`：当前账户可用余额/可用保证金（账户基础货币）。全仓（`margin_mode: cross`，默认）为权益减各持仓初始保证金（浮盈可用）；逐仓（`isolated`）为现金减各持仓开仓时预留的保证金（不计浮动盈亏）
 - `Wallet().MarginMode() string`：当前品种的保证金模式 `"cross"` / `"isolated"`（配置 `margin_mode`：`markets.<标签>` > `accounts.<名>` > 根级，默认 `cross`），现货等全额支付品种返回 `""`。逐仓下单个持仓亏损以其保证金为限、单仓被强平（`exitTag=liquidation`）账户继续；全仓按账户整体爆仓。按 `Wallet().Available()`/`Wallet().Equity()` 定仓或满仓的策略在两种模式下结果不同
 - `Wallet().Drawdown() float64`：当前账户净值相对运行以来峰值净值（High-Water Mark）的回撤比例 `[0, 1]`（无回撤为 0）
 - `GetStakeAmount`：`s.Strat.GetStakeAmount(s)` 单笔基准金额（基础货币）
 - `Facts().Rules() strat.Rules`：品种规则只读视图：`Known`、`ShortAllowed`、`SellLockDays`（T+N）、`Lot`、`QtyStep`、`MinQty`、`MinNotional`、`Tick`、`Multiplier`、`Inverse`、`Fractional`、`AdjustableLeverage`、`Margined`、`MaxLeverage`、`PriceLimit`、`LimitUpPct/LimitDownPct`。数量换算、取整与准入由框架完成，策略只用它做自适应（如按 `MinNotional` 预先过滤）。回测中返回当前 bar 时间生效的规则版本（历史最小下单额等），不是今天的值。
 - `Facts().Cal() *calendar.Calendar`、`Facts().TradingDay() (int32, bool)`、`Facts().IsOpen() bool`、`kit.MinutesSinceOpen(s)/kit.MinutesToClose(s) (float64, bool)`（`strat/kit`）：品种交易日历与时段（7×24 市场 `IsOpen` 恒真、分钟函数 `ok=false`）；`Facts().Exposure() (strat.Exposure, bool)`：账本持仓（`Long/Short.Qty/Sellable`、`Net()`；无账本的真实账户 `ok=false`）。
+- `Facts().Advice()`：AI 市场姿态（§3.11）。
+- `IsLive()`/`IsBacktest()`/`IsRealLive()`（真实资金）、`NowMS()`（运行时钟 ms）。
+- 基本面（时点）：`OnDataSubs` 用 `strat.FinSub(statement, period, fields...)`（`orm/fin` 的 `FinIncome/FinBalance/FinCashflow/FinValuation`；`period`：`""`、`FinPeriodTTM/Annual/Quarter`）或 `s.Feeds().RefFin(symbol, statement, period, fields...)` 声明，`s.Feeds().Fin(sub) *strat.FinView`（`Float/Prev/Growth/YoY/Fresh`）读取。
+- 债券/期权/期货：`Facts().Bond()`、`Option()`（`Greeks/ImpliedVol/Price`）、`OptionChain(q)`、`YieldCurve(ins, atMS)`、`RollPolicy()`、`Mapped()`（当前映射合约）、`Continuous()`、`ContractSymbols()`。
 - **无前视日内区间与前日极值组件（`strat/kit` 纯函数，首参为 `*StratJob`；状态按 job 隔离、自动回放预热期历史，多品种零串味）**：
   - `kit.OpeningRange(s, anchorMinutesUTC, rangeMinutes int) OpeningRangeSnapshot`（及 `OpeningRangeWithOpts(..., OpeningRangeOptions{AllowSingleBarFallback})`）：跟踪锚点交易日开盘前 `rangeMinutes` 分钟 ORB（`Open/High/Low/Close/Mid/Width/Volume/BarCount`）。形成过程中 `Forming=true, Ready=false`；仅当 `TimeStop >= RangeEndMS` 且至少有 1 根有效 bar 时 `Ready=true`（首次完成当根 `JustCompleted=true`，区间外后续 bar `InPostRange=true`）；`TFMSecs >= 1d`、`TFMSecs > rangeMinutes*60000` 或网格与锚点不对齐时安全返回 `Applicable=false, Ready=false`。
   - `kit.SessionRange(s, startMinUTC, endMinUTC int) SessionRangeSnapshot`：统计周期性 UTC 会话窗口（如 `0, 480` 亚盘 `00:00–08:00 UTC`，或跨午夜窗口 `1320, 120`）完整高低点；窗口内 `InSession=true, Completed=false`，窗口收盘后锁定 `High/Low/Open/Close/Mid/Width/Volume` 且 `Completed=true` 直至下一周期窗口开启。
@@ -466,7 +475,7 @@ s.Exit(strat.OnSide(strat.Long), strat.EnterTag("ma_up"), strat.Rate(0.5), strat
 - `Tag(s)`：**必填**，入场信号名；方向 `strat.Long`/`strat.Short` 为第一个参数（`Both` 报错）
 - `OrderType(t)`：`core.OrderType*`；`Limit>0` 且未指定时自动为限价
 - `Limit(price)`：限价入场价（仅设 `Limit` 为限价单；与 `Stop` 同设为 `Stop-Limit` 触发限价单：价格触及 `Stop` 后以 `Limit` 挂限价单）
-- `Stop(price)`：触发价：做多价格涨到才触发（做空相反）；未设 `Limit` 且已越过时按限价处理（`Limit=Stop`）；回测 `bt_legacy_intrabar` 下已越过的纯突破单按当前价入场
+- `Stop(price)`：触发价：做多价格涨到才触发（做空相反）；仅设 `Stop` 且下单时已越过则按市价立即入场（止盈仍以原 `Stop` 校验）；显式限价类型或 `bt_legacy_intrabar` 回测改为在触发价挂限价
 - `OCO(group)`：OCO（One-Cancels-the-Other）挂单组名；同一 `(Account, Symbol, Strategy, group)` 内任一待入场挂单成交后，自动撤销同组其余未成交挂单（同一 bar 内多空双向突破挂单按 OHLC 路径先后触发）
 - 数量（**至多一个**）：`Cost(rate)` 开单倍率，默认 1（乘基准金额）；`Risk(rate)` 单笔账户权益风险比例 `[0, 1]`（如 `0.01` 表示触发止损最多亏损当前 `Wallet().Equity()` 的 1%），解析出有效止损时按止损距离计算金额；`Notional(v)` 账户基础货币金额（框架按汇率、合约乘数、手数换算数量）；`Amount(n)` 标的数量，不按金额计算
 - `Leverage(x)`：非 0 覆盖账户杠杆（仅 `Rules().AdjustableLeverage` 的品种生效，否则忽略）
@@ -482,17 +491,17 @@ s.Exit(strat.OnSide(strat.Long), strat.EnterTag("ma_up"), strat.Rate(0.5), strat
 
 `Enter` 校验：
 1. `Tag` 空、`CanOpen` 假（达到 `EachMaxLong/Short` 上限或被禁止）、任何数值 NaN、`Risk` 超 [0,1]、`Trail` 回调超 [0.05,50]、显式 `OrderTypeMarket` 时设 `Limit`→错误。例外：做空而 `Rules().ShortAllowed=false` 不报错，按 `no_short` 拒单（见第 3 步）。
-2. 入场价：当前价（预热期 `Env.Close`）；限价按方向取更优价；`Stop` 与 `Limit` 同设按 `Stop-Limit` 计算参考入场价。
-3. 金额（未指定 `Amount`/`Notional`）：若 `Risk>0` 且解析出有效止损价（`|enterPrice-slPrice|>0`），金额=`(s.Wallet().Equity()*Risk)/(|enterPrice-slPrice|/enterPrice)`，并受最大杠杆（`Wallet().Equity()*leverage`）与 `max_stake_amt` 封顶；否则金额=基准金额×StakeRate×`Cost`；数量超近 5 根平均成交量×`open_vol_rate` 则截断。无全局最小金额：金额按汇率、乘数换算为数量后由规则集取整校验（`Lot/QtyStep/MinQty/MinNotional`）；不足时 `Enter` **仍返回 nil**，请求被拒并以 `EvtOrderRejected` 投递给 `OnEvent`（`below_lot`/`below_min_qty`/`below_min_notional`/`rounds_to_zero`，另有 `no_short`、`fx_unavailable` 等，§3.7）。回测与模拟账户在 `Enter` 时预检，无账本的真实账户在成交环节检查。
+2. 入场价：当前价（预热期 `Env.Close`）；限价按方向取更优价；`Stop` 与 `Limit` 同设按 `Stop-Limit` 计算参考入场价。实盘价格最旧 5 分钟；无当前价时，带止损/止盈/追踪（含 `Spec` 默认）的入场返回错误、不发送。
+3. 金额（未指定 `Amount`/`Notional`）：若 `Risk>0` 且解析出有效止损价（`|enterPrice-slPrice|>0`），金额=`(s.Wallet().Equity()*Risk)/(|enterPrice-slPrice|/enterPrice)`（反向合约分母为 `slPrice`），并受最大杠杆（`Wallet().Equity()*leverage`）与 `max_stake_amt` 封顶；否则金额=基准金额×StakeRate×`Cost`；数量超近 5 根平均成交量×`open_vol_rate` 则截断。无全局最小金额：金额按汇率、乘数换算为数量后由规则集取整校验（`Lot/QtyStep/MinQty/MinNotional`）；不足时 `Enter` **仍返回 nil**，请求被拒并以 `EvtOrderRejected` 投递给 `OnEvent`（`below_lot`/`below_min_qty`/`below_min_notional`/`rounds_to_zero`，另有 `no_short`、`fx_unavailable` 等，§3.7）。回测与模拟账户在 `Enter` 时预检，无账本的真实账户在成交环节检查。
 4. 止损优先级：`StopLossDist` > `StopLoss` > `Spec.StopLoss`（入场价×(1∓比例)）；方向不对（做多止损≥入场价等）→错误；`Spec.LocalStopLoss` 时仅禁止远端预挂单，仍保留本地止损监控。
 5. 止盈：设 `TakeProfitLadder` 时校验各级目标与 `ExitRate` 总和 `<=1`；否则按 `TakeProfitDist` > `TakeProfit` > `Spec.TakeProfit` 解析（`TakeProfitLimit` 同 StopLossLimit 规则），方向不对→错误。
-6. 入队返回 nil（请求在回调结束后由引擎处理，此前不计入 `Orders().Count`）；除非 `Quiet()`，错误写日志。
+6. 入队返回 nil（请求在回调结束后由引擎处理，此前不计入 `Orders().Count`）；除非 `Quiet()`，错误写日志。 配置了 `ai_advice` 时入队前经建议闸门：可缩小或以 `advice_*` 拒绝（仍返回 nil，§3.11）。
 
 ### 3.6 出场选项（`Exit`）
 - `Tag(s)`：**有订单时必填**
 - `OnSide(side)`：`strat.Long/Short/Both`；默认 Both
 - `EnterTag(s)`：只平入场信号为此值的订单
-- `OrderType(t)`、`Limit(price)`：限价退出（`Limit>0` 时须为限价类型，未设自动限价）；`limit_maker` 在有利侧（平多 Limit<现价/平空 Limit>现价）时转为该订单的限价止损
+- `OrderType(t)`、`Limit(price)`：限价退出（`Limit>0` 时须为限价类型，未设自动限价）；`limit_maker` 在有利侧（平多 Limit<现价/平空 Limit>现价）时转为该订单的限价止损（只收紧：已有同等或更紧止损则保留原止损；无当前价时保持只挂单出场）
 - `Rate(r)`：退出比例 (0,1]，0 视为 1；>1 报错
 - `Amount(n)`：退出数量；指定时 `Rate` 无效
 - `OrderID(id)`：只平指定订单
@@ -515,7 +524,7 @@ s.Exit(strat.OnSide(strat.Long), strat.EnterTag("ma_up"), strat.Rate(0.5), strat
 - `CalcProfit(price)`：按价格算盈亏（未扣费）
 - `UpdateProfits(price)`：刷新 Profit/ProfitRate/MaxPftRate/MaxDrawDown
 - `CanClose() bool`：是否可平仓
-- `SetStopLoss(*ExitTrigger) *errs.Error`/`SetTakeProfit(...)`：设置/修改止损、止盈
+- `SetStopLoss(*ExitTrigger) *errs.Error`/`SetTakeProfit(...)`：设置/修改止损、止盈；已入场订单的价位若已被现价越过，接受并立即按市价退出（回测取下一根 bar 首价；`bt_legacy_intrabar` 下返回错误）；未成交订单的错误方向返回错误
 - `SetExitTrigger(key string, args, price)`：通用触发器（key `ormo.OdInfoStopLoss/OdInfoTakeProfit`）
 - `GetStopLoss()/GetTakeProfit() *TriggerState`：当前触发器状态（Hit、OrderId 等）
 - `SetTrailingStop(callbackPct, activationPrice float64) *errs.Error`：追踪止损
@@ -527,11 +536,11 @@ s.Exit(strat.OnSide(strat.Long), strat.EnterTag("ma_up"), strat.Rate(0.5), strat
 
 `ExitTrigger{Price, Limit, Rate float64; Tag string}`：`Price` 触发价，`Limit` 触发后限价（0=市价），`Rate` 退出比例 (0,1]（0=全部）。
 
-订单事件（`OnOrderChange` 的 chgType，`strat.OdChg*`）：`OdChgNew`(0) 新订单、`OdChgEnter`(1) 入场请求、`OdChgEnterFill`(2) 入场完成、`OdChgExit`(3) 出场请求、`OdChgExitFill`(4) 出场完成、`OdChgOrderChanged`(5) 真实订单被确认/修改/撤销（不含合成成交）。
+订单事件（`OnOrderChange` 的 chgType，`strat.OdChg*`）：`OdChgNew`(0) 新订单（引擎从不派发）、`OdChgEnter`(1) 入场请求、`OdChgEnterFill`(2) 入场完成、`OdChgExit`(3) 出场请求、`OdChgExitFill`(4) 出场完成、`OdChgOrderChanged`(5) 真实订单被确认/修改/撤销（不含合成成交）。
 
 **未成交即终止的订单**：`Enter` 返回 `nil` 表示订单已创建；之后若它未成交就结束，`OnOrderChange` 会收到 `OdChgExitFill`（`od.Enter.Filled == 0`，`od.ExitTag` 为原因），同时账本拒绝仍以 `EvtOrderRejected` 投递，两者都会送达。原因标签：成交时账本拒绝（`insufficient_funds` 为 `force_exit`，其余如 `below_lot`、`below_min_notional`、`limit_up`、`suspended` 为 `fatal_err`；`od.Reject()` 为拒绝码）、限价入场超时 `ent_expire`、OCO 败者 `oco_cancel`、策略自己撤销未成交入场则为其 `Exit` 的 `Tag`。实盘 Hub 路径对齐（Hub 丢弃/被 owner 拒绝/超时撤销的入场同样只触发 `OdChgExitFill`），共享账户路径的真实订单撤销/拒绝触发 `OdChgOrderChanged`。因此用“待成交标志”的策略应在 `OdChgEnterFill` 与 `OdChgExitFill` 两种事件上清除标志。
 
-运行事件（`OnEvent` 的 `evt.Kind`，预热期不投递）：`strat.EvtSessionOpen/EvtSessionClose/EvtDayRoll/EvtCorpAction/EvtContractRoll/EvtSuspend/EvtResume/EvtOrderRejected/EvtRollClose`；`Event{Kind, TimeMS, Day, Warmup, Corp *orm.AdjEvent, Reject *Rejection, Roll *RollClose}`。拒单读 `evt.Reject`（`Rejection{Reason, Enter, Short, Tag, OrderID, Cost, Qty, Price, Msg}`），`Reason`：规则类 `below_lot below_min_qty below_min_notional no_short not_sellable exceeds_sellable suspended close_only limit_up limit_down bad_input`，账户类 `fx_unavailable value_unavailable insufficient_funds rounds_to_zero`（常量 `strat.RejectFXUnavailable/RejectValueUnavailable/RejectInsufficientFunds/RejectRoundsToZero`）。`EvtRollClose` 表示换月旧腿平仓被推迟/强平/放弃，读 `evt.Roll`（`RollClose{Stage, Reason, Try, Bars, OrderID, From, To, Tag, Short, Qty}`，`Stage` 为 `strat.RollStageDeferred/RollStageForced/RollStageFailed`）。
+运行事件（`OnEvent` 的 `evt.Kind`，预热期不投递）：`strat.EvtSessionOpen/EvtSessionClose/EvtDayRoll/EvtCorpAction/EvtContractRoll/EvtSuspend/EvtResume/EvtOrderRejected/EvtRollClose`；`Event{Kind, TimeMS, Day, Warmup, Corp *orm.AdjEvent, Reject *Rejection, Roll *RollClose}`。拒单读 `evt.Reject`（`Rejection{Reason, Enter, Short, Tag, OrderID, Cost, Qty, Price, Msg}`），`Reason`：规则类 `below_lot below_min_qty below_min_notional no_short not_sellable exceeds_sellable suspended close_only limit_up limit_down bad_input`，账户类 `fx_unavailable value_unavailable insufficient_funds rounds_to_zero`（常量 `strat.RejectFXUnavailable/RejectValueUnavailable/RejectInsufficientFunds/RejectRoundsToZero`）；实盘账户层 `entry_before_unfreeze`（风控冻结解除前提交的入场）、`protection_not_applied`/`order_edit_not_applied`（改单最终未生效，`Enter=false`）；建议闸门 `advice_direction advice_stale advice_cooldown advice_scale_zero advice_miss advice_invalid`。`EvtRollClose` 表示换月旧腿平仓被推迟/强平/放弃，读 `evt.Roll`（`RollClose{Stage, Reason, Try, Bars, OrderID, From, To, Tag, Short, Qty}`，`Stage` 为 `strat.RollStageDeferred/RollStageForced/RollStageFailed`）。
 
 ### 3.8 常用模式
 - 同 bar 只开一次：`s.Orders().Count(strat.Both)==0`（不含同回调内已入队的请求，需要时自行记录）。
@@ -553,6 +562,7 @@ s.Exit(strat.OnSide(strat.Long), strat.EnterTag("ma_up"), strat.Rate(0.5), strat
     1. 第一遍扫描全部 `jobs`：目标为 `0` 的全平；方向相反（多翻空/空翻多）的先 `Exit` 平掉旧向持仓并将全额目标记入待开队列；同向超配（`|target| < |cur| - DriftThreshold`）的按 `Rate((|cur| - |target|) / |cur|)` 部分减仓，优先释放保证金。
     2. 第二遍对待开新仓与同向补仓（`|target| > |cur| + DriftThreshold`）按金额 `Wallet().Equity() * deltaWeight` **从大到小**排序（同额按 `strat.BarPriority(barMS, symbol, seed)` 中性哈希与品种名确定性决胜）依次调用 `Enter`，低于 `opts.MinCost` 的碎单跳过（计入 `SkippedDustCount`）。
   - 返回 `BatchRebalanceResult`（含 `Equity`、`RawGrossExposure`、`EffectiveGrossExposure`、`ScaleFactor`、`ClosedCount`、`ReducedCount`、`ReversedCount`、`OpenedCount`、`ScaledInCount`、`SkippedDriftCount`、`SkippedDustCount`、`ErrorCount` 及按实际执行序排列的 `Actions []BatchRebalanceAction`）。
+- 实盘账户无法按当前价估值时只执行清仓（目标 0）与反向平仓，减仓与开仓跳过（WARN）。
 - **`strat.InverseVolWeights(jobs []*strat.StratJob, signals map[int32]float64, atrPeriod int, targetGross float64) map[int32]float64`**：
   - 输入各品种方向/强度信号 `signals`（键为 sid `job.Ins.ID`，返回的权重同键；值如 `+1`/`-1`/`0` 或连续打分）、`atrPeriod`（`<=0` 默认 `14`）及目标总绝对敞口 `targetGross`（如 `0.8`）。
   - 内部对每个 `job` **无条件计算** `ta.NATR(e.High, e.Low, e.Close, atrPeriod)`（保证 `signal==0` 时增量 RMA 序列缓存不错位），按 `signal / NATR` 波动率倒数赋予低波动品种更高权重、高波动品种更低权重，并精确归一化使 `Σ|w| == targetGross`。
@@ -582,6 +592,16 @@ OnOrderChange: func(s *strat.StratJob, od *ormo.InOutOrder, chgType int) {
 },
 ```
 
+### 3.11 AI 建议闸门与 AI 提议开仓（`ai_advice`，实验；未配置无任何影响）
+- 仅用于 `dry_run`（`mode: paper`；`shadow` 只记录）与回测回放（`mode: replay`）；`env: prod/test` 只接受 off。作用于 `policies` 覆盖的策略。
+- 闸门：每个新入场在定仓后、入队前问一次，只能放行、缩小或拒绝（`Enter` 返回 nil，`OnEvent` 收到 `advice_*`）；不影响平仓、止损、强平；手动单不经过；`Orders().RollEntry` 经过。
+- `s.Facts().Advice() (v strat.AdviceView, ok bool)`：`ok=false`（关闭、shadow、预热）按常规交易；`ok && !v.Active` 表示新入场正被拒绝；字段 `AllowLong/AllowShort/Scale/Confidence/VisibleMS/ExpiresMS`。
+- `review.apply`（仅模拟盘/回放）：复核可否决/缩小入场、收紧止损、减仓、平仓（标签 `ai_review`）；复核设的止损策略只能收紧。
+- 提议开仓（`propose.enabled`，策略须设 `OnProposal`）：
+  - `s.Propose(strat.ProposeSpec{Tag, Sides, SizeRate, MinStopDist, MaxStopDist, Facts, ValidBars}) (ok bool, reason string)`：仅非预热的主周期回调；有订单、排队入场或待答问题时拒绝；需 `strat.ProposalBars`(48) 根已收盘 bar。`Tag` 必填；`Sides` 默认 Both；`SizeRate` `(0,1]` 默认 1；`0<MinStopDist<=MaxStopDist<1` 必填（止损距价格比例）；`ValidBars` 1..3 默认 1；`Facts` ≤16 个数值，键 `[a-z0-9_]{1,40}`。
+  - 回答在之后的主 bar 回调前经 `OnProposal(s, p)` 交付：`p.Action()`=`long/short/none`、`p.Reason()`（`strat.Proposal*` 原因码，如 `timeout`、`stale_bar`、`model_none`、回放缺录 `miss`）、`p.Ratio()`、`p.StopPrice()`、`p.Note()`（不可信文本）。
+  - `s.EnterProposal(p, strat.ProposalTakeProfit(price), strat.ProposalExitTag(stopTag, tpTag))`（选项可省）：规模=单笔基准×`SizeRate`×模型比例（受 `open_vol_rate`），当前收盘价限价单只挂 1 根，止损用模型价；每个提议只能用一次；价格使止损越界返回 `stale_price`；错误以 `proposal: <原因码>` 开头。示例 `examples:ai_entry`。
+
 ## 4. 下单、止损止盈与仓位细则
 ### 4.1 开仓与平仓
 - 回测成交时间=下单时间+`bt_net_cost` 秒，价格取其后价格路径（§6）。
@@ -592,7 +612,7 @@ OnOrderChange: func(s *strat.StratJob, od *ormo.InOutOrder, chgType int) {
 
 ### 4.2 止损与止盈
 - `StopLossDist/TakeProfitDist`（距离）最常用，`StopLoss/TakeProfit` 为绝对价；优先级见 §3.5。`*Rate` 触发后退出比例（0=全部），`*Limit` 触发后挂限价单（否则市价）。多级阶梯止盈用 `TakeProfitLadder(...TakeProfitTarget)`（可配 `MoveSLToBreakeven: true` 在首级止盈后自动移损保本）。
-- 追踪止损：`Trail(activation, callbackPct)`（达到激活价后激活；从最高点回撤%，[0.05,50]）。运行中修改：`s.Orders().SetStopLoss(side, &ormo.ExitTrigger{Price: …})` 或 `od.SetStopLoss(...)`。
+- 追踪止损：`Trail(activation, callbackPct)`（达到激活价后激活；从最高点回撤%，[0.05,50]）。运行中修改：`s.Orders().SetStopLoss(side, &ormo.ExitTrigger{Price: …})` 或 `od.SetStopLoss(...)`。价位已被现价越过时立即市价退出（§3.7）。
 
 **交易所侧挂单**：
 - 回测、`dry_run`：本地模拟触发，不访问交易所。
@@ -600,6 +620,7 @@ OnOrderChange: func(s *strat.StratJob, od *ormo.InOutOrder, chgType int) {
 - banexg 适配：币安（现货/杠杆 STOP_LOSS(_LIMIT)/TAKE_PROFIT(_LIMIT)；合约 STOP_MARKET/STOP/TAKE_PROFIT_MARKET/TAKE_PROFIT/TRAILING_STOP_MARKET）、OKX（algo）、Bybit（conditional）均实现；不支持的品类/类型下单报错。
 - 失败与重试：由 execution 的待发命令与恢复流程处理。`Orders().SetStopLoss/SetTakeProfit`/`od.SetStopLoss` 修改经改单命令发送。
 - `Spec.LocalStopLoss/LocalTakeProfit=true` 给订单打本地监控标记：不预挂交易所条件单，改由本地价格监控（回测与实盘一致）；未设置时挂单方式由 `execution.protection_mode` 决定（见实盘指南）。
+- 实盘改单：同一订单的多次止损/止盈/追踪/限价修改会合并或按账户最新状态重提；最终未生效时收到 `EvtOrderRejected`（`protection_not_applied`/`order_edit_not_applied`），原保护保持有效。
 - 回撤平仓（`DrawDownExit=true`）：框架跟踪最大浮盈比例 maxChg；r 取 `GetDrawDownExitRate`（`>0` 采用、`0` 不设置、`<0`/未设用默认表）：maxChg >10%→r=0.15，>4%→0.17，>2.5%→0.25，>1.5%→0.37，>0.7%→0.5，否则不启用。回撤价=入场价×(1+maxChg×(1−r)×方向)，当前收盘越过则 tag `draw_down` 市价平仓，否则**用该价覆盖订单的止损触发器**（会替换你设置的止损，实盘同步到交易所）。仅在 `OnCheckExit` 返回 nil 时检查。
 
 ### 4.3 多空限制
@@ -899,11 +920,11 @@ OnBatchJobs: func(jobs []*strat.StratJob) {
 - 保护：任一调用失败不产生任何意图；实盘 `ReportFailure`（连续 N 次自动回滚），**回测中脚本报错直接中止本次回测**（报错含脚本、品种、周期与原因，不上报注册表、不回滚，保证结果可复现）；`onCheckExit` 失败回退默认止损；实盘真实账户默认拒绝脚本交易，需 `stratjs.SetTradeAuthorizer` 注入授权规则。
 
 ## 12. 回测可信度规则（与结果里的 `distortionWarnings` 一致）
-- `StopLoss`/`TakeProfit` 及其 `*Val` 阈值必须为正数；负数现按绝对值生效并报 `NEG_STOP_PARAM`，不要依赖；0 才表示关闭。
+- `Spec.StopLoss/TakeProfit` 与 `StopLossDist/TakeProfitDist` 必须为正数；负数按绝对值生效并报 `NEG_STOP_PARAM`，不要依赖；0 才表示关闭。
 - 策略周期与原文/标题一致：日线/美股原文不要搬到加密 5m 上（指标周期的含义会变）。
 - 不要依赖 `OdChgNew` 回调：引擎从不派发，等待它的回调永远不会运行；用 `OdChgEnter`/`OdChgEnterFill`/`OdChgExit`。
-- 辅助周期（Info）回调里下单已由引擎按决策周期撮合，但仍应避免依赖（结果会带 `AUX_TF_ORDER_DECISION` 提示）。
-- 定仓不要用 `AccountEquity()` × 大系数使名义远超杠杆；名义/权益超过配置杠杆会触发 `LEVERAGE_OVER_LIMIT`。
+- 辅助周期（Info）回调里下单须调 `orders.ProcessJobOrders(s)`（§3.2），否则订单丢弃（`AUX_CALLBACK_ORDER_DROPPED`）；处理后按该周期撮合，结果带 `AUX_TF_ORDER_DECISION` 提示，应避免依赖。
+- 定仓不要用 `Wallet().Equity()` × 大系数使名义远超杠杆；名义/权益超过配置杠杆会触发 `LEVERAGE_OVER_LIMIT`。
 - 高频反手/每根 bar 调仓类必须覆盖往返成本（手续费+滑点），回测不要把 `bt_slippage_bps` 设 0（高频会报 `ZERO_SLIPPAGE`/`HIGH_TURNOVER_LOW_EDGE`）。
 - 先用主周期回测；只有结果出现 `COARSE_BAR_NO_REFINE` 警告（≥5% 的订单依赖 bar 内价格路径假设，含同 bar 多个止损入场或 OCO 两侧可触发，常见于 15m 及更粗主周期上的止损/止盈/限价单/`StopBars`/追踪止损）时，再设置 `refine_tf`（建议 `1m`）复核。不要预先开启：小周期撮合有明显性能损耗。
 - 止损参数符号要在读参时一次性规范化（`-math.Abs(v)` 或 `math.Abs(v)`，全文一种约定）；不要用符号判断“有无止损”：负的优化后止损不是“无止损”，传给 `StopLossDist` 的必须是正距离，否则止损价会高于入场价或直接失效。

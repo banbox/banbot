@@ -697,9 +697,9 @@ For common live-trading constraints and Hub/embedded-mode details see the cross-
 
 | Item | Backtest / paper | Live |
 | --- | --- | --- |
-| Contract | `linear_perpetual`, `spot` (same-exchange Cash-and-Carry via a separate spot market under `markets`, long-only spot leg with zero funding), and Events paper cash European options | Linear perpetuals only (`Contract/Linear/Swap`, consistent settlement currency); spot/inverse/delivery/options rejected; hedge-mode positions rejected |
-| Shorting | Linear perpetual, open both directions | Same as left |
-| Funding | `explicit-zero` or `required-stream` | Default/`banexg`/`hub` use Hub mode: the strategy side accepts `explicit-zero` and `required-stream` (the latter needs `funding_source`), and one must be declared explicitly; `dry_run` Hub forces `explicit-zero`; **embedded banexg binding only (non-Hub) must use `required-stream` with authoritative funding cash capability** |
+| Contract | `linear_perpetual`/`linear_future`, `inverse_perpetual`/`inverse_future` (base-coin settled), `spot` (same-exchange Cash-and-Carry via a separate spot market under `markets`, long-only spot leg with zero funding), and Events paper cash European options | Contracts, linear or inverse, perpetual or dated, settled in the account currency; spot/options/physical delivery rejected; a hedge-mode account needs `position_mode: hedge`/`auto` (default `oneway` refuses it) |
+| Shorting | Contracts, open both directions | Same as left |
+| Funding | `explicit-zero` or `required-stream` | Default/`banexg`/`hub` use Hub mode: the strategy side accepts `explicit-zero` and `required-stream` (the latter needs `funding_source`), and one must be declared explicitly; `dry_run` Hub forces `explicit-zero`; **embedded banexg binding only (non-Hub) must use `required-stream` with authoritative funding cash capability when perpetuals are traded** |
 | Price | Events: tick or 1m stream; spread-type fill models need bid/ask | Real-time subscription, requires startup reconciliation |
 | Precision | `QuantityStep/PriceTick/MinSteps/MinNotional` come from normalized metadata; rejected if missing | Same as left |
 | Fills | No queue priority/partial fills/network failures; limit orders wait for a later quote to cross | Real fills, no fallback to paper |

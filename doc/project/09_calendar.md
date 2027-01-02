@@ -27,7 +27,7 @@
 | `registry.go` | `Registry`（id → `*Calendar`；`Get`/`Set`/`Delete`/`IDs`） |
 | `session.go` `utc_date.go` | UTC 虚拟交易日切与会话窗口原语（`UTCSessionWindow`、数据表 `NamedSession`、`InUTCWindow`、`BarInUTCWindow`、`SessionDayIndex`…）与 UTC 日历/月度交割/季节性/跨周期触发纯函数 |
 | `tf.go` | `RoundSecsTF`、`SecsToTfNum` |
-| `ohlcv/` | 子包（依赖 banexg，不属于纯包）：`BuildOHLCV`（按 `Calendar` 分桶，把细周期 K 线合成粗周期：开高低收、`Volume`、`Quote`、`BuyVolume`、`TradeNum`；`cal` 为 nil 时按 epoch 定长分桶）、`FillOHLCVLacks`（`fill.go`，补齐缺失 bar）；`RegisterTimeframes()` 向 banexg 注册 `ws`（5 秒）周期（由入口显式调用，幂等，无 `init()`） |
+| `ohlcv/` | 子包（依赖 banexg，不属于纯包）：`BuildOHLCV`（按 `Calendar` 分桶，把细周期 K 线合成粗周期：开高低收、`Volume`、`Quote`、`BuyVolume`、`TradeNum`；有源 bar 的桶都输出，开高低收只取有成交的源行、整桶无成交取全部，与库内聚合同一规则见 [02](02_data_storage.md)；`cal` 为 nil 时按 epoch 定长分桶）、`FillOHLCVLacks`（`fill.go`，补齐缺失 bar）；`RegisterTimeframes()` 向 banexg 注册 `ws`（5 秒）周期（由入口显式调用，幂等，无 `init()`） |
 | `date.go` | YYYYMMDD ↔ epoch 日、星期、周序号等整数日期运算 |
 | `annual.go` | 报表年化：`DaysPerYear(endMS, cals...)`（窗口常量 `AnnualWindowDays=365`；组合交易日并集的年化因子）、`PeriodsPerYear(endMS, intervalMS, cals...)`（任意 bar 周期的每年周期数）、`UnionTradingDay(date, cals...)`（日期是否为任一日历的交易日） |
 

@@ -45,7 +45,7 @@ MAD 使用参考中位数和 `1.4826 × median(abs(x-median))`。MAD 为零时 r
 - `RedundancyAnalysis`（`StrategyAnalysis.Redundancy`，`redundancy.go`）：对非 `score` 因子列按 `|平均截面相关|` 做完全连接层次聚类，阈值 `RedundancyThreshold` = 0.7，null 相关视为不相似；代表列是最短期限标签上 `|RankICIR|` 最大者，负相关的被淘汰列标 `Inverted`。**只是报告，不删除任何列**；代表列在评估样本内选出，是需要样本外确认的建议。需要把一个因子对另一些正交化时用表达式 `group.ols(f, x1, x2)` 的残差，不新增语法。
 - `FactorReturnAnalysis`（`StrategyAnalysis.FactorReturns`，`factor_returns.go`）：Fama-MacBeth 式。每个决策把标签收益对全部非 `score` 因子列同时回归（各列截面 z-score，含截距，覆盖不足有标签标的一半的列该次不参与），斜率是**每一个截面标准差暴露**的因子收益；再对决策序列求均值、IR 与 HAC t/p（条件同 `ICStats`）。小于舍入误差的斜率记为 0，共线被剔除的列为 null；收益序列为常数时 IR 为 null。它是样本内描述，不是因果也不是预测；t/p **没有**做多重检验校正，也不并入 `AdjustedP`。
 
-不可得的数值（配对过少、常数列）为 null，不填 0。命令行入口是 `banbot tool factor-analysis RUN_DIR --json`，JSON 字段与读法见 [CLI JSON 契约](../bandoc/zh-CN/guide/cli_json.md)的 `tool factor-analysis --json` 一节（bandoc 里的 `bot` 指用户编译出的策略可执行文件，本目录文档的命令统一写 `banbot`）。
+不可得的数值（配对过少、常数列）为 null，不填 0。输入快照不完整的决策不参与评估，按策略与流汇总在 `Analysis.Incomplete`（JSON `incomplete`），运行问题在 `Issues`。命令行入口是 `banbot tool factor-analysis RUN_DIR --json`，JSON 字段与读法见 [CLI JSON 契约](../bandoc/zh-CN/guide/cli_json.md)的 `tool factor-analysis --json` 一节（bandoc 里的 `bot` 指用户编译出的策略可执行文件，本目录文档的命令统一写 `banbot`）。
 
 评估设置 `research.quantiles`、`lags`、`group` 位于 `OutputConfig`（`ResearchQuantiles`/`ResearchLags`/`ResearchGroup`），只改变评估报告：不进入策略哈希、manifest 和运行身份，实盘不使用。写法见[因子指南](../bandoc/zh-CN/guide/factor.md)。
 

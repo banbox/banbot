@@ -6,7 +6,7 @@ banbot 内嵌沙箱化的 JavaScript 引擎（goja），用户或 Agent 无需�
 1. 调一次 `script_api_ref`（或 `get_kb script`）获取最新槽位契约。
 2. `script_run` 传 `source`：一次完成校验和试跑（dry run：通知、交易意图、UI 命令只捕获不发送）。失败时读 `error.hint` 与 `suggestion`，修正后重发完整源码。
 3. `put_script {name, source, idempotency_key}` 追加不可变版本，返回 `version` 与 `hash`。
-4. `activate_script`。可能返回 `confirmation_required`（把预览展示给用户，研究端经用户同意后带 `confirm_fingerprint` 重发）或带 `blocked_why` 的 `forbidden`。实盘上需要确认的操作会生成待批准项（返回 `approval_id`），只有人在 dashboard 输入密码才能批准，你不能自批；不要换新 key 绕过。
+4. `activate_script`。可能返回 `confirmation_required`（把预览展示给用户，研究端经用户同意后带 `confirm_fingerprint` 重发）或带 `blocked_why` 的 `forbidden`。实盘上需要确认的操作会生成待批准项（返回 `approval_id`），只有人在 dashboard 输入密码才能批准，你不能自批；不要换新 key 绕过。signal 槽启用须带触发器：`symbols`+`timeframes`（缺省 meta.timeframes/subs）或 `cron`（`onBar`）、`tick_ms`≥1000（`onTick`）、`order_events`（`enter_fill`/`exit_fill`/`enter_rejected`，`onOrder`），入口与触发器须一一匹配；交易脚本另带 `carrier`、`max_cost`。实盘上配对密钥还需允许 `script_change` 的审批规则。
 5. `get_script_runs` 观察结果；`rollback_script {to_version}` 或 `disable_script` 回退。
 `script_validate` 仅做静态检查；`list_scripts` / `get_script` / `get_script_history` 用于查看。
 
@@ -26,6 +26,7 @@ function run(ctx) { /* ... */ }
 - 严格模式；没有 `eval`、`Function` 构造器、`require`/`import`、文件、进程、环境变量、定时器和直接网络访问，也拿不到 SQL 连接。
 - 单次调用时间预算按槽位（见上表）。`script_run` 对 research/ui 最多同步约 8 秒、结果约 1 MiB；超限返回结构化 `limit` 与 `task_id`（无任务通道时为 `unavailable`），可用 `async: true` 直接转任务。
 - 效应（通知、意图、UI 命令、KV 写）每次最多 100 条；日志最多 200 行 / 16 KiB；源码上限 256 KiB，结果上限 1 MiB。
+- signal/research/ui/filter 另有内存上限（进程堆增长默认 256 MiB，超出返回 `limit`）。signal 开仓同样经机器人的 AI 建议闸门，被拒走 `onOrder` 的 `enter_rejected`。
 - 数据读取被钳制到 `ctx.asof`（无前视），不会触发下载，本地缺数据抛 `data_missing`：用 `submit_data_download` 下载，等任务完成后重跑。
 - `Math.random` 由 seed 决定，`Date.now()` 等于 `ctx.asof`。
 - `trade` 只产生意图。dry_run/paper 激活需确认；**真实账户**默认禁止（`forbidden` + `blocked_why`），仅当人工批准的预授权规则覆盖该脚本哈希时才可激活（仍需确认），且 `api_server.mcp.allow_real_account` 须为 true、熔断未触发。

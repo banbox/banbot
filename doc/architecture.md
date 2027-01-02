@@ -56,9 +56,9 @@ cli/<group> ──► entry（组合根：RunPlan、Launcher、Engine 注册、e
 | L5 | `biz`、`biz/audit`、`biz/control`、`biz/dataio`、`entry/preflight`、`goods`、`opt`、`notify/channel`、`runtime/plan`、`script`、`script/signal`、`script/stratjs`、`strat`、`strat/engine`、`strat/kit`、`strat/perf` |
 | L4 | `factor` |
 | L3 | `data`、`execution` |
-| L2 | `orm/derive`、`orm`、`rtenv`、`series`、`marketstate`、`execution/dnum`、`opt/metrics`、`opt/report`、`opt/tools` |
-| L1 | `market/calendar`（含 `market/calendar/ohlcv`）、`market/pricing`、`exg`（含 `exg/venue`、`exg/market`、`exg/calendarsync`、`exg/rulemap`） |
-| L0 | `btime`、`config`、`core`、`internal`、`kb`、`notify`、`market/rule`（含 `market/rule/profile`）、`orm/sqlitex`、`pkg/*`（`banio`、`cliui`、`colls`、`exprlang`、`fsx`、`sched`、`stats`（含 `pkg/stats/corr`、`pkg/stats/risk`）、`sysx`、`textx`）、`cli/tool/offline` |
+| L2 | `orm/derive`、`orm/odvalue`、`orm`、`rtenv`、`series`、`marketstate`、`execution/dnum`、`execution/wireclone`、`opt/metrics`、`opt/report`、`opt/tools` |
+| L1 | `market/calendar`（含 `market/calendar/ohlcv`）、`market/pricing`、`exg`（含 `exg/venue`、`exg/market`、`exg/calendarsync`、`exg/rulemap`）、`llm`（含 `llm/advice`） |
+| L0 | `btime`、`config`、`core`、`internal`、`kb`、`notify`、`testguard`、`market/rule`（含 `market/rule/profile`）、`orm/sqlitex`、`pkg/*`（`banio`、`childenv`、`cite`、`cliui`、`colls`、`exprlang`、`fsx`、`sched`、`stats`（含 `pkg/stats/corr`、`pkg/stats/risk`）、`sysx`、`textx`）、`cli/tool/offline` |
 
 同层内被禁止的边：`entry→cli`、`web→cli`（命令行在组合根之上）、`biz→notify/channel`（业务层只经 `notify` 端口）、`script/hosts→{opt,web}`、`data→strat`、`execution→strat`、`factor/runner→script`、`strat→script`（JS 适配器在 `script/stratjs`，向 `strat` 注册）、`strat→strat/engine`（SDK 不 import 运行它的引擎）。
 
@@ -81,7 +81,8 @@ cli/<group> ──► entry（组合根：RunPlan、Launcher、Engine 注册、e
 main.go, cmd/, cli/    入口；cli/<group> 是命令与 flag；entry/ 是组合根（RunPlan、Launcher、Engine 注册、entry.Root）
 runtime/, rtenv/       Process→Runtime 所有权；不可变 rtenv.Env；runtime.Exec(local|shared|hub)
 strat/                 策略 SDK（Spec+Handlers、OnData、选项式 Enter/Exit）；strat/engine 状态与派发；strat/kit 会话算法
-biz/{dashboard,account,rolls,orders,trader,control,dataio,audit}   订单门面、账户抽象、换月、远程命令与审批、数据 IO、审计
+biz/{dashboard,account,rolls,orders,trader,control,dataio,audit,aientry}   订单门面、账户抽象、换月、远程命令与审批、数据 IO、审计、AI 提议开仓
+llm/{advice}           模型访问与模型决策核心
 factor/{core,store,inputs,panel,portfolio,input,account,expr,runner,strategies/statarb,backtest,research,stat}, lab/
 execution/{dnum,ledger,store,account,hub,venue,sim,testkit}
 data/{source,pipeline,replay,live,spider,fundamentals,sector,feaserver}, goods/, series/（契约层）
