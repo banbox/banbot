@@ -2,7 +2,7 @@
 name: banbot-optimize
 description: "Plan and review Banbot parameter searches, optimization trials, rolling windows, and out-of-sample robustness."
 metadata:
-  version: "0.4.0"
+  version: "0.4.1"
 ---
 
 <!-- Generated from kb/skills. Regenerate with go run ./packaging/mcp. -->

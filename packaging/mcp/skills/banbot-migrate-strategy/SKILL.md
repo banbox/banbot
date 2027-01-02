@@ -2,7 +2,7 @@
 name: banbot-migrate-strategy
 description: "Migrate old-version Banbot strategy Go source to the current API with the official migrator, then build, test and backtest the result."
 metadata:
-  version: "0.4.0"
+  version: "0.4.1"
 ---
 
 <!-- Generated from kb/skills. Regenerate with go run ./packaging/mcp. -->

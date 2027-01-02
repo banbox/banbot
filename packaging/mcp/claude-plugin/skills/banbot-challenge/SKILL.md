@@ -2,7 +2,7 @@
 name: banbot-challenge
 description: "Adversarial review of a Banbot backtest or research conclusion: what would overturn it, checked from the run card, orders and data."
 metadata:
-  version: "0.4.0"
+  version: "0.4.1"
 ---
 
 <!-- Generated from kb/skills. Regenerate with go run ./packaging/mcp. -->

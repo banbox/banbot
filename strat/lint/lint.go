@@ -1,5 +1,5 @@
-// Package lint is the static check of a strategy source (`banbot tool strat-lint`, and the review sites of
-// `tool migrate-strategy`). It reads syntax only (go/parser, no type information) and reports patterns that the
+// Package lint is the static check of a strategy source (run by the review sites of `tool migrate-strategy`
+// and by embedders). It reads syntax only (go/parser, no type information) and reports patterns that the
 // recheck audit of several thousand converted strategies found to make a backtest meaningless: orders dropped in
 // auxiliary callbacks, a window that always excludes the signal, stops fed with the wrong kind of number, state that
 // latches forever, indicators left at a constant, entries without any exit. Every rule is one-sided (it reports only

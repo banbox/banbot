@@ -2,7 +2,7 @@
 name: banbot-connect
 description: "Connect an AI client to Banbot research, live or fleet servers, run doctor, update or uninstall."
 metadata:
-  version: "0.4.0"
+  version: "0.4.1"
 ---
 
 <!-- Generated from kb/skills. Regenerate with go run ./packaging/mcp. -->

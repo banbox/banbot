@@ -2,7 +2,7 @@
 name: banbot-deploy-check
 description: "Checklist for taking a Banbot strategy from backtest to dry_run to a real account, including enabling real-account actions safely."
 metadata:
-  version: "0.4.0"
+  version: "0.4.1"
 ---
 
 <!-- Generated from kb/skills. Regenerate with go run ./packaging/mcp. -->

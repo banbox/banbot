@@ -2,7 +2,7 @@
 name: banbot-router
 description: "Choose the right Banbot server and tools (research, live, fleet) for the user's intent when several are connected."
 metadata:
-  version: "0.4.0"
+  version: "0.4.1"
 ---
 
 <!-- Generated from kb/skills. Regenerate with go run ./packaging/mcp. -->
