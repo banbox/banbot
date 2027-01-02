@@ -3016,6 +3016,7 @@
 	"mm_reject_roll_close_failed": "Roll close failed",
 	"mm_reject_protection_not_applied": "Protection change not applied",
 	"mm_reject_order_edit_not_applied": "Order price change not applied",
+	"mm_reject_bad_trigger": "Stop-loss/take-profit on the wrong side",
 	"mm_reject_venue_refused": "Venue refused",
 	"mm_reject_venue_insufficient_funds": "Venue: insufficient funds",
 	"mm_reject_venue_insufficient_margin": "Venue: insufficient margin",

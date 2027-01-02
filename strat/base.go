@@ -94,6 +94,7 @@ func runtimeStakeAmount(cfg *config.Config, book *rtenv.AccountBook, account str
 	if accounts == nil {
 		accounts = cfg.Accounts
 	}
+	maxStake := cfg.MaxStakeAmt
 	if acc, ok := accounts[account]; ok && acc != nil {
 		if pct := book.StakePctAmt(account); pct > 0 {
 			amount = pct
@@ -101,11 +102,13 @@ func runtimeStakeAmount(cfg *config.Config, book *rtenv.AccountBook, account str
 		if acc.StakeRate > 0 {
 			amount *= acc.StakeRate
 		}
-		if acc.MaxStakeAmt > 0 && acc.MaxStakeAmt < amount {
-			amount = acc.MaxStakeAmt
+		// The account cap replaces the root one; an account without its own keeps the root cap.
+		if acc.MaxStakeAmt > 0 {
+			maxStake = acc.MaxStakeAmt
 		}
-	} else if cfg.MaxStakeAmt > 0 && cfg.MaxStakeAmt < amount {
-		amount = cfg.MaxStakeAmt
+	}
+	if maxStake > 0 && maxStake < amount {
+		amount = maxStake
 	}
 	return amount
 }
@@ -758,7 +761,11 @@ func normalizeEntryStop(req *EnterReq, curPrice float64, isLimit, backtest, lega
 	}
 	if isLimit {
 		req.Limit = req.Stop
-		req.Stop = 0
+		if crossed {
+			req.Stop = 0
+		}
+		// a trigger not reached yet stays: a Stop-Limit entry. A bare limit beyond the market would fill at
+		// once, before the trigger, at a price the stop-loss/take-profit were not set against.
 	}
 	return stopPrice
 }
@@ -892,15 +899,12 @@ func (s *StratJob) closeOrders(req *ExitReq) *errs.Error {
 				Limit: req.Limit,
 				Tag:   req.Tag,
 			}
-			var crossing []*ormo.InOutOrder
 			if known && req.Dirt == core.OdDirtShort && req.Limit > curPrice {
-				crossing = snapshot.ShortOrders // 平空买入，价格更高，立刻成交
+				// 平空买入，价格更高，立刻成交，maker 改为限价止损
+				return s.exitAsStop(req, sl, snapshot.ShortOrders)
 			} else if known && req.Dirt != core.OdDirtShort && req.Limit < curPrice {
-				crossing = snapshot.LongOrders // 平多卖出，价格更低，立刻成交
-			}
-			if known && (req.Dirt == core.OdDirtShort && req.Limit > curPrice || req.Dirt != core.OdDirtShort && req.Limit < curPrice) {
-				// maker 改为限价止损
-				return s.exitAsStop(req, sl, crossing)
+				// 平多卖出，价格更低，立刻成交，maker 改为限价止损
+				return s.exitAsStop(req, sl, snapshot.LongOrders)
 			}
 		}
 	}
@@ -914,8 +918,10 @@ func (s *StratJob) closeOrders(req *ExitReq) *errs.Error {
 
 // exitAsStop turns a maker exit that would fill at once into a limit stop of each order. It never loosens
 // protection: an order that already holds a stop at a level at least as protective keeps it, and that is reported.
+// An order that refuses the stop (wrong side of the price) is rejected on its own (bad_trigger).
 func (s *StratJob) exitAsStop(req *ExitReq, stop *ormo.ExitTrigger, orders []*ormo.InOutOrder) *errs.Error {
 	var set, kept []*ormo.InOutOrder
+	refused := ""
 	for _, od := range orders {
 		if cur := od.GetStopLoss(); cur != nil && cur.ExitTrigger != nil && cur.Price > 0 &&
 			(od.Short && cur.Price <= stop.Price || !od.Short && cur.Price >= stop.Price) {
@@ -924,7 +930,12 @@ func (s *StratJob) exitAsStop(req *ExitReq, stop *ormo.ExitTrigger, orders []*or
 			continue
 		}
 		if err := od.SetStopLoss(stop); err != nil {
-			return err
+			if err.Code != errs.CodeParamInvalid {
+				return err
+			}
+			s.rejectExitTrigger(req, od, err)
+			refused = RejectBadTrigger
+			continue
 		}
 		set = append(set, od)
 	}
@@ -932,7 +943,10 @@ func (s *StratJob) exitAsStop(req *ExitReq, stop *ormo.ExitTrigger, orders []*or
 		s.observeOrderRequest(nil, req, kept, "tighter_stop_kept")
 	}
 	if len(set) > 0 || len(kept) == 0 {
-		s.observeOrderRequest(nil, req, set, "")
+		if len(set) > 0 {
+			refused = ""
+		}
+		s.observeOrderRequest(nil, req, set, refused)
 	}
 	return nil
 }

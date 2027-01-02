@@ -3016,6 +3016,7 @@
 	"mm_reject_roll_close_failed": "移仓平仓失败",
 	"mm_reject_protection_not_applied": "保护单修改未生效",
 	"mm_reject_order_edit_not_applied": "订单价格修改未生效",
+	"mm_reject_bad_trigger": "止损/止盈方向错误",
 	"mm_reject_venue_refused": "场所拒单",
 	"mm_reject_venue_insufficient_funds": "场所：资金不足",
 	"mm_reject_venue_insufficient_margin": "场所：保证金不足",

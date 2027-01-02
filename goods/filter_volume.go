@@ -253,6 +253,10 @@ func filterByMinCostWithRuntime(exchange banexg.Venue, symbols []*SymbolVol, cfg
 
 func stakeAmount(cfg *config.Config, name string, account *config.AccountConfig) float64 {
 	amount := cfg.StakeAmount
+	if cfg.StakePct > 0 {
+		// stake_pct overrides stake_amount and follows the equity, unknown at selection: only a cap bounds it
+		amount = math.Inf(1)
+	}
 	if account != nil && account.StakeRate > 0 {
 		amount *= account.StakeRate
 	}

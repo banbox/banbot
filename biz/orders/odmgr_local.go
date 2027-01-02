@@ -961,13 +961,22 @@ func (o *SimBroker) fillPendingEnterWithBar(od *ormo.InOutOrder, price float64, 
 		price = clampToBar(p, bar)
 	}
 	o.fillTurnover = barTurnover(bar)
-	rej, err := o.bookEntry(od, price, fillMS, o.curStatus(od))
+	closed, rej, err := o.bookEntry(od, price, fillMS, bar, o.curStatus(od))
 	o.fillTurnover = 0
 	if err != nil {
 		return err
 	}
+	// the round trips closed by this fill are reported after the entry itself (or its rejection)
+	notifyClosed := func() {
+		for _, opp := range closed {
+			o.notifyExit(opp, opp.Exit.Average, fillMS, bar, fillBarRate)
+		}
+	}
 	if rej != nil {
-		return o.rejectEntry(od, rej.Code, fillMS)
+		if err = o.rejectEntry(od, rej.Code, fillMS); err == nil {
+			notifyClosed()
+		}
+		return err
 	}
 	o.paths.noteFill(od, bar, price, od.Enter.Filled, true, false)
 	exOrder := od.Enter
@@ -997,6 +1006,7 @@ func (o *SimBroker) fillPendingEnterWithBar(od *ormo.InOutOrder, price float64, 
 		o.CallBack(od, true)
 		o.fireOdChange(od, strat.OdChgEnterFill)
 	})
+	notifyClosed()
 	return nil
 }
 
@@ -1167,6 +1177,14 @@ func (o *SimBroker) fillPendingExitWithBar(od *ormo.InOutOrder, price float64, f
 		exOrder.Filled = 0
 		exOrder.Average = price
 	}
+	o.markExited(od, fillMS)
+	o.notifyExit(od, price, fillMS, bar, fillBarRate)
+	return nil
+}
+
+// markExited ends a round trip whose exit is booked (or had nothing to close) at fillMS.
+func (o *SimBroker) markExited(od *ormo.InOutOrder, fillMS int64) {
+	exOrder := od.Exit
 	if od.ExitAt == 0 || exOrder.UpdateAt == 0 || od.Enter.Filled > 0 {
 		od.ExitAt = fillMS
 	}
@@ -1181,11 +1199,14 @@ func (o *SimBroker) fillPendingExitWithBar(od *ormo.InOutOrder, price float64, f
 	od.DirtyMain = true
 	od.DirtyExit = true
 	_ = o.finishOrder(od)
+}
+
+// notifyExit tells the manager's owner and the strategy that the exit of od filled.
+func (o *SimBroker) notifyExit(od *ormo.InOutOrder, price float64, fillMS int64, bar *orm.SeriesOHLCV, fillBarRate float64) {
 	o.withSimFillContext(od, price, fillMS, bar, fillBarRate, func() {
 		o.CallBack(od, false)
 		o.fireOdChange(od, strat.OdChgExitFill)
 	})
-	return nil
 }
 
 // triggerScan is the part of the matching bar that TryFillTriggers still has to match. curStartRate is the

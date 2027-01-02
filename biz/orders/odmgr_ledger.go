@@ -194,15 +194,64 @@ func feeInSettle(l *account.AccountLedger, li *account.LedgerInst, fill account.
 	return 0
 }
 
-// bookEntry sizes, checks and books the entry of od at the raw price. It returns a typed rejection when the
-// ledger refuses the order (the order is then untouched).
-func (o *SimBroker) bookEntry(od *ormo.InOutOrder, price float64, fillMS int64, status string) (*ledger.OrderRejection, *errs.Error) {
+// hedgeOffOpposite is the filled round trips that od's fill closes first: those of its own job on the other side,
+// when the strategy is one-way (HedgeOff) on a netting instrument.
+func (o *SimBroker) hedgeOffOpposite(od *ormo.InOutOrder) []*ormo.InOutOrder {
+	if o.WalletDeps.Strategies == nil {
+		return nil
+	}
+	job := o.WalletDeps.Strategies.LookupJob(o.Account, strat.EnvKey{Sid: int32(od.Sid), TF: od.Timeframe}, od.Strategy)
+	if job == nil || job.Strat == nil || !job.Strat.HedgeOff {
+		return nil
+	}
+	return slices.DeleteFunc(o.OpenOrdersOf(int32(od.Sid)), func(opp *ormo.InOutOrder) bool {
+		return opp == od || opp.Short == od.Short || opp.Strategy != od.Strategy || opp.Timeframe != od.Timeframe
+	})
+}
+
+// closeOpposite books the close of opp as the first part of the fill of the entry od: same time, price and fee
+// side. false when the rules would not let it close now (it stays open). The caller tells the strategy
+// (notifyExit) once the entry is booked too.
+func (o *SimBroker) closeOpposite(od, opp *ormo.InOutOrder, price float64, fillMS int64, bar *orm.SeriesOHLCV, status string) (bool, *errs.Error) {
+	hadExit, oldTag, oldAt := opp.Exit, opp.ExitTag, opp.ExitAt
+	var oldSub ormo.ExOrder
+	if hadExit != nil {
+		oldSub = *hadExit
+	}
+	o.setExit(opp, fillMS, core.ExitTagHedgeOff, od.Enter.OrderType, price)
+	opp.Exit.OrderType = od.Enter.OrderType
+	if od.GetInfoInt64(ormo.OdInfoTakerEnter) != 0 {
+		opp.SetInfo(ormo.OdInfoTakerExit, 1)
+	}
+	rej, err := o.bookExit(opp, price, fillMS, status)
+	if err != nil {
+		return false, err
+	}
+	if rej != nil {
+		if hadExit != nil {
+			*hadExit = oldSub
+		}
+		opp.Exit, opp.ExitTag, opp.ExitAt = hadExit, oldTag, oldAt
+		o.surfaceReject(opp, rej.Code, false)
+		return false, nil
+	}
+	o.paths.noteFill(opp, bar, price, opp.Exit.Filled, false, false)
+	o.markExited(opp, fillMS)
+	return true, nil
+}
+
+// bookEntry sizes, checks and books the entry of od at price (fed price space; the ledger trades at the raw
+// price). It returns a typed rejection when the ledger refuses the order (the order is then untouched). On a
+// netting instrument the fill of a one-way (HedgeOff) order closes the job's opposite round trips first, whatever
+// becomes of the rest; they are returned in closed.
+func (o *SimBroker) bookEntry(od *ormo.InOutOrder, price float64, fillMS int64, bar *orm.SeriesOHLCV, status string) (closed []*ormo.InOutOrder, _ *ledger.OrderRejection, _ *errs.Error) {
 	l, li, err := o.LedgerInst(od)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	sub := od.Enter
 	buy := !od.Short
+	fedPrice := price
 	price = li.RawPrice(price)
 	if rounded, why := l.RulesAt(li, fillMS).RoundPrice(price, 0); why == rule.OK {
 		price = rounded
@@ -212,12 +261,12 @@ func (o *SimBroker) bookEntry(od *ormo.InOutOrder, price float64, fillMS int64, 
 	if qty == 0 {
 		var rej *ledger.OrderRejection
 		if qty, rej = l.QtyFromCost(li, buy, od.GetInfoFloat64(ormo.OdInfoLegalCost), price, od.Leverage); rej != nil {
-			return rej, nil
+			return nil, rej, nil
 		}
 	}
 	qty, rej := o.cappedQty(od, l, li, qty, price)
 	if rej != nil {
-		return rej, nil
+		return nil, rej, nil
 	}
 	if capRate := o.RuntimeCfg.volCapRate; capRate > 0 && o.fillTurnover > 0 && price > 0 && o.IsBacktest() {
 		if maxQty := capRate * o.fillTurnover / price; qty > maxQty {
@@ -225,38 +274,58 @@ func (o *SimBroker) bookEntry(od *ormo.InOutOrder, price float64, fillMS int64, 
 			o.paths.noteCapCut()
 		}
 	}
+	var book account.NetBook
+	if !li.Cash && li.Nets() {
+		opposite := o.hedgeOffOpposite(od)
+		if len(opposite) > 0 {
+			// an entry the rules refuse never reaches the venue: nothing is closed for it
+			if rErr := l.CheckEntryRules(li, buy, qty, price, od.Leverage, status); rErr != nil {
+				opposite = nil
+			}
+		}
+		for _, opp := range opposite {
+			done, cErr := o.closeOpposite(od, opp, fedPrice, fillMS, bar, status)
+			if cErr != nil {
+				return closed, nil, cErr
+			}
+			if done {
+				closed = append(closed, opp)
+			}
+		}
+		book = account.NetBookOf(o.OpenOrdersOf(int32(od.Sid)), od.Sid, od.Short)
+	}
 	if o.IsBacktest() {
 		// the funds freed by exits that fill later than this entry did not exist at its time
 		l.SetEntryAsOf(fillMS)
 	}
-	check, cErr := l.CheckEntry(li, buy, qty, price, od.Leverage, o.minOpenRate(), maker, status)
+	check, cErr := l.CheckEntry(li, buy, qty, price, od.Leverage, o.minOpenRate(), maker, status, book)
 	l.SetEntryAsOf(0)
 	wallets := o.WalletsForOrder()
 	if cErr != nil {
 		rej := rejectionOf(cErr)
 		if rej == nil {
-			return nil, errs.New(core.ErrRunTime, cErr)
+			return closed, nil, errs.New(core.ErrRunTime, cErr)
 		}
 		if rej.Code == ledger.RejectInsufficientFunds {
 			wallets.RecordFundShortage(account.FundShortageEvent{Kind: account.FundShortEntryReject, Order: od.Key(), Coin: check.Currency,
 				Required: check.Need, Available: check.Funds})
 		}
-		return rej, nil
+		return closed, rej, nil
 	}
 	if check.Reduced {
 		wallets.RecordFundShortage(account.FundShortageEvent{Kind: account.FundShortEntryReduced, Order: od.Key(), Coin: check.Currency,
 			Required: check.Need, Available: check.Funds})
 	}
 	if err = o.settleFunding(l, li, fillMS); err != nil {
-		return nil, err
+		return closed, nil, err
 	}
 	orderID := od.Key() + "/in"
 	fill, fErr := l.FillEntry(li, orderID, buy, check.Steps, price, od.Leverage, maker, fillMS)
 	if fErr != nil {
 		if rej := rejectionOf(fErr); rej != nil {
-			return rej, nil
+			return closed, rej, nil
 		}
-		return nil, errs.New(core.ErrRunTime, fErr)
+		return closed, nil, errs.New(core.ErrRunTime, fErr)
 	}
 	l.CloseOrder(orderID)
 	normOrderType(sub)
@@ -276,7 +345,7 @@ func (o *SimBroker) bookEntry(od *ormo.InOutOrder, price float64, fillMS int64, 
 	od.SetLedger(ledger)
 	od.QuoteCost = od.Notional(price, fill.Qty)
 	od.DirtyEnter, od.DirtyMain = true, true
-	return nil, nil
+	return closed, nil, nil
 }
 
 // bookExit books the exit of the order's filled quantity at the raw price and fills the exit leg from the

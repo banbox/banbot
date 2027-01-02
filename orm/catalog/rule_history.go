@@ -189,11 +189,22 @@ func (s *Catalog) setRuleHistory(rows []instrumentVersion, policy RuleHistoryPol
 		if policy.relaxed() {
 			pre.ins = policy.relaxRules(first.ins)
 		}
-		tl.vers = append([]*ruleVersion{pre}, tl.vers...)
+		head := []*ruleVersion{pre}
+		if policy.relaxed() && first.ins.Status != "" {
+			// the status is that of the day the version was stored, not a fact of the time before it: a symbol that is
+			// delisted today traded then. Only from a known delist time on does the status hold.
+			pre.ins = pre.ins.Clone()
+			pre.ins.Status = ""
+			if at := first.ins.DelistMs; at > 0 && at < first.fromMS {
+				head = append(head, &ruleVersion{fromMS: at, ins: first.ins, before: true})
+			}
+		}
+		count := len(tl.vers)
+		tl.vers = append(head, tl.vers...)
 		hist.byID[sid] = tl
 		report.Instruments++
-		report.Versions += len(tl.vers) - 1
-		if len(tl.vers) > 2 {
+		report.Versions += count
+		if count > 1 {
 			report.Dated++
 		}
 		if report.FirstVerMS == 0 || first.fromMS < report.FirstVerMS {

@@ -519,3 +519,33 @@ func TestRuleHistorySurvivesRebinding(t *testing.T) {
 		}
 	})
 }
+
+// The status of a stored version is that of the day the master wrote it: a symbol delisted today was tradable
+// before, so the relaxed before-first entry must not refuse historical orders. It does from the delist time on.
+func TestRuleHistoryBeforeFirstDropsLaterStatus(t *testing.T) {
+	c, _ := histCatalog(t, false)
+	ver := ormtest.HistPerp(ormtest.UtcMS(2026, 1, 1), 5, 0.001)
+	ver.Status, ver.DelistMs = rule.StatusSuspended, ormtest.UtcMS(2025, 10, 1)
+	open := func(policy string, atMS int64) rule.Reason {
+		t.Helper()
+		if _, err := c.SetRuleVersions([]*orm.Instrument{ver}, RuleHistoryPolicy{BeforeFirst: policy}); err != nil {
+			t.Fatal(err)
+		}
+		rs, err := c.RuleSetAt(1, atMS)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return rs.CanOpen(rule.Buy)
+	}
+	if got := open(RulesBeforeFirstRelaxed, ormtest.UtcMS(2023, 1, 1)); got != rule.OK {
+		t.Fatalf("before the delist time: %v", got)
+	}
+	for _, at := range []int64{ver.DelistMs, ormtest.UtcMS(2025, 12, 1), ormtest.UtcMS(2026, 2, 1)} {
+		if got := open(RulesBeforeFirstRelaxed, at); got != rule.Suspended {
+			t.Fatalf("at %d: %v, want suspended", at, got)
+		}
+	}
+	if got := open(RulesBeforeFirstEarliest, ormtest.UtcMS(2023, 1, 1)); got != rule.Suspended {
+		t.Fatalf("earliest applies the stored version unchanged: %v", got)
+	}
+}

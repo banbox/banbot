@@ -1509,6 +1509,7 @@ strat const RejectAdviceInvalid
 strat const RejectAdviceMiss
 strat const RejectAdviceScaleZero
 strat const RejectAdviceStale
+strat const RejectBadTrigger
 strat const RejectFXUnavailable
 strat const RejectInsufficientFunds
 strat const RejectRoundsToZero

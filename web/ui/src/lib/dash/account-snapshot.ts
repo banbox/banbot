@@ -340,6 +340,7 @@ export const rejectCodes = [
 	'roll_close_failed',
 	'protection_not_applied',
 	'order_edit_not_applied',
+	'bad_trigger',
 	'venue_refused',
 	'venue_insufficient_funds',
 	'venue_insufficient_margin',

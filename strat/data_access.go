@@ -390,14 +390,17 @@ func (s *StratJob) resolveRefExSymbol(symbol string, ensure bool) *orm.Instrumen
 		cfg := s.effectiveConfig()
 		coreState := s.effectiveCore()
 		if symbols.Storage() != nil {
+			var ensureErr *errs.Error
 			if exgObj != nil {
 				if cfg != nil {
-					_ = download.EnsureCurSymbolsWithRuntimeConfigRetired(s.jobContext(), symbols, exgObj, []string{cand}, cfg, "", coreState, true)
+					ensureErr = download.EnsureCurSymbolsWithRuntimeConfigRetired(s.jobContext(), symbols, exgObj, []string{cand}, cfg, "", coreState, true)
 				} else {
-					_ = download.EnsureCurSymbolsWithRuntimeConfig(s.jobContext(), symbols, exgObj, []string{cand}, nil, "", coreState)
+					ensureErr = download.EnsureCurSymbolsWithRuntimeConfig(s.jobContext(), symbols, exgObj, []string{cand}, nil, "", coreState)
 				}
 			}
-			if it, _ := lookupRef(symbols, s.refSymbol(), exgName, label, cand); it == nil && exgName != "" && label != "" {
+			// a name the venue rejects stays unresolved (no sid): registering it would put a made-up instrument in the catalog
+			rejected := ensureErr != nil && ensureErr.Code == core.ErrInvalidSymbol
+			if it, _ := lookupRef(symbols, s.refSymbol(), exgName, label, cand); it == nil && !rejected && exgName != "" && label != "" {
 				_ = symbols.EnsureInstruments(s.jobContext(), []*orm.Instrument{s.unresolvedRef(exgName, cand)}, exgName)
 			}
 		} else if exgObj != nil {

@@ -6,6 +6,8 @@ import (
 	"github.com/banbox/banbot/market/calendar"
 	"github.com/banbox/banbot/market/rule"
 	"github.com/banbox/banbot/orm"
+	"github.com/banbox/banbot/orm/ormo"
+	"github.com/banbox/banexg/errs"
 )
 
 // EventKind is the kind of an Event delivered to TradeStrat.OnEvent.
@@ -42,6 +44,7 @@ const (
 	RejectValueUnavailable  = rule.CodeValueUnavailable  // the account cannot be valued (missing mark or rate)
 	RejectInsufficientFunds = rule.CodeInsufficientFunds // the account cannot pay for the order
 	RejectRoundsToZero      = rule.CodeRoundsToZero      // the sized quantity is zero
+	RejectBadTrigger        = rule.CodeBadTrigger        // the stop-loss/take-profit is on the wrong side of the price
 )
 
 // Rejection says why an entry or exit was refused. Delivered with EvtOrderRejected and counted by reason.
@@ -278,4 +281,17 @@ func (s *StratJob) rejectEntry(req *EnterReq, reason string, qty, price float64,
 	}
 	s.queueEvent(&Event{Kind: EvtOrderRejected, TimeMS: s.NowMS(), Reject: &Rejection{Reason: reason, Enter: true,
 		Short: req.Short, Tag: req.Tag, Cost: req.LegalCost, Qty: qty, Price: price, Msg: msg}})
+}
+
+// rejectExitTrigger refuses the protective exit of one order (CloseOrders turned into a stop-loss): counted and
+// queued as EvtOrderRejected, the other orders go on.
+func (s *StratJob) rejectExitTrigger(req *ExitReq, od *ormo.InOutOrder, err *errs.Error) {
+	if s.IsWarmUp() {
+		return
+	}
+	if h := s.host(); h != nil {
+		h.CountReject(s.Ins.Symbol, RejectBadTrigger)
+	}
+	s.queueEvent(&Event{Kind: EvtOrderRejected, TimeMS: s.NowMS(), Reject: &Rejection{Reason: RejectBadTrigger,
+		Short: od.Short, Tag: req.Tag, OrderID: od.ID, Price: req.Limit, Msg: err.Short()}})
 }

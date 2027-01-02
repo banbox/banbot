@@ -328,7 +328,7 @@ producer 种类（`config.UniverseConfig`，至多一个）：
 
 ### 10. 最小下单额过滤
 
-`filterByMinCostWithRuntime`（`filterByMinCostWithRuntime`，经 `download.LookupVenueMarket` 从场所的全量市场表取元数据）：取所有非 NoTrade 账户的 `stakeAmount` 最大值（若为 0 则用 default 账户的 stake），对每个标的 `minCost = max(banexg.FillCost(market, Limits.Amount.Min, Price), Limits.Cost.Min)`（计价币；反向合约为面值 `Amount.Min × ContractSize`，线性为数量×价格；部分市场只给出最小名义价值，`Amount.Min` 为 0），超过则跳过并记录。`base_currency` 为反向合约的结算币时按 `minCost / Price` 换算，否则乘计价币汇率。`Limits` 是值类型，零值表示无限制（最小额按 0 处理）；无市场的标的不进入结果（`AllowRetiredPairs` 时库内有窗口内数据的由 `keepRetiredStaticPairs`（goods/biz.go） 放回）。
+`filterByMinCostWithRuntime`（`filterByMinCostWithRuntime`，经 `download.LookupVenueMarket` 从场所的全量市场表取元数据）：取所有非 NoTrade 账户的 `stakeAmount` 最大值（若为 0 则用 default 账户的 stake；配置了 `stake_pct` 时它覆盖 `stake_amount` 且随权益变化，选品时未知，只按 `max_stake_amt` 上限过滤，下单时仍逐单校验最小额），对每个标的 `minCost = max(banexg.FillCost(market, Limits.Amount.Min, Price), Limits.Cost.Min)`（计价币；反向合约为面值 `Amount.Min × ContractSize`，线性为数量×价格；部分市场只给出最小名义价值，`Amount.Min` 为 0），超过则跳过并记录。`base_currency` 为反向合约的结算币时按 `minCost / Price` 换算，否则乘计价币汇率。`Limits` 是值类型，零值表示无限制（最小额按 0 处理）；无市场的标的不进入结果（`AllowRetiredPairs` 时库内有窗口内数据的由 `keepRetiredStaticPairs`（goods/biz.go） 放回）。
 
 ## 配置项与外部依赖
 

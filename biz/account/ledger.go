@@ -682,6 +682,21 @@ func (l *AccountLedger) PendingEntryNeed(orders []*ormo.InOutOrder) float64 {
 // refuse them on.
 func (l *AccountLedger) PendingEntryFits(od *ormo.InOutOrder, others []*ormo.InOutOrder) (fits bool, need, funds float64) {
 	need = l.pendingNeedOf(od)
+	// a netting instrument with round trips against the order: margin is frozen only for what it can add (see
+	// CheckEntry)
+	released := 0.0
+	if li := l.Insts[int32(od.Sid)]; li != nil && !li.Cash && li.nets() && need > 0 {
+		book := NetBookOf(others, od.Sid, od.Short)
+		if qty := l.pendingQty(li, od); book.Opposite > li.Step/2 && qty > 0 {
+			if book.Same+qty <= book.Opposite+li.Step/2 {
+				return true, 0, 0
+			}
+			if rate, ok := l.Rate(li.Settle, l.base); ok {
+				released = l.netMargin(li) * rate
+				need *= (book.Same + qty) / qty
+			}
+		}
+	}
 	if !(need > 0) {
 		return true, 0, 0
 	}
@@ -689,8 +704,27 @@ func (l *AccountLedger) PendingEntryFits(od *ormo.InOutOrder, others []*ormo.InO
 	if !ok {
 		return true, need, 0
 	}
-	funds = free - l.PendingEntryNeed(others)
+	funds = free + released - l.PendingEntryNeed(others)
 	return need <= funds*(1+1e-12), need, funds
+}
+
+// pendingQty is the quantity a waiting entry will ask for (0 when it cannot be sized).
+func (l *AccountLedger) pendingQty(li *LedgerInst, od *ormo.InOutOrder) float64 {
+	if od.Enter.Amount > 0 {
+		return od.Enter.Amount
+	}
+	price := od.Enter.Price
+	if !(price > 0) {
+		price = od.InitPrice
+	}
+	if price = li.RawPrice(price); !(price > 0) {
+		return 0
+	}
+	qty, rej := l.QtyFromCost(li, !od.Short, od.GetInfoFloat64(ormo.OdInfoLegalCost), price, od.Leverage)
+	if rej != nil {
+		return 0
+	}
+	return qty
 }
 
 // pendingNeedOf is PendingEntryNeed of one order that is not yet in a pending state.
@@ -1039,12 +1073,35 @@ type EntryCheck struct {
 	Currency    string
 }
 
-// CheckEntry validates an opening order of qty at price against the rules (status, short selling, lot and
-// minimum quantity, minimum notional: Book.CheckOrder) and against the account's funds: the settled cash of
-// the settlement currency for a fully paid instrument, the free margin (FreeFunds) for a margined one.
-// When the funds cover more than minRate of the order the quantity is reduced to what they cover; otherwise
-// the order is rejected with insufficient_funds. Every refusal is an *ledger.OrderRejection.
-func (l *AccountLedger) CheckEntry(li *LedgerInst, buy bool, qty, price, leverage, minRate float64, maker bool, status string) (EntryCheck, error) {
+// NetBook is the filled quantity of the open round trips on an instrument, seen from a new entry: in its own
+// direction and against it. A netting instrument holds only their difference, but every round trip is closed
+// on its own later.
+type NetBook struct{ Same, Opposite float64 }
+
+// NetBookOf is the NetBook of an entry of sid (short when it sells) over the given open orders.
+func NetBookOf(orders []*ormo.InOutOrder, sid int64, short bool) NetBook {
+	var book NetBook
+	for _, od := range orders {
+		if od == nil || od.Sid != sid || od.Status >= ormo.InOutStatusFullExit || od.Enter == nil || !(od.Enter.Filled > 0) {
+			continue
+		}
+		if od.Short == short {
+			book.Same += od.Enter.Filled
+		} else {
+			book.Opposite += od.Enter.Filled
+		}
+	}
+	return book
+}
+
+// CheckEntryRules validates an opening order against the instrument's rules only, not the account's funds.
+func (l *AccountLedger) CheckEntryRules(li *LedgerInst, buy bool, qty, price, leverage float64, status string) error {
+	req := l.entryRequest(li, buy, qty, price, leverage, status)
+	_, err := l.book.CheckOrder(req)
+	return err
+}
+
+func (l *AccountLedger) entryRequest(li *LedgerInst, buy bool, qty, price, leverage float64, status string) ledger.OrderRequest {
 	req := ledger.OrderRequest{Instrument: li.Id, Side: execSide(buy), Qty: qty, RefPrice: price, Status: status, Leverage: leverage, AtMS: l.ClockMS}
 	if li.bond != nil {
 		_, req.AccruedPerUnit = l.accruedOf(li, 1, l.ClockMS)
@@ -1052,6 +1109,26 @@ func (l *AccountLedger) CheckEntry(li *LedgerInst, buy bool, qty, price, leverag
 	if li.under != nil {
 		req.UnderlyingPrice = l.underlyingPrice(li)
 	}
+	return req
+}
+
+// CheckEntry validates an opening order of qty at price against the rules (status, short selling, lot and
+// minimum quantity, minimum notional: Book.CheckOrder) and against the account's funds: the settled cash of
+// the settlement currency for a fully paid instrument, the free margin (FreeFunds) for a margined one.
+// When the funds cover more than minRate of the order the quantity is reduced to what they cover; otherwise
+// the order is rejected with insufficient_funds. Every refusal is an *ledger.OrderRejection.
+//
+// On a netting instrument with open round trips against the order (book.Opposite): the part of the order that
+// keeps its own direction no larger than the opposite one (Opposite-Same) only reduces what the account can end
+// up holding, so it needs no funds and is never cut or refused for them. The rest must be payable together with
+// the round trips already open in the order's direction, with the margin of the netted position counted as
+// funds: the account then stays covered whichever round trips are closed later.
+func (l *AccountLedger) CheckEntry(li *LedgerInst, buy bool, qty, price, leverage, minRate float64, maker bool, status string, open ...NetBook) (EntryCheck, error) {
+	var book NetBook
+	if len(open) > 0 {
+		book = open[0]
+	}
+	req := l.entryRequest(li, buy, qty, price, leverage, status)
 	plan, err := l.book.CheckOrder(req)
 	if err != nil {
 		return EntryCheck{}, err
@@ -1076,28 +1153,67 @@ func (l *AccountLedger) CheckEntry(li *LedgerInst, buy bool, qty, price, leverag
 		}
 		out.Funds = free * rate
 	}
-	out.Need = l.entryNeed(li, buy, plan.Qty, price, leverage, maker)
-	if out.Need <= out.Funds*(1+1e-12) {
+	// stacked is what the order's own direction already holds, reducing the part of the order that needs no funds
+	stacked, reducing := 0.0, 0.0
+	if !li.Cash && li.nets() && book.Opposite > li.Step/2 {
+		stacked, reducing = book.Same, math.Max(book.Opposite-book.Same, 0)
+		out.Funds += l.netMargin(li)
+	}
+	need := func(q float64) float64 {
+		if reducing > 0 && q <= reducing+li.Step/2 {
+			return 0
+		}
+		return l.entryNeed(li, buy, stacked+q, price, leverage, maker)
+	}
+	covers := func(n float64) bool { return n == 0 || n <= out.Funds*(1+1e-12) }
+	out.Need = need(plan.Qty)
+	if covers(out.Need) {
 		return out, nil
 	}
-	if !(out.Funds > 0) || out.Funds/out.Need <= minRate {
+	// open what the funds cover, on the instrument's quantity grid
+	want := (stacked+plan.Qty)*out.Funds/out.Need - stacked
+	if reducing > 0 {
+		want = math.Max(want, reducing)
+	} else if !(want > 0) || want/plan.Qty <= minRate {
 		return out, &ledger.OrderRejection{Instrument: li.Id, Code: ledger.RejectInsufficientFunds}
 	}
-	// open what the funds cover, on the instrument's quantity grid
-	want := plan.Qty * out.Funds / out.Need
 	for i := 0; i < 6 && want > 0; i++ {
 		req.Qty = want
 		plan, err = l.book.CheckOrder(req)
 		if err != nil {
 			break
 		}
-		if l.entryNeed(li, buy, plan.Qty, price, leverage, maker) <= out.Funds {
+		if covers(need(plan.Qty)) {
 			out.Steps, out.Qty, out.Reduced = plan.Steps, plan.Qty, true
 			return out, nil
 		}
-		want = plan.Qty - math.Max(li.Step, plan.Qty*1e-6)
+		want = math.Max(plan.Qty-math.Max(li.Step, plan.Qty*1e-6), reducing)
 	}
 	return out, &ledger.OrderRejection{Instrument: li.Id, Code: ledger.RejectInsufficientFunds}
+}
+
+// netMargin is what the netted position of an instrument holds back from the free funds, in the settlement
+// currency: its initial margin, less the open result of an isolated position that FreeFunds leaves out. Valued
+// at the same mark as the free funds of the check.
+func (l *AccountLedger) netMargin(li *LedgerInst) float64 {
+	posLong, posShort := l.book.Sides(li.Id)
+	if posLong.Total() == 0 && posShort.Total() == 0 {
+		return 0
+	}
+	mark := l.markOf(li)
+	if l.entryAsOfMS > 0 && !li.Isolated {
+		if old, ok := li.markAsOf(l.entryAsOfMS); ok {
+			mark = old
+		}
+	}
+	if !(mark > 0) {
+		return 0
+	}
+	margin, unrealized, _ := positionExposure(li, posLong, posShort, mark)
+	if li.Isolated {
+		margin += unrealized
+	}
+	return math.Max(margin, 0)
 }
 
 func feeItemsOf(f ledger.FeeBreakdown) ormo.FeeItems {
@@ -1160,6 +1276,9 @@ func (l *AccountLedger) FillEntry(li *LedgerInst, orderID string, buy bool, step
 	}
 	return out, err
 }
+
+// Nets is nets for the order managers.
+func (li *LedgerInst) Nets() bool { return li.nets() }
 
 // nets reports whether the instrument keeps one net position that an order of either direction may reduce
 // or reverse (a one-way market that allows short positions).

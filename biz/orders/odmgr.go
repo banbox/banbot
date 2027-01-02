@@ -869,11 +869,16 @@ func (o *SimBroker) processJobOrders(job *strat.StratJob) ([]*ormo.InOutOrder, [
 					reason := ""
 					if err != nil {
 						reason = err.Short()
+					} else if iorder == nil {
+						reason = "rejected"
 					}
 					signalLog.entry(signal, ent, iorder, reason)
 				}
 				if err != nil {
 					return entOrders, extOrders, err
+				}
+				if iorder == nil {
+					continue // refused: OnOrderChange has no order to report
 				}
 				batchEntOrders = append(batchEntOrders, iorder)
 				entOrders = append(entOrders, iorder)
@@ -1032,7 +1037,12 @@ func (o *SimBroker) enterOrder(exs *orm.Instrument, tf string, req *strat.EnterR
 	}
 	o.applyEntryInfo(od, req)
 	if err := applyEntryExitTriggers(od, req, enterPrice); err != nil {
-		return od, err
+		if err.Code != errs.CodeParamInvalid {
+			return od, err
+		}
+		// a stop-loss/take-profit on the wrong side refuses this entry only, not the run
+		o.reportRequestRejection(exs, tf, req, strat.RejectBadTrigger, err.Short())
+		return nil, nil
 	}
 	if req.ClientID != "" {
 		od.SetInfo(ormo.OdInfoClientID, req.ClientID)
